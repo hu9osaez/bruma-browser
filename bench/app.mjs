@@ -9,7 +9,13 @@ export const sleep = ms => new Promise(r => setTimeout(r, ms));
 /** Kernel footprint and CPU of the app and every WebKit helper macOS attributes to it. */
 export const usage = pid => JSON.parse(execFileSync(`${build}memtree`, [String(pid)]));
 
-export const temporary = name => fs.mkdtempSync(path.join(os.tmpdir(), `bruma-${name}-`));
+const folders = [];
+process.on('exit', () => folders.forEach(folder => fs.rmSync(folder, { recursive: true, force: true, maxRetries: 3 })));
+/** A new folder that is deleted when this process ends. */
+export function temporary(name) {
+  folders.push(fs.mkdtempSync(path.join(os.tmpdir(), `bruma-${name}-`)));
+  return folders.at(-1);
+}
 
 /** `disclaim` makes Bruma responsible for its own helpers; without it macOS charges them to the terminal. */
 export function start(config, urls, stdio) {
