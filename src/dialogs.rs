@@ -1,8 +1,8 @@
-//! Questions from pages, as sheets. A sheet belongs to the page in front: a page that is not there gets no for an answer,
-//! and leaving the page answers no to what it was asking. That way WebKit always gets exactly one answer.
+//! Questions, as sheets. One from a page belongs to the page in front: a page that is not there gets no for an answer, and
+//! leaving the page answers no to what it was asking. That way WebKit always gets exactly one answer.
 
 use block2::{DynBlock, RcBlock};
-use objc2::rc::Retained;
+use objc2::rc::{Retained, Weak};
 use objc2::{MainThreadOnly, Message};
 use objc2_app_kit::*;
 use objc2_foundation::*;
@@ -29,7 +29,8 @@ impl Browser {
         answer: impl Fn(Option<Retained<NSString>>) + 'static,
     ) {
         if self.can_ask(page) {
-            self.show_sheet(question, answer);
+            let sheet = self.show_sheet(question, answer);
+            self.page_sheet().replace(Weak::new(&sheet));
         } else {
             answer(None);
         }
@@ -41,7 +42,7 @@ impl Browser {
         &self,
         question: Question,
         answer: impl Fn(Option<Retained<NSString>>) + 'static,
-    ) {
+    ) -> Retained<NSWindow> {
         let alert = NSAlert::new(self.mtm());
         alert.setMessageText(&NSString::from_str(&question.title));
         let detail = shorten(&question.detail.to_string());
@@ -71,6 +72,7 @@ impl Browser {
         });
         self.alerts().borrow_mut().push(alert.clone());
         alert.beginSheetModalForWindow_completionHandler(&self.window_in_use(), Some(&done));
+        alert.window()
     }
 
     pub fn ask_to_leave(&self, page: &WKWebView, url: Retained<NSURL>) {
@@ -119,6 +121,7 @@ impl Browser {
             }),));
         });
         panel.beginSheetModalForWindow_completionHandler(self.window(), &done);
+        self.page_sheet().replace(Weak::new(&panel));
     }
 
     fn can_ask(&self, page: &WKWebView) -> bool {
@@ -157,8 +160,10 @@ impl Browser {
         panel.beginSheetModalForWindow_completionHandler(&self.window_in_use(), &done);
     }
 
+    /// Answers no to the page that is asking.
     pub fn dismiss_sheet(&self) {
-        if let Some(sheet) = self.window().attachedSheet() {
+        let sheet = self.page_sheet().borrow().load();
+        if let Some(sheet) = sheet.filter(|sheet| sheet.sheetParent().is_some()) {
             self.window()
                 .endSheet_returnCode(&sheet, NSModalResponseCancel);
         }

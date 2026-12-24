@@ -12,7 +12,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use block2::DynBlock;
-use objc2::rc::Retained;
+use objc2::rc::{Retained, Weak};
 use objc2::runtime::{AnyObject, Bool, ProtocolObject, Sel};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::*;
@@ -100,6 +100,8 @@ pub struct Ivars {
     manager: RefCell<Option<Retained<Manager>>>,
     /// The questions that wait for an answer.
     alerts: RefCell<Vec<Retained<NSAlert>>>,
+    /// The last question of a page.
+    page_sheet: RefCell<Weak<NSWindow>>,
     last_crash: Cell<Option<(*const WKWebView, Instant)>>,
 }
 
@@ -383,6 +385,7 @@ impl Browser {
             extensions,
             manager: RefCell::default(),
             alerts: RefCell::default(),
+            page_sheet: RefCell::default(),
             last_crash: Cell::new(None),
         });
         // SAFETY: the signature of NSObject's initializer.
@@ -452,6 +455,10 @@ impl Browser {
 
     pub fn alerts(&self) -> &RefCell<Vec<Retained<NSAlert>>> {
         &self.ivars().alerts
+    }
+
+    pub fn page_sheet(&self) -> &RefCell<Weak<NSWindow>> {
+        &self.ivars().page_sheet
     }
 
     /// Of the toolbar, with the ones of the extensions before the last.

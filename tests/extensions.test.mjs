@@ -74,6 +74,10 @@ test('Extensions', { concurrency: 3 }, async t => {
       const e = await install(app, zip('1.0')); assert.deepEqual([e.name, e.version, e.on], ['Control', '1.0', true]);
       await visit(app, 'b.test'); assert.equal(await mark(app), '1.0');
     }),
+    check('the question stays when a tab opens behind it', async app => {
+      await app.send(`do install-extension ${zip('1.0')}`); await dialog(app); await app.send('do new-tab http://b.test/'); await app.loaded('http://b.test/');
+      assert.match((await dialog(app)).title, /Control/); await app.send('answer Instalar'); await until('installed', async () => (await app.state()).extensions.length === 1);
+    }),
     check('its button opens its pop-up, shows its badge, and its worker finds what WebKit lacks', async app => {
       const { id } = await install(app, folder('1.0')); await press(app, id); assert.equal(await popup(app, 'return document.body.innerText.trim()'), 'hola');
       await popup(app, 'return chrome.action.setBadgeText({ text: "7" })'); await until('badge', async () => (await only(app)).badge === '7');
@@ -82,6 +86,10 @@ test('Extensions', { concurrency: 3 }, async t => {
       assert.deepEqual(JSON.parse(await popup(app, 'return JSON.stringify([typeof Symbol.dispose, chrome.scripting.ExecutionWorld?.MAIN])')), ['symbol', 'MAIN']);
       assert.ok((await only(app)).memory_mb > 1); assert.doesNotMatch(await app.js('navigator.userAgent'), /Chrome/, 'only extensions say Chrome');
       await app.send('close-popup'); await assert.rejects(popup(app, 'return 1')); await press(app, id);
+    }),
+    check('a permission that WebKit does not know is one that it does not have', async app => {
+      const { id } = await install(app, zip('1.0')); await press(app, id); const has = name => popup(app, `const wanted = { permissions: ["${name}"] }; return [await chrome.permissions.contains(wanted), await new Promise(answer => chrome.permissions.contains(wanted, answer))].join()`);
+      assert.equal(await has('privacy'), 'false,false'); assert.equal(await has('tabs'), 'true,true');
     }),
     check('its button also closes its pop-up', async app => {
       const { id } = await install(app, zip('1.0')); const isOpen = () => popup(app, 'return 1').then(() => true, () => false);
@@ -92,6 +100,12 @@ test('Extensions', { concurrency: 3 }, async t => {
       await popup(app, 'setTimeout(() => chrome.runtime.reload(), 50); return 1'); await sleep(1500); await app.send('close-popup'); await press(app, id); assert.equal(await popup(app, 'return (await chrome.storage.local.get("mark")).mark'), 'kept');
       app = await again(); await app.loaded('http://a.test/'); assert.equal((await app.state()).dialog, null); assert.equal((await only(app)).id, id); assert.equal(await mark(app), '1.0', 'it is there for the first page');
       await press(app, id); assert.equal(await popup(app, 'return (await chrome.storage.local.get("mark")).mark'), 'kept');
+    }),
+    check('hears only once that it was installed', async app => {
+      // WebKit takes what loads in its first seconds for something that was there before.
+      await sleep(6000); const { id } = await install(app, zip('1.0')); const installs = async () => { await until('pop-up', async () => { await app.send('close-popup'); await press(app, id); return await popup(app, 'return 1').catch(() => ''); }); await sleep(500); return popup(app, 'return (await chrome.storage.local.get("installs")).installs'); };
+      assert.equal(await installs(), '1'); await popup(app, 'chrome.runtime.reload(); return 1').catch(() => 0); await sleep(1500); assert.equal(await installs(), '1', 'after it started again');
+      await app.send('close-popup'); await app.send(`do toggle-extension ${id}`); await app.send(`do toggle-extension ${id}`); await sleep(1500); assert.equal(await installs(), '1', 'after it was turned on');
     }),
     check('off means off, on brings its data back, and removing leaves nothing', async (app, { store, again }) => {
       const { id } = await install(app, zip('1.0')); await press(app, id); await popup(app, 'return chrome.storage.local.set({ mark: "secret-mark" })'); await app.send('close-popup');
