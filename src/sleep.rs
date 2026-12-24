@@ -18,7 +18,7 @@ use objc2_web_kit::*;
 
 use crate::browser::Browser;
 use crate::memory::Policy;
-use crate::tab::{Asleep, Awake, Page, Tab};
+use crate::tab::{Asleep, Awake, Page, State};
 
 /// Name of the handler that `unsent.js` calls.
 const EDITED: &str = "edited";
@@ -63,8 +63,8 @@ impl Browser {
         let behind = tabs
             .into_iter()
             .enumerate()
-            .filter_map(|(index, tab)| match tab {
-                Tab::Awake(awake) if index != active => Some((awake.page, awake.used)),
+            .filter_map(|(index, tab)| match tab.state {
+                State::Awake(awake) if index != active => Some((awake.page, awake.used)),
                 _ => None,
             });
         for (page, used) in policy.unused(behind.collect(), Instant::now()) {
@@ -79,15 +79,18 @@ impl Browser {
     /// Whether nobody used the page after `used` and it can come back the same.
     fn may_sleep(&self, page: &WKWebView, used: Instant) -> bool {
         let (tabs, active) = self.tabs();
-        let unused = tabs.iter().enumerate().any(|(index, tab)| match tab {
-            Tab::Awake(awake) => {
-                ptr::eq(&*awake.page, page)
-                    && index != active
-                    && awake.used == used
-                    && awake.document.as_ref().is_some_and(|d| d.can_return)
-            }
-            Tab::Asleep(_) => false,
-        });
+        let unused = tabs
+            .iter()
+            .enumerate()
+            .any(|(index, tab)| match &tab.state {
+                State::Awake(awake) => {
+                    ptr::eq(&*awake.page, page)
+                        && index != active
+                        && awake.used == used
+                        && awake.document.as_ref().is_some_and(|d| d.can_return)
+                }
+                State::Asleep(_) => false,
+            });
         unused && !unsafe { page.isLoading() } && !is_busy(page)
     }
 
@@ -147,7 +150,7 @@ impl Browser {
 
     /// Without any check. Does nothing to a page that is not in a tab any more.
     pub fn put_to_sleep(&self, page: &WKWebView) {
-        if self.replace(page, Tab::Asleep(Asleep::new(page))) {
+        if self.replace(page, State::Asleep(Asleep::new(page))) {
             self.retire(page);
             self.sync();
         }

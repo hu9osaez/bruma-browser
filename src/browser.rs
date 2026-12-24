@@ -6,6 +6,7 @@
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::mem;
+use std::path::PathBuf;
 use std::ptr;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -24,11 +25,15 @@ use crate::automation::{self, Config};
 use crate::blocker::{self, Blocker, Source, Status};
 use crate::command::Command;
 use crate::dialogs::{Question, site};
+use crate::extensions::Extensions;
+use crate::manager::Manager;
 use crate::memory::Policy;
+use crate::package::Id;
 use crate::strip::{Strip, Title};
-use crate::tab::{self, Awake, Document, Page, Tab};
+use crate::tab::{self, Awake, Document, EXTENSION_SCHEME, Page, State, Tab, extension_of};
 use crate::tabs::{Closed, Placement, Tabs};
-use crate::{error_page, menu, sleep};
+use crate::web_tab::{WebTab, WebWindow};
+use crate::{error_page, extensions, menu, sleep};
 
 /// What `sync` shows, and so what has to trigger it.
 const OBSERVED: [&str; 6] = [
@@ -85,10 +90,16 @@ pub struct Ivars {
     progress: Retained<NSBox>,
     strip: Retained<Strip>,
     strip_holder: Retained<NSTitlebarAccessoryViewController>,
-    /// Every page starts from it. WebKit makes its own copy.
+    /// Every page of the web starts from it. WebKit makes its own copy.
     configuration: Retained<WKWebViewConfiguration>,
     blocker: Rc<Blocker>,
     tabs: RefCell<Tabs<Tab>>,
+    web: Retained<WebWindow>,
+    /// Without them no page can have extensions.
+    extensions: Option<Extensions>,
+    manager: RefCell<Option<Retained<Manager>>>,
+    /// The questions that wait for an answer.
+    alerts: RefCell<Vec<Retained<NSAlert>>>,
     last_crash: Cell<Option<(*const WKWebView, Instant)>>,
 }
 
@@ -104,8 +115,11 @@ define_class!(
     impl Browser {
         #[unsafe(method(runMenuItem:))]
         fn run_menu_item(&self, item: &NSMenuItem) {
-            if let Some(command) = menu::command(item.tag()) {
-                self.run_from_window(command.clone());
+            let Some(command) = menu::command(item.tag()) else { return };
+            // The keys that close a tab close the window with the extensions when it is the one in use.
+            match self.manager_in_use() {
+                Some(manager) if *command == Command::CloseActiveTab => manager.window().close(),
+                _ => self.run_from_window(command.clone()),
             }
         }
 
@@ -124,6 +138,13 @@ define_class!(
         fn run_toolbar_item(&self, item: &NSToolbarItem) {
             let (.., command) = &BUTTONS[item.tag() as usize];
             self.run_from_window(command.clone());
+        }
+
+        #[unsafe(method(pressExtension:))]
+        fn press_extension_button(&self, item: &NSToolbarItem) {
+            if let Some(id) = Id::parse(&item.itemIdentifier().to_string()) {
+                self.run_from_window(Command::PressExtension(id));
+            }
         }
 
         #[unsafe(method(selectTab:))]
@@ -152,7 +173,7 @@ define_class!(
     unsafe impl NSToolbarDelegate for Browser {
         #[unsafe(method_id(toolbar:itemForItemIdentifier:willBeInsertedIntoToolbar:))]
         fn toolbar_item(&self, _toolbar: &NSToolbar, identifier: &NSString, _inserted: bool) -> Option<Retained<NSToolbarItem>> {
-            self.ivars().items.iter().find(|item| *item.itemIdentifier() == *identifier).cloned()
+            self.items().into_iter().find(|item| *item.itemIdentifier() == *identifier)
         }
 
         #[unsafe(method_id(toolbarAllowedItemIdentifiers:))]
@@ -162,7 +183,7 @@ define_class!(
 
         #[unsafe(method_id(toolbarDefaultItemIdentifiers:))]
         fn toolbar_items(&self, _toolbar: &NSToolbar) -> Retained<NSArray<NSString>> {
-            self.ivars().items.iter().map(|item| item.itemIdentifier()).collect()
+            self.items().iter().map(|item| item.itemIdentifier()).collect()
         }
     }
 
@@ -241,7 +262,7 @@ define_class!(
     unsafe impl WKUIDelegate for Browser {
         #[unsafe(method_id(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:))]
         fn create_page(&self, opener: &WKWebView, configuration: &WKWebViewConfiguration, _action: &WKNavigationAction, _features: &WKWindowFeatures) -> Option<Page> {
-            let page = self.open_page(configuration, Placement::Front);
+            let page = self.open_page(configuration, self.extension_of_page(opener), Placement::Front);
             // A pop-up that its opener fills in never navigates.
             self.ivars().blocker.apply(&page, unsafe { opener.URL() }.as_deref());
             self.sync();
@@ -312,12 +333,27 @@ impl Browser {
         let mtm = app.mtm();
         let ephemeral = config.is_some();
         let configuration = new_configuration(config.as_ref(), mtm);
+        let web = WebWindow::new(mtm);
+        let folder = match &config {
+            Some(config) => config.extensions.clone(),
+            None => Some(support_folder().join("extensions")),
+        };
+        let extensions = folder.map(|folder| {
+            // Unlike the pages of an automated run, extensions keep their data. Such a run has a home of its own.
+            let store = unsafe { WKWebsiteDataStore::defaultDataStore(mtm) };
+            use_proxy(&store, config.as_ref());
+            Extensions::new(folder, &web, &configuration, &store, ephemeral)
+        });
         let policy = config.as_ref().and_then(|config| config.memory);
         let blocker = match config {
             Some(config) => Blocker::new(config.blocking, None, mtm),
             None => {
                 let defaults = NSUserDefaults::standardUserDefaults();
-                Blocker::new(Some(Source::standard()), Some(defaults), mtm)
+                Blocker::new(
+                    Some(Source::standard(&support_folder())),
+                    Some(defaults),
+                    mtm,
+                )
             }
         };
         let window = new_window(mtm);
@@ -328,7 +364,7 @@ impl Browser {
         let strip_holder = NSTitlebarAccessoryViewController::new(mtm);
         strip_holder.setView(&strip);
         strip_holder.setLayoutAttribute(NSLayoutAttribute::Bottom);
-        let first = new_page(&configuration, content.bounds(), mtm);
+        let first = new_page(&configuration, None, content.bounds(), mtm);
 
         let this = Self::alloc(mtm).set_ivars(Ivars {
             items: toolbar_items(&address.capsule(), mtm),
@@ -339,7 +375,14 @@ impl Browser {
             strip_holder,
             configuration,
             blocker,
-            tabs: RefCell::new(Tabs::new(Tab::awake(first.clone()))),
+            tabs: RefCell::new(Tabs::new(Tab {
+                web: WebTab::new(&web),
+                state: State::Awake(Awake::new(first.clone(), None)),
+            })),
+            web,
+            extensions,
+            manager: RefCell::default(),
+            alerts: RefCell::default(),
             last_crash: Cell::new(None),
         });
         // SAFETY: the signature of NSObject's initializer.
@@ -347,14 +390,19 @@ impl Browser {
         this.connect(app);
         this.adopt(&first);
 
-        let mut requests = addresses.into_iter().filter_map(|a| request(&a).ok());
-        if let Some(request) = requests.next() {
-            unsafe { first.loadRequest(&request) };
-        }
-        // Each one goes right after the first, so the last has to go in first.
-        for request in requests.collect::<Vec<_>>().iter().rev() {
-            this.load_in_new_page(request, Placement::Behind);
-        }
+        let requests = addresses.into_iter().filter_map(|a| request(&a).ok());
+        let (browser, requests) = (this.clone(), requests.collect::<Vec<_>>());
+        // The window does not wait for the extensions, but the first page does, or they could not act on it.
+        this.start_extensions(move || {
+            if let Some(request) = requests.first() {
+                unsafe { first.loadRequest(request) };
+            }
+            // Each one goes right after the first, so the last has to go in first.
+            for request in requests.iter().skip(1).rev() {
+                browser.load_in_new_page(request, Placement::Behind);
+            }
+            browser.sync();
+        });
         if !ephemeral {
             let name = ns_string!("Bruma");
             this.window().setFrameUsingName(name);
@@ -373,6 +421,7 @@ impl Browser {
 
     fn connect(&self, app: &NSApplication) {
         let iv = self.ivars();
+        iv.web.connect(self);
         menu::install(app, self);
         for item in &iv.items {
             // SAFETY: `Browser` implements the action.
@@ -397,34 +446,107 @@ impl Browser {
         &self.ivars().window
     }
 
+    pub fn installed_extensions(&self) -> Option<&Extensions> {
+        self.ivars().extensions.as_ref()
+    }
+
+    pub fn alerts(&self) -> &RefCell<Vec<Retained<NSAlert>>> {
+        &self.ivars().alerts
+    }
+
+    /// Of the toolbar, with the ones of the extensions before the last.
+    fn items(&self) -> Vec<Retained<NSToolbarItem>> {
+        let mut items = self.ivars().items.clone();
+        let extensions = self.installed_extensions().map(Extensions::items);
+        let end = items.len() - 1;
+        items.splice(end..end, extensions.unwrap_or_default());
+        items
+    }
+
+    /// Makes the toolbar have what `items` says. AppKit asks for each new one by its name.
+    pub fn place_buttons(&self) {
+        let Some(toolbar) = self.window().toolbar() else {
+            return;
+        };
+        let wanted = self.items();
+        for (index, item) in toolbar.items().to_vec().iter().enumerate().rev() {
+            if !wanted.contains(item) {
+                toolbar.removeItemAtIndex(index as NSInteger);
+            }
+        }
+        for (index, item) in wanted.iter().enumerate() {
+            if !toolbar.items().containsObject(item) {
+                let name = item.itemIdentifier();
+                toolbar.insertItemWithItemIdentifier_atIndex(&name, index as NSInteger);
+            }
+        }
+    }
+
     /// All the tabs as they are now, and the position of the one in front.
     pub fn tabs(&self) -> (Vec<Tab>, usize) {
         let tabs = self.ivars().tabs.borrow();
         (tabs.pages().to_vec(), tabs.active_index())
     }
 
+    pub fn front_tab(&self) -> Retained<WebTab> {
+        self.ivars().tabs.borrow().active().web.clone()
+    }
+
+    pub fn index_of(&self, web: &WebTab) -> Option<usize> {
+        let tabs = self.ivars().tabs.borrow();
+        tabs.pages().iter().position(|tab| *tab.web == *web)
+    }
+
+    /// `None` when it is closed.
+    pub fn tab(&self, web: &WebTab) -> Option<Tab> {
+        let index = self.index_of(web)?;
+        self.ivars().tabs.borrow().pages().get(index).cloned()
+    }
+
     /// The page in front, which wakes up if it was asleep.
     pub fn page(&self) -> Page {
-        let asleep = match self.ivars().tabs.borrow().active() {
-            Tab::Awake(awake) => return awake.page.clone(),
-            Tab::Asleep(asleep) => asleep.clone(),
+        let front = self.ivars().tabs.borrow().active_index();
+        self.wake(front)
+    }
+
+    /// The page of a tab that exists.
+    pub fn wake(&self, index: usize) -> Page {
+        let asleep = match &self.ivars().tabs.borrow().pages()[index].state {
+            State::Awake(awake) => return awake.page.clone(),
+            State::Asleep(asleep) => asleep.clone(),
         };
-        let page = new_page(
-            &self.ivars().configuration,
-            self.content().bounds(),
-            self.mtm(),
-        );
+        let (page, extension) = self.make_page(asleep.url.as_deref());
         // Nobody may see it half restored, so it comes before `adopt`.
         asleep.restore(&page);
         self.adopt(&page);
-        self.change_tabs(|tabs| *tabs.active_mut() = Tab::awake(page.clone()));
+        let awake = State::Awake(Awake::new(page.clone(), extension));
+        self.change_tabs(|tabs| tabs.pages_mut()[index].state = awake);
         page
+    }
+
+    /// A page that can load `url`: the ones of an extension only work with its own configuration.
+    fn make_page(&self, url: Option<&NSURL>) -> (Page, Option<Id>) {
+        let own = extension_of(url).and_then(|id| {
+            let configuration = self.installed_extensions()?.configuration(&id)?;
+            Some((configuration, id))
+        });
+        let (configuration, extension) = match own {
+            Some((configuration, id)) => (configuration, Some(id)),
+            None => (self.ivars().configuration.clone(), None),
+        };
+        let bounds = self.content().bounds();
+        let page = new_page(&configuration, extension.as_ref(), bounds, self.mtm());
+        (page, extension)
+    }
+
+    fn extension_of_page(&self, page: &WKWebView) -> Option<Id> {
+        self.awake(page, |awake| awake.extension.clone()).flatten()
     }
 
     /// Every change of order or of the tab in front goes through here: the one in front was in use until now.
     fn change_tabs<T>(&self, change: impl FnOnce(&mut Tabs<Tab>) -> T) -> T {
         let mut tabs = self.ivars().tabs.borrow_mut();
-        if let Tab::Awake(awake) = tabs.active_mut() {
+        if let State::Awake(awake) = &mut tabs.active_mut().state {
             awake.used = Instant::now();
         }
         change(&mut tabs)
@@ -433,15 +555,18 @@ impl Browser {
     /// Changes what is known of a page. `None` when it is not in a tab any more.
     pub fn awake<T>(&self, page: &WKWebView, change: impl FnOnce(&mut Awake) -> T) -> Option<T> {
         let mut tabs = self.ivars().tabs.borrow_mut();
-        let mut awake = tabs.pages_mut().iter_mut().filter_map(|tab| match tab {
-            Tab::Awake(awake) => Some(awake),
-            Tab::Asleep(_) => None,
-        });
+        let mut awake = tabs
+            .pages_mut()
+            .iter_mut()
+            .filter_map(|tab| match &mut tab.state {
+                State::Awake(awake) => Some(awake),
+                State::Asleep(_) => None,
+            });
         awake.find(|awake| ptr::eq(&*awake.page, page)).map(change)
     }
 
-    /// Puts `tab` in the place of the tab of `page`. Returns false when there is none.
-    pub fn replace(&self, page: &WKWebView, tab: Tab) -> bool {
+    /// Changes what the tab of `page` holds. Returns false when there is none.
+    pub fn replace(&self, page: &WKWebView, state: State) -> bool {
         // Outlives the borrow, because letting a page go calls WebKit.
         let _old = {
             let mut tabs = self.ivars().tabs.borrow_mut();
@@ -450,7 +575,7 @@ impl Browser {
                 .iter_mut()
                 .find(|tab| tab.page().is_some_and(|p| ptr::eq(&**p, page)));
             match place {
-                Some(place) => mem::replace(place, tab),
+                Some(place) => mem::replace(&mut place.state, state),
                 None => return false,
             }
         };
@@ -477,7 +602,7 @@ impl Browser {
         self.sync();
     }
 
-    fn run_from_window(&self, command: Command) {
+    pub fn run_from_window(&self, command: Command) {
         // An error is a tab that is not there or an address nobody can load. A person sees that nothing happened.
         if self.run(command).is_err() {
             NSBeep();
@@ -506,9 +631,7 @@ impl Browser {
             exists.then_some(()).ok_or(NO_TAB)
         };
         match command {
-            Command::NewTab(None) => {
-                drop(self.open_page(&self.ivars().configuration, Placement::Front))
-            }
+            Command::NewTab(None) => drop(self.open_url(None, Placement::Front)),
             Command::NewTab(Some(address)) => {
                 let request = request(&address)?;
                 self.load_in_new_page(&request, Placement::Front)
@@ -542,6 +665,13 @@ impl Browser {
             Command::ZoomIn => zoom(&page, ZOOM_STEP),
             Command::ZoomOut => zoom(&page, 1.0 / ZOOM_STEP),
             Command::ActualSize => unsafe { page.setPageZoom(1.0) },
+            Command::ChooseExtension => self.choose_extension(),
+            Command::InstallExtension(file) => self.install_extension(file)?,
+            Command::ManageExtensions => self.show_manager(),
+            Command::ToggleExtension(id) => self.toggle_extension(&id)?,
+            Command::RemoveExtension(id) => self.ask_to_remove_extension(&id)?,
+            Command::PressExtension(id) => self.press_extension(&id)?,
+            Command::ShowExtensionOptions(id) => self.show_extension_options(&id)?,
         }
         self.sync();
         Ok(())
@@ -551,10 +681,39 @@ impl Browser {
         let closed = self.change_tabs(|tabs| tabs.close(index)).ok_or(NO_TAB)?;
         match closed {
             Closed::Window => self.window().close(),
-            Closed::Page(Tab::Awake(awake)) => self.retire(&awake.page),
-            Closed::Page(Tab::Asleep(_)) => {}
+            Closed::Page(tab) => {
+                if let State::Awake(awake) = &tab.state {
+                    self.retire(&awake.page);
+                }
+            }
         }
         Ok(())
+    }
+
+    /// For what an extension closes: the last tab would take the browser with it.
+    pub fn close_but_not_the_window(&self, web: &WebTab) {
+        if self.tabs().0.len() == 1 {
+            self.open_url(None, Placement::Front);
+        }
+        if let Some(index) = self.index_of(web) {
+            let _ = self.close(index);
+        }
+        self.sync();
+    }
+
+    pub fn close_pages_of(&self, id: &Id) {
+        for tab in self.tabs().0 {
+            if tab.extension().as_ref() == Some(id) {
+                self.close_but_not_the_window(&tab.web);
+            }
+        }
+    }
+
+    pub fn activate(&self, web: &WebTab) {
+        if let Some(index) = self.index_of(web) {
+            self.change_tabs(|tabs| tabs.select(index));
+            self.sync();
+        }
     }
 
     /// Lets go of a page that is not in a tab any more.
@@ -566,16 +725,74 @@ impl Browser {
         page.removeFromSuperview();
     }
 
+    /// An empty tab without a `url`.
+    pub fn open_url(&self, url: Option<&NSURL>, placement: Placement) -> Retained<WebTab> {
+        let (page, extension) = self.make_page(url);
+        let web = self.open_tab(&page, extension, placement);
+        if let Some(url) = url {
+            unsafe { page.loadRequest(&NSURLRequest::requestWithURL(url)) };
+        }
+        web
+    }
+
     fn load_in_new_page(&self, request: &NSURLRequest, placement: Placement) {
-        let page = self.open_page(&self.ivars().configuration, placement);
+        let (page, extension) = self.make_page(request.URL().as_deref());
+        self.open_tab(&page, extension, placement);
         unsafe { page.loadRequest(request) };
     }
 
-    fn open_page(&self, configuration: &WKWebViewConfiguration, placement: Placement) -> Page {
-        let page = new_page(configuration, self.content().bounds(), self.mtm());
-        self.adopt(&page);
-        self.change_tabs(|tabs| tabs.open(Tab::awake(page.clone()), placement));
+    fn open_page(
+        &self,
+        configuration: &WKWebViewConfiguration,
+        extension: Option<Id>,
+        placement: Placement,
+    ) -> Page {
+        let bounds = self.content().bounds();
+        let page = new_page(configuration, extension.as_ref(), bounds, self.mtm());
+        self.open_tab(&page, extension, placement);
         page
+    }
+
+    fn open_tab(
+        &self,
+        page: &Page,
+        extension: Option<Id>,
+        placement: Placement,
+    ) -> Retained<WebTab> {
+        self.adopt(page);
+        let web = WebTab::new(&self.ivars().web);
+        let tab = Tab {
+            web: web.clone(),
+            state: State::Awake(Awake::new(page.clone(), extension)),
+        };
+        self.change_tabs(|tabs| tabs.open(tab, placement));
+        web
+    }
+
+    /// In the tab of `page`, which gets another page when this one cannot show it.
+    pub fn load_in(&self, page: &WKWebView, request: &NSURLRequest) {
+        let url = request.URL();
+        if !self.needs_another_page(page, url.as_deref()) {
+            unsafe { page.loadRequest(request) };
+            return;
+        }
+        let (new, extension) = self.make_page(url.as_deref());
+        self.adopt(&new);
+        if self.replace(page, State::Awake(Awake::new(new.clone(), extension))) {
+            self.retire(page);
+            unsafe { new.loadRequest(request) };
+        } else {
+            self.retire(&new);
+        }
+    }
+
+    /// Pages that others fill in, like `about:blank`, stay where they are.
+    fn needs_another_page(&self, page: &WKWebView, url: Option<&NSURL>) -> bool {
+        let extension = extension_of(url);
+        let scheme = url.and_then(|url| url.scheme());
+        let is_web =
+            scheme.is_some_and(|scheme| ["http", "https"].contains(&scheme.to_string().as_str()));
+        (is_web || extension.is_some()) && extension != self.extension_of_page(page)
     }
 
     fn adopt(&self, page: &WKWebView) {
@@ -595,14 +812,29 @@ impl Browser {
         }
     }
 
+    /// The pages of an extension can do whatever it can, so the web and the other extensions only open what it offers.
+    fn can_open(&self, page: &WKWebView, url: &NSURL) -> bool {
+        let Some(id) = extension_of(Some(url)) else {
+            return true;
+        };
+        let path = url.path().unwrap_or_default().to_string();
+        let extensions = self.installed_extensions();
+        self.extension_of_page(page).as_ref() == Some(&id)
+            || extensions.is_some_and(|extensions| extensions.offers(&id, &path))
+    }
+
     fn policy(&self, page: &WKWebView, action: &WKNavigationAction) -> WKNavigationActionPolicy {
         let request = unsafe { action.request() };
         let Some(url) = request.URL() else {
             return WKNavigationActionPolicy::Allow;
         };
         let scheme = url.scheme().unwrap_or_default();
-        if !unsafe { WKWebView::handlesURLScheme(&scheme, self.mtm()) } {
+        let is_extension = scheme.to_string() == EXTENSION_SCHEME;
+        if !is_extension && !unsafe { WKWebView::handlesURLScheme(&scheme, self.mtm()) } {
             self.ask_to_leave(page, url);
+            return WKNavigationActionPolicy::Cancel;
+        }
+        if !self.can_open(page, &url) {
             return WKNavigationActionPolicy::Cancel;
         }
         let (keys, button, kind) = unsafe {
@@ -616,6 +848,11 @@ impl Browser {
         if kind != WKNavigationType::LinkActivated || !new_tab {
             let frame = unsafe { action.targetFrame() };
             if frame.is_some_and(|frame| unsafe { frame.isMainFrame() }) {
+                if self.needs_another_page(page, Some(&url)) {
+                    self.load_in(page, &request);
+                    self.sync();
+                    return WKNavigationActionPolicy::Cancel;
+                }
                 self.ivars().blocker.apply(page, Some(&url));
                 let method = request.HTTPMethod();
                 let sending_form = method.is_some_and(|method| method.to_string() != "GET");
@@ -730,6 +967,9 @@ impl Browser {
         );
         iv.progress.setFrame(frame);
         iv.progress.setHidden(!loading);
+        if iv.extensions.as_ref().is_some_and(Extensions::has_any) {
+            self.tell_extensions();
+        }
     }
 
     /// Only the page in front is in the window: the others would keep their graphics memory.
@@ -767,6 +1007,36 @@ impl Browser {
 
     fn focus_page(&self) {
         self.window().makeFirstResponder(Some(&self.page()));
+    }
+
+    pub fn page_size(&self) -> NSSize {
+        self.content().bounds().size
+    }
+
+    fn manager(&self) -> Option<Retained<Manager>> {
+        self.ivars().manager.borrow().clone()
+    }
+
+    pub fn manager_in_use(&self) -> Option<Retained<Manager>> {
+        self.manager()
+            .filter(|manager| manager.window().isKeyWindow())
+    }
+
+    fn show_manager(&self) {
+        let manager = self.manager();
+        let manager = manager.unwrap_or_else(|| {
+            let manager = Manager::new(self);
+            self.ivars().manager.replace(Some(manager.clone()));
+            manager
+        });
+        manager.show();
+    }
+
+    /// What the window with the extensions shows is not true any more.
+    pub fn extensions_changed(&self) {
+        if let Some(manager) = self.manager() {
+            manager.refresh();
+        }
     }
 
     fn content(&self) -> Retained<NSView> {
@@ -882,12 +1152,9 @@ fn new_configuration(
 ) -> Retained<WKWebViewConfiguration> {
     unsafe {
         let configuration = WKWebViewConfiguration::new(mtm);
-        if let Some(config) = config {
+        if config.is_some() {
             let store = WKWebsiteDataStore::nonPersistentDataStore(mtm);
-            if let Some(port) = config.proxy {
-                let proxies = NSArray::from_retained_slice(&[automation::proxy(port)]);
-                let _: () = msg_send![&store, setProxyConfigurations: &*proxies];
-            }
+            use_proxy(&store, config);
             configuration.setWebsiteDataStore(&store);
         }
         let agent = format!("Version/{} Safari/605.1.15", safari_version());
@@ -897,6 +1164,29 @@ fn new_configuration(
         preferences.setElementFullscreenEnabled(true);
         configuration
     }
+}
+
+fn use_proxy(store: &WKWebsiteDataStore, config: Option<&Config>) {
+    if let Some(port) = config.and_then(|config| config.proxy) {
+        let proxies = NSArray::from_retained_slice(&[automation::proxy(port)]);
+        // SAFETY: the property takes an array of proxy configurations.
+        let _: () = unsafe { msg_send![store, setProxyConfigurations: &*proxies] };
+    }
+}
+
+/// Where the app keeps what is not a setting.
+fn support_folder() -> PathBuf {
+    let support = NSFileManager::defaultManager()
+        .URLForDirectory_inDomain_appropriateForURL_create_error(
+            NSSearchPathDirectory::ApplicationSupportDirectory,
+            NSSearchPathDomainMask::UserDomainMask,
+            None,
+            true,
+        )
+        .ok()
+        .and_then(|url| url.to_file_path())
+        .expect("a user has an Application Support folder");
+    support.join("app.bruma.Bruma")
 }
 
 /// Sites serve their Safari version to a browser that looks like the Safari of this system.
@@ -909,11 +1199,20 @@ fn safari_version() -> String {
         .map_or_else(|| "26.0".into(), |version| version.to_string())
 }
 
-fn new_page(configuration: &WKWebViewConfiguration, frame: NSRect, mtm: MainThreadMarker) -> Page {
+/// `extension` is the one that the configuration comes from.
+fn new_page(
+    configuration: &WKWebViewConfiguration,
+    extension: Option<&Id>,
+    frame: NSRect,
+    mtm: MainThreadMarker,
+) -> Page {
     unsafe {
         // What a page blocks depends on its site. Pop-ups come with the controller of their opener.
         let controller = WKUserContentController::new(mtm);
         sleep::watch_edits(&controller);
+        if extension.is_some() {
+            extensions::add_what_chrome_has(&controller);
+        }
         configuration.setUserContentController(&controller);
         let page =
             WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), frame, configuration);

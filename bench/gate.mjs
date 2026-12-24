@@ -9,10 +9,10 @@ let served = [];
 const { port, close } = await listen(files(root, r => served.push({ ...r, at: performance.now() })));
 const texts = LISTS.map(f => fs.readFileSync(f)), lists = await listen((q, s) => s.end(texts[+q.url.slice(1)]));
 const blocking = store => ({ store, lists: texts.map((_, i) => `http://localhost:${lists.port}/${i}`) });
-const ready = temporary('rules');
+const ready = temporary('rules'), used = temporary('extensions');
 
 async function startup() {
-  served = []; const t0 = performance.now(), p = start(['--automation', JSON.stringify({ blocking: blocking(ready) }), url(0, port)], { stdio: ['pipe', 'ignore', 'inherit'] });
+  served = []; const t0 = performance.now(), p = start({ blocking: blocking(ready), extensions: used }, [url(0, port)], ['pipe', 'ignore', 'inherit']);
   try { return (await until('first request', () => served[0])).at - t0; } finally { p.kill('SIGKILL'); await sleep(300); }
 }
 
@@ -25,7 +25,7 @@ async function settle(pid) {
 /** What blocking adds to an open page: apps with and without lists, side by side because a page keeps shrinking after it loads. The GPU helper is left out: it holds drawings, not rules, and swings by 40 MB. */
 async function blockingCosts() {
   const page = `http://localhost:${port}/probe/index.html`;
-  const apps = await Promise.all(Array.from({ length: reps * 2 }, (_, i) => launch(i % 2 ? { blocking: blocking(ready) } : {}, page)));
+  const apps = await Promise.all(Array.from({ length: reps * 2 }, (_, i) => launch({ extensions: temporary('extensions'), ...(i % 2 && { blocking: blocking(ready) }) }, page)));
   await Promise.all(apps.map(app => app.loaded(page))); await sleep(10_000);
   const mb = apps.map(app => usage(app.pid).procs.filter(p => /^bruma$|WebContent|Networking/.test(p.name)).reduce((sum, p) => sum + p.mb, 0));
   await Promise.all(apps.map(app => app.kill()));
@@ -33,7 +33,7 @@ async function blockingCosts() {
 }
 
 async function memory() {
-  served = []; const app = await launch({ blocking: blocking(ready) }, url(0, port));
+  served = []; const app = await launch({ blocking: blocking(ready), extensions: temporary('extensions') }, url(0, port));
   try {
     await app.loaded(url(0, port)); const one = await settle(app.pid);
     for (let n = 1; n < 10; n++) { await app.send(`do new-tab ${url(n, port)}`); await app.loaded(url(n, port)); await sleep(300); }
@@ -47,7 +47,7 @@ async function memory() {
 
 /** Thirty tabs with twenty of them asleep, and how long five of those take to come back whole. */
 async function sleeping() {
-  const app = await launch({ blocking: blocking(ready), memory: { awake: 10, idle_ms: 3000 } }, url(0, port));
+  const app = await launch({ blocking: blocking(ready), extensions: temporary('extensions'), memory: { awake: 10, idle_ms: 3000 } }, url(0, port));
   try {
     await app.loaded(url(0, port));
     for (let n = 1; n < 30; n++) { await app.send(`do new-tab ${url(n, port)}`); await app.loaded(url(n, port)); await sleep(200); }

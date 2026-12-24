@@ -2,13 +2,14 @@
 //! and leaving the page answers no to what it was asking. That way WebKit always gets exactly one answer.
 
 use block2::{DynBlock, RcBlock};
-use objc2::MainThreadOnly;
 use objc2::rc::Retained;
+use objc2::{MainThreadOnly, Message};
 use objc2_app_kit::*;
 use objc2_foundation::*;
 use objc2_web_kit::{WKFrameInfo, WKOpenPanelParameters, WKWebView};
 
 use crate::browser::Browser;
+use crate::command::Command;
 
 pub struct Question<'a> {
     pub title: String,
@@ -27,9 +28,20 @@ impl Browser {
         question: Question,
         answer: impl Fn(Option<Retained<NSString>>) + 'static,
     ) {
-        if !self.can_ask(page) {
-            return answer(None);
+        if self.can_ask(page) {
+            self.show_sheet(question, answer);
+        } else {
+            answer(None);
         }
+    }
+
+    /// For what a person started or an extension wants, which no page in front has to allow.
+    /// With another sheet open it waits for its turn.
+    pub fn show_sheet(
+        &self,
+        question: Question,
+        answer: impl Fn(Option<Retained<NSString>>) + 'static,
+    ) {
         let alert = NSAlert::new(self.mtm());
         alert.setMessageText(&NSString::from_str(&question.title));
         let detail = shorten(&question.detail.to_string());
@@ -47,7 +59,9 @@ impl Browser {
             alert.window().setInitialFirstResponder(Some(&field));
             field
         });
+        let (this, shown) = (self.retain(), alert.clone());
         let done = RcBlock::new(move |response| {
+            this.alerts().borrow_mut().retain(|alert| *alert != shown);
             let text = || {
                 field
                     .as_ref()
@@ -55,7 +69,8 @@ impl Browser {
             };
             answer((response == NSAlertFirstButtonReturn).then(text));
         });
-        alert.beginSheetModalForWindow_completionHandler(self.window(), Some(&done));
+        self.alerts().borrow_mut().push(alert.clone());
+        alert.beginSheetModalForWindow_completionHandler(&self.window_in_use(), Some(&done));
     }
 
     pub fn ask_to_leave(&self, page: &WKWebView, url: Retained<NSURL>) {
@@ -108,6 +123,38 @@ impl Browser {
 
     fn can_ask(&self, page: &WKWebView) -> bool {
         &*self.page() == page && self.window().attachedSheet().is_none()
+    }
+
+    /// The question that is on the screen.
+    pub fn open_alert(&self) -> Option<Retained<NSAlert>> {
+        let alerts = self.alerts().borrow().clone();
+        let mut alerts = alerts.into_iter();
+        alerts.find(|alert| alert.window().sheetParent().is_some())
+    }
+
+    /// The one that a person is looking at.
+    fn window_in_use(&self) -> Retained<NSWindow> {
+        match self.manager_in_use() {
+            Some(manager) => manager.window().retain(),
+            None => self.window().retain(),
+        }
+    }
+
+    pub fn choose_extension(&self) {
+        let panel = NSOpenPanel::openPanel(self.mtm());
+        panel.setCanChooseDirectories(true);
+        panel.setMessage(Some(ns_string!(
+            "Elige el archivo .zip o .crx de una extensión de Chrome, o su carpeta."
+        )));
+        panel.setPrompt(Some(ns_string!("Instalar…")));
+        let (this, chosen) = (self.retain(), panel.clone());
+        let done = RcBlock::new(move |response| {
+            let file = chosen.URL().and_then(|url| url.to_file_path());
+            if let Some(file) = file.filter(|_| response == NSModalResponseOK) {
+                this.run_from_window(Command::InstallExtension(file));
+            }
+        });
+        panel.beginSheetModalForWindow_completionHandler(&self.window_in_use(), &done);
     }
 
     pub fn dismiss_sheet(&self) {

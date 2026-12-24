@@ -1,0 +1,160 @@
+// Chrome extensions as a person uses them, with a small extension made here. Nothing reaches the network.
+// Needs bench/setup.sh and bundle.sh. Run: node --test 'tests/*.test.mjs'
+import { test, before, after } from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs'; import path from 'node:path'; import { execFileSync } from 'node:child_process';
+import { launch, sleep, temporary, until } from '../bench/app.mjs'; import { listen, proxy } from '../bench/server.mjs';
+
+const manifest = version => ({
+  manifest_version: 3, name: '__MSG_name__', description: 'Test extension', version, default_locale: 'en',
+  permissions: ['storage', 'tabs', 'scripting', 'declarativeNetRequest', 'notifications'], optional_permissions: ['cookies'], host_permissions: ['*://*/*'],
+  background: { service_worker: 'worker.js' }, action: { default_popup: 'popup.html', default_title: 'Control' }, options_ui: { page: 'page.html', open_in_tab: true },
+  content_scripts: [{ matches: ['*://*/*'], js: ['content.js'], run_at: 'document_end' }],
+  web_accessible_resources: [{ resources: ['offered/*.html'], matches: ['*://*/*'] }],
+  declarative_net_request: { rule_resources: [{ id: 'rules', enabled: true, path: 'rules.json' }] },
+});
+const files = version => ({
+  'manifest.json': JSON.stringify(manifest(version)),
+  '_locales/en/messages.json': JSON.stringify({ name: { message: 'Control' } }),
+  'rules.json': JSON.stringify([{ id: 1, priority: 1, action: { type: 'block' }, condition: { urlFilter: '||rules.test^', resourceTypes: ['script'] } }, { id: 2, priority: 1, action: { type: 'redirect', redirect: { extensionPath: '/offered/stop.html' } }, condition: { urlFilter: '||stopped.test^', resourceTypes: ['main_frame'] } }]),
+  'content.js': 'document.documentElement.dataset.control = chrome.runtime.getManifest().version;',
+  'popup.html': '<!doctype html><title>pop-up</title><body style="width:200px;height:120px">hola', 'page.html': '<!doctype html><title>Control page</title><body><script src=page.js></script>', 'page.js': 'document.body.append("page " + typeof Symbol.dispose)',
+  'offered/stop.html': '<!doctype html><title>Offered page</title><body>offered',
+  'worker.js': `
+    const events = [], socket = new Promise(ok => { const s = new WebSocket('ws://localhost:9'); s.onclose = e => ok(e.code); });
+    // Holding the windows of its own pages is what makes WebKit crash when a page is announced too early.
+    const look = () => chrome.extension.getViews().map(w => { try { return w.location.href; } catch { return ''; } });
+    for (const name of ['onCreated', 'onActivated', 'onRemoved', 'onUpdated']) chrome.tabs[name].addListener(() => { events.push(name); look(); });
+    chrome.runtime.onInstalled.addListener(async () => { const { installs = 0 } = await chrome.storage.local.get('installs'); chrome.storage.local.set({ installs: installs + 1 }); });
+    chrome.runtime.onMessage.addListener((m, from, answer) => { (async () => {
+      if (m.addRules) return answer(await chrome.declarativeNetRequest.updateSessionRules(m).then(() => chrome.declarativeNetRequest.getSessionRules()));
+      let garbage; for (let i = 0; i < 3e6; i++) garbage = { i };
+      await new Promise(r => setTimeout(r, 300));
+      answer({ socket: await socket, dispose: typeof Symbol.dispose, world: chrome.scripting.ExecutionWorld?.MAIN, agent: navigator.userAgent, events, views: look().length });
+    })(); return true; });`,
+});
+
+const work = temporary('extensions');
+const folder = version => { const d = path.join(work, `control-${version}`); for (const [name, text] of Object.entries(files(version))) { fs.mkdirSync(path.dirname(path.join(d, name)), { recursive: true }); fs.writeFileSync(path.join(d, name), text); } return d; };
+const zip = version => { const f = path.join(work, `control-${version}.zip`); if (!fs.existsSync(f)) execFileSync('zip', ['-qr', f, '.'], { cwd: folder(version) }); return f; };
+/** The header carries the identity that the Chrome Web Store gives: `abcdefghijklmnop` twice. */
+const crx = version => {
+  const id = Buffer.from('0123456789abcdef0123456789abcdef', 'hex'), signed = Buffer.concat([Buffer.from([0x0a, 0x10]), id]), header = Buffer.concat([Buffer.from([0x82, 0xf1, 0x04, signed.length]), signed]), start = Buffer.alloc(12);
+  start.write('Cr24'); start.writeUInt32LE(3, 4); start.writeUInt32LE(header.length, 8);
+  const f = path.join(work, `control-${version}.crx`); fs.writeFileSync(f, Buffer.concat([start, header, fs.readFileSync(zip(version))])); return f;
+};
+
+const html = (title, body = '') => `<!doctype html><html><title>${title}</title><body>${body}`;
+let web, lists;
+before(async () => {
+  zip('1.0'); zip('2.0');
+  web = await proxy((q, s) => /\.js$/.test(q.url) ? s.setHeader('content-type', 'text/javascript').end(`document.body.dataset[${JSON.stringify(q.headers.host.split('.')[0])}] = 1`) : s.setHeader('content-type', 'text/html').end(html(q.headers.host, ['ads', 'rules', 'cdn'].map(h => `<script src="http://${h}.test/x.js"></script>`).join(''))));
+  lists = await listen((q, s) => s.end('[Adblock Plus 2.0]\n||ads.test^\n'));
+});
+after(() => { web.close(); lists.close(); });
+
+const only = async app => { const { extensions } = await app.state(); assert.equal(extensions.length, 1); return extensions[0]; };
+const dialog = app => until('dialog', async () => (await app.state()).dialog);
+const install = async (app, file) => { await app.send(`do install-extension ${file}`); await dialog(app); await app.send('answer Instalar'); await until('installed', async () => (await app.state()).extensions.some(e => e.on)); return only(app); };
+const popup = async (app, code) => (await app.send(`popup ${code}`)).js;
+const press = async (app, id) => { await app.send(`do press-extension ${id}`); await until('pop-up', async () => { try { return await popup(app, 'return document.readyState') === 'complete'; } catch { return false; } }); };
+const mark = app => app.js('document.documentElement.dataset.control ?? "none"');
+const visit = async (app, host) => { await app.send(`do new-tab http://${host}/`); await app.loaded(`http://${host}/`); };
+
+test('Extensions', { concurrency: 3 }, async t => {
+  const check = (name, body, config = {}) => t.test(name, async () => {
+    const store = temporary('store'); let app; const open = async (...urls) => app = await launch({ proxy: web.port, extensions: store, ...config }, ...(urls.length ? urls : ['http://a.test/']));
+    try { await open(); await app.loaded('http://a.test/'); await body(app, { store, again: async () => { await app.kill(); return open(); } }); } finally { await app?.kill(); }
+  });
+  await Promise.all([
+    check('says what it will be able to do before it installs, and no means no', async (app, { store }) => {
+      await app.send(`do install-extension ${zip('1.0')}`); const asked = await dialog(app);
+      assert.match(asked.title, /Instalar «Control»/); assert.match(asked.detail, /todos los sitios/i); assert.match(asked.detail, /pestañas/i); assert.deepEqual(asked.buttons, ['Instalar', 'Cancelar']);
+      assert.match(asked.detail, /notificaciones/i, 'it says what Bruma cannot offer');
+      await app.send('answer Cancelar'); await sleep(300); const s = await app.state(); assert.deepEqual([s.extensions, s.dialog], [[], null]);
+      assert.deepEqual(fs.readdirSync(store, { recursive: true }).filter(f => /worker\.js$/.test(f)), [], 'nothing of the package stays');
+      const e = await install(app, zip('1.0')); assert.deepEqual([e.name, e.version, e.on], ['Control', '1.0', true]);
+      await visit(app, 'b.test'); assert.equal(await mark(app), '1.0');
+    }),
+    check('its button opens its pop-up, shows its badge, and its worker finds what WebKit lacks', async app => {
+      const { id } = await install(app, folder('1.0')); await press(app, id); assert.equal(await popup(app, 'return document.body.innerText.trim()'), 'hola');
+      await popup(app, 'return chrome.action.setBadgeText({ text: "7" })'); await until('badge', async () => (await only(app)).badge === '7');
+      const r = JSON.parse(await popup(app, 'return JSON.stringify(await chrome.runtime.sendMessage(1))'));
+      assert.deepEqual([r.socket, r.dispose, r.world], [1006, 'symbol', 'MAIN']); assert.match(r.agent, /Chrome\/\d+/);
+      assert.deepEqual(JSON.parse(await popup(app, 'return JSON.stringify([typeof Symbol.dispose, chrome.scripting.ExecutionWorld?.MAIN])')), ['symbol', 'MAIN']);
+      assert.ok((await only(app)).memory_mb > 1); assert.doesNotMatch(await app.js('navigator.userAgent'), /Chrome/, 'only extensions say Chrome');
+      await app.send('close-popup'); await assert.rejects(popup(app, 'return 1')); await press(app, id);
+    }),
+    check('its button also closes its pop-up', async app => {
+      const { id } = await install(app, zip('1.0')); const isOpen = () => popup(app, 'return 1').then(() => true, () => false);
+      for (const open of [true, false, true]) { await app.send(`do press-extension ${id}`); await until(`open: ${open}`, async () => await isOpen() === open); }
+    }),
+    check('keeps its data when it restarts itself and when Bruma restarts', async (app, { again }) => {
+      const { id } = await install(app, zip('1.0')); await press(app, id); await popup(app, 'return chrome.storage.local.set({ mark: "kept" })');
+      await popup(app, 'setTimeout(() => chrome.runtime.reload(), 50); return 1'); await sleep(1500); await app.send('close-popup'); await press(app, id); assert.equal(await popup(app, 'return (await chrome.storage.local.get("mark")).mark'), 'kept');
+      app = await again(); await app.loaded('http://a.test/'); assert.equal((await app.state()).dialog, null); assert.equal((await only(app)).id, id); assert.equal(await mark(app), '1.0', 'it is there for the first page');
+      await press(app, id); assert.equal(await popup(app, 'return (await chrome.storage.local.get("mark")).mark'), 'kept');
+    }),
+    check('off means off, on brings its data back, and removing leaves nothing', async (app, { store, again }) => {
+      const { id } = await install(app, zip('1.0')); await press(app, id); await popup(app, 'return chrome.storage.local.set({ mark: "secret-mark" })'); await app.send('close-popup');
+      await app.send(`do toggle-extension ${id}`); assert.equal((await only(app)).on, false); await visit(app, 'b.test'); assert.equal(await mark(app), 'none'); await assert.rejects(app.send(`do press-extension ${id}`));
+      app = await again(); await app.loaded('http://a.test/'); assert.equal((await only(app)).on, false, 'off survives a restart'); assert.equal(await mark(app), 'none');
+      await app.send(`do toggle-extension ${id}`); await press(app, id); assert.equal(await popup(app, 'return (await chrome.storage.local.get("mark")).mark'), 'secret-mark'); await app.send('close-popup');
+      await app.send(`do remove-extension ${id}`); assert.match((await dialog(app)).title, /Quitar «Control»/); await app.send('answer Quitar'); await until('removed', async () => !(await app.state()).extensions.length);
+      await visit(app, 'c.test'); assert.equal(await mark(app), 'none');
+      const left = () => fs.readdirSync(store, { recursive: true, withFileTypes: true }).filter(f => f.isFile()).filter(f => { const file = path.join(f.parentPath, f.name); try { return /worker\.js$/.test(f.name) || fs.readFileSync(file).includes('secret-mark'); } catch (e) { if (e.code === 'ENOENT') return false; throw e; /* WebKit is still removing files */ } }).map(f => f.name);
+      await until(`nothing left: ${left()}`, () => !left().length);
+    }),
+    check('sees and moves the tabs, asleep ones too', async app => {
+      const { id } = await install(app, zip('1.0')); await visit(app, 'b.test'); await visit(app, 'c.test'); await until('a.test asleep', async () => (await app.state()).tabs[0].asleep); await press(app, id);
+      const tabs = async () => JSON.parse(await popup(app, 'return JSON.stringify((await chrome.tabs.query({})).map(t => [t.id, t.url, t.active, t.title]))'));
+      const all = await tabs(); assert.deepEqual(all.map(t => t.slice(1)), [['http://a.test/', false, 'a.test'], ['http://b.test/', false, 'b.test'], ['http://c.test/', true, 'c.test']]);
+      await popup(app, `await chrome.tabs.update(${all[0][0]}, { active: true }); return 1`); await until('a.test in front', async () => { const s = await app.state(); return s.active === 0 && !s.tabs[0].asleep; }); assert.equal((await tabs())[0][0], all[0][0], 'a tab is the same one after waking up');
+      await popup(app, `await chrome.tabs.remove(${all[1][0]}); return 1`); await until('b.test closed', async () => (await app.state()).tabs.length === 2);
+      await popup(app, 'await chrome.tabs.create({ url: "http://d.test/" }); return 1'); await until('d.test', async () => (await app.state()).tabs.some(t => t.url === 'http://d.test/'));
+      const { events } = JSON.parse(await popup(app, 'return JSON.stringify(await chrome.runtime.sendMessage(1))')); for (const name of ['onCreated', 'onActivated', 'onRemoved', 'onUpdated']) assert.ok(events.includes(name), name);
+    }, { memory: { awake: 2, idle_ms: 400 } }),
+    check('its own pages live in tabs, sleep, wake up and go away with it', async app => {
+      const { id } = await install(app, zip('1.0')); await press(app, id); await popup(app, 'chrome.tabs.create({ url: chrome.runtime.getURL("page.html") }); return 1'); await app.send('close-popup');
+      const front = async () => { const s = await app.state(); return s.tabs[s.active]; }; const shown = () => until('Control page', async () => (await front()).title === 'Control page' && await app.js('document.body.innerText') === 'page symbol'); await shown();
+      await app.send('do reload'); await shown(); await visit(app, 'b.test'); await until('asleep', async () => (await app.state()).tabs.some(t => t.asleep && t.title === 'Control page'));
+      const at = (await app.state()).tabs.findIndex(t => t.title === 'Control page'); await app.send(`do select-tab ${at}`); await shown(); assert.equal(await app.js('typeof chrome.runtime.sendMessage'), 'function', 'still a page of the extension');
+      await app.send(`do toggle-extension ${id}`); await until('page closed', async () => !(await app.state()).tabs.some(t => t.title === 'Control page')); assert.ok((await app.state()).tabs.length);
+    }, { memory: { awake: 1, idle_ms: 400 } }),
+    check('a page of the web only opens what an extension offers', async app => {
+      const { id } = await install(app, zip('1.0')); const own = page => `webkit-extension://${id}/${page}`; const titles = async () => (await app.state()).tabs.map(t => t.title);
+      for (const code of ['location.href = u', 'open(u)', 'Object.assign(document.body.appendChild(document.createElement("a")), { href: u, target: "_blank" }).click()']) { await visit(app, 'b.test'); await app.js(`{ const u = "${own('page.html')}"; ${code}; } 0`); await sleep(500); assert.ok(!(await titles()).includes('Control page'), code); }
+      await visit(app, 'b.test'); await app.js(`document.body.insertAdjacentHTML("afterbegin", '<a id=go style="display:block;width:99px;height:50px" href="${own('page.html')}">go</a>'); 0`); await app.click('#go', 'command'); await sleep(500); assert.ok(!(await titles()).includes('Control page'), 'Command and click');
+      await visit(app, 'b.test'); await app.js(`location.href = "${own('offered/stop.html')}"; 0`); await until('offered', async () => (await titles()).includes('Offered page'));
+      await app.send('do new-tab http://stopped.test/'); await until('redirected by a rule', async () => { const s = await app.state(); return s.tabs[s.active].title === 'Offered page'; });
+    }),
+    check('a rule for some sites leaves the others alone', async app => {
+      const { id } = await install(app, zip('1.0')); await press(app, id); const rules = [
+        { id: 1, action: { type: 'block' }, condition: { regexFilter: '\\.js$', requestDomains: ['none.test'], resourceTypes: ['script'] } },
+        { id: 2, action: { type: 'redirect', redirect: { regexSubstitution: `webkit-extension://${id}/offered/stop.html#\\0` } }, condition: { regexFilter: '^https?://.*', requestDomains: ['warned.test'], resourceTypes: ['main_frame'] } }];
+      assert.equal(await popup(app, `await chrome.declarativeNetRequest.updateDynamicRules({ addRules: ${JSON.stringify([rules[0]])} }); return (await chrome.declarativeNetRequest.getDynamicRules()).length`), '0');
+      assert.equal(await popup(app, `return JSON.stringify((await chrome.runtime.sendMessage({ addRules: ${JSON.stringify(rules)} })).map(r => r.id))`), '[2]', 'in the worker too');
+      await app.send('close-popup'); await app.send('do new-tab http://www.warned.test/'); await until('warned', async () => { const s = await app.state(); return s.tabs[s.active].url.endsWith('/offered/stop.html#http://www.warned.test/'); });
+      await app.send('do new-tab about:blank'); await visit(app, 'b.test'); assert.equal(await app.js('JSON.stringify(document.body.dataset)'), '{"ads":"1","cdn":"1"}');
+    }),
+    check('blocks together with Bruma', async app => {
+      await app.blocking('on'); await install(app, zip('1.0')); await until('both', async () => { await visit(app, 'b.test'); return await app.js('JSON.stringify(document.body.dataset)') === '{"cdn":"1"}'; }, 20_000);
+      await app.send('do toggle-blocking'); await until('only the extension', async () => { await app.loaded(); return await app.js('JSON.stringify(document.body.dataset)') === '{"ads":"1","cdn":"1"}'; });
+    }, { get blocking() { return { store: temporary('rules'), lists: [`http://localhost:${lists.port}/`] }; } }),
+    check('asks before it gets more than it had', async app => {
+      const { id } = await install(app, zip('1.0')); await press(app, id); const request = () => popup(app, 'window.got = "waiting"; chrome.permissions.request({ permissions: ["cookies"] }).then(v => window.got = v, e => window.got = e.message); return 1'); const got = value => until(`permission ${value}`, async () => await popup(app, 'return String(window.got)') === value);
+      await request(); assert.match((await dialog(app)).title, /Control/); await app.send('answer Cancelar'); await got('false'); await request(); await dialog(app); await app.send('answer Permitir'); await got('true');
+    }),
+    check('an update keeps its place and its data', async app => {
+      const { id } = await install(app, crx('1.0')); assert.equal(id, 'abcdefghijklmnopabcdefghijklmnop'); await press(app, id); await popup(app, 'return chrome.storage.local.set({ mark: "kept" })'); await app.send('close-popup');
+      await app.send(`do install-extension ${crx('2.0')}`); assert.match((await dialog(app)).title, /Actualizar «Control»/); await app.send('answer Actualizar'); await until('2.0', async () => (await only(app)).version === '2.0');
+      await press(app, id); assert.equal(await popup(app, 'return (await chrome.storage.local.get("mark")).mark'), 'kept'); await visit(app, 'b.test'); assert.equal(await mark(app), '2.0');
+    }),
+    check('refuses what is not an extension, and says so', async (app, { store }) => {
+      const bad = path.join(work, 'bad'); fs.mkdirSync(bad); const make = script => execFileSync('python3', ['-I', '-c', `import zipfile,sys\n${script}`, bad]);
+      make('z=zipfile.ZipFile(sys.argv[1]+"/up.zip","w");z.writestr("manifest.json",\'{"manifest_version":3,"name":"x","version":"1"}\');z.writestr("../../escaped.txt","x");z.close()');
+      make('z=zipfile.ZipFile(sys.argv[1]+"/link.zip","w");z.writestr("manifest.json",\'{"manifest_version":3,"name":"x","version":"1"}\');i=zipfile.ZipInfo("link");i.create_system=3;i.external_attr=0o120777<<16;z.writestr(i,"/etc/passwd");z.close()');
+      make('z=zipfile.ZipFile(sys.argv[1]+"/empty.zip","w");z.writestr("readme.txt","x");z.close()'); fs.writeFileSync(`${bad}/text.crx`, 'not an extension');
+      for (const file of ['up.zip', 'link.zip', 'empty.zip', 'text.crx', 'missing.zip']) { await app.send(`do install-extension ${bad}/${file}`); const d = await dialog(app); assert.match(d.title, /No se pudo instalar/, file); assert.deepEqual(d.buttons, ['Aceptar'], file); await app.send('answer Aceptar'); await until('closed', async () => !(await app.state()).dialog); }
+      assert.deepEqual((await app.state()).extensions, []); assert.deepEqual(fs.readdirSync(path.dirname(store)).filter(f => f === 'escaped.txt'), []); assert.deepEqual(fs.readdirSync(store, { recursive: true }).filter(f => /escaped|passwd|link$/.test(f)), []);
+    }),
+  ]);
+});

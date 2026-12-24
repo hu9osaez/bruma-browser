@@ -1,7 +1,9 @@
 //! Drives the browser from standard input, one answer per line. Such a run leaves nothing behind.
 
+use std::env;
 use std::ffi::{CString, c_char};
 use std::io::{self, Write};
+use std::path::PathBuf;
 use std::ptr;
 use std::sync::{Arc, mpsc};
 use std::thread;
@@ -14,13 +16,15 @@ use objc2::runtime::AnyObject;
 use objc2::{MainThreadMarker, MainThreadOnly, msg_send};
 use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType};
 use objc2_foundation::{NSError, NSPoint, NSProcessInfo, NSString, ns_string};
+use objc2_web_kit::WKContentWorld;
 use serde_json::{Value, json};
 
 use crate::blocker::{Source, Status};
 use crate::browser::Browser;
 use crate::command::Request;
+use crate::extensions;
 use crate::memory::Policy;
-use crate::tab::Tab;
+use crate::tab::Page;
 
 /// What `--automation` takes.
 pub struct Config {
@@ -29,6 +33,8 @@ pub struct Config {
     pub blocking: Option<Source>,
     /// Without one the standard policy applies.
     pub memory: Option<Policy>,
+    /// Folder of the installed extensions. Without one there are none.
+    pub extensions: Option<PathBuf>,
 }
 
 impl Config {
@@ -62,6 +68,14 @@ impl Config {
             },
             memory: match config.get("memory") {
                 Some(memory) => Some(policy(memory)?),
+                None => None,
+            },
+            extensions: match config.get("extensions") {
+                // WebKit keeps their data in the home folder, and nobody runs this on the real one.
+                Some(folder) if env::var_os("CFFIXED_USER_HOME").is_some() => {
+                    Some(folder.as_str()?.into())
+                }
+                Some(_) => return None,
                 None => None,
             },
         })
@@ -138,7 +152,36 @@ fn answer_line(browser: &Browser, line: &str, reply: mpsc::Sender<Value>) {
             browser.memory_is_low();
             json!({ "ok": true })
         }
-        Ok(Request::Js(code)) => return evaluate(browser, &code, reply),
+        Ok(Request::Js(code)) => {
+            let done = answer_with_result(reply);
+            let code = NSString::from_str(&code);
+            unsafe {
+                browser
+                    .page()
+                    .evaluateJavaScript_completionHandler(&code, Some(&done))
+            };
+            return;
+        }
+        Ok(Request::Popup(code)) => match browser.open_popup() {
+            Some(page) => return call(&page, &code, reply),
+            None => json!({ "error": "no pop-up is open" }),
+        },
+        Ok(Request::ClosePopup) => {
+            browser.close_popup();
+            json!({ "ok": true })
+        }
+        Ok(Request::Answer(title)) => {
+            let buttons = browser.open_alert().map(|alert| alert.buttons().to_vec());
+            let mut buttons = buttons.unwrap_or_default().into_iter();
+            match buttons.find(|button| button.title().to_string() == title) {
+                Some(button) => {
+                    // SAFETY: the button takes any sender.
+                    unsafe { button.performClick(None) };
+                    json!({ "ok": true })
+                }
+                None => json!({ "error": "no such button" }),
+            }
+        }
         Ok(Request::Click { x, y, command }) => {
             click(browser, NSPoint::new(x, y), command);
             json!({ "ok": true })
@@ -183,11 +226,33 @@ fn state(browser: &Browser) -> Value {
             json!({
                 "url": tab.url().to_string(),
                 "title": tab.title().to_string(),
-                "loading": tab.page().is_some_and(|page| unsafe { page.isLoading() }),
-                "asleep": matches!(tab, Tab::Asleep(_)),
+                "loading": tab.is_loading(),
+                "asleep": tab.page().is_none(),
             })
         })
         .collect();
+    let extensions: Vec<Value> = browser
+        .extension_summaries()
+        .into_iter()
+        .map(|one| {
+            json!({
+                "id": one.id.as_str(),
+                "name": one.name,
+                "version": one.version,
+                "on": one.status == extensions::Status::On,
+                "badge": one.badge,
+                "memory_mb": one.memory_mb,
+            })
+        })
+        .collect();
+    let dialog = browser.open_alert().map(|alert| {
+        let buttons = alert.buttons();
+        json!({
+            "title": alert.messageText().to_string(),
+            "detail": alert.informativeText().to_string(),
+            "buttons": buttons.iter().map(|b| b.title().to_string()).collect::<Vec<_>>(),
+        })
+    });
     json!({
         "tabs": tabs,
         "active": active,
@@ -199,20 +264,33 @@ fn state(browser: &Browser) -> Value {
             Status::On => "on",
             Status::Off => "off",
         },
+        "extensions": extensions,
+        "dialog": dialog,
     })
 }
 
-fn evaluate(browser: &Browser, code: &str, reply: mpsc::Sender<Value>) {
-    let done = RcBlock::new(move |value: *mut AnyObject, error: *mut NSError| {
+fn call(page: &Page, body: &str, reply: mpsc::Sender<Value>) {
+    let done = answer_with_result(reply);
+    unsafe {
+        page.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler(
+            &NSString::from_str(body),
+            None,
+            None,
+            &WKContentWorld::pageWorld(page.mtm()),
+            Some(&done),
+        );
+    }
+}
+
+fn answer_with_result(reply: mpsc::Sender<Value>) -> RcBlock<dyn Fn(*mut AnyObject, *mut NSError)> {
+    RcBlock::new(move |value: *mut AnyObject, error: *mut NSError| {
         // SAFETY: WebKit passes valid objects or null.
         let (value, error) = unsafe { (value.as_ref(), error.as_ref()) };
         let _ = reply.send(match error {
             Some(error) => json!({ "error": exception(error) }),
             None => json!({ "js": value.map_or_else(|| "undefined".into(), text) }),
         });
-    });
-    let page = browser.page();
-    unsafe { page.evaluateJavaScript_completionHandler(&NSString::from_str(code), Some(&done)) };
+    })
 }
 
 fn exception(error: &NSError) -> String {

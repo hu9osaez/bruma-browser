@@ -2,7 +2,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::thread;
@@ -16,6 +16,7 @@ use objc2_foundation::*;
 use objc2_web_kit::{WKContentRuleList, WKWebView};
 
 use crate::sites::{self, Sites};
+use crate::tab::extension_of;
 use crate::update::{self, Manifest};
 
 /// What EasyList and EasyPrivacy declare.
@@ -31,19 +32,10 @@ pub struct Source {
 }
 
 impl Source {
-    pub fn standard() -> Self {
-        let support = NSFileManager::defaultManager()
-            .URLForDirectory_inDomain_appropriateForURL_create_error(
-                NSSearchPathDirectory::ApplicationSupportDirectory,
-                NSSearchPathDomainMask::UserDomainMask,
-                None,
-                true,
-            )
-            .ok()
-            .and_then(|url| url.to_file_path())
-            .expect("a user has an Application Support folder");
+    /// `folder` is the one of the app.
+    pub fn standard(folder: &Path) -> Self {
         Self {
-            folder: support.join("app.bruma.Bruma/blocking"),
+            folder: folder.join("blocking"),
             urls: [
                 "https://easylist.to/easylist/easylist.txt",
                 "https://easylist.to/easylist/easyprivacy.txt",
@@ -60,6 +52,7 @@ pub enum Status {
     /// There are no lists yet.
     Preparing,
     On,
+    /// The person turned it off for the site, or the page is one of an extension.
     Off,
 }
 
@@ -67,6 +60,8 @@ pub struct Blocker {
     /// Without one nothing is ever blocked.
     source: Option<Source>,
     lists: RefCell<Vec<Retained<WKContentRuleList>>>,
+    /// The previous ones, until no page has them.
+    old_lists: RefCell<Vec<Retained<WKContentRuleList>>>,
     sites: RefCell<Sites>,
     /// Keeps the sites for the next run.
     defaults: Option<Retained<NSUserDefaults>>,
@@ -92,6 +87,7 @@ impl Blocker {
         Rc::new(Self {
             source,
             lists: RefCell::new(lists),
+            old_lists: RefCell::default(),
             sites: RefCell::new(Sites::new(sites)),
             defaults,
             updating: Cell::new(false),
@@ -101,7 +97,9 @@ impl Blocker {
     pub fn status(&self, url: Option<&NSURL>) -> Status {
         if self.lists.borrow().is_empty() {
             Status::Preparing
-        } else if host(url).is_some_and(|host| self.sites.borrow().covers(&host)) {
+        } else if extension_of(url).is_some()
+            || host(url).is_some_and(|host| self.sites.borrow().covers(&host))
+        {
             Status::Off
         } else {
             Status::On
@@ -110,15 +108,18 @@ impl Blocker {
 
     /// Makes `page` block what it has to while it shows `url`.
     pub fn apply(&self, page: &WKWebView, url: Option<&NSURL>) {
-        let lists = match self.status(url) {
-            Status::On => self.lists.borrow().clone(),
-            Status::Preparing | Status::Off => Vec::new(),
-        };
+        // Those of the extensions are in the same place, and they have to stay.
+        let lists = self.lists.borrow().clone();
+        let old = self.old_lists.borrow().clone();
         unsafe {
             let controller = page.configuration().userContentController();
-            controller.removeAllContentRuleLists();
-            for list in &lists {
-                controller.addContentRuleList(list);
+            for list in old.iter().chain(&lists) {
+                controller.removeContentRuleList(list);
+            }
+            if self.status(url) == Status::On {
+                for list in &lists {
+                    controller.addContentRuleList(list);
+                }
             }
         }
     }
@@ -188,8 +189,9 @@ impl Blocker {
         let Some(source) = &self.source else { return };
         look_up(source, mtm, move |lists| {
             if !lists.is_empty() {
-                this.lists.replace(lists);
+                this.old_lists.replace(this.lists.replace(lists));
                 changed();
+                this.old_lists.take();
             }
         });
     }

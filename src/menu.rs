@@ -107,6 +107,18 @@ static MENUS: &[(&str, &[Entry])] = &[
         ],
     ),
     (
+        "Extensiones",
+        &[
+            Run("Instalar extensión…", NONE, "", Command::ChooseExtension),
+            Run(
+                "Administrar extensiones",
+                NONE,
+                "",
+                Command::ManageExtensions,
+            ),
+        ],
+    ),
+    (
         WINDOW_MENU,
         &[
             Send("Minimizar", CMD, "m", c"performMiniaturize:"),

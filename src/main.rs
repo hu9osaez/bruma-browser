@@ -6,15 +6,20 @@ mod browser;
 mod command;
 mod dialogs;
 mod error_page;
+mod extensions;
 mod filters;
+mod library;
+mod manager;
 mod memory;
 mod menu;
+mod package;
 mod sites;
 mod sleep;
 mod strip;
 mod tab;
 mod tabs;
 mod update;
+mod web_tab;
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -45,7 +50,7 @@ fn main() -> ExitCode {
             Some(config) => (Some(config), addresses),
             None => {
                 eprintln!(
-                    "--automation takes {{ proxy?: port, blocking?: {{ store, lists }}, memory?: {{ awake, idle_ms }} }}"
+                    "--automation takes {{ proxy?: port, blocking?: {{ store, lists }}, memory?: {{ awake, idle_ms }}, extensions?: folder }}, and extensions need CFFIXED_USER_HOME"
                 );
                 return ExitCode::FAILURE;
             }
