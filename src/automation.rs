@@ -5,6 +5,7 @@ use std::io::{self, Write};
 use std::ptr;
 use std::sync::{Arc, mpsc};
 use std::thread;
+use std::time::Duration;
 
 use block2::RcBlock;
 use dispatch2::{DispatchQueue, MainThreadBound};
@@ -16,14 +17,18 @@ use objc2_foundation::{NSError, NSPoint, NSProcessInfo, NSString, ns_string};
 use serde_json::{Value, json};
 
 use crate::blocker::{Source, Status};
-use crate::browser::{self, Browser};
+use crate::browser::Browser;
 use crate::command::Request;
+use crate::memory::Policy;
+use crate::tab::Tab;
 
 /// What `--automation` takes.
 pub struct Config {
     /// Local port of an HTTP CONNECT proxy for everything that pages ask for.
     pub proxy: Option<u16>,
     pub blocking: Option<Source>,
+    /// Without one the standard policy applies.
+    pub memory: Option<Policy>,
 }
 
 impl Config {
@@ -40,6 +45,12 @@ impl Config {
                     .collect::<Option<_>>()?,
             })
         };
+        let policy = |memory: &Value| {
+            Some(Policy {
+                awake: memory["awake"].as_u64()?.try_into().ok()?,
+                idle: Duration::from_millis(memory["idle_ms"].as_u64()?),
+            })
+        };
         Some(Self {
             proxy: match config.get("proxy") {
                 Some(port) => Some(port.as_u64()?.try_into().ok()?),
@@ -47,6 +58,10 @@ impl Config {
             },
             blocking: match config.get("blocking") {
                 Some(blocking) => Some(source(blocking)?),
+                None => None,
+            },
+            memory: match config.get("memory") {
+                Some(memory) => Some(policy(memory)?),
                 None => None,
             },
         })
@@ -119,6 +134,10 @@ fn answer_line(browser: &Browser, line: &str, reply: mpsc::Sender<Value>) {
             Err(error) => json!({ "error": error }),
         },
         Ok(Request::State) => state(browser),
+        Ok(Request::Pressure) => {
+            browser.memory_is_low();
+            json!({ "ok": true })
+        }
         Ok(Request::Js(code)) => return evaluate(browser, &code, reply),
         Ok(Request::Click { x, y, command }) => {
             click(browser, NSPoint::new(x, y), command);
@@ -131,8 +150,7 @@ fn answer_line(browser: &Browser, line: &str, reply: mpsc::Sender<Value>) {
 
 /// Goes straight to the page, because a window that is not active would swallow its first click.
 fn click(browser: &Browser, point: NSPoint, command: bool) {
-    let (pages, active) = browser.pages();
-    let page = &pages[active];
+    let page = browser.page();
     let keys = if command {
         NSEventModifierFlags::Command
     } else {
@@ -157,24 +175,26 @@ fn click(browser: &Browser, point: NSPoint, command: bool) {
 }
 
 fn state(browser: &Browser) -> Value {
-    let (pages, active) = browser.pages();
-    let tabs: Vec<Value> = pages
+    let page = browser.page();
+    let (tabs, active) = browser.tabs();
+    let tabs: Vec<Value> = tabs
         .iter()
-        .map(|page| {
+        .map(|tab| {
             json!({
-                "url": browser::url(page).to_string(),
-                "title": unsafe { page.title() }.map_or_else(String::new, |title| title.to_string()),
-                "loading": unsafe { page.isLoading() },
+                "url": tab.url().to_string(),
+                "title": tab.title().to_string(),
+                "loading": tab.page().is_some_and(|page| unsafe { page.isLoading() }),
+                "asleep": matches!(tab, Tab::Asleep(_)),
             })
         })
         .collect();
     json!({
         "tabs": tabs,
         "active": active,
-        "canGoBack": unsafe { pages[active].canGoBack() },
-        "canGoForward": unsafe { pages[active].canGoForward() },
+        "canGoBack": unsafe { page.canGoBack() },
+        "canGoForward": unsafe { page.canGoForward() },
         "address": browser.address_text(),
-        "blocking": match browser.blocking(&pages[active]) {
+        "blocking": match browser.blocking(&page) {
             Status::Preparing => "preparing",
             Status::On => "on",
             Status::Off => "off",
@@ -191,10 +211,8 @@ fn evaluate(browser: &Browser, code: &str, reply: mpsc::Sender<Value>) {
             None => json!({ "js": value.map_or_else(|| "undefined".into(), text) }),
         });
     });
-    let (pages, active) = browser.pages();
-    unsafe {
-        pages[active].evaluateJavaScript_completionHandler(&NSString::from_str(code), Some(&done));
-    }
+    let page = browser.page();
+    unsafe { page.evaluateJavaScript_completionHandler(&NSString::from_str(code), Some(&done)) };
 }
 
 fn exception(error: &NSError) -> String {

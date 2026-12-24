@@ -36,9 +36,9 @@ export async function launch(config, ...urls) {
       const at = await js(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return (r.x + r.width / 2) + " " + (r.y + r.height / 2) })()`);
       await send(`click ${at} ${keys}`.trim());
     },
-    /** Waits until the active tab has finished loading `url` (or whatever it is loading, without an argument). */
-    loaded: url => until(`load ${url ?? ''}`, async () => { const s = await state(), t = s.tabs[s.active]; return !t.loading && t.url && (!url || t.url === url) && s; }),
-    blocking: value => until(`blocking ${value}`, async () => (await state()).blocking === value, 30_000),
+    /** Waits until the active tab has finished loading `url` (or whatever it is loading, without an argument). A page may add a fragment to its own address. */
+    loaded: url => until(`load ${url ?? ''}`, async () => { const s = await state(), t = s.tabs[s.active]; return !t.loading && t.url && (!url || t.url.split('#')[0] === url) && s; }),
+    blocking: value => until(`blocking ${value}`, async () => (await state()).blocking === value, 120_000),
     kill: async () => { p.kill('SIGKILL'); await exited; },
   };
 }

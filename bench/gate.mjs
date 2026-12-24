@@ -3,12 +3,11 @@
 import { execFileSync } from 'node:child_process'; import fs from 'node:fs'; import os from 'node:os'; import { fileURLToPath } from 'node:url';
 import { LISTS, launch, start, temporary, usage, sleep, until } from './app.mjs'; import { files, listen } from './server.mjs'; import { url } from './pages.mjs';
 
-const LIMITS = { start_ms: 400, one_tab_mb: 150, blocking_mb: 10, ten_tabs_mb: 400, idle_cpu_pct: 1 };
+const LIMITS = { start_ms: 400, one_tab_mb: 150, blocking_mb: 10, ten_tabs_mb: 400, idle_cpu_pct: 1, thirty_tabs_mb: 450, wake_ms: 300 };
 const reps = +(process.argv[2] ?? 5), root = fileURLToPath(new URL('../build/speedometer', import.meta.url));
 let served = [];
 const { port, close } = await listen(files(root, r => served.push({ ...r, at: performance.now() })));
-let release, held = new Promise(r => release = r);
-const texts = LISTS.map(f => fs.readFileSync(f)), lists = await listen(async (q, s) => { await held; s.end(texts[+q.url.slice(1)]); });
+const texts = LISTS.map(f => fs.readFileSync(f)), lists = await listen((q, s) => s.end(texts[+q.url.slice(1)]));
 const blocking = store => ({ store, lists: texts.map((_, i) => `http://localhost:${lists.port}/${i}`) });
 const ready = temporary('rules');
 
@@ -23,18 +22,14 @@ async function settle(pid) {
   return usage(pid);
 }
 
-/** What blocking adds to an open page, in several apps at once. Only the processes that can hold rules: the GPU and audio helpers shrink on their own meanwhile. */
+/** What blocking adds to an open page: apps with and without lists, side by side because a page keeps shrinking after it loads. The GPU helper is left out: it holds drawings, not rules, and swings by 40 MB. */
 async function blockingCosts() {
-  const mb = async app => (await settle(app.pid)).procs.filter(p => /^bruma$|WebContent|Networking/.test(p.name)).reduce((sum, p) => sum + p.mb, 0);
-  const runs = await Promise.all(Array.from({ length: reps }, async () => {
-    const store = temporary('rules'), app = await launch({ blocking: blocking(store) }, `http://localhost:${port}/probe/index.html`);
-    await app.loaded(); return { app, store, bare: await mb(app) };
-  }));
-  release();
-  return Promise.all(runs.map(async ({ app, store, bare }) => {
-    await app.blocking('on'); const cost = await mb(app) - bare;
-    await app.kill(); fs.rmSync(store, { recursive: true }); return cost;
-  }));
+  const page = `http://localhost:${port}/probe/index.html`;
+  const apps = await Promise.all(Array.from({ length: reps * 2 }, (_, i) => launch(i % 2 ? { blocking: blocking(ready) } : {}, page)));
+  await Promise.all(apps.map(app => app.loaded(page))); await sleep(10_000);
+  const mb = apps.map(app => usage(app.pid).procs.filter(p => /^bruma$|WebContent|Networking/.test(p.name)).reduce((sum, p) => sum + p.mb, 0));
+  await Promise.all(apps.map(app => app.kill()));
+  return Array.from({ length: reps }, (_, i) => mb[2 * i + 1] - mb[2 * i]);
 }
 
 async function memory() {
@@ -50,12 +45,26 @@ async function memory() {
   } finally { await app.kill(); }
 }
 
+/** Thirty tabs with twenty of them asleep, and how long five of those take to come back whole. */
+async function sleeping() {
+  const app = await launch({ blocking: blocking(ready), memory: { awake: 10, idle_ms: 3000 } }, url(0, port));
+  try {
+    await app.loaded(url(0, port));
+    for (let n = 1; n < 30; n++) { await app.send(`do new-tab ${url(n, port)}`); await app.loaded(url(n, port)); await sleep(200); }
+    await until('20 tabs asleep', async () => (await app.state()).tabs.filter(t => t.asleep).length === 20, 30_000);
+    const { mb } = await settle(app.pid), wakes = [];
+    for (let n = 0; n < 5; n++) { const t0 = performance.now(); await app.send(`do select-tab ${n}`); await app.loaded(url(n, port)); wakes.push(performance.now() - t0); await sleep(500); }
+    return { thirty_tabs_mb: [mb], wake_ms: wakes };
+  } finally { await app.kill(); }
+}
+
 const runs = Object.fromEntries(Object.keys(LIMITS).map(k => [k, []]));
-runs.blocking_mb = await blockingCosts();
 { const app = await launch({ blocking: blocking(ready) }); await app.blocking('on'); await app.kill(); }
+runs.blocking_mb = await blockingCosts();
 await startup();
 for (let i = 0; i < reps * 2; i++) runs.start_ms.push(await startup());
 for (let i = 0; i < reps; i++) for (const [k, v] of Object.entries(await memory())) runs[k].push(v);
+for (let i = 0; i < Math.min(reps, 3); i++) for (const [k, v] of Object.entries(await sleeping())) runs[k].push(...v);
 close(); lists.close(); fs.rmSync(ready, { recursive: true });
 
 const round = x => +x.toFixed(2), results = {};

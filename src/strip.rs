@@ -17,6 +17,13 @@ const CLOSE_SIZE: f64 = 18.0;
 const CLOSE_INSET: f64 = 4.0;
 /// Narrower tabs keep their room for the title: only the active one shows its close button.
 const ROOM_FOR_CLOSE: f64 = 90.0;
+/// Fainter than the other tabs, and still stronger than a disabled control.
+const ASLEEP_ALPHA: f64 = 0.75;
+
+pub struct Title {
+    pub text: Retained<NSString>,
+    pub asleep: bool,
+}
 
 /// The views of the tab at one position. They are reused for whatever tab is there.
 #[derive(Clone)]
@@ -93,7 +100,7 @@ impl Strip {
     }
 
     /// Shows one tab per title. Their buttons send `selectTab:` and `closeTab:` to `target`, with the position as tag.
-    pub fn show(&self, titles: &[Retained<NSString>], active: usize, target: &AnyObject) {
+    pub fn show(&self, titles: &[Title], active: usize, target: &AnyObject) {
         let mut tabs = self.ivars().tabs.take();
         for tab in tabs.drain(titles.len().min(tabs.len())..) {
             tab.title.removeFromSuperview();
@@ -103,9 +110,16 @@ impl Strip {
             tabs.push(self.add_tab(index as NSInteger, target));
         }
         for (index, (tab, title)) in tabs.iter().zip(titles).enumerate() {
-            if tab.title.title() != *title {
-                tab.title.setTitle(title);
-                tab.title.setToolTip(Some(title));
+            let explained = if title.asleep {
+                let title = &title.text;
+                NSString::from_str(&format!("{title} (dormida para ahorrar memoria)"))
+            } else {
+                title.text.clone()
+            };
+            if tab.title.title() != title.text || tab.title.toolTip().as_ref() != Some(&explained) {
+                tab.title.setTitle(&title.text);
+                tab.title.setToolTip(Some(&explained));
+                tab.title.setAccessibilityLabel(Some(&explained));
             }
             let is_active = index == active;
             let color = if is_active {
@@ -114,6 +128,8 @@ impl Strip {
                 NSColor::secondaryLabelColor()
             };
             tab.title.setContentTintColor(Some(&color));
+            tab.title
+                .setAlphaValue(if title.asleep { ASLEEP_ALPHA } else { 1.0 });
             // SAFETY: assistive apps expect a number as the value of a tab.
             unsafe {
                 tab.title

@@ -7,9 +7,12 @@ mod command;
 mod dialogs;
 mod error_page;
 mod filters;
+mod memory;
 mod menu;
 mod sites;
+mod sleep;
 mod strip;
+mod tab;
 mod tabs;
 mod update;
 
@@ -41,7 +44,9 @@ fn main() -> ExitCode {
         ["--automation", json, addresses @ ..] => match Config::parse(json) {
             Some(config) => (Some(config), addresses),
             None => {
-                eprintln!("--automation takes {{ proxy?: port, blocking?: {{ store, lists }} }}");
+                eprintln!(
+                    "--automation takes {{ proxy?: port, blocking?: {{ store, lists }}, memory?: {{ awake, idle_ms }} }}"
+                );
                 return ExitCode::FAILURE;
             }
         },

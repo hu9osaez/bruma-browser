@@ -108,7 +108,7 @@ Las cifras a 9 s son la mediana de 3 rondas; las de 75 s, una sola.
 | Filtros convertidos | 141.380 de 142.069 (99,5%) |
 | Coincidencia con el motor de Brave | **100%** de 3.497 peticiones reales, en 119 páginas grabadas |
 | La misma prueba sin EasyPrivacy, como control | 83,1% |
-| Memoria que agrega a una página abierta | @COST@ |
+| Memoria que agrega a una página abierta | 0,9 MB de mediana (0,5-1,4), 5 pares de apps con y sin listas |
 | Motor de Brave dentro de la app, como alternativa | 40 MB |
 | Espacio en disco de las reglas compiladas | 56 MB |
 
@@ -121,6 +121,8 @@ Comando: `node bench/blocking.mjs`. Visita cada página dentro de Bruma, con y s
 
 La prueba compara peticiones de red. No mide si quedan espacios vacíos en la página ni los anuncios dentro de videos.
 
+**Las dos listas cubren poco los sitios en español.** En `emol.com` se bloquean 4 servidores de rastreo, pero queda un anuncio que sirve el propio sitio. EasyList Spanish sí lo incluye.
+
 ### 2.6 Pestañas inactivas [M]
 
 - **30 pestañas con 20 descartadas usan 307 MB** (dos rondas: 305 y 308). Todas vivas usan 875 MB.
@@ -129,6 +131,11 @@ La prueba compara peticiones de red. No mide si quedan espacios vacíos en la p�
 - **Se conservó:** el texto escrito en un campo simple, el scroll y la dirección.
 - **Se perdió:** todo el estado de JavaScript. Un editor o un chat vuelve a cargar.
 - **Congelar no aportó:** la política `suspend` de WebKit gastó lo mismo que la normal, cerca de 10% de CPU con 10 pestañas ocupadas.
+
+**Etapa 3, ya en la app:**
+- **Un formulario enviado se podía enviar dos veces.** WebKit lo repite al recuperar o recargar esa página, y Bruma lo permitía. Ahora esa pestaña no se duerme, y Bruma pregunta antes de reenviar.
+- **El texto sin enviar mantiene despierta la pestaña**, también dentro de marcos de otro sitio y en editores. Las búsquedas no cuentan.
+- **Un editor con contenido queda despierto después de cualquier cambio**, aunque el sitio ya lo haya guardado, porque Bruma no puede saberlo.
 
 ### 2.7 Video protegido y plataforma [M]
 
@@ -153,7 +160,7 @@ Un `WKWebView` ofrece FairPlay, H.264, VP9, AV1, WebGPU y service workers. **No 
 
 - **Solo API pública.** WebKit se actualiza con macOS, así que los parches de seguridad del motor no dependen de Bruma [I].
 - **La interfaz es nativa.** Una interfaz hecha en HTML sumaría otro proceso de contenido, unos 27 MB [I].
-- **El gestor de memoria es el núcleo del producto.** Descarta la pestaña menos usada según la presión de memoria. Nunca toca las que tienen audio, descargas o están fijadas.
+- **El gestor de memoria es el núcleo del producto.** Duerme las pestañas que no usas, y más cuando macOS se queda sin memoria. Nunca toca las que tienen audio, cámara, texto sin enviar o la respuesta a un formulario. Descargas y pestañas fijadas se suman cuando existan.
 - **Las extensiones muestran su costo.** El usuario debe ver cuánta memoria usa cada una.
 
 ## 4. La alfa
@@ -176,18 +183,22 @@ Un `WKWebView` ofrece FairPlay, H.264, VP9, AV1, WebGPU y service workers. **No 
 
 ## 5. Presupuesto de rendimiento
 
-Si una versión pasa un límite, no se publica. Los límites parten de lo medido más un margen para la interfaz, y el margen es criterio mío.
+Si una versión pasa un límite, no se publica. Los límites parten de lo medido en el prototipo más un margen para la interfaz, y el margen es criterio mío.
 
-| Medida | Medido en el shell | Límite de la alfa | Referencia |
+| Medida | Medido en la app, etapa 3 | Límite de la alfa | Referencia |
 |---|---|---|---|
-| 1 pestaña | 101 MB | 150 MB | Chrome: 421 MB |
-| 10 pestañas vivas | 317 MB | 400 MB | Chrome: 769 MB |
-| 30 pestañas, 20 descartadas | 307 MB | 450 MB | Chrome, todas vivas: 1698 MB |
-| Bloqueo de anuncios | @COSTSHORT@ | 10 MB | Motor de Brave: 40 MB |
-| CPU en reposo, 10 pestañas | 0,03% | 1% | Chrome: 0,15% |
-| Inicio a primera petición | 214 ms | 400 ms | |
-| Recuperar una pestaña local | 86 ms | 300 ms | |
+| 1 pestaña | 98 MB (97-123) | 150 MB | Chrome: 421 MB |
+| 10 pestañas vivas | 333 MB (331-428) | 400 MB | Chrome: 769 MB |
+| 30 pestañas, 20 dormidas | 382 MB (372-383) | 450 MB | Chrome, todas vivas: 1698 MB |
+| Bloqueo de anuncios | 0,9 MB | 10 MB | Motor de Brave: 40 MB |
+| CPU en reposo, 10 pestañas | 0,16% (0,06-0,76) | 1% | Chrome: 0,15% |
+| Inicio a primera petición | 218 ms (196-248) | 400 ms | |
+| Despertar una pestaña local | 114 ms (80-229) | 300 ms | |
 | WPT | Igual a Safari | Ningún archivo menos que Safari | |
+
+Comando: `node bench/gate.mjs`, 24-12-2026, macOS 26.6.2, Apple M5. Medianas y rango de 5 repeticiones, salvo inicio (10), 30 pestañas (3) y despertar (15).
+
+**La carga del equipo cambia el resultado.** Con el equipo muy ocupado (carga 22-25) la misma versión pasó el límite de 10 pestañas, con 405 MB (375-413), y usó 447 MB (392-447) con 30. La versión anterior a la etapa 3 varía igual. En 5 pares medidos al mismo tiempo, la diferencia entre las dos fue de -23 a +4 MB. No encontré qué parte de WebKit retiene esa memoria.
 
 Las extensiones se miden aparte, porque una sola puede superar todo el margen.
 
@@ -211,6 +222,7 @@ Cada etapa termina con una prueba, no con una fecha.
 2. **Bloqueo nativo.** *Listo cuando* coincide 99% o más con el motor de Brave.
    **Hecha.** Coincide 100%, con interruptor por sitio y listas que se renuevan solas.
 3. **Gestor de memoria.** *Listo cuando* 30 pestañas quedan bajo 450 MB y no se pierde texto escrito.
+   **Hecha.** 382 MB, y volver a una pestaña tarda 114 ms. Falta ver la señal real de poca memoria de macOS y probar cámara, micrófono y pantalla completa.
 4. **Extensiones.** *Listo cuando* las cuatro funcionan en uso real, incluido desbloquear Bitwarden.
 5. **Alfa privada.** Suma historial, descargas y restaurar sesión, que ninguna etapa anterior cubre. *Listo cuando* la usas una semana como browser principal sin volver al anterior.
 6. **Después:** `notifications` y `offscreen`, y más extensiones.

@@ -38,6 +38,14 @@ impl<P> Tabs<P> {
         &self.pages[self.active]
     }
 
+    pub fn pages_mut(&mut self) -> &mut [P] {
+        &mut self.pages
+    }
+
+    pub fn active_mut(&mut self) -> &mut P {
+        &mut self.pages[self.active]
+    }
+
     /// Inserts `page` right after the active tab.
     pub fn open(&mut self, page: P, placement: Placement) {
         self.pages.insert(self.active + 1, page);

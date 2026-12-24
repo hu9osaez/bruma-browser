@@ -107,8 +107,7 @@ impl Browser {
     }
 
     fn can_ask(&self, page: &WKWebView) -> bool {
-        let (pages, active) = self.pages();
-        &*pages[active] == page && self.window().attachedSheet().is_none()
+        &*self.page() == page && self.window().attachedSheet().is_none()
     }
 
     pub fn dismiss_sheet(&self) {

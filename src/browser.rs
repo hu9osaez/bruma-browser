@@ -1,10 +1,11 @@
 //! The window: it owns the tabs, runs commands and answers to AppKit and WebKit.
 //!
-//! What a page is (title, address, whether it loads) is asked to its web view every time, never kept.
+//! What an awake page is (title, address, whether it loads) is asked to its web view every time, never kept.
 //! AppKit and WebKit call back into this object, so no borrow of `tabs` may be alive while calling them.
 
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
+use std::mem;
 use std::ptr;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -12,7 +13,7 @@ use std::time::{Duration, Instant};
 use block2::DynBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool, ProtocolObject, Sel};
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::*;
 use objc2_foundation::*;
 use objc2_web_kit::*;
@@ -23,11 +24,11 @@ use crate::automation::{self, Config};
 use crate::blocker::{self, Blocker, Source, Status};
 use crate::command::Command;
 use crate::dialogs::{Question, site};
-use crate::strip::Strip;
+use crate::memory::Policy;
+use crate::strip::{Strip, Title};
+use crate::tab::{self, Awake, Document, Page, Tab};
 use crate::tabs::{Closed, Placement, Tabs};
-use crate::{error_page, menu};
-
-pub type Page = Retained<WKWebView>;
+use crate::{error_page, menu, sleep};
 
 /// What `sync` shows, and so what has to trigger it.
 const OBSERVED: [&str; 6] = [
@@ -87,7 +88,7 @@ pub struct Ivars {
     /// Every page starts from it. WebKit makes its own copy.
     configuration: Retained<WKWebViewConfiguration>,
     blocker: Rc<Blocker>,
-    tabs: RefCell<Tabs<Page>>,
+    tabs: RefCell<Tabs<Tab>>,
     last_crash: Cell<Option<(*const WKWebView, Instant)>>,
 }
 
@@ -194,7 +195,20 @@ define_class!(
     unsafe impl WKNavigationDelegate for Browser {
         #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
         fn decide_policy(&self, page: &WKWebView, action: &WKNavigationAction, decide: &DynBlock<dyn Fn(WKNavigationActionPolicy)>) {
-            decide.call((self.policy(page, action),));
+            if unsafe { action.navigationType() } == WKNavigationType::FormResubmitted {
+                self.ask_to_send_again(page, action, decide);
+            } else {
+                decide.call((self.policy(page, action),));
+            }
+        }
+
+        #[unsafe(method(webView:didCommitNavigation:))]
+        fn page_arrived(&self, page: &WKWebView, _navigation: Option<&WKNavigation>) {
+            let written_by_another = tab::is_written_by_another(page);
+            self.awake(page, |awake| {
+                let can_return = !awake.sending_form && !written_by_another;
+                awake.document = Some(Document { can_return, edited: Vec::new() });
+            });
         }
 
         #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
@@ -202,9 +216,14 @@ define_class!(
             self.page_failed(page, error);
         }
 
-        /// WebKit would leave the tab blank. One that dies again right after is not reloaded, or it could go on forever.
+        /// WebKit would leave the tab blank. One that nobody sees waits asleep.
+        /// One that dies again right after is not reloaded, or it could go on forever.
         #[unsafe(method(webViewWebContentProcessDidTerminate:))]
         fn page_crashed(&self, page: &WKWebView) {
+            if *self.page() != *page {
+                return self.put_to_sleep(page);
+            }
+            self.awake(page, |awake| awake.document = None);
             let crash = (ptr::from_ref(page), Instant::now());
             let last = self.ivars().last_crash.replace(Some(crash));
             if last.is_some_and(|(p, at)| p == crash.0 && at.elapsed() < CRASH_LOOP) {
@@ -232,7 +251,7 @@ define_class!(
 
         #[unsafe(method(webViewDidClose:))]
         fn page_closed(&self, page: &WKWebView) {
-            let index = self.pages().0.iter().position(|p| **p == *page);
+            let index = self.tabs().0.iter().position(|tab| tab.page().is_some_and(|p| **p == *page));
             if index.is_some_and(|index| self.close(index).is_ok()) {
                 self.sync();
             }
@@ -270,6 +289,17 @@ define_class!(
             self.choose_files(page, parameters, done);
         }
     }
+
+    unsafe impl WKScriptMessageHandler for Browser {
+        /// `unsent.js` sends it when something is edited for the first time in a document.
+        #[unsafe(method(userContentController:didReceiveScriptMessage:))]
+        fn frame_edited(&self, _controller: &WKUserContentController, message: &WKScriptMessage) {
+            let (page, frame) = unsafe { (message.webView(), message.frameInfo()) };
+            if let Some(page) = page {
+                self.awake(&page, |awake| awake.document.as_mut().map(|document| document.edited.push(frame)));
+            }
+        }
+    }
 );
 
 impl Browser {
@@ -282,6 +312,7 @@ impl Browser {
         let mtm = app.mtm();
         let ephemeral = config.is_some();
         let configuration = new_configuration(config.as_ref(), mtm);
+        let policy = config.as_ref().and_then(|config| config.memory);
         let blocker = match config {
             Some(config) => Blocker::new(config.blocking, None, mtm),
             None => {
@@ -308,7 +339,7 @@ impl Browser {
             strip_holder,
             configuration,
             blocker,
-            tabs: RefCell::new(Tabs::new(first.clone())),
+            tabs: RefCell::new(Tabs::new(Tab::awake(first.clone()))),
             last_crash: Cell::new(None),
         });
         // SAFETY: the signature of NSObject's initializer.
@@ -336,6 +367,7 @@ impl Browser {
         this.ivars()
             .blocker
             .keep_updated(move || browser.blocking_changed());
+        this.save_memory(policy.unwrap_or(Policy::STANDARD));
         this
     }
 
@@ -365,13 +397,64 @@ impl Browser {
         &self.ivars().window
     }
 
-    pub fn pages(&self) -> (Vec<Page>, usize) {
+    /// All the tabs as they are now, and the position of the one in front.
+    pub fn tabs(&self) -> (Vec<Tab>, usize) {
         let tabs = self.ivars().tabs.borrow();
         (tabs.pages().to_vec(), tabs.active_index())
     }
 
-    fn page(&self) -> Page {
-        self.ivars().tabs.borrow().active().clone()
+    /// The page in front, which wakes up if it was asleep.
+    pub fn page(&self) -> Page {
+        let asleep = match self.ivars().tabs.borrow().active() {
+            Tab::Awake(awake) => return awake.page.clone(),
+            Tab::Asleep(asleep) => asleep.clone(),
+        };
+        let page = new_page(
+            &self.ivars().configuration,
+            self.content().bounds(),
+            self.mtm(),
+        );
+        // Nobody may see it half restored, so it comes before `adopt`.
+        asleep.restore(&page);
+        self.adopt(&page);
+        self.change_tabs(|tabs| *tabs.active_mut() = Tab::awake(page.clone()));
+        page
+    }
+
+    /// Every change of order or of the tab in front goes through here: the one in front was in use until now.
+    fn change_tabs<T>(&self, change: impl FnOnce(&mut Tabs<Tab>) -> T) -> T {
+        let mut tabs = self.ivars().tabs.borrow_mut();
+        if let Tab::Awake(awake) = tabs.active_mut() {
+            awake.used = Instant::now();
+        }
+        change(&mut tabs)
+    }
+
+    /// Changes what is known of a page. `None` when it is not in a tab any more.
+    pub fn awake<T>(&self, page: &WKWebView, change: impl FnOnce(&mut Awake) -> T) -> Option<T> {
+        let mut tabs = self.ivars().tabs.borrow_mut();
+        let mut awake = tabs.pages_mut().iter_mut().filter_map(|tab| match tab {
+            Tab::Awake(awake) => Some(awake),
+            Tab::Asleep(_) => None,
+        });
+        awake.find(|awake| ptr::eq(&*awake.page, page)).map(change)
+    }
+
+    /// Puts `tab` in the place of the tab of `page`. Returns false when there is none.
+    pub fn replace(&self, page: &WKWebView, tab: Tab) -> bool {
+        // Outlives the borrow, because letting a page go calls WebKit.
+        let _old = {
+            let mut tabs = self.ivars().tabs.borrow_mut();
+            let place = tabs
+                .pages_mut()
+                .iter_mut()
+                .find(|tab| tab.page().is_some_and(|p| ptr::eq(&**p, page)));
+            match place {
+                Some(place) => mem::replace(place, tab),
+                None => return false,
+            }
+        };
+        true
     }
 
     pub fn address_text(&self) -> String {
@@ -384,12 +467,12 @@ impl Browser {
             .status(unsafe { page.URL() }.as_deref())
     }
 
-    /// Pages keep what they already loaded.
+    /// Pages keep what they already loaded. The ones asleep get their rules when they load again.
     fn blocking_changed(&self) {
-        for page in self.pages().0 {
+        for page in self.tabs().0.iter().filter_map(Tab::page) {
             self.ivars()
                 .blocker
-                .apply(&page, unsafe { page.URL() }.as_deref());
+                .apply(page, unsafe { page.URL() }.as_deref());
         }
         self.sync();
     }
@@ -417,9 +500,11 @@ impl Browser {
 
     pub fn run(&self, command: Command) -> Result<(), &'static str> {
         self.dismiss_sheet();
-        let tabs = &self.ivars().tabs;
         let page = self.page();
-        let select = |index| tabs.borrow_mut().select(index).then_some(()).ok_or(NO_TAB);
+        let select = |index| {
+            let exists = self.change_tabs(|tabs| tabs.select(index));
+            exists.then_some(()).ok_or(NO_TAB)
+        };
         match command {
             Command::NewTab(None) => {
                 drop(self.open_page(&self.ivars().configuration, Placement::Front))
@@ -429,11 +514,11 @@ impl Browser {
                 self.load_in_new_page(&request, Placement::Front)
             }
             Command::CloseTab(index) => self.close(index)?,
-            Command::CloseActiveTab => self.close(self.pages().1)?,
+            Command::CloseActiveTab => self.close(self.tabs().1)?,
             Command::SelectTab(index) => select(index)?,
-            Command::SelectLastTab => select(self.pages().0.len() - 1)?,
-            Command::NextTab => tabs.borrow_mut().select_next(),
-            Command::PreviousTab => tabs.borrow_mut().select_previous(),
+            Command::SelectLastTab => select(self.tabs().0.len() - 1)?,
+            Command::NextTab => self.change_tabs(Tabs::select_next),
+            Command::PreviousTab => self.change_tabs(Tabs::select_previous),
             Command::Go(address) => {
                 let request = request(&address)?;
                 unsafe { page.loadRequest(&request) };
@@ -463,18 +548,22 @@ impl Browser {
     }
 
     fn close(&self, index: usize) -> Result<(), &'static str> {
-        let closed = self.ivars().tabs.borrow_mut().close(index).ok_or(NO_TAB)?;
+        let closed = self.change_tabs(|tabs| tabs.close(index)).ok_or(NO_TAB)?;
         match closed {
             Closed::Window => self.window().close(),
-            Closed::Page(page) => {
-                for key in OBSERVED {
-                    // SAFETY: `adopt` added this observer.
-                    unsafe { page.removeObserver_forKeyPath(self, &NSString::from_str(key)) };
-                }
-                page.removeFromSuperview();
-            }
+            Closed::Page(Tab::Awake(awake)) => self.retire(&awake.page),
+            Closed::Page(Tab::Asleep(_)) => {}
         }
         Ok(())
+    }
+
+    /// Lets go of a page that is not in a tab any more.
+    pub fn retire(&self, page: &WKWebView) {
+        for key in OBSERVED {
+            // SAFETY: `adopt` added this observer.
+            unsafe { page.removeObserver_forKeyPath(self, &NSString::from_str(key)) };
+        }
+        page.removeFromSuperview();
     }
 
     fn load_in_new_page(&self, request: &NSURLRequest, placement: Placement) {
@@ -485,12 +574,13 @@ impl Browser {
     fn open_page(&self, configuration: &WKWebViewConfiguration, placement: Placement) -> Page {
         let page = new_page(configuration, self.content().bounds(), self.mtm());
         self.adopt(&page);
-        self.ivars().tabs.borrow_mut().open(page.clone(), placement);
+        self.change_tabs(|tabs| tabs.open(Tab::awake(page.clone()), placement));
         page
     }
 
     fn adopt(&self, page: &WKWebView) {
-        // SAFETY: the browser lives as long as the app, and `close` removes the observer.
+        self.listen_to_edits(page);
+        // SAFETY: the browser lives as long as the app, and `retire` removes the observer.
         unsafe {
             page.setNavigationDelegate(Some(ProtocolObject::from_ref(self)));
             page.setUIDelegate(Some(ProtocolObject::from_ref(self)));
@@ -527,6 +617,9 @@ impl Browser {
             let frame = unsafe { action.targetFrame() };
             if frame.is_some_and(|frame| unsafe { frame.isMainFrame() }) {
                 self.ivars().blocker.apply(page, Some(&url));
+                let method = request.HTTPMethod();
+                let sending_form = method.is_some_and(|method| method.to_string() != "GET");
+                self.awake(page, |awake| awake.sending_form = sending_form);
             }
             return WKNavigationActionPolicy::Allow;
         }
@@ -541,6 +634,39 @@ impl Browser {
         );
         self.sync();
         WKNavigationActionPolicy::Cancel
+    }
+
+    /// The page is the answer to a form, and loading it means sending the form once more.
+    fn ask_to_send_again(
+        &self,
+        page: &WKWebView,
+        action: &WKNavigationAction,
+        decide: &DynBlock<dyn Fn(WKNavigationActionPolicy)>,
+    ) {
+        let question = Question {
+            title: "¿Enviar el formulario otra vez?".into(),
+            detail: ns_string!(
+                "Esta página es la respuesta a un formulario. Para mostrarla de nuevo hay que volver a enviarlo, y eso podría repetir una compra o cualquier otra acción."
+            ),
+            accept: "Enviar otra vez",
+            can_refuse: true,
+            field: None,
+        };
+        let (this, asking) = (self.retain(), page.retain());
+        let (action, decide) = (action.retain(), decide.copy());
+        self.ask(page, question, move |answer| {
+            if answer.is_some() {
+                return decide.call((this.policy(&asking, &action),));
+            }
+            decide.call((WKNavigationActionPolicy::Cancel,));
+            // After a crash there is nothing behind the question.
+            let is_blank = this.awake(&asking, |awake| awake.document.is_none());
+            if is_blank == Some(true)
+                && let Some(url) = unsafe { action.request() }.URL()
+            {
+                show_error(&asking, &url, "El formulario no se volvió a enviar.");
+            }
+        });
     }
 
     fn page_failed(&self, page: &WKWebView, error: &NSError) {
@@ -562,16 +688,22 @@ impl Browser {
     }
 
     /// Makes the window show what the pages say. Safe to call at any time.
-    fn sync(&self) {
+    pub fn sync(&self) {
         let iv = self.ivars();
-        let (pages, active) = self.pages();
-        let page = &pages[active];
+        let page = &self.page();
         self.show(page);
 
-        let titles: Vec<_> = pages.iter().map(|page| label(page)).collect();
-        iv.window.setTitle(&titles[active]);
+        let (tabs, active) = self.tabs();
+        let titles: Vec<_> = tabs
+            .iter()
+            .map(|tab| Title {
+                text: tab.label(),
+                asleep: tab.page().is_none(),
+            })
+            .collect();
+        iv.window.setTitle(&titles[active].text);
         iv.strip.show(&titles, active, self);
-        iv.strip_holder.setHidden(pages.len() == 1);
+        iv.strip_holder.setHidden(tabs.len() == 1);
         if iv.address.currentEditor().is_none() {
             self.show_address();
         }
@@ -611,7 +743,8 @@ impl Browser {
             return;
         }
         self.dismiss_sheet();
-        for other in self.pages().0.iter().filter(|page| is_here(page)) {
+        let tabs = self.tabs().0;
+        for other in tabs.iter().filter_map(Tab::page).filter(|p| is_here(p)) {
             other.removeFromSuperview();
         }
         page.setFrame(content.bounds());
@@ -629,7 +762,7 @@ impl Browser {
     }
 
     fn show_address(&self) {
-        self.ivars().address.setStringValue(&url(&self.page()));
+        self.ivars().address.setStringValue(&tab::url(&self.page()));
     }
 
     fn focus_page(&self) {
@@ -640,26 +773,6 @@ impl Browser {
         self.window()
             .contentView()
             .expect("a window has a content view")
-    }
-}
-
-/// Empty for a tab where nothing was loaded.
-pub fn url(page: &WKWebView) -> Retained<NSString> {
-    unsafe { page.URL() }
-        .and_then(|url| url.absoluteString())
-        .unwrap_or_default()
-}
-
-fn label(page: &WKWebView) -> Retained<NSString> {
-    let title = unsafe { page.title() }.unwrap_or_default();
-    if !title.is_empty() {
-        return title;
-    }
-    let url = url(page);
-    if url.is_empty() {
-        ns_string!("Nueva pestaña").into()
-    } else {
-        url
     }
 }
 
@@ -799,7 +912,9 @@ fn safari_version() -> String {
 fn new_page(configuration: &WKWebViewConfiguration, frame: NSRect, mtm: MainThreadMarker) -> Page {
     unsafe {
         // What a page blocks depends on its site. Pop-ups come with the controller of their opener.
-        configuration.setUserContentController(&WKUserContentController::new(mtm));
+        let controller = WKUserContentController::new(mtm);
+        sleep::watch_edits(&controller);
+        configuration.setUserContentController(&controller);
         let page =
             WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), frame, configuration);
         page.setAutoresizingMask(

@@ -29,6 +29,8 @@ pub enum Command {
 pub enum Request {
     Do(Command),
     State,
+    /// The same as the signal of the system, which cannot be provoked without root.
+    Pressure,
     Js(String),
     /// A real mouse click, in CSS pixels of the page in front. Clicks made by scripts carry no modifier keys.
     Click {
@@ -44,6 +46,7 @@ impl Request {
         match verb {
             "do" => parse_command(rest).map(Self::Do),
             "state" => Ok(Self::State),
+            "pressure" => Ok(Self::Pressure),
             "js" => Ok(Self::Js(rest.into())),
             "click" => parse_click(rest).ok_or("click <x> <y> [command]".into()),
             _ => Err(format!("unknown request: {verb}")),
@@ -77,6 +80,7 @@ fn parse_command(text: &str) -> Result<Command, String> {
         "reload" => Command::Reload,
         "stop" => Command::Stop,
         "toggle-blocking" => Command::ToggleBlocking,
+        "zoom-in" => Command::ZoomIn,
         _ => return Err(format!("unknown command: {name}")),
     })
 }
@@ -90,6 +94,7 @@ mod tests {
         let address = Address::from_typed("a.com/x y");
         for (line, request) in [
             ("state", Request::State),
+            ("pressure", Request::Pressure),
             ("js 1 + 1", Request::Js("1 + 1".into())),
             ("do new-tab", Request::Do(Command::NewTab(None))),
             (
