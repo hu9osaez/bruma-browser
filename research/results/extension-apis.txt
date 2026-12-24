@@ -1,0 +1,6 @@
+ubol           names  34  present  27 (79%)  missing: offscreen.closeDocument, offscreen.createDocument, storage.managed, userScripts.configureWorld, userScripts.getScripts, userScripts.register, userScripts.unregister
+darkreader     names  41  present  40 (98%)  missing: fontSettings.getFontList
+bitwarden      names  82  present  67 (82%)  missing: contentScripts.register, management.getSelf, notifications.clear, notifications.create, notifications.onButtonClicked, notifications.onClicked, offscreen.closeDocument, offscreen.createDocument, offscreen.hasDocument, privacy.services, runtime.getContexts, sidePanel.open, sidePanel.setOptions, storage.managed, tabs.executeScript
+violentmonkey  names  31  present  22 (71%)  missing: downloads.cancel, downloads.download, downloads.onChanged, downloads.search, notifications.clear, notifications.create, notifications.onClicked, notifications.onClosed, runtime.getBrowserInfo
+sponsorblock   names  27  present  23 (85%)  missing: contentScripts.register, tabs.executeScript, tabs.insertCSS, webNavigation.onCommitted
+ublock         names  38  present  32 (84%)  missing: runtime.onUpdateAvailable, storage.managed, tabs.move, webNavigation.onCreatedNavigationTarget, webRequest.filterResponseData, webRequest.handlerBehaviorChanged

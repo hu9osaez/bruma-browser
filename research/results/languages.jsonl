@@ -1,0 +1,3 @@
+{"lang": "swift", "binary_kb": 53, "reps": 7, "request_ms": {"median": 222.4, "min": 206.2, "max": 259.5}, "shell_mb": {"median": 21.8, "min": 20.1, "max": 22.2}, "total_mb": {"median": 58.8, "min": 54.7, "max": 59.4}}
+{"lang": "rust", "binary_kb": 296, "reps": 7, "request_ms": {"median": 213.9, "min": 179.2, "max": 229.4}, "shell_mb": {"median": 21.2, "min": 20, "max": 22.1}, "total_mb": {"median": 58.1, "min": 54.6, "max": 58.9}}
+{"lang": "blood", "binary_kb": 165, "reps": 7, "request_ms": {"median": 215.6, "min": 203.8, "max": 254.9}, "shell_mb": {"median": 21.3, "min": 20, "max": 21.8}, "total_mb": {"median": 58.4, "min": 54.6, "max": 58.7}}

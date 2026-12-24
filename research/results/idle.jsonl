@@ -1,0 +1,9 @@
+{"mode":"discard","tabs":11,"mb_before":367.4,"mb_after_discarding_all":63.6,"restore_ms":[117,140,58,68,58,60,91,88,83,89],"state_after":"{\"input\":\"typed\",\"js\":null,\"scroll\":1500,\"url\":\"?page=2\"}"}
+{"mode":"rules","rule_files":0,"tabs":10,"mb":342.7,"shell_mb":25.2,"net_mb":24.6}
+{"mode":"rules","rule_files":3,"tabs":10,"mb":345.4,"shell_mb":25.9,"net_mb":23.7}
+{"mode":"timers","policy":"default","background_tabs":10,"cpu_pct":9.9,"mb":171.2}
+{"mode":"timers","policy":"throttle","background_tabs":10,"cpu_pct":8.9,"mb":177.1}
+{"mode":"timers","policy":"suspend","background_tabs":10,"cpu_pct":9.8,"mb":168.8}
+{"mode":"timers","policy":"none","background_tabs":10,"cpu_pct":10.3,"mb":175.4}
+{"mode":"mixed","tabs":30,"alive":10,"mb":308.4,"procs":14}
+{"mode":"mixed","tabs":30,"alive":10,"mb":305.2,"procs":14}

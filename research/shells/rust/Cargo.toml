@@ -1,0 +1,17 @@
+[package]
+name = "one-window-rust"
+version = "0.0.0"
+edition = "2024"
+publish = false
+[dependencies]
+objc2 = "0.6"
+objc2-foundation = "0.3"
+objc2-app-kit = "0.3"
+objc2-web-kit = "0.3"
+block2 = "0.6"
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+[workspace]

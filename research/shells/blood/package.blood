@@ -1,0 +1,16 @@
+Package {
+    name: "demo"
+    entry: "demo.main"
+    deps: [Dep { name: "objc", source: .Blood, allow_ffi: true }]
+    ffi: Ffi {
+        symbols: [
+            "NSApplication", "NSWindow", "NSString", "NSURL", "NSURLRequest",
+            "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataStore",
+            "sharedApplication", "setActivationPolicy:", "alloc", "new", "run",
+            "initWithContentRect:styleMask:backing:defer:", "setTitle:", "setContentView:", "makeKeyAndOrderFront:",
+            "stringWithUTF8String:", "URLWithString:", "requestWithURL:",
+            "nonPersistentDataStore", "setWebsiteDataStore:", "initWithFrame:configuration:", "loadRequest:",
+        ]
+        macos: Link { frameworks: ["AppKit", "WebKit"] }
+    }
+}

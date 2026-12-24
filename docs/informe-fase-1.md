@@ -1,0 +1,238 @@
+# Bruma: informe de la fase 1
+
+24 de diciembre de 2026. Equipo de prueba: Apple M5, 32 GB, macOS 26.6.2.
+
+Cada afirmación lleva su origen: **[M]** medido aquí, **[C]** citado de una fuente, **[I]** inferido por mí.
+Los scripts y resultados están en [`research/`](../research/README.md).
+
+## 1. Veredicto
+
+**La idea es viable sobre el WebKit que ya trae macOS.** Un shell mínimo con 10 pestañas usa 317 MB. Chrome usa 769 MB con las mismas páginas [M].
+
+| Decisión | Recomendación | Qué me haría cambiarla |
+|---|---|---|
+| Motor | WebKit del sistema (`WKWebView`) | Que un sitio intocable falle en WebKit sin arreglo, o que Linux o Windows sean requisito |
+| Lenguaje | Rust | Que Blood permita crear objetos de macOS de forma segura y salga de pre-alpha |
+| Anuncios | Listas convertidas a reglas de WebKit con `adblock-rust` | Que los anuncios de video sean prioridad: necesitan inyectar scripts |
+| Extensiones | `WKWebExtension`, con una lista de extensiones probadas | Que una extensión intocable dependa de una API que WebKit no tiene |
+| Pestañas inactivas | Descartarlas, no solo congelarlas | Que perder el estado de JavaScript moleste en el uso diario |
+
+El lenguaje no decide el consumo: Swift, Rust y Blood empatan [M]. Lo deciden el motor, las extensiones y cuántas pestañas siguen vivas.
+
+## 2. Evidencia
+
+### 2.1 Memoria por motor [M]
+
+Diez aplicaciones web fijas de [Speedometer](https://github.com/WebKit/Speedometer), cada pestaña en su propio sitio local. Se suman todos los procesos con el contador del kernel (`phys_footprint`). Mediana y rango de 3 rondas.
+
+| Browser | 1 pestaña | 10 pestañas | 30 pestañas | Cada pestaña extra |
+|---|---|---|---|---|
+| **WebKit** (shell mínimo) | 101 MB (101-102) | 317 MB (310-334) | 875 MB (815-926) | 27 MB |
+| Servo 0.9.0 (`servoshell`) | 448 MB (444-452) | 730 MB (727-753) | 1303 MB (1298-1316) | 29 MB |
+| Brave (Chromium 159) | 318 MB (317-320) | 692 MB (671-719) | 1364 MB (1355-1392) | 36 MB |
+| Chrome 150 | 421 MB (420-428) | 769 MB (761-776) | 1698 MB (1692-1820) | 44 MB |
+| CEF 156 (`cefclient`) | 496 MB (470-506) | 925 MB (904-955) | 1937 MB (1882-1937) | 50 MB |
+
+- La comparación más justa es WebKit contra CEF, porque ambos son shells sin funciones de browser: **317 contra 925 MB**.
+- Chrome y Brave son productos completos. Bruma va a pesar más que este shell cuando tenga interfaz.
+
+**Sitios reales [M].** Seis portadas públicas, sin sesión: The Guardian, CNN, Emol, La Tercera, The Verge y Wikipedia. Cambian en cada carga, así que sirven como control y no como benchmark.
+
+| | Memoria | CPU en reposo |
+|---|---|---|
+| **WebKit con bloqueo de anuncios** | 768 MB (750-813) | 1,5% |
+| WebKit sin bloqueo | 978 MB (943-1010) | 1,9% |
+| Chrome, sin bloqueo | 1853 MB (1782-1978) | 6,1% |
+
+La ventaja se mantiene con sitios reales, y bloquear anuncios ahorra otro 21%.
+
+### 2.2 Interop: ¿los sitios se ven como en Chrome y Safari? [M]
+
+Resultados por archivo de [Web Platform Tests](https://web-platform-tests.org/), todos en la misma revisión (`378208ebc4`, 18-12-2026). Son 128.920 archivos que corrieron los cinco motores.
+
+| Motor | Archivos que pasan completos | Del núcleo que Chrome y Safari pasan ambos |
+|---|---|---|
+| Chrome 162 | 93,5% | 100% |
+| Firefox 164 | 85,7% | 96,5% |
+| Safari 259 preview | 84,8% | 100% |
+| Ladybird | 82,7% | 94,0% |
+| Servo 0.9.0 | 72,2% | 83,6% |
+
+- Con WebKit, **Bruma se comporta como Safari por definición** y pasa el 88,6% de lo que pasa Chrome.
+- Lo que Chrome pasa y Safari no se concentra en `css-gaps`, WebNN, saltos de página en CSS, CSS Grid y partes de HTML.
+- Servo falla 1 de cada 6 archivos del núcleo común. No sirve todavía para uso diario [I].
+
+### 2.3 Lenguaje [M]
+
+La misma ventana con un `WKWebView`, 7 repeticiones.
+
+| | Memoria del shell | Inicio a primera petición | Binario | Resultado |
+|---|---|---|---|---|
+| Swift | 21,8 MB | 222 ms | 53 KB | Sin problemas |
+| Rust | 21,2 MB | 214 ms | 296 KB | Sin problemas |
+| Blood 0.0.22 | 21,3 MB | 216 ms | 165 KB | Funciona, con una salida insegura |
+
+**Dónde se queda corto Blood:**
+- Sus tipos seguros no permiten crear una ventana o un `WKWebView`. `blood check` aprueba el programa y `blood build` lo rechaza (`LinearAtExit`). Tuve que usar referencias sin control de memoria, justo lo que el lenguaje promete evitar.
+- Su README lo declara pre-alpha y sin compatibilidad antes de la 1.0 [[C](https://github.com/anomalyco/blood)]. Publicó 4 versiones en 3 días.
+- Su verificador de memoria [aún acepta algunos programas inseguros](https://github.com/anomalyco/blood/blob/HEAD/.github/SECURITY.md) [C].
+
+**Por qué Rust:** desde Rust cargué uBlock Origin Lite y Dark Reader, y ambas actuaron sobre la página [M]. Además, `adblock-rust` ya es una librería de Rust. Swift rinde igual, pero sumaría un segundo lenguaje para el bloqueo.
+
+### 2.4 Extensiones de Chrome sobre WebKit [M]
+
+Paquetes oficiales sin modificar, con todos los permisos concedidos. Una extensión de control propia confirmó que la prueba detecta inyección y bloqueo.
+
+| Extensión | ¿Funciona? | Comprobado | API de Chrome presentes | Memoria extra a los 9 s / 75 s |
+|---|---|---|---|---|
+| uBlock Origin Lite | Sí | Bloqueó Google Analytics | 27 de 34 | +114 / +22 MB |
+| Dark Reader | Sí | Oscureció la página | 40 de 41 | +23 / +33 MB |
+| Bitwarden | Abre | Llega a la pantalla de inicio de sesión | 67 de 82 | +200 / +223 MB |
+| SponsorBlock | Abre | Solo su ventana, no probada en YouTube | 23 de 27 | +6 / +1 MB |
+| Violentmonkey | **No** | Su proceso de fondo no arranca: falta `notifications` | 22 de 31 | |
+| uBlock Origin (MV2) | **No** | Carga, pero no bloqueó | 32 de 38 | |
+
+- **Bitwarden necesita un ajuste nuestro:** sin `Version/26.6 Safari/605.1.15` en el user agent, no reconoce el browser y se cae.
+- **Las API que más faltan:** `notifications`, `offscreen`, `sidePanel`, `userScripts`, `downloads` y `storage.managed`.
+- **Poner sustitutos vacíos no alcanzó** para Violentmonkey: falló después, al consultar el permiso `downloads`.
+- **Una extensión puede pesar más que muchas pestañas.** Bitwarden equivale a unas 8.
+
+Las cifras a 9 s son la mediana de 3 rondas; las de 75 s, una sola.
+
+### 2.5 Bloqueo de anuncios [M]
+
+EasyList y EasyPrivacy del 24-12-2026, convertidas con `adblock-rust` 0.14.
+
+| Medida | Resultado |
+|---|---|
+| Filtros convertidos | 141.380 de 142.069 (99,5%) |
+| Coincidencia con el motor de Brave | **99,0%** de 2.981 peticiones reales |
+| Anuncios que Brave bloquea y WebKit deja pasar | 0 |
+| Peticiones que solo WebKit bloqueó | 29 |
+| Compilar las reglas | 3,3 s en total, una vez por actualización |
+| Memoria extra con 10 pestañas | 3 MB, una medición |
+| Motor de Brave dentro de la app, como alternativa | 40 MB |
+
+Bloquear de forma nativa cuesta mucho menos que cargar uBlock Origin Lite.
+
+La comparación repitió 120 páginas grabadas dentro de WebKit real. Otras 1.300 peticiones no se pudieron comparar porque tampoco salieron en la corrida sin reglas.
+
+### 2.6 Pestañas inactivas [M]
+
+- **30 pestañas con 20 descartadas usan 307 MB** (dos rondas: 305 y 308). Todas vivas usan 875 MB.
+- **Descartar 11 pestañas bajó de 367 a 64 MB.**
+- **Volver tardó 86 ms** de mediana (58-140), con páginas locales. En internet será más.
+- **Se conservó:** el texto escrito en un campo simple, el scroll y la dirección.
+- **Se perdió:** todo el estado de JavaScript. Un editor o un chat vuelve a cargar.
+- **Congelar no aportó:** la política `suspend` de WebKit gastó lo mismo que la normal, cerca de 10% de CPU con 10 pestañas ocupadas.
+
+### 2.7 Video protegido y plataforma [M]
+
+Un `WKWebView` ofrece FairPlay, H.264, VP9, AV1, WebGPU y service workers. **No ofrece Widevine ni notificaciones push.** No probé reproducción real en Netflix u otros.
+
+## 3. Arquitectura propuesta
+
+```
+┌──────────────── Bruma (Rust) ────────────────┐
+│ Ventana, pestañas y barra (AppKit)           │
+│ Gestor de memoria: qué descartar y cuándo    │
+│ Bloqueo: adblock-rust convierte las listas   │
+│ Extensiones: permisos, catálogo, API extra   │
+│ Quirks: user agent y ajustes por dominio     │
+└───────────────────┬──────────────────────────┘
+                    │ API pública de WebKit
+┌───────────────────┴──────────────────────────┐
+│ WebKit de macOS: red, GPU y un proceso       │
+│ de contenido por pestaña                     │
+└──────────────────────────────────────────────┘
+```
+
+- **Solo API pública.** WebKit se actualiza con macOS, así que los parches de seguridad del motor no dependen de Bruma [I].
+- **La interfaz es nativa.** Una interfaz hecha en HTML sumaría otro proceso de contenido, unos 27 MB [I].
+- **El gestor de memoria es el núcleo del producto.** Descarta la pestaña menos usada según la presión de memoria. Nunca toca las que tienen audio, descargas o están fijadas.
+- **Las extensiones muestran su costo.** El usuario debe ver cuánta memoria usa cada una.
+
+## 4. La alfa
+
+**Entra:**
+1. Ventana, pestañas, barra de direcciones, historial, descargas y restaurar sesión.
+2. Bloqueo de anuncios y rastreadores activo por defecto, con interruptor por sitio y actualización de listas.
+3. Descarte automático de pestañas, con lista de excepciones.
+4. Cuatro extensiones probadas: uBlock Origin Lite, Dark Reader, SponsorBlock y Bitwarden, instaladas desde archivo.
+5. Panel de consumo por pestaña y por extensión.
+6. Registro de quirks por dominio, con motivo y fecha de revisión.
+7. Inspector web de WebKit.
+
+**Queda fuera:**
+- Sincronización, perfiles múltiples y gestor de contraseñas propio.
+- Instalar directo desde Chrome Web Store.
+- Violentmonkey, uBlock Origin clásico y otras extensiones que dependan de API ausentes.
+- Anuncios dentro de videos, Widevine y notificaciones push.
+- Linux y Windows.
+
+## 5. Presupuesto de rendimiento
+
+Si una versión pasa un límite, no se publica. Los límites parten de lo medido más un margen para la interfaz, y el margen es criterio mío.
+
+| Medida | Medido en el shell | Límite de la alfa | Referencia |
+|---|---|---|---|
+| 1 pestaña | 101 MB | 150 MB | Chrome: 421 MB |
+| 10 pestañas vivas | 317 MB | 400 MB | Chrome: 769 MB |
+| 30 pestañas, 20 descartadas | 307 MB | 450 MB | Chrome, todas vivas: 1698 MB |
+| Bloqueo de anuncios | 3 MB | 10 MB | Motor de Brave: 40 MB |
+| CPU en reposo, 10 pestañas | 0,03% | 1% | Chrome: 0,15% |
+| Inicio a primera petición | 214 ms | 400 ms | |
+| Recuperar una pestaña local | 86 ms | 300 ms | |
+| WPT | Igual a Safari | Ningún archivo menos que Safari | |
+
+Las extensiones se miden aparte, porque una sola puede superar todo el margen.
+
+## 6. Riesgos
+
+| Riesgo | Por qué importa | Cómo se prueba pronto |
+|---|---|---|
+| **Orion ya existe** | Usa WebKit, bloquea anuncios y corre extensiones de Chrome. Declara [cerca del 70% de las API](https://help.kagi.com/orion/browser-extensions/macos-extensions.html) [C] | Medirlo con `research/bench` y definir la diferencia |
+| Inicio de sesión de Google | Anunció [bloqueos a browsers embebidos](https://security.googleblog.com/2019/04/better-protection-against-man-in-middle.html) en 2019 [C] | Entrar con una cuenta de prueba en la etapa 1 |
+| Passkeys | Un browser necesita un [permiso que Apple aprueba caso a caso](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.web-browser.public-key-credential) y lo pide una cuenta de organización [C] | Pedirlo en la etapa 1. Sin él, los inicios con passkey pueden fallar |
+| Sitios hechos solo para Chrome | WebKit no pasa el 11,4% de lo que Chrome pasa en WPT | Lista de sitios intocables y quirks |
+| Licencias | EasyList es [GPLv3 o CC BY-SA](https://easylist.to/pages/licence.html); Lightpanda es AGPL-3.0 [C] | Descargar listas en vez de incluirlas, y no copiar código AGPL |
+| Fingerprinting | Un browser poco común se identifica más fácil [I] | Comparar con FingerprintJS antes de la beta |
+
+## 7. Etapas
+
+Cada etapa termina con una prueba, no con una fecha.
+
+1. **Shell en Rust.** Pestañas, navegación y benchmark en CI. *Listo cuando* cumple los límites de 1 y 10 pestañas, y se puede entrar a Google.
+2. **Bloqueo nativo.** *Listo cuando* coincide 99% o más con el motor de Brave.
+3. **Gestor de memoria.** *Listo cuando* 30 pestañas quedan bajo 450 MB y no se pierde texto escrito.
+4. **Extensiones.** *Listo cuando* las cuatro funcionan en uso real, incluido desbloquear Bitwarden.
+5. **Alfa privada.** *Listo cuando* la usas una semana como browser principal sin volver al anterior.
+6. **Después:** `notifications` y `offscreen`, más extensiones y más plataformas.
+
+## 8. Qué tomar de cada referencia
+
+| Proyecto | Qué aporta |
+|---|---|
+| [Blood](https://github.com/anomalyco/blood) ([sitio](https://blood-lang.org/)) | Repetir la prueba de la ventana cuando madure. Queda en `research/shells/blood` |
+| [Ladybird](https://github.com/LadybirdBrowser/ladybird) | Ya [descarga pestañas de fondo](https://github.com/LadybirdBrowser/ladybird/releases/tag/2026.48.0), un buen modelo para el gestor de memoria. Su motor es el que más se acerca a los grandes |
+| [Lightpanda](https://github.com/lightpanda-io/browser) | Ahorra porque es headless y solo dibuja texto. Ese ahorro no se traslada a una ventana |
+| [Obscura](https://github.com/h4ckf0r0day/obscura) | Headless en Rust con V8. Útil para automatizar pruebas, no como motor |
+| [Moli](https://github.com/lexmount/moli) | Calcula layout solo cuando se pide. La idea sirve: no gastar en lo que no se ve |
+| [Chromium](https://github.com/chromium/chromium) | Referencia de compatibilidad y de API de extensiones |
+| [Brave](https://github.com/brave/brave-core) | `adblock-rust` y su corpus de peticiones, ya usados aquí |
+| [FingerprintJS](https://github.com/fingerprintjs/fingerprintjs) | Prueba de privacidad antes de la beta |
+
+## 9. Decisiones que son tuyas
+
+1. **¿En qué se diferencia Bruma de Orion?** Mi propuesta: el browser que muestra y limita su propio consumo.
+2. **¿Qué sitios y extensiones son intocables?** Reemplazan la lista provisional de la alfa.
+3. **¿Habrá Linux o Windows?** `WKWebView` solo existe en plataformas de Apple. Decidirlo tarde obliga a rehacer la capa del motor.
+4. **¿Cuánta seguridad cambiar por memoria?** Compartir procesos entre pestañas ahorra, pero debilita el aislamiento. Yo partiría sin compartir.
+
+## 10. Límites de este informe
+
+- Una sola máquina y 3 rondas por browser. No medí Safari, para no tocar tu perfil, ni Orion, porque no está instalado.
+- Chrome 150 es más antiguo que Brave 159 y CEF 156.
+- WPT usa Safari 259 preview y Chrome en Linux, no las versiones de este equipo.
+- No probé inicio de sesión, Netflix, anuncios de YouTube ni uso prolongado.
+- La memoria de las reglas y la de las extensiones a los 75 s se midieron una sola vez.

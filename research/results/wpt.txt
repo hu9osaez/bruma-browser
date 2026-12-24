@@ -1,0 +1,41 @@
+files run by all engines: 128920
+
+engine     all files passed    subtests passed
+chrome    120526  93.5%   2233311/2285542 97.7%
+safari    109384  84.8%   2163401/2267535 95.4%
+firefox   110516  85.7%   2176189/2272812 95.7%
+ladybird  106617  82.7%   2201521/2271479 96.9%
+servo      93072  72.2%   2029204/2232608 90.9%
+
+shared core (Chrome AND Safari pass): 106808 files
+firefox   96.5%
+ladybird  94.0%
+servo     83.6%
+
+Chrome-only passes: 13718   Safari-only passes: 2576   Safari covers 88.6% of what Chrome passes
+
+largest areas Chrome passes and Safari does not:
+  html                                2249 of 10380
+  css/css-gaps                         595 of 668
+  webnn                                565 of 566
+  css/css-break                        542 of 1316
+  css/css-grid                         532 of 2661
+  webdriver                            426 of 562
+  css/css-overflow                     298 of 968
+  speculation-rules                    280 of 417
+  css/css-text                         232 of 1752
+  svg                                  227 of 1503
+  dom                                  211 of 845
+  css/css-multicol                     198 of 722
+  css/CSS2                             188 of 6259
+  content-security-policy              177 of 908
+
+largest areas of the shared core Servo fails:
+  html                                1609 of 8131
+  css/css-grid                         986 of 2129
+  svg                                  935 of 1276
+  css/css-break                        570 of 774
+  navigation-api                       481 of 486
+  css/css-writing-modes                473 of 1193
+  css/css-anchor-position              418 of 499
+  css/css-view-transitions             399 of 422

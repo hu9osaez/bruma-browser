@@ -1,0 +1,3 @@
+<!doctype html><title>probe</title><body style="background:#fff;color:#000"><h1>Probe page</h1><p>Plain white page.</p>
+<script>window.probe=async()=>{const s=u=>new Promise(r=>{const e=document.createElement('script');e.src=u;e.onload=()=>r('loaded');e.onerror=()=>r('blocked');document.head.append(e);setTimeout(()=>r('timeout'),6000)});
+return{analytics:await s('https://www.google-analytics.com/analytics.js'),control:await s('https://code.jquery.com/jquery-3.7.1.min.js'),control_ext:document.documentElement.dataset.control||null,bg:getComputedStyle(document.body).backgroundColor,darkreader:document.querySelectorAll('.darkreader').length}}</script>

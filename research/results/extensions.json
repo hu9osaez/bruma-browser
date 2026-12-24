@@ -1,0 +1,103 @@
+[
+ {
+  "access": "true injected=true",
+  "background": "ok",
+  "context_errors": [],
+  "dir": "bitwarden",
+  "manifest_errors": [],
+  "mv": 3,
+  "name": "Bitwarden Password Manager",
+  "page": "{\"analytics\":\"loaded\",\"control\":\"loaded\",\"control_ext\":null,\"bg\":\"rgb(255, 255, 255)\",\"darkreader\":0}",
+  "popup": "Welcome to Bitwarden Create your account or log in Create account Log in",
+  "popup_errors": "[]",
+  "sw_error": "none"
+ },
+ {
+  "access": "true injected=true",
+  "background": "ok",
+  "context_errors": [
+   "Missing or empty `description` manifest entry."
+  ],
+  "dir": "control",
+  "manifest_errors": [
+   "Missing or empty `description` manifest entry."
+  ],
+  "mv": 3,
+  "name": "Control",
+  "page": "{\"analytics\":\"blocked\",\"control\":\"loaded\",\"control_ext\":\"injected\",\"bg\":\"rgb(255, 255, 255)\",\"darkreader\":0}",
+  "popup": "Control popup",
+  "popup_errors": "[]",
+  "sw_error": "none"
+ },
+ {
+  "access": "true injected=true",
+  "background": "ok",
+  "context_errors": [],
+  "dir": "darkreader",
+  "manifest_errors": [],
+  "mv": 3,
+  "name": "Dark Reader",
+  "page": "{\"analytics\":\"loaded\",\"control\":\"loaded\",\"control_ext\":null,\"bg\":\"rgb(24, 26, 27)\",\"darkreader\":9}",
+  "popup": "Loading, please wait Dark Reader s01.localhost:8765 Configure website toggling On Off Configure automation Filter Site list More Dark Light ",
+  "popup_errors": "[]",
+  "sw_error": "none"
+ },
+ {
+  "access": "true injected=false",
+  "background": "ok",
+  "context_errors": [],
+  "dir": "sponsorblock",
+  "manifest_errors": [],
+  "mv": 3,
+  "name": "SponsorBlock for YouTube - Skip Sponsorships",
+  "page": "{\"analytics\":\"loaded\",\"control\":\"loaded\",\"control_ext\":null,\"bg\":\"rgb(255, 255, 255)\",\"darkreader\":0}",
+  "popup": "SponsorBlock No YouTube video found. If this is incorrect, refresh the tab. Skipping is enabled Options Submit Hint: You can setup keybinds ",
+  "popup_errors": "[]",
+  "sw_error": "none"
+ },
+ {
+  "access": "true injected=true",
+  "background": "ok",
+  "context_errors": [],
+  "dir": "uBlock0.chromium",
+  "manifest_errors": [],
+  "mv": 2,
+  "name": "uBlock Origin",
+  "page": "{\"analytics\":\"loaded\",\"control\":\"loaded\",\"control_ext\":null,\"bg\":\"rgb(255, 255, 255)\",\"darkreader\":0}",
+  "popup": "­ ⋯ More",
+  "popup_errors": "[\"Error: Invalid call to i18n.getMessage(). The 'name' value is invalid, because it cannot be empty.\",\"rejected: undefined is not an object (evaluating 'string.split')\"]",
+  "sw_error": "none"
+ },
+ {
+  "access": "true injected=true",
+  "background": "ok",
+  "context_errors": [],
+  "dir": "ubol",
+  "manifest_errors": [],
+  "mv": 3,
+  "name": "uBlock Origin Lite",
+  "page": "{\"analytics\":\"blocked\",\"control\":\"loaded\",\"control_ext\":null,\"bg\":\"rgb(255, 255, 255)\",\"darkreader\":0}",
+  "popup": "s01.localhost filtering mode optimal On this website Remove an element Create a custom filter Report an issue",
+  "popup_errors": "[]",
+  "sw_error": "none"
+ },
+ {
+  "access": "true injected=false",
+  "background": "no answer in 15 s",
+  "context_errors": [
+   "Empty or invalid command in the `commands` manifest entry.",
+   "The background content failed to load due to an error.",
+   "Unable to find \"get-data.js\" in the extension’s resources. It is an invalid path."
+  ],
+  "dir": "violentmonkey",
+  "manifest_errors": [
+   "Empty or invalid command in the `commands` manifest entry."
+  ],
+  "mv": 3,
+  "name": "Violentmonkey",
+  "page": "{\"analytics\":\"loaded\",\"control\":\"loaded\",\"control_ext\":null,\"bg\":\"rgb(255, 255, 255)\",\"darkreader\":0}",
+  "popup": "Violentmonkey 2.50.0 MV3 violentmonkey.github.io",
+  "popup_errors": "[\"webkit-extension://bfc44fba-1d20-4c64-adeb-c8a51aadb626/get-data.js?popup\"]",
+  "sw_error": "none"
+ }
+]
