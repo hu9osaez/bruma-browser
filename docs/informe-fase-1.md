@@ -81,7 +81,44 @@ La misma ventana con un `WKWebView`, 7 repeticiones.
 
 ### 2.4 Extensiones de Chrome sobre WebKit [M]
 
-Paquetes oficiales sin modificar, con todos los permisos concedidos. Una extensión de control propia confirmó que la prueba detecta inyección y bloqueo.
+**En Bruma, las cuatro de la alfa funcionan en uso real** (etapa 4, paquetes oficiales para Chrome):
+
+| Extensión | Versión | Qué se comprobó |
+|---|---|---|
+| uBlock Origin Lite | 2026.1223.54 | Bloquea clarity.ms y cambia `analytics.js` por una copia inofensiva, como en Chrome |
+| Dark Reader | 4.9.138 | Oscurece example.com |
+| SponsorBlock | 6.1.7 | En un video real de YouTube salta del segundo 37,8 al 61,6 |
+| Bitwarden | 2026.11.2 | Inicia sesión, se bloquea, se desbloquea en 264-277 ms y llena un formulario |
+
+Comando: `node bench/extensions.mjs <paquetes> <cuenta de prueba>`, dos corridas completas seguidas. La cuenta es inventada y su servidor es un Vaultwarden local. No probé una cuenta real de bitwarden.com.
+
+WebKit difiere de Chrome en puntos que rompían estas extensiones. Bruma los corrige para todas:
+
+- **Un WebSocket en un service worker deja pegado a WebKit.** Bruma lo hace fallar de inmediato. Bitwarden sigue sincronizando, pero sin avisos al instante.
+- **WebKit ignora `requestDomains` junto a `regexFilter`.** Una regla para un solo sitio actuaría en todos. Bruma la adapta o la descarta.
+- **Los desvíos de red piden un permiso que Chrome no exige.** Sin él, uBlock Origin Lite no puede poner sus copias inofensivas.
+- **WebKit avisa «recién instalada» en cada reinicio de la extensión.** Bitwarden abriría su página de bienvenida cada vez que se bloquea.
+- **Consultar un permiso desconocido lanza un error.** Chrome responde que no.
+- **Faltan `Symbol.dispose` y `chrome.scripting.ExecutionWorld`**, y leer `getViews` en un worker cierra WebKit.
+
+**Memoria: gastan mucho mientras las usas y poco después.** Con las cuatro recién usadas, Bruma completo ocupa 656 MB (654-660). Cuando todas descansan baja a 127 MB (126-128). Sin extensiones son 81 MB (77-82).
+
+| Extensión | Recién usada | Descansa a los |
+|---|---|---|
+| uBlock Origin Lite | 25 MB (24-25) | 24 s |
+| Dark Reader | 50 MB (50-56) | 27 s |
+| SponsorBlock | 58 MB (58-59) | 149 s |
+| Bitwarden, sin cuenta | 283 MB (280-283) | 29 s |
+
+Comando: `node bench/extensions-memory.mjs <paquetes>`, 3 repeticiones, mediana y rango, con example.com abierta. Con la sesión iniciada, Bitwarden llegó a 396-419 MB en 2 corridas de `extensions.mjs`.
+
+- **Al descansar, WebKit cierra el proceso de la extensión.** Lo hace tras unos 30 s sin uso. Si queda una conexión abierta o una respuesta pendiente, espera hasta 2 minutos [C, código de WebKit]. Eso explica el tiempo de SponsorBlock [I].
+- **Dark Reader y Bitwarden despiertan cada minuto, por unos 30 s.** Lo medí en 160 s, juntas y por separado, y vuelven con unos 35 y 127 MB. Lo piden ellas: Dark Reader crea una alarma de 1 minuto y Bitwarden revisa cada minuto si debe bloquearse [C, código de sus paquetes].
+- **Abrir Bruma con las cuatro instaladas cuesta por un momento.** Usó 493 MB a los 10 s y 167 MB cuando descansaron, en una sola corrida.
+
+**Límites conocidos.** Faltan los atajos de teclado de las extensiones y sus opciones en el menú del botón. uBlock Origin Lite no muestra su página de aviso en sitios peligrosos, y su versión para Safari también la trae apagada [C]. Bruma no verifica la firma de los `.crx`.
+
+La tabla que sigue es la exploración de la fase 1, con un prototipo. Usó paquetes oficiales sin modificar, con todos los permisos concedidos. Una extensión de control propia confirmó que la prueba detecta inyección y bloqueo.
 
 | Extensión | ¿Funciona? | Comprobado | API de Chrome presentes | Memoria extra a los 9 s / 75 s |
 |---|---|---|---|---|
@@ -158,7 +195,7 @@ Un `WKWebView` ofrece FairPlay, H.264, VP9, AV1, WebGPU y service workers. **No 
 └──────────────────────────────────────────────┘
 ```
 
-- **Solo API pública.** WebKit se actualiza con macOS, así que los parches de seguridad del motor no dependen de Bruma [I].
+- **Solo API pública, con una excepción.** WebKit se actualiza con macOS, así que los parches de seguridad del motor no dependen de Bruma [I]. La memoria de cada extensión usa dos nombres privados, `_backgroundWebView` y `_webProcessIdentifier`, porque ninguna API pública la entrega. Si Apple los quita, la ventana Extensiones solo deja de mostrar ese número.
 - **La interfaz es nativa.** Una interfaz hecha en HTML sumaría otro proceso de contenido, unos 27 MB [I].
 - **El gestor de memoria es el núcleo del producto.** Duerme las pestañas que no usas, y más cuando macOS se queda sin memoria. Nunca toca las que tienen audio, cámara, texto sin enviar o la respuesta a un formulario. Descargas y pestañas fijadas se suman cuando existan.
 - **Las extensiones muestran su costo.** El usuario debe ver cuánta memoria usa cada una.
@@ -185,22 +222,24 @@ Un `WKWebView` ofrece FairPlay, H.264, VP9, AV1, WebGPU y service workers. **No 
 
 Si una versión pasa un límite, no se publica. Los límites parten de lo medido en el prototipo más un margen para la interfaz, y el margen es criterio mío.
 
-| Medida | Medido en la app, etapa 3 | Límite de la alfa | Referencia |
+| Medida | Medido en la app, etapa 4 | Límite de la alfa | Referencia |
 |---|---|---|---|
-| 1 pestaña | 98 MB (97-123) | 150 MB | Chrome: 421 MB |
-| 10 pestañas vivas | 333 MB (331-428) | 400 MB | Chrome: 769 MB |
-| 30 pestañas, 20 dormidas | 382 MB (372-383) | 450 MB | Chrome, todas vivas: 1698 MB |
+| 1 pestaña | 120 MB (100-138) | 150 MB | Chrome: 421 MB |
+| 10 pestañas vivas | 352 MB (334-353) | 400 MB | Chrome: 769 MB |
+| 30 pestañas, 20 dormidas | 406 MB (405-421) | 450 MB | Chrome, todas vivas: 1698 MB |
 | Bloqueo de anuncios | 0,9 MB | 10 MB | Motor de Brave: 40 MB |
-| CPU en reposo, 10 pestañas | 0,16% (0,06-0,76) | 1% | Chrome: 0,15% |
-| Inicio a primera petición | 218 ms (196-248) | 400 ms | |
-| Despertar una pestaña local | 114 ms (80-229) | 300 ms | |
+| CPU en reposo, 10 pestañas | 0,22% (0,20-0,24) | 1% | Chrome: 0,15% |
+| Inicio a primera petición | 219 ms (215-258) | 400 ms | |
+| Despertar una pestaña local | 97 ms (89-174) | 300 ms | |
 | WPT | Igual a Safari | Ningún archivo menos que Safari | |
 
 Comando: `node bench/gate.mjs`, 24-12-2026, macOS 26.6.2, Apple M5. Medianas y rango de 5 repeticiones, salvo inicio (10), 30 pestañas (3) y despertar (15).
 
+**El soporte de extensiones casi no cuesta memoria mientras no instalas ninguna.** En la etapa 3 una pestaña dio 98 MB y ahora 120, así que comparé las dos versiones por turnos, en 4 pares. Con 10 pestañas usan lo mismo: 349 MB (346-351) la anterior y 348 (331-372) la nueva. Con una, la nueva suma 0,5 MB sin contar el proceso gráfico de WebKit, que por sí solo varía unos 40 MB entre corridas. En 2 de los 4 pares, con 10 pestañas, los demás procesos sumaron 15 MB más, y no encontré por qué.
+
 **La carga del equipo cambia el resultado.** Con el equipo muy ocupado (carga 22-25) la misma versión pasó el límite de 10 pestañas, con 405 MB (375-413), y usó 447 MB (392-447) con 30. La versión anterior a la etapa 3 varía igual. En 5 pares medidos al mismo tiempo, la diferencia entre las dos fue de -23 a +4 MB. No encontré qué parte de WebKit retiene esa memoria.
 
-Las extensiones se miden aparte, porque una sola puede superar todo el margen.
+Las extensiones se miden aparte, porque una sola puede superar todo el margen. Los números están en la sección 2.4.
 
 ## 6. Riesgos
 
@@ -224,6 +263,7 @@ Cada etapa termina con una prueba, no con una fecha.
 3. **Gestor de memoria.** *Listo cuando* 30 pestañas quedan bajo 450 MB y no se pierde texto escrito.
    **Hecha.** 382 MB, y volver a una pestaña tarda 114 ms. Falta ver la señal real de poca memoria de macOS y probar cámara, micrófono y pantalla completa.
 4. **Extensiones.** *Listo cuando* las cuatro funcionan en uso real, incluido desbloquear Bitwarden.
+   **Hecha.** Se instalan desde un archivo, dicen antes qué podrán hacer, y se apagan o quitan desde su ventana, que muestra cuánta memoria usan.
 5. **Alfa privada.** Suma historial, descargas y restaurar sesión, que ninguna etapa anterior cubre. *Listo cuando* la usas una semana como browser principal sin volver al anterior.
 6. **Después:** `notifications` y `offscreen`, y más extensiones.
 
@@ -256,4 +296,5 @@ Quedan abiertas:
 - Chrome 150 es más antiguo que Brave 159 y CEF 156.
 - WPT usa Safari 259 preview y Chrome en Linux, no las versiones de este equipo.
 - No probé inicio de sesión, Netflix, anuncios de YouTube ni uso prolongado.
-- La memoria de las reglas y la de las extensiones a los 75 s se midieron una sola vez.
+- La memoria de las reglas y la de las extensiones del prototipo a los 75 s se midieron una sola vez.
+- Las extensiones se probaron con los paquetes del 24-12-2026. Una versión nueva puede pedir algo que WebKit no tiene.
