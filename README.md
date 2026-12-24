@@ -15,7 +15,7 @@ open build/Bruma.app
 
 ## Bloqueo de anuncios
 
-Bruma baja EasyList y EasyPrivacy la primera vez que se abre y las renueva cada 4 días. Hasta que termina esa primera descarga, unos 10 segundos, los anuncios se ven. El escudo de la barra apaga el bloqueo en el sitio que estás viendo.
+Bruma baja EasyList, EasyPrivacy y EasyList Spanish la primera vez que se abre y las renueva cada 4 días. Hasta que termina esa primera descarga los anuncios se ven. Tarda unos 10 segundos, y hasta un minuto con el equipo ocupado. El escudo de la barra apaga el bloqueo en el sitio que estás viendo.
 
 La conversión de las listas ocurre en un proceso aparte (`bruma --update-lists`) porque deja unos 170 MB ocupados en el proceso que la hace.
 

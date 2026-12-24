@@ -110,7 +110,7 @@ Las cifras a 9 s son la mediana de 3 rondas; las de 75 s, una sola.
 | La misma prueba sin EasyPrivacy, como control | 83,1% |
 | Memoria que agrega a una página abierta | 0,9 MB de mediana (0,5-1,4), 5 pares de apps con y sin listas |
 | Motor de Brave dentro de la app, como alternativa | 40 MB |
-| Espacio en disco de las reglas compiladas | 56 MB |
+| Espacio en disco de las reglas compiladas, con dos listas | 53 MB |
 
 Comando: `node bench/blocking.mjs`. Visita cada página dentro de Bruma, con y sin listas. Da lo mismo con las listas del 10-11-2026 y con las del 24-12-2026.
 
@@ -121,7 +121,7 @@ Comando: `node bench/blocking.mjs`. Visita cada página dentro de Bruma, con y s
 
 La prueba compara peticiones de red. No mide si quedan espacios vacíos en la página ni los anuncios dentro de videos.
 
-**Las dos listas cubren poco los sitios en español.** En `emol.com` se bloquean 4 servidores de rastreo, pero queda un anuncio que sirve el propio sitio. EasyList Spanish sí lo incluye.
+**Se sumó EasyList Spanish el 24-12-2026.** Con las dos listas originales quedaba en `emol.com` un anuncio que sirve el propio sitio, y con la tercera desaparece. La coincidencia sigue en 100% de 3.497 peticiones. En disco ocupa 55 MB.
 
 ### 2.6 Pestañas inactivas [M]
 

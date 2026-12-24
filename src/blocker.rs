@@ -42,10 +42,15 @@ impl Source {
             .ok()
             .and_then(|url| url.to_file_path())
             .expect("a user has an Application Support folder");
-        let url = |name| format!("https://easylist.to/easylist/{name}.txt");
         Self {
             folder: support.join("app.bruma.Bruma/blocking"),
-            urls: ["easylist", "easyprivacy"].map(url).into(),
+            urls: [
+                "https://easylist.to/easylist/easylist.txt",
+                "https://easylist.to/easylist/easyprivacy.txt",
+                "https://easylist-downloads.adblockplus.org/easylistspanish.txt",
+            ]
+            .map(String::from)
+            .into(),
         }
     }
 }
