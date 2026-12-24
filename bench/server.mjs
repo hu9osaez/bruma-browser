@@ -14,6 +14,18 @@ export async function listen(handler, port = 0) {
   return { port, close: () => servers.forEach(s => { s.closeAllConnections(); s.close(); }) };
 }
 
+/** Answers for every http site a page asks for, so nothing reaches the network. `onHost` sees each `host:port` a browser connects to. */
+export async function proxy(handler, onHost = () => {}) {
+  const inner = http.createServer(handler), outer = http.createServer(), open = new Set();
+  outer.on('connect', (q, socket) => {
+    onHost(q.url); open.add(socket); socket.on('close', () => open.delete(socket)).on('error', () => {});
+    if (!q.url.endsWith(':80')) return socket.destroy();
+    socket.write('HTTP/1.1 200 OK\r\n\r\n'); inner.emit('connection', socket);
+  });
+  outer.listen(0, '127.0.0.1'); await once(outer, 'listening');
+  return { port: outer.address().port, close: () => { open.forEach(s => s.destroy()); outer.close(); } };
+}
+
 export function files(root, onServed = () => {}) {
   root = path.resolve(root);
   return (q, s) => {

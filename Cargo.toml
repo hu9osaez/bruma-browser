@@ -5,6 +5,7 @@ edition = "2024"
 publish = false
 
 [dependencies]
+adblock = { version = "0.14", features = ["content-blocking"] }
 block2 = "0.6"
 dispatch2 = "0.3"
 objc2 = "0.6"
@@ -18,3 +19,7 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+[[example]]
+name = "verdicts"
+path = "bench/verdicts.rs"

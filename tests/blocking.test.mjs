@@ -1,0 +1,61 @@
+// Ad blocking as a person sees it. A local proxy answers for every site, so nothing reaches the network.
+// Needs bench/setup.sh and bundle.sh. Run: node --test 'tests/*.test.mjs'
+import { test, before, after } from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs';
+import { launch, sleep, temporary, until } from '../bench/app.mjs'; import { listen, proxy } from '../bench/server.mjs';
+
+const LIST = `[Adblock Plus 2.0]
+||ads.test^
+@@||ads.test^*/allowed/
+##.banner
+`;
+const page = '<title>News</title><p id=text>text</p><p class=banner>banner</p>'
+  + ['/ad.js', '/x/allowed/ok.js'].map(p => `<script src="http://ads.test${p}"></script>`).join('') + '<script src="http://cdn.test/site.js"></script>';
+const hidden = app => app.js('getComputedStyle(document.querySelector(".banner")).display').then(d => d === 'none');
+
+let lists;
+before(async () => { lists = await listen((q, s) => q.url === '/good.txt' ? s.end(LIST) : q.url === '/portal' ? s.setHeader('content-type', 'text/html').end('<html>Sign in to this Wi-Fi') : s.writeHead(500).end()); });
+after(() => lists.close());
+const from = (...names) => names.map(n => `http://localhost:${lists.port}/${n}`);
+
+test('Blocking', { concurrency: 4 }, async t => {
+  const check = (name, body) => t.test(name, async () => {
+    const asked = [], store = temporary('test'), apps = [];
+    const web = await proxy((q, s) => { asked.push(q.headers.host + q.url); s.writeHead(200, { 'content-type': q.url.endsWith('.js') ? 'text/javascript' : 'text/html', 'cache-control': 'no-store' }).end(q.url.endsWith('.js') ? '' : page); });
+    const open = async (names, ...urls) => { const app = await launch({ proxy: web.port, blocking: { store, lists: from(...names) } }, ...urls); apps.push(app); return app; };
+    /** What a visit to `url` asked for, page included. */
+    const visit = async (app, url) => { asked.length = 0; await app.send(`do go ${url}`); await app.loaded(url); await sleep(200); return [...asked].sort(); };
+    try { await body({ open, visit, asked }); } finally { for (const app of apps) await app.kill(); web.close(); fs.rmSync(store, { recursive: true, force: true }); }
+  });
+  await Promise.all([
+    check('blocks ads, hides their boxes and leaves the rest alone', async ({ open, visit }) => {
+      const app = await open(['good.txt']); await app.blocking('on');
+      assert.deepEqual(await visit(app, 'http://news.test/'), ['ads.test/x/allowed/ok.js', 'cdn.test/site.js', 'news.test/']);
+      assert.equal(await hidden(app), true); assert.equal(await app.js('document.getElementById("text").offsetHeight > 0'), '1');
+    }),
+    check('can be turned off for one site, its subdomains included, and on again', async ({ open, visit, asked }) => {
+      const app = await open(['good.txt'], 'http://www.news.test/'); await app.blocking('on'); await app.loaded('http://www.news.test/');
+      asked.length = 0; await app.send('do toggle-blocking'); await until('reload with ads', () => asked.includes('ads.test/ad.js')); await app.loaded();
+      assert.equal((await app.state()).blocking, 'off'); assert.equal(await hidden(app), false);
+      assert.ok((await visit(app, 'http://m.news.test/')).includes('ads.test/ad.js'));
+      assert.ok(!(await visit(app, 'http://other.test/')).includes('ads.test/ad.js')); assert.equal((await app.state()).blocking, 'on');
+      assert.ok(!(await visit(app, 'http://fakenews.test/')).includes('ads.test/ad.js'));
+      await visit(app, 'http://news.test/'); await app.send('do toggle-blocking'); await app.blocking('on'); await app.loaded();
+      assert.ok(!(await visit(app, 'http://www.news.test/')).includes('ads.test/ad.js'));
+    }),
+    check('turning it off in one tab does not change a tab it opened', async ({ open, asked }) => {
+      const app = await open(['good.txt'], 'http://news.test/'); await app.blocking('on'); await app.loaded('http://news.test/');
+      await app.js('window.open("http://other.test/"); 0'); await app.loaded('http://other.test/');
+      await app.send('do select-tab 0'); await app.send('do toggle-blocking'); await app.blocking('off'); await app.loaded();
+      await app.send('do select-tab 1'); asked.length = 0; await app.send('do reload'); await until('reload', () => asked.includes('cdn.test/site.js')); await sleep(300);
+      assert.ok(!asked.includes('ads.test/ad.js')); assert.equal((await app.state()).blocking, 'on');
+    }),
+    check('protects the first page of the next start, even without the lists server', async ({ open, asked }) => {
+      const first = await open(['good.txt']); await first.blocking('on'); await first.kill();
+      asked.length = 0; const app = await open(['down'], 'http://news.test/'); await app.loaded('http://news.test/'); await sleep(200);
+      assert.ok(asked.includes('cdn.test/site.js')); assert.ok(!asked.includes('ads.test/ad.js'));
+    }),
+    check('does not take a sign-in page or a half download for a list', async ({ open }) => {
+      for (const names of [['portal'], ['good.txt', 'down']]) { const app = await open(names); await sleep(2500); assert.equal((await app.state()).blocking, 'preparing'); await app.kill(); }
+    }),
+  ]);
+});

@@ -1,34 +1,62 @@
 mod address;
 mod address_field;
 mod automation;
+mod blocker;
 mod browser;
 mod command;
 mod dialogs;
 mod error_page;
+mod filters;
 mod menu;
+mod sites;
 mod strip;
 mod tabs;
+mod update;
+
+use std::path::Path;
+use std::process::ExitCode;
 
 use objc2::MainThreadMarker;
 use objc2_app_kit::NSApplication;
 
 use address::Address;
+use automation::Config;
 use browser::Browser;
 
-/// `bruma [--automation] [address...]`
-fn main() {
-    let mut args: Vec<String> = std::env::args().skip(1).collect();
-    let automated = args.first().is_some_and(|arg| arg == "--automation");
-    if automated {
-        args.remove(0);
-    }
-    let addresses = args.iter().filter_map(|arg| Address::from_typed(arg));
-
+/// `bruma [--automation <json>] [address...]`, or `bruma --update-lists <folder> <url>...`
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let mtm = MainThreadMarker::new().expect("main runs on the main thread");
+    let (config, addresses) = match args.as_slice() {
+        ["--update-lists", folder, urls @ ..] => {
+            return match update::run(Path::new(folder), urls, mtm) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("{error}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
+        ["--automation", json, addresses @ ..] => match Config::parse(json) {
+            Some(config) => (Some(config), addresses),
+            None => {
+                eprintln!("--automation takes {{ proxy?: port, blocking?: {{ store, lists }} }}");
+                return ExitCode::FAILURE;
+            }
+        },
+        addresses => (None, addresses),
+    };
+    let addresses = addresses
+        .iter()
+        .filter_map(|text| Address::from_typed(text));
+
     let app = NSApplication::sharedApplication(mtm);
-    let browser = Browser::open(&app, addresses, automated);
+    let automated = config.is_some();
+    let browser = Browser::open(&app, addresses, config);
     if automated {
-        automation::start(browser.clone());
+        automation::start(browser);
     }
     app.run();
+    ExitCode::SUCCESS
 }

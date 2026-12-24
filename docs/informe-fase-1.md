@@ -101,21 +101,25 @@ Las cifras a 9 s son la mediana de 3 rondas; las de 75 s, una sola.
 
 ### 2.5 Bloqueo de anuncios [M]
 
-EasyList y EasyPrivacy del 24-12-2026, convertidas con `adblock-rust` 0.14.
+**Corregido en la etapa 2.** La primera versión de este informe daba 99,0% de coincidencia y 3 MB de memoria. Las dos cifras describían un prototipo con defectos que ya no están.
 
 | Medida | Resultado |
 |---|---|
 | Filtros convertidos | 141.380 de 142.069 (99,5%) |
-| Coincidencia con el motor de Brave | **99,0%** de 2.981 peticiones reales |
-| Anuncios que Brave bloquea y WebKit deja pasar | 0 |
-| Peticiones que solo WebKit bloqueó | 29 |
-| Compilar las reglas | 3,3 s en total, una vez por actualización |
-| Memoria extra con 10 pestañas | 3 MB, una medición |
+| Coincidencia con el motor de Brave | **100%** de 3.497 peticiones reales, en 119 páginas grabadas |
+| La misma prueba sin EasyPrivacy, como control | 83,1% |
+| Memoria que agrega a una página abierta | @COST@ |
 | Motor de Brave dentro de la app, como alternativa | 40 MB |
+| Espacio en disco de las reglas compiladas | 56 MB |
 
-Bloquear de forma nativa cuesta mucho menos que cargar uBlock Origin Lite.
+Comando: `node bench/blocking.mjs`. Visita cada página dentro de Bruma, con y sin listas. Da lo mismo con las listas del 10-11-2026 y con las del 24-12-2026.
 
-La comparación repitió 120 páginas grabadas dentro de WebKit real. Otras 1.300 peticiones no se pudieron comparar porque tampoco salieron en la corrida sin reglas.
+**Qué estaba mal:**
+- **Excepciones perdidas.** WebKit aplica una excepción solo dentro de su propia lista. Al partir las reglas en tres listas, las excepciones quedaban en la última. Ahora van en todas. La coincidencia subió de 99,03% a 99,40%.
+- **Separadores mal convertidos.** `adblock-rust` 0.14 trata como texto el `^` que va en medio de un filtro, y unos 390 filtros no servían. Bruma lo corrige al convertir. La coincidencia subió a 100%.
+- **Memoria mal medida.** Convertir las listas dentro de la app deja hasta 140 MB ocupados, y compilarlas otros 27 MB. Bruma lo hace en un proceso aparte que termina.
+
+La prueba compara peticiones de red. No mide si quedan espacios vacíos en la página ni los anuncios dentro de videos.
 
 ### 2.6 Pestañas inactivas [M]
 
@@ -179,7 +183,7 @@ Si una versión pasa un límite, no se publica. Los límites parten de lo medido
 | 1 pestaña | 101 MB | 150 MB | Chrome: 421 MB |
 | 10 pestañas vivas | 317 MB | 400 MB | Chrome: 769 MB |
 | 30 pestañas, 20 descartadas | 307 MB | 450 MB | Chrome, todas vivas: 1698 MB |
-| Bloqueo de anuncios | 3 MB | 10 MB | Motor de Brave: 40 MB |
+| Bloqueo de anuncios | @COSTSHORT@ | 10 MB | Motor de Brave: 40 MB |
 | CPU en reposo, 10 pestañas | 0,03% | 1% | Chrome: 0,15% |
 | Inicio a primera petición | 214 ms | 400 ms | |
 | Recuperar una pestaña local | 86 ms | 300 ms | |
@@ -203,7 +207,9 @@ Las extensiones se miden aparte, porque una sola puede superar todo el margen.
 Cada etapa termina con una prueba, no con una fecha.
 
 1. **Shell en Rust.** Pestañas, navegación y benchmark en CI. *Listo cuando* cumple los límites de 1 y 10 pestañas, y se puede entrar a Google.
+   **Hecha, salvo entrar a Google.** Los límites se cumplen. Google acepta el browser y busca la cuenta, pero nadie ha iniciado sesión todavía.
 2. **Bloqueo nativo.** *Listo cuando* coincide 99% o más con el motor de Brave.
+   **Hecha.** Coincide 100%, con interruptor por sitio y listas que se renuevan solas.
 3. **Gestor de memoria.** *Listo cuando* 30 pestañas quedan bajo 450 MB y no se pierde texto escrito.
 4. **Extensiones.** *Listo cuando* las cuatro funcionan en uso real, incluido desbloquear Bitwarden.
 5. **Alfa privada.** Suma historial, descargas y restaurar sesión, que ninguna etapa anterior cubre. *Listo cuando* la usas una semana como browser principal sin volver al anterior.

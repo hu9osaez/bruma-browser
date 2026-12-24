@@ -2,7 +2,7 @@
 
 Un browser para macOS que busca gastar la menor memoria y CPU posible. Usa el WebKit que ya trae el sistema y una interfaz nativa escrita en Rust.
 
-Está en la etapa 1: una ventana con pestañas y navegación. El plan y las mediciones que lo justifican están en [docs/informe-fase-1.md](docs/informe-fase-1.md).
+Tiene pestañas, navegación y bloqueo de anuncios y rastreadores. El plan y las mediciones que lo justifican están en [docs/informe-fase-1.md](docs/informe-fase-1.md).
 
 ## Construir
 
@@ -13,13 +13,22 @@ Necesitas macOS 26, las herramientas de línea de comandos de Xcode, [rustup](ht
 open build/Bruma.app
 ```
 
+## Bloqueo de anuncios
+
+Bruma baja EasyList y EasyPrivacy la primera vez que se abre y las renueva cada 4 días. Hasta que termina esa primera descarga, unos 10 segundos, los anuncios se ven. El escudo de la barra apaga el bloqueo en el sitio que estás viendo.
+
+La conversión de las listas ocurre en un proceso aparte (`bruma --update-lists`) porque deja unos 170 MB ocupados en el proceso que la hace.
+
 ## Probar
 
 ```sh
-cargo test                       # pestañas, direcciones y comandos
+cargo test                       # pestañas, direcciones, listas y sitios
 ./bench/setup.sh                 # una vez: compila los medidores y baja las páginas de prueba
-node --test 'tests/*.test.mjs'   # maneja la app real, unos 3 segundos
+node --test 'tests/*.test.mjs'   # maneja la app real, unos 7 segundos
 node bench/gate.mjs              # presupuesto de rendimiento, unos 4 minutos
+
+cargo build --release --example verdicts
+node bench/blocking.mjs          # compara con el motor de Brave, unos 40 segundos
 ```
 
 `gate.mjs` termina con error si la mediana pasa un límite. Los límites están en ese archivo. Abre ventanas mientras mide y no debes taparlas, porque una página oculta trabaja menos.
@@ -28,7 +37,7 @@ node bench/gate.mjs              # presupuesto de rendimiento, unos 4 minutos
 
 | Carpeta | Contenido |
 |---|---|
-| `src/` | La app. `browser.rs` es dueño de la ventana y ejecuta cada `Command`. `tabs.rs` y `address.rs` no dependen de macOS |
+| `src/` | La app. `browser.rs` es dueño de la ventana y ejecuta cada `Command`. `blocker.rs` aplica las reglas de bloqueo y `update.rs` las prepara. `tabs.rs`, `address.rs`, `filters.rs` y `sites.rs` no dependen de macOS |
 | `bench/` | Medidores, páginas de prueba y presupuesto |
 | `tests/` | Lo que una persona puede observar en la app real |
 | `research/` | Experimentos que justifican las decisiones. No es producto |

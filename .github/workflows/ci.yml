@@ -17,5 +17,9 @@ jobs:
       - run: ./bench/setup.sh
       - run: ./bundle.sh
       - run: node --test 'tests/*.test.mjs'
+      - name: Same decisions as Brave's engine
+        run: |
+          cargo build --release --locked --example verdicts
+          node bench/blocking.mjs
       - name: Performance budget
         run: node bench/gate.mjs 3

@@ -1,6 +1,8 @@
-//! Drives the browser from standard input, one answer per line.
+//! Drives the browser from standard input, one answer per line. Such a run leaves nothing behind.
 
+use std::ffi::{CString, c_char};
 use std::io::{self, Write};
+use std::ptr;
 use std::sync::{Arc, mpsc};
 use std::thread;
 
@@ -13,8 +15,70 @@ use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType};
 use objc2_foundation::{NSError, NSPoint, NSProcessInfo, NSString, ns_string};
 use serde_json::{Value, json};
 
+use crate::blocker::{Source, Status};
 use crate::browser::{self, Browser};
 use crate::command::Request;
+
+/// What `--automation` takes.
+pub struct Config {
+    /// Local port of an HTTP CONNECT proxy for everything that pages ask for.
+    pub proxy: Option<u16>,
+    pub blocking: Option<Source>,
+}
+
+impl Config {
+    pub fn parse(json: &str) -> Option<Self> {
+        let config: Value = serde_json::from_str(json).ok()?;
+        let text = |value: &Value| value.as_str().map(String::from);
+        let source = |blocking: &Value| {
+            Some(Source {
+                folder: blocking["store"].as_str()?.into(),
+                urls: blocking["lists"]
+                    .as_array()?
+                    .iter()
+                    .map(text)
+                    .collect::<Option<_>>()?,
+            })
+        };
+        Some(Self {
+            proxy: match config.get("proxy") {
+                Some(port) => Some(port.as_u64()?.try_into().ok()?),
+                None => None,
+            },
+            blocking: match config.get("blocking") {
+                Some(blocking) => Some(source(blocking)?),
+                None => None,
+            },
+        })
+    }
+}
+
+#[link(name = "Network", kind = "framework")]
+unsafe extern "C" {
+    fn nw_endpoint_create_host(host: *const c_char, port: *const c_char) -> *mut AnyObject;
+    fn nw_proxy_config_create_http_connect(
+        endpoint: *mut AnyObject,
+        tls: *mut AnyObject,
+    ) -> *mut AnyObject;
+}
+
+/// An element for `proxyConfigurations` of a data store.
+pub fn proxy(port: u16) -> Retained<AnyObject> {
+    let port = CString::new(port.to_string()).expect("digits have no null");
+    // SAFETY: both functions return an object that the caller owns. A null TLS configuration means plain HTTP.
+    unsafe {
+        let endpoint = Retained::from_raw(nw_endpoint_create_host(
+            c"127.0.0.1".as_ptr(),
+            port.as_ptr(),
+        ));
+        let endpoint = endpoint.expect("an endpoint for a port");
+        let proxy = nw_proxy_config_create_http_connect(
+            Retained::as_ptr(&endpoint).cast_mut(),
+            ptr::null_mut(),
+        );
+        Retained::from_raw(proxy).expect("a proxy for an endpoint")
+    }
+}
 
 pub fn start(browser: Retained<Browser>) {
     let mtm = browser.mtm();
@@ -110,6 +174,11 @@ fn state(browser: &Browser) -> Value {
         "canGoBack": unsafe { pages[active].canGoBack() },
         "canGoForward": unsafe { pages[active].canGoForward() },
         "address": browser.address_text(),
+        "blocking": match browser.blocking(&pages[active]) {
+            Status::Preparing => "preparing",
+            Status::On => "on",
+            Status::Off => "off",
+        },
     })
 }
 

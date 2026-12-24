@@ -20,7 +20,7 @@ const active = async app => { const s = await app.state(); return s.tabs[s.activ
 
 test('Bruma', { concurrency: 4 }, async t => {
   // Each check gets a fresh app, so they can run at the same time.
-  const check = (name, first, body) => t.test(name, async () => { const app = await launch(at(first)); try { await app.loaded(at(first)); await body(app); } finally { await app.kill(); } });
+  const check = (name, first, body) => t.test(name, async () => { const app = await launch({}, at(first)); try { await app.loaded(at(first)); await body(app); } finally { await app.kill(); } });
   await Promise.all([
     check('a new tab opens in front, next to the current one', '/a', async app => {
       await app.send(`do new-tab ${at('/b')}`); await app.loaded(at('/b'));
@@ -67,6 +67,14 @@ test('Bruma', { concurrency: 4 }, async t => {
       assert.ok((await app.js('document.body.innerText')).includes(`localhost`));
       const back = await listen((q, s) => s.writeHead(200, { 'content-type': 'text/html' }).end('<title>Recovered</title>'), spare.port);
       try { await app.send('do reload'); await until('recovery', async () => (await active(app)).title === 'Recovered'); } finally { back.close(); }
+    }),
+    check('a load that fails late does not replace the page opened after it', '/a', async app => {
+      const dead = await listen(() => {}); dead.close();
+      for (let i = 0; i < 40; i++) {
+        await app.send(`do go http://localhost:${dead.port}/`); await sleep(i % 8); await app.send(`do go ${at(i % 2 ? '/a' : '/b')}`);
+        const wanted = i % 2 ? 'A' : 'B'; let title;
+        await until('page', async () => (title = (await active(app)).title) === wanted, 1500).catch(() => assert.fail(`attempt ${i} shows ${title}`));
+      }
     }),
     check('a tab whose process dies comes back', '/a', async app => {
       const web = usage(app.pid).procs.filter(p => p.name.includes('WebContent')); execFileSync('kill', ['-9', ...web.map(p => String(p.pid))]);

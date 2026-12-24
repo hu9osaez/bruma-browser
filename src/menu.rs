@@ -84,6 +84,13 @@ static MENUS: &[(&str, &[Entry])] = &[
             Run("Recargar", CMD, "r", Command::Reload),
             Run("Detener", CMD, ".", Command::Stop),
             Separator,
+            Run(
+                "Bloquear anuncios en este sitio",
+                NONE,
+                "",
+                Command::ToggleBlocking,
+            ),
+            Separator,
             Run("Tamaño real", CMD, "0", Command::ActualSize),
             Run("Ampliar", CMD, "+", Command::ZoomIn),
             Hidden(CMD, "=", Command::ZoomIn),

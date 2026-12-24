@@ -17,6 +17,8 @@ pub enum Command {
     Forward,
     Reload,
     Stop,
+    /// For the site of the page in front.
+    ToggleBlocking,
     ZoomIn,
     ZoomOut,
     ActualSize,
@@ -74,6 +76,7 @@ fn parse_command(text: &str) -> Result<Command, String> {
         "forward" => Command::Forward,
         "reload" => Command::Reload,
         "stop" => Command::Stop,
+        "toggle-blocking" => Command::ToggleBlocking,
         _ => return Err(format!("unknown command: {name}")),
     })
 }

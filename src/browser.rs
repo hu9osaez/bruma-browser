@@ -6,6 +6,7 @@
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::ptr;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use block2::DynBlock;
@@ -18,6 +19,8 @@ use objc2_web_kit::*;
 
 use crate::address::Address;
 use crate::address_field::AddressField;
+use crate::automation::{self, Config};
+use crate::blocker::{self, Blocker, Source, Status};
 use crate::command::Command;
 use crate::dialogs::{Question, site};
 use crate::strip::Strip;
@@ -37,15 +40,35 @@ const OBSERVED: [&str; 6] = [
 ];
 
 /// Symbol, label and command of the toolbar buttons. The tag of an item is its position here.
-const BUTTONS: [(&str, &str, Command); 5] = [
+const BUTTONS: [(&str, &str, Command); 8] = [
     ("chevron.left", "Atrás", Command::Back),
     ("chevron.right", "Adelante", Command::Forward),
     ("arrow.clockwise", "Recargar", Command::Reload),
+    (
+        "shield.lefthalf.filled",
+        "Bloqueo de anuncios activado",
+        Command::ToggleBlocking,
+    ),
     ("plus", "Nueva pestaña", Command::NewTab(None)),
+    // The buttons below take the place of one above.
     ("xmark", "Detener", Command::Stop),
+    (
+        "shield.slash",
+        "Bloqueo de anuncios desactivado",
+        Command::ToggleBlocking,
+    ),
+    (
+        "shield",
+        "Preparando el bloqueo de anuncios",
+        Command::ToggleBlocking,
+    ),
 ];
 const RELOAD: usize = 2;
-const STOP: usize = 4;
+const SHIELD: usize = 3;
+const PLUS: usize = 4;
+const STOP: usize = 5;
+const SHIELD_OFF: usize = 6;
+const SHIELD_PREPARING: usize = 7;
 
 const ZOOM_STEP: f64 = 1.1;
 const PROGRESS_HEIGHT: f64 = 2.0;
@@ -63,6 +86,7 @@ pub struct Ivars {
     strip_holder: Retained<NSTitlebarAccessoryViewController>,
     /// Every page starts from it. WebKit makes its own copy.
     configuration: Retained<WKWebViewConfiguration>,
+    blocker: Rc<Blocker>,
     tabs: RefCell<Tabs<Page>>,
     last_crash: Cell<Option<(*const WKWebView, Instant)>>,
 }
@@ -86,7 +110,13 @@ define_class!(
 
         #[unsafe(method(validateMenuItem:))]
         fn validate_menu_item(&self, item: &NSMenuItem) -> bool {
-            menu::command(item.tag()).is_none_or(|command| self.can_run(command))
+            menu::command(item.tag()).is_none_or(|command| {
+                if *command == Command::ToggleBlocking {
+                    let on = self.blocking(&self.page()) == Status::On;
+                    item.setState(if on { NSControlStateValueOn } else { NSControlStateValueOff });
+                }
+                self.can_run(command)
+            })
         }
 
         #[unsafe(method(runToolbarItem:))]
@@ -191,8 +221,10 @@ define_class!(
 
     unsafe impl WKUIDelegate for Browser {
         #[unsafe(method_id(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:))]
-        fn create_page(&self, _opener: &WKWebView, configuration: &WKWebViewConfiguration, _action: &WKNavigationAction, _features: &WKWindowFeatures) -> Option<Page> {
+        fn create_page(&self, opener: &WKWebView, configuration: &WKWebViewConfiguration, _action: &WKNavigationAction, _features: &WKWindowFeatures) -> Option<Page> {
             let page = self.open_page(configuration, Placement::Front);
+            // A pop-up that its opener fills in never navigates.
+            self.ivars().blocker.apply(&page, unsafe { opener.URL() }.as_deref());
             self.sync();
             self.focus_page();
             Some(page)
@@ -241,13 +273,22 @@ define_class!(
 );
 
 impl Browser {
-    /// Opens the window with a tab per address, or an empty one. `ephemeral` leaves nothing on disk and never sees what other runs left.
+    /// Opens the window with a tab per address, or an empty one. With a `config` it leaves nothing on disk and never sees what other runs left.
     pub fn open(
         app: &NSApplication,
         addresses: impl IntoIterator<Item = Address>,
-        ephemeral: bool,
+        config: Option<Config>,
     ) -> Retained<Self> {
         let mtm = app.mtm();
+        let ephemeral = config.is_some();
+        let configuration = new_configuration(config.as_ref(), mtm);
+        let blocker = match config {
+            Some(config) => Blocker::new(config.blocking, None, mtm),
+            None => {
+                let defaults = NSUserDefaults::standardUserDefaults();
+                Blocker::new(Some(Source::standard()), Some(defaults), mtm)
+            }
+        };
         let window = new_window(mtm);
         let content = window.contentView().expect("a window has a content view");
         let progress = new_progress(&content, mtm);
@@ -256,7 +297,6 @@ impl Browser {
         let strip_holder = NSTitlebarAccessoryViewController::new(mtm);
         strip_holder.setView(&strip);
         strip_holder.setLayoutAttribute(NSLayoutAttribute::Bottom);
-        let configuration = new_configuration(ephemeral, mtm);
         let first = new_page(&configuration, content.bounds(), mtm);
 
         let this = Self::alloc(mtm).set_ivars(Ivars {
@@ -267,6 +307,7 @@ impl Browser {
             strip,
             strip_holder,
             configuration,
+            blocker,
             tabs: RefCell::new(Tabs::new(first.clone())),
             last_crash: Cell::new(None),
         });
@@ -291,6 +332,10 @@ impl Browser {
         this.sync();
         this.window().makeKeyAndOrderFront(None);
         this.focus_page();
+        let browser = this.clone();
+        this.ivars()
+            .blocker
+            .keep_updated(move || browser.blocking_changed());
         this
     }
 
@@ -333,6 +378,22 @@ impl Browser {
         self.ivars().address.stringValue().to_string()
     }
 
+    pub fn blocking(&self, page: &WKWebView) -> Status {
+        self.ivars()
+            .blocker
+            .status(unsafe { page.URL() }.as_deref())
+    }
+
+    /// Pages keep what they already loaded.
+    fn blocking_changed(&self) {
+        for page in self.pages().0 {
+            self.ivars()
+                .blocker
+                .apply(&page, unsafe { page.URL() }.as_deref());
+        }
+        self.sync();
+    }
+
     fn run_from_window(&self, command: Command) {
         // An error is a tab that is not there or an address nobody can load. A person sees that nothing happened.
         if self.run(command).is_err() {
@@ -348,6 +409,7 @@ impl Browser {
                 Command::Forward => page.canGoForward(),
                 Command::Reload => page.URL().is_some(),
                 Command::Stop => page.isLoading(),
+                Command::ToggleBlocking => self.ivars().blocker.can_toggle(page.URL().as_deref()),
                 _ => true,
             }
         }
@@ -382,6 +444,16 @@ impl Browser {
             Command::Forward => drop(unsafe { page.goForward() }),
             Command::Reload => drop(unsafe { page.reload() }),
             Command::Stop => unsafe { page.stopLoading() },
+            Command::ToggleBlocking => {
+                if !self.can_run(&command) {
+                    return Err("no site to block, or no lists yet");
+                }
+                self.ivars()
+                    .blocker
+                    .toggle(unsafe { page.URL() }.as_deref());
+                self.blocking_changed();
+                unsafe { page.reload() };
+            }
             Command::ZoomIn => zoom(&page, ZOOM_STEP),
             Command::ZoomOut => zoom(&page, 1.0 / ZOOM_STEP),
             Command::ActualSize => unsafe { page.setPageZoom(1.0) },
@@ -452,6 +524,10 @@ impl Browser {
         };
         let new_tab = keys.contains(NSEventModifierFlags::Command) || button == MIDDLE_BUTTON;
         if kind != WKNavigationType::LinkActivated || !new_tab {
+            let frame = unsafe { action.targetFrame() };
+            if frame.is_some_and(|frame| unsafe { frame.isMainFrame() }) {
+                self.ivars().blocker.apply(page, Some(&url));
+            }
             return WKNavigationActionPolicy::Allow;
         }
         let in_front = keys.contains(NSEventModifierFlags::Shift);
@@ -471,6 +547,10 @@ impl Browser {
         let is = |domain: &str, code| error.code() == code && error.domain().to_string() == domain;
         // Not failures: the load was cancelled, or a policy stopped it.
         if is("NSURLErrorDomain", NSURLErrorCancelled) || is("WebKitErrorDomain", 102) {
+            return;
+        }
+        // The failure can arrive after the next load began. Its error page would replace that load.
+        if unsafe { page.isLoading() } {
             return;
         }
         let url = error
@@ -497,7 +577,14 @@ impl Browser {
         }
 
         let loading = unsafe { page.isLoading() };
-        dress(&iv.items[RELOAD], if loading { STOP } else { RELOAD });
+        dress(&iv.items[RELOAD], if loading { STOP } else { RELOAD }, None);
+        let site = blocker::site(unsafe { page.URL() }.as_deref());
+        let (shield, site) = match self.blocking(page) {
+            Status::Preparing => (SHIELD_PREPARING, None),
+            Status::On => (SHIELD, site),
+            Status::Off => (SHIELD_OFF, site),
+        };
+        dress(&iv.items[SHIELD], shield, site.as_deref());
         for item in &iv.items {
             if let Some((.., command)) = BUTTONS.get(item.tag() as usize) {
                 item.setEnabled(self.can_run(command));
@@ -639,22 +726,33 @@ fn toolbar_items(address: &NSView, mtm: MainThreadMarker) -> Vec<Retained<NSTool
         let item = new(BUTTONS[index].0);
         item.setBordered(true);
         item.setAutovalidates(false);
-        dress(&item, index);
+        dress(&item, index, None);
         item
     };
     let field = new("address");
     field.setTag(-1);
     field.setLabel(ns_string!("Dirección"));
     field.setView(Some(address));
-    vec![button(0), button(1), button(RELOAD), field, button(3)]
+    vec![
+        button(0),
+        button(1),
+        button(RELOAD),
+        button(SHIELD),
+        field,
+        button(PLUS),
+    ]
 }
 
-fn dress(item: &NSToolbarItem, index: usize) {
-    if item.tag() == index as NSInteger && item.image().is_some() {
+/// `site` is the one that the button is about.
+fn dress(item: &NSToolbarItem, index: usize, site: Option<&str>) {
+    let (symbol, label, _) = &BUTTONS[index];
+    let label = match site {
+        Some(site) => NSString::from_str(&format!("{label} en {site}")),
+        None => NSString::from_str(label),
+    };
+    if item.label() == label {
         return;
     }
-    let (symbol, label, _) = &BUTTONS[index];
-    let label = NSString::from_str(label);
     let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
         &NSString::from_str(symbol),
         Some(&label),
@@ -665,11 +763,19 @@ fn dress(item: &NSToolbarItem, index: usize) {
     item.setTag(index as NSInteger);
 }
 
-fn new_configuration(ephemeral: bool, mtm: MainThreadMarker) -> Retained<WKWebViewConfiguration> {
+fn new_configuration(
+    config: Option<&Config>,
+    mtm: MainThreadMarker,
+) -> Retained<WKWebViewConfiguration> {
     unsafe {
         let configuration = WKWebViewConfiguration::new(mtm);
-        if ephemeral {
-            configuration.setWebsiteDataStore(&WKWebsiteDataStore::nonPersistentDataStore(mtm));
+        if let Some(config) = config {
+            let store = WKWebsiteDataStore::nonPersistentDataStore(mtm);
+            if let Some(port) = config.proxy {
+                let proxies = NSArray::from_retained_slice(&[automation::proxy(port)]);
+                let _: () = msg_send![&store, setProxyConfigurations: &*proxies];
+            }
+            configuration.setWebsiteDataStore(&store);
         }
         let agent = format!("Version/{} Safari/605.1.15", safari_version());
         configuration.setApplicationNameForUserAgent(Some(&NSString::from_str(&agent)));
@@ -692,6 +798,8 @@ fn safari_version() -> String {
 
 fn new_page(configuration: &WKWebViewConfiguration, frame: NSRect, mtm: MainThreadMarker) -> Page {
     unsafe {
+        // What a page blocks depends on its site. Pop-ups come with the controller of their opener.
+        configuration.setUserContentController(&WKUserContentController::new(mtm));
         let page =
             WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), frame, configuration);
         page.setAutoresizingMask(
