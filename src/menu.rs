@@ -1,0 +1,189 @@
+//! The menu bar, as a table.
+
+use std::ffi::CStr;
+
+use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, Sel};
+use objc2::{MainThreadMarker, MainThreadOnly, sel};
+use objc2_app_kit::{NSApplication, NSEventModifierFlags as Keys, NSMenu, NSMenuItem};
+use objc2_foundation::{NSInteger, NSString};
+
+use crate::command::Command;
+
+enum Entry {
+    Run(&'static str, Keys, &'static str, Command),
+    /// A key equivalent that no menu shows.
+    Hidden(Keys, &'static str, Command),
+    /// A standard action for whatever has the focus.
+    Send(&'static str, Keys, &'static str, &'static CStr),
+    Separator,
+}
+use Entry::{Hidden, Run, Send, Separator};
+
+const NONE: Keys = Keys::empty();
+const CMD: Keys = Keys::Command;
+const CTRL: Keys = Keys::Control;
+/// With Shift the key has to be upper case, or AppKit never matches it.
+const CMD_SHIFT: Keys = CMD.union(Keys::Shift);
+const CTRL_SHIFT: Keys = CTRL.union(Keys::Shift);
+const CMD_OPTION: Keys = CMD.union(Keys::Option);
+const CMD_CTRL: Keys = CMD.union(CTRL);
+
+const WINDOW_MENU: &str = "Ventana";
+
+static MENUS: &[(&str, &[Entry])] = &[
+    (
+        "Bruma",
+        &[
+            Send(
+                "Acerca de Bruma",
+                NONE,
+                "",
+                c"orderFrontStandardAboutPanel:",
+            ),
+            Separator,
+            Send("Ocultar Bruma", CMD, "h", c"hide:"),
+            Send("Ocultar otros", CMD_OPTION, "h", c"hideOtherApplications:"),
+            Send("Mostrar todo", NONE, "", c"unhideAllApplications:"),
+            Separator,
+            Send("Salir de Bruma", CMD, "q", c"terminate:"),
+        ],
+    ),
+    (
+        "Archivo",
+        &[
+            Run("Nueva pestaña", CMD, "t", Command::NewTab(None)),
+            Run("Abrir dirección…", CMD, "l", Command::EditAddress),
+            Separator,
+            Run("Cerrar pestaña", CMD, "w", Command::CloseActiveTab),
+            Send("Cerrar ventana", CMD_SHIFT, "W", c"performClose:"),
+        ],
+    ),
+    (
+        "Edición",
+        &[
+            Send("Deshacer", CMD, "z", c"undo:"),
+            Send("Rehacer", CMD_SHIFT, "Z", c"redo:"),
+            Separator,
+            Send("Cortar", CMD, "x", c"cut:"),
+            Send("Copiar", CMD, "c", c"copy:"),
+            Send("Pegar", CMD, "v", c"paste:"),
+            Send(
+                "Pegar con el mismo estilo",
+                CMD_OPTION.union(Keys::Shift),
+                "V",
+                c"pasteAsPlainText:",
+            ),
+            Send("Eliminar", NONE, "", c"delete:"),
+            Send("Seleccionar todo", CMD, "a", c"selectAll:"),
+        ],
+    ),
+    (
+        "Visualización",
+        &[
+            Run("Recargar", CMD, "r", Command::Reload),
+            Run("Detener", CMD, ".", Command::Stop),
+            Separator,
+            Run("Tamaño real", CMD, "0", Command::ActualSize),
+            Run("Ampliar", CMD, "+", Command::ZoomIn),
+            Hidden(CMD, "=", Command::ZoomIn),
+            Run("Reducir", CMD, "-", Command::ZoomOut),
+            Separator,
+            Send("Pantalla completa", CMD_CTRL, "f", c"toggleFullScreen:"),
+        ],
+    ),
+    (
+        "Navegación",
+        &[
+            Run("Atrás", CMD, "[", Command::Back),
+            Run("Adelante", CMD, "]", Command::Forward),
+        ],
+    ),
+    (
+        WINDOW_MENU,
+        &[
+            Send("Minimizar", CMD, "m", c"performMiniaturize:"),
+            Send("Zoom", NONE, "", c"performZoom:"),
+            Separator,
+            Run("Pestaña siguiente", CTRL, "\t", Command::NextTab),
+            Run(
+                "Pestaña anterior",
+                CTRL_SHIFT,
+                "\u{19}",
+                Command::PreviousTab,
+            ),
+            Hidden(CMD, "1", Command::SelectTab(0)),
+            Hidden(CMD, "2", Command::SelectTab(1)),
+            Hidden(CMD, "3", Command::SelectTab(2)),
+            Hidden(CMD, "4", Command::SelectTab(3)),
+            Hidden(CMD, "5", Command::SelectTab(4)),
+            Hidden(CMD, "6", Command::SelectTab(5)),
+            Hidden(CMD, "7", Command::SelectTab(6)),
+            Hidden(CMD, "8", Command::SelectTab(7)),
+            Hidden(CMD, "9", Command::SelectLastTab),
+            Separator,
+            Send("Traer todo al frente", NONE, "", c"arrangeInFront:"),
+        ],
+    ),
+];
+
+/// The command of the item that `install` marked with `tag`.
+pub fn command(tag: NSInteger) -> Option<&'static Command> {
+    let mut entries = MENUS.iter().flat_map(|(_, entries)| *entries);
+    match entries.nth(tag.try_into().ok()?)? {
+        Run(.., command) | Hidden(.., command) => Some(command),
+        Send(..) | Separator => None,
+    }
+}
+
+/// Items with a command send `runMenuItem:` to `target`.
+pub fn install(app: &NSApplication, target: &AnyObject) {
+    let mtm = app.mtm();
+    let bar = NSMenu::new(mtm);
+    let mut tag = 0;
+    for (title, entries) in MENUS {
+        let title = NSString::from_str(title);
+        let menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &title);
+        for entry in *entries {
+            menu.addItem(&item(entry, tag, target, mtm));
+            tag += 1;
+        }
+        let holder = NSMenuItem::new(mtm);
+        holder.setTitle(&title);
+        holder.setSubmenu(Some(&menu));
+        bar.addItem(&holder);
+        if title.to_string() == WINDOW_MENU {
+            app.setWindowsMenu(Some(&menu));
+        }
+    }
+    app.setMainMenu(Some(&bar));
+}
+
+fn item(
+    entry: &Entry,
+    tag: NSInteger,
+    target: &AnyObject,
+    mtm: MainThreadMarker,
+) -> Retained<NSMenuItem> {
+    let (title, keys, key, action, target) = match entry {
+        Separator => return NSMenuItem::separatorItem(mtm),
+        Run(title, keys, key, _) => (*title, keys, key, sel!(runMenuItem:), Some(target)),
+        Hidden(keys, key, _) => ("", keys, key, sel!(runMenuItem:), Some(target)),
+        Send(title, keys, key, selector) => (*title, keys, key, Sel::register(selector), None),
+    };
+    let item = NSMenuItem::new(mtm);
+    item.setTitle(&NSString::from_str(title));
+    item.setKeyEquivalent(&NSString::from_str(key));
+    item.setKeyEquivalentModifierMask(*keys);
+    // SAFETY: the action is `runMenuItem:`, which the target implements, or a standard one for the responder chain.
+    unsafe {
+        item.setAction(Some(action));
+        item.setTarget(target);
+    }
+    item.setTag(tag);
+    if matches!(entry, Hidden(..)) {
+        item.setHidden(true);
+        item.setAllowsKeyEquivalentWhenHidden(true);
+    }
+    item
+}

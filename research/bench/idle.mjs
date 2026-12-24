@@ -1,5 +1,5 @@
 // idle.mjs <discard|mixed|timers|rules> ...: what background tabs cost in the WebKit shell, and what can be recovered.
-import { spawn, execFileSync } from 'node:child_process'; import { createInterface } from 'node:readline'; import { url } from './pages.mjs';
+import { spawn, execFileSync } from 'node:child_process'; import { createInterface } from 'node:readline'; import { url } from '../../bench/pages.mjs';
 const [, , mode, ...rest] = process.argv, B = process.env.BIN, sleep = ms => new Promise(r => setTimeout(r, ms));
 const host = 'http://s90.localhost:8765/probe/';
 async function shell(env = {}) {

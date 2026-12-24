@@ -7,13 +7,14 @@ Equipo: Apple M5, 32 GB, macOS 26.6.2.
 
 ```sh
 export BIN=$PWD/bin; mkdir -p $BIN
-cc -O2 -o $BIN/memtree bench/memtree.c
-cc -O2 -o $BIN/disclaim bench/disclaim.c
+cc -O2 -o $BIN/memtree ../bench/memtree.c
+cc -O2 -o $BIN/disclaim ../bench/disclaim.c
 swiftc -O -o $BIN/webkit-tabs shells/webkit-tabs.swift
+swiftc -O -o $BIN/window-tabs shells/window-tabs.swift
 swiftc -O -o $BIN/extprobe extensions/probe.swift
 export SHELL_BIN=$BIN/webkit-tabs
 git clone --depth 1 https://github.com/WebKit/Speedometer speedometer   # a9ba16a
-node bench/server.mjs speedometer &                                      # puerto 8765
+node ../bench/server.mjs speedometer &                                   # puerto 8765
 ```
 
 `SERVO` apunta a `servoshell` 0.9.0 y `CEF` a `cefclient` 156.0.35, los dos binarios oficiales.
@@ -32,6 +33,7 @@ node bench/server.mjs speedometer &                                      # puert
 | Convertir listas | `adblock-bench convert <prefijo> easylist.txt easyprivacy.txt` |
 | WebKit contra el motor de Brave | `adblock-bench judge requests.json 120 <listas> > judge.jsonl`, luego `node adblock/judge.mjs judge.jsonl <reglas>...` |
 | Pestañas inactivas | `node bench/idle.mjs discard`, `mixed`, `timers` o `rules <reglas>...` |
+| Pestañas nativas de macOS o tira propia | `SHELL_BIN=<window-tabs> [NATIVE=1] node bench/tabs.mjs webkit 1,10,30 5 3` |
 | Sitios reales | `node bench/web.mjs webkit`, `webkit <reglas>...` o `chrome` |
 
 `requests.json` es el corpus público de [adblock-rust](https://github.com/brave/adblock-rust/tree/master/data).

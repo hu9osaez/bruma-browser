@@ -1,0 +1,77 @@
+// What a person can observe in the real app. Needs bench/setup.sh and bundle.sh. Run: node --test 'tests/*.test.mjs'
+import { test, before, after } from 'node:test'; import assert from 'node:assert/strict'; import { execFileSync } from 'node:child_process';
+import { launch, until, usage, sleep } from '../bench/app.mjs'; import { listen } from '../bench/server.mjs';
+
+const pages = {
+  '/a': '<title>A</title><a id=blank target=_blank href=/b>new tab</a> <a id=plain href=/b>same tab</a>',
+  '/b': '<title>B</title>b',
+  '/late': '<title>one</title><script>onclick = () => { history.pushState(0, "", "/pushed"); document.title = "two" }</script>',
+  '/intruder': '<title>Intruder</title><script>addEventListener("load", () => setTimeout(() => window.open("/b"), 50))</script>',
+};
+let server, at;
+before(async () => {
+  server = await listen((q, s) => pages[q.url] ? s.writeHead(200, { 'content-type': 'text/html' }).end(pages[q.url]) : s.writeHead(404).end());
+  at = p => `http://localhost:${server.port}${p}`;
+});
+after(() => server.close());
+
+const titles = async app => (await app.state()).tabs.map(t => t.title);
+const active = async app => { const s = await app.state(); return s.tabs[s.active]; };
+
+test('Bruma', { concurrency: 4 }, async t => {
+  // Each check gets a fresh app, so they can run at the same time.
+  const check = (name, first, body) => t.test(name, async () => { const app = await launch(at(first)); try { await app.loaded(at(first)); await body(app); } finally { await app.kill(); } });
+  await Promise.all([
+    check('a new tab opens in front, next to the current one', '/a', async app => {
+      await app.send(`do new-tab ${at('/b')}`); await app.loaded(at('/b'));
+      await app.send('do select-tab 0'); await app.send(`do new-tab ${at('/late')}`); await app.loaded(at('/late'));
+      assert.deepEqual(await titles(app), ['A', 'one', 'B']); assert.equal((await app.state()).active, 1);
+    }),
+    check('closing a tab shows its neighbour, and closing the last one quits', '/a', async app => {
+      await app.send(`do new-tab ${at('/b')}`); await app.loaded(at('/b'));
+      await app.send('do close-tab'); assert.equal((await active(app)).title, 'A');
+      await app.send('do close-tab').catch(() => {}); assert.equal(await app.exited, 0);
+    }),
+    check('next and previous tab wrap around', '/a', async app => {
+      await app.send(`do new-tab ${at('/b')}`); await app.loaded(at('/b'));
+      await app.send('do next-tab'); assert.equal((await app.state()).active, 0);
+      await app.send('do previous-tab'); assert.equal((await app.state()).active, 1);
+    }),
+    check('the address bar, back and forward navigate the current tab', '/a', async app => {
+      assert.equal((await app.state()).canGoBack, false);
+      await app.send(`do go localhost:${server.port}/b`); const s = await app.loaded(at('/b'));
+      assert.equal(s.canGoBack, true); assert.equal(s.address, at('/b')); assert.equal(s.tabs.length, 1);
+      await app.send('do back'); assert.equal((await app.loaded(at('/a'))).canGoForward, true);
+      await app.send('do forward'); await app.loaded(at('/b'));
+    }),
+    check('address and title follow a page that changes them without loading', '/late', async app => {
+      await app.js('document.body.click()');
+      await until('new title', async () => (await active(app)).title === 'two');
+      assert.equal((await app.state()).address, at('/pushed'));
+    }),
+    check('a link to a new window opens a tab that knows its opener and can close itself', '/a', async app => {
+      await app.js('window.open("/b"); 0'); await app.loaded(at('/b'));
+      assert.equal((await app.state()).tabs.length, 2); assert.equal(await app.js('String(!!window.opener)'), 'true');
+      await app.js('window.close(); 0'); await until('one tab', async () => (await app.state()).tabs.length === 1);
+      await app.click('#blank'); await app.loaded(at('/b'));
+      assert.equal((await app.state()).tabs.length, 2);
+    }),
+    check('a page cannot open tabs on its own', '/intruder', async app => { await sleep(1500); assert.deepEqual(await titles(app), ['Intruder']); }),
+    check('command-click opens a tab behind the current one', '/a', async app => {
+      await app.click('#plain', 'command');
+      await until('second tab', async () => (await titles(app)).join() === 'A,B'); assert.equal((await app.state()).active, 0);
+    }),
+    check('a page that cannot load says so, and reload recovers', '/a', async app => {
+      const spare = await listen(() => {}); const url = `http://localhost:${spare.port}/later`; spare.close();
+      await app.send(`do go ${url}`); await until('error page', async () => { const x = await active(app); return x.url === url && !x.loading && x.title; });
+      assert.ok((await app.js('document.body.innerText')).includes(`localhost`));
+      const back = await listen((q, s) => s.writeHead(200, { 'content-type': 'text/html' }).end('<title>Recovered</title>'), spare.port);
+      try { await app.send('do reload'); await until('recovery', async () => (await active(app)).title === 'Recovered'); } finally { back.close(); }
+    }),
+    check('a tab whose process dies comes back', '/a', async app => {
+      const web = usage(app.pid).procs.filter(p => p.name.includes('WebContent')); execFileSync('kill', ['-9', ...web.map(p => String(p.pid))]);
+      await until('page alive', () => Promise.race([app.js('document.title').then(x => x === 'A', () => false), sleep(1000)]));
+    }),
+    check('sites see Safari', '/a', async app => assert.match(await app.js('navigator.userAgent'), /Version\/\d+[\d.]* Safari\/[\d.]+$/)),
+  ]);
+});

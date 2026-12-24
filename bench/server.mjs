@@ -1,0 +1,29 @@
+// Static file server that counts what it serves. Any *.localhost host works, so each tab can be its own site.
+// CLI: server.mjs <root> [port]. /probe/ serves the small pages next to this file.
+import http from 'node:http'; import fs from 'node:fs'; import path from 'node:path'; import { once } from 'node:events'; import { fileURLToPath } from 'node:url';
+const here = path.dirname(fileURLToPath(import.meta.url));
+const T = { '.html': 'text/html', '.js': 'text/javascript', '.mjs': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.json': 'application/json', '.woff2': 'font/woff2' };
+
+/** Listens on both loopback addresses, because browsers may resolve localhost to either. Port 0 picks a free one. */
+export async function listen(handler, port = 0) {
+  const servers = [];
+  for (const host of ['127.0.0.1', '::1']) {
+    const s = http.createServer(handler).listen(port, host); await once(s, 'listening');
+    port = s.address().port; servers.push(s);
+  }
+  return { port, close: () => servers.forEach(s => { s.closeAllConnections(); s.close(); }) };
+}
+
+export function files(root, onServed = () => {}) {
+  root = path.resolve(root);
+  return (q, s) => {
+    const u = decodeURIComponent(new URL(q.url, 'http://x').pathname), base = u.startsWith('/probe/') ? here : root;
+    let f = path.join(base, u);
+    const end = (status, headers, body) => { onServed({ host: q.headers.host, path: u, status }); s.writeHead(status, headers).end(body); };
+    if (!f.startsWith(base)) return end(403);
+    if (f.endsWith('/')) f += 'index.html';
+    fs.readFile(f, (e, b) => e ? end(404) : end(200, { 'content-type': T[path.extname(f)] ?? 'application/octet-stream' }, b));
+  };
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) await listen(files(process.argv[2]), +(process.argv[3] ?? 8765));

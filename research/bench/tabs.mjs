@@ -1,10 +1,10 @@
 // tabs.mjs <browser> [counts=1,10,30] [settle_s=10] [window_s=10]
 // Opens tabs one by one in the foreground, then reads kernel footprint, CPU and energy for the whole app.
-// Paths come from the environment: BIN (disclaim, memtree, webkit-tabs), SERVO, CEF.
+// Paths come from the environment: BIN (disclaim, memtree), SHELL_BIN (webkit-tabs), SERVO, CEF.
 import { spawn, execFileSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
-import { url } from './pages.mjs';
+import { url } from '../../bench/pages.mjs';
 const [, , name, counts = '1,10,30', settle = '10', win = '10'] = process.argv;
 const B = process.env.BIN, sleep = ms => new Promise(r => setTimeout(r, ms));
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bruma-bench-'));
@@ -13,7 +13,7 @@ const start = (exe, args, o = {}) => spawn(`${B}/disclaim`, [exe, ...args], { st
 const until = async (f, n = 100) => { for (let i = 0; i < n; i++) { try { const r = await f(); if (r) return r; } catch {} await sleep(200); } throw Error('timeout'); };
 
 async function webkit() {
-  const p = start(`${B}/webkit-tabs`, []); const q = [];
+  const p = start(process.env.SHELL_BIN, []); const q = [];
   createInterface({ input: p.stdout }).on('line', l => q.shift()?.(l));
   const next = () => new Promise(r => q.push(r)); await next();
   const send = async s => { const r = next(); p.stdin.write(s + '\n'); return r; };

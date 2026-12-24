@@ -11,7 +11,7 @@ Los scripts y resultados están en [`research/`](../research/README.md).
 
 | Decisión | Recomendación | Qué me haría cambiarla |
 |---|---|---|
-| Motor | WebKit del sistema (`WKWebView`) | Que un sitio intocable falle en WebKit sin arreglo, o que Linux o Windows sean requisito |
+| Motor | WebKit del sistema (`WKWebView`) | Que un sitio intocable falle en WebKit sin arreglo, o que Linux o Windows pasen a ser requisito |
 | Lenguaje | Rust | Que Blood permita crear objetos de macOS de forma segura y salga de pre-alpha |
 | Anuncios | Listas convertidas a reglas de WebKit con `adblock-rust` | Que los anuncios de video sean prioridad: necesitan inyectar scripts |
 | Extensiones | `WKWebExtension`, con una lista de extensiones probadas | Que una extensión intocable dependa de una API que WebKit no tiene |
@@ -206,8 +206,8 @@ Cada etapa termina con una prueba, no con una fecha.
 2. **Bloqueo nativo.** *Listo cuando* coincide 99% o más con el motor de Brave.
 3. **Gestor de memoria.** *Listo cuando* 30 pestañas quedan bajo 450 MB y no se pierde texto escrito.
 4. **Extensiones.** *Listo cuando* las cuatro funcionan en uso real, incluido desbloquear Bitwarden.
-5. **Alfa privada.** *Listo cuando* la usas una semana como browser principal sin volver al anterior.
-6. **Después:** `notifications` y `offscreen`, más extensiones y más plataformas.
+5. **Alfa privada.** Suma historial, descargas y restaurar sesión, que ninguna etapa anterior cubre. *Listo cuando* la usas una semana como browser principal sin volver al anterior.
+6. **Después:** `notifications` y `offscreen`, y más extensiones.
 
 ## 8. Qué tomar de cada referencia
 
@@ -224,10 +224,13 @@ Cada etapa termina con una prueba, no con una fecha.
 
 ## 9. Decisiones que son tuyas
 
+**Resuelta el 24-12-2026:** solo macOS por ahora. Si más adelante quieres Linux o Windows, habrá que rehacer la capa del motor, porque `WKWebView` solo existe en plataformas de Apple.
+
+Quedan abiertas:
+
 1. **¿En qué se diferencia Bruma de Orion?** Mi propuesta: el browser que muestra y limita su propio consumo.
 2. **¿Qué sitios y extensiones son intocables?** Reemplazan la lista provisional de la alfa.
-3. **¿Habrá Linux o Windows?** `WKWebView` solo existe en plataformas de Apple. Decidirlo tarde obliga a rehacer la capa del motor.
-4. **¿Cuánta seguridad cambiar por memoria?** Compartir procesos entre pestañas ahorra, pero debilita el aislamiento. Yo partiría sin compartir.
+3. **¿Cuánta seguridad cambiar por memoria?** Compartir procesos entre pestañas ahorra, pero debilita el aislamiento. Yo partiría sin compartir.
 
 ## 10. Límites de este informe
 
