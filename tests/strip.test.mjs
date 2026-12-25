@@ -99,7 +99,7 @@ test('The strip', { concurrency: 4 }, async t => {
       const { plus, seen: end } = await seen(0); assert.ok(plus.x >= end && plus.x + plus.width < 1280);
       // At the edge a drag scrolls, and goes on without more movement.
       await mouse(app, 'down', 40); await mouse(app, 'drag', 60); await mouse(app, 'drag', end - 5); const first = async () => (await app.state()).strip.items[0].x; await until('some scroll', async () => await first() < -300); await mouse(app, 'up', end - 5); await until('its place', async () => (await app.state()).active > 14);
-    }, { memory: { awake: 3, idle_ms: 600_000 } }),
+    }, { memory: { idle_ms: 600_000 } }),
     check('a column at the side does the same as the row', async app => {
       await app.send('do toggle-column'); assert.equal((await app.state()).side, 'left'); await open(app, 'b', 'c'); await group(app, 'x', 0, 1);
       const place = async name => { const one = await find(app, name); return { x: one.x + one.width / 2, y: one.y + one.height / 2 }; };
@@ -128,7 +128,7 @@ test('The strip', { concurrency: 4 }, async t => {
       const profile = temporary('profile'), saved = () => JSON.parse(fs.readFileSync(path.join(profile, 'settings.json'))).tabs; let app = await launch({ profile }, at('a'));
       try {
         await app.loaded(at('a')); const width = +await app.js('innerWidth'); await app.send('do toggle-column'); for (const [what, x] of [['down', 217], ['drag', 260], ['up', 260]]) await mouse(app, what, x, 400);
-        await until('the release', () => saved().width === 260); await app.send('do toggle-column'); assert.deepEqual(saved(), { side: 'top', width: 260 }); await app.quit();
+        await until('the release', () => saved().width === 260); await app.send('do toggle-column'); assert.deepEqual(saved(), { side: 'top', width: 260, sleep_after: 300 }); await app.quit();
         app = await launch({ profile }); await app.loaded(at('a')); await app.send('do toggle-column'); await until('260', async () => +await app.js('innerWidth') === width - 260);
       } finally { await app.kill(); }
     }),

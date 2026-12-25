@@ -1,6 +1,7 @@
 //! The window with the settings, in sections. It only shows them: what its controls do are commands of the browser.
 
 use std::cell::RefCell;
+use std::time::Duration;
 
 use objc2::rc::Retained;
 use objc2::{DefinedClass, MainThreadOnly, Message, define_class, msg_send, sel};
@@ -10,6 +11,7 @@ use objc2_foundation::*;
 use crate::browser::Browser;
 use crate::command::Command;
 use crate::manager::List;
+use crate::memory::CHOICES;
 use crate::quirks::{Date, QUIRKS, Quirk};
 use crate::settings::Side;
 use crate::site_panel::{small_text, state};
@@ -22,6 +24,9 @@ const MARGIN: f64 = 20.0;
 const SECTION: f64 = 32.0;
 /// Where the tabs can be, the column last.
 const PLACES: [&str; 2] = ["Arriba, sobre la dirección", "A un costado de la página"];
+const SLEEP_DETAIL: &str = "Una pestaña dormida no usa memoria y se vuelve a cargar al mostrarla. La que estás usando no se duerme, ni las que suenan o tienen texto sin enviar.";
+/// The tag of the choice that has no time.
+const NEVER: u64 = 0;
 const NO_SITES: &str = "Ningún sitio tiene ajustes propios. Para agregar uno, ábrelo y presiona el escudo que está junto a la dirección.";
 
 pub struct Ivars {
@@ -30,6 +35,8 @@ pub struct Ivars {
     list: Retained<List>,
     /// In the order of `PLACES`.
     places: RefCell<Vec<Retained<NSButton>>>,
+    /// How long an unused tab waits to sleep. Its items have the seconds as their tags, and the last one has none.
+    sleep: Retained<NSPopUpButton>,
     /// The sites in the list, with a box for each one of `Rule::SWITCHES`.
     rows: RefCell<Vec<(String, Vec<Retained<NSButton>>)>>,
 }
@@ -47,6 +54,13 @@ define_class!(
             if (button.tag() == 1) != self.has_column() {
                 self.run(Command::ToggleColumn);
             }
+        }
+
+        #[unsafe(method(sleepAfter:))]
+        fn sleep_after(&self, choices: &NSPopUpButton) {
+            let seconds = choices.selectedTag() as u64;
+            let idle = (seconds != NEVER).then(|| Duration::from_secs(seconds));
+            self.run(Command::SleepAfter(idle));
         }
 
         #[unsafe(method(toggle:))]
@@ -97,11 +111,13 @@ impl SettingsWindow {
             window,
             list,
             places: RefCell::default(),
+            sleep: NSPopUpButton::new(mtm),
             rows: RefCell::default(),
         });
         // SAFETY: the signature of NSObject's initializer.
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
         this.fill_window();
+        this.fill_sleep();
         this
     }
 
@@ -135,6 +151,22 @@ impl SettingsWindow {
                 .trailingAnchor()
                 .constraintEqualToAnchor(&clip.trailingAnchor()),
         ]));
+    }
+
+    fn fill_sleep(&self) {
+        let sleep = &self.ivars().sleep;
+        for seconds in CHOICES.into_iter().chain([NEVER]) {
+            sleep.addItemWithTitle(&NSString::from_str(&wait_name(seconds)));
+            if let Some(item) = sleep.lastItem() {
+                item.setTag(seconds as NSInteger);
+            }
+        }
+        sleep.setAccessibilityLabel(Some(ns_string!("Dormir una pestaña sin uso")));
+        // SAFETY: `SettingsWindow` implements the action.
+        unsafe {
+            sleep.setTarget(Some(self));
+            sleep.setAction(Some(sel!(sleepAfter:)));
+        }
     }
 
     pub fn window(&self) -> &NSWindow {
@@ -187,6 +219,9 @@ impl SettingsWindow {
         for (index, place) in self.ivars().places.borrow().iter().enumerate() {
             place.setState(state((index == 1) == self.has_column()));
         }
+        let idle = self.ivars().browser.settings().now().sleep_after;
+        let seconds = idle.map_or(NEVER, |idle| idle.as_secs());
+        self.ivars().sleep.selectItemWithTag(seconds as NSInteger);
         let rows = self.ivars().rows.borrow().clone();
         for (site, boxes) in &rows {
             for (one, rule) in boxes.iter().zip(Rule::SWITCHES) {
@@ -252,6 +287,15 @@ impl SettingsWindow {
         let views: Vec<&NSView> = buttons.iter().map(|button| &***button as &NSView).collect();
         self.add(&column(&views, self));
         self.ivars().places.replace(buttons);
+        self.end_section();
+        self.add_heading("Memoria", SLEEP_DETAIL);
+        let title =
+            NSTextField::labelWithString(ns_string!("Dormir una pestaña sin uso"), self.mtm());
+        let row = NSStackView::stackViewWithViews(
+            &NSArray::from_slice(&[&*title as &NSView, &*self.ivars().sleep]),
+            self.mtm(),
+        );
+        self.add(&row);
         self.end_section();
     }
 
@@ -361,6 +405,16 @@ fn column(views: &[&NSView], window: &SettingsWindow) -> Retained<NSStackView> {
         .iter()
         .for_each(|view| column.addArrangedSubview(view));
     column
+}
+
+/// "después de 5 minutos"
+fn wait_name(seconds: u64) -> String {
+    match seconds {
+        NEVER => "solo si falta memoria".into(),
+        60 => "después de 1 minuto".into(),
+        3600 => "después de 1 hora".into(),
+        _ => format!("después de {} minutos", seconds / 60),
+    }
 }
 
 fn describe(quirk: &Quirk, today: Date) -> String {

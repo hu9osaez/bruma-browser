@@ -2,10 +2,12 @@
 
 use std::cell::{Ref, RefCell};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
 use crate::disk;
+use crate::memory;
 use crate::sites::{Rule, Sites};
 
 const FILE: &str = "settings.json";
@@ -16,6 +18,8 @@ pub struct Settings {
     pub side: Side,
     /// Of the column, that keeps it while the tabs are at the top.
     pub width: f64,
+    /// How long a tab stays awake after its last use. `None` when only the lack of memory puts it to sleep.
+    pub sleep_after: Option<Duration>,
     pub sites: Sites,
 }
 
@@ -24,6 +28,7 @@ impl Default for Settings {
         Self {
             side: Side::default(),
             width: WIDTH,
+            sleep_after: Some(memory::IDLE),
             sites: Sites::default(),
         }
     }
@@ -83,7 +88,7 @@ impl Kept {
     }
 }
 
-/// `{"tabs": {"side": "top", "width": 220.0}, "sites": {"news.test": ["shows-ads"]}}`
+/// `{"tabs": {"side": "top", "width": 220.0, "sleep_after": 300}, "sites": {"news.test": ["shows-ads"]}}`
 fn to_json(settings: &Settings) -> Value {
     let mut sites = Map::new();
     for (site, rule) in settings.sites.pairs() {
@@ -95,7 +100,14 @@ fn to_json(settings: &Settings) -> Value {
         Side::Top => "top",
         Side::Left => "left",
     };
-    json!({ "tabs": { "side": side, "width": settings.width }, "sites": sites })
+    json!({
+        "tabs": {
+            "side": side,
+            "width": settings.width,
+            "sleep_after": settings.sleep_after.map(|idle| idle.as_secs()),
+        },
+        "sites": sites,
+    })
 }
 
 fn from_json(value: &Value) -> Option<Settings> {
@@ -118,6 +130,11 @@ fn from_json(value: &Value) -> Option<Settings> {
     Some(Settings {
         side,
         width: tabs["width"].as_f64().unwrap_or(WIDTH),
+        sleep_after: match tabs.get("sleep_after") {
+            // An earlier version did not ask.
+            None => Some(memory::IDLE),
+            Some(idle) => idle.as_u64().map(Duration::from_secs),
+        },
         sites: Sites::new(pairs),
     })
 }
@@ -135,13 +152,14 @@ mod tests {
         assert!(Kept::read(&folder).is_none());
         let kept = Kept::new(Some(&folder), Settings::default());
         kept.change(|now| {
-            (now.side, now.width) = (Side::Left, 230.0);
+            (now.side, now.width, now.sleep_after) = (Side::Left, 230.0, None);
             now.sites.toggle("a.test", Rule::ShowsAds);
             now.sites.toggle("b.test", Rule::StaysAwake);
             now.sites.toggle("a.test", Rule::StaysAwake);
         });
         let again = Kept::read(&folder).unwrap();
         assert_eq!((again.now().side, again.now().width), (Side::Left, 230.0));
+        assert_eq!(again.now().sleep_after, None);
         for (host, rule, has) in [
             ("a.test", Rule::ShowsAds, true),
             ("a.test", Rule::StaysAwake, true),
@@ -150,6 +168,10 @@ mod tests {
         ] {
             assert_eq!(again.now().sites.has(host, rule), has, "{host}");
         }
+        let before = r#"{"tabs": {"side": "top"}, "sites": {}}"#;
+        fs::write(folder.join(FILE), before).unwrap();
+        let idle = Kept::read(&folder).unwrap().now().sleep_after;
+        assert_eq!(idle, Some(memory::IDLE));
         fs::write(folder.join(FILE), "{}").unwrap();
         assert!(Kept::read(&folder).is_none());
         assert!(folder.join("settings.broken").exists());

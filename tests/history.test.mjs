@@ -72,7 +72,7 @@ test('The history', { concurrency: 4 }, async t => {
       await app.quit(); app = await start(); await app.quit(); app = await start(); await app.loaded(at('/b')); await sleep(300); await keeps(app, ...wanted);
       // The tabs that came back count again from there.
       await go(app, '/c'); await app.send('do back'); await app.loaded(at('/b')); await keeps(app, '/b «B» 2', '/c «C» 1', '/a «A» 1');
-    }, { memory: { awake: 1, idle_ms: 400 } }),
+    }, { memory: { idle_ms: 400 } }),
     check('a tab whose history is not for the disk comes back without a visit', async start => {
       let app = await start(at('/buy')); await app.loaded(at('/buy')); await submit(app, `/bought?card=${SECRET}`); await go(app, '/a'); await keeps(app, '/a «A» 1', '/buy «Buy» 1');
       await app.quit(); app = await start(); await app.loaded(at('/a')); await sleep(300); await keeps(app, '/a «A» 1', '/buy «Buy» 1');

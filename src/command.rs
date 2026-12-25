@@ -1,6 +1,7 @@
 //! Everything a person or the automation channel can ask the browser to do.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
 use crate::address::Address;
 use crate::package::Id;
@@ -96,6 +97,8 @@ pub enum Command {
     ShowUsage,
     /// Unless something would be lost, which that window says.
     SleepTab(usize),
+    /// How long an unused tab waits to do it. `None` leaves it to the lack of memory.
+    SleepAfter(Option<Duration>),
 }
 
 /// The last part of the history.
@@ -362,6 +365,13 @@ fn parse_command(text: &str) -> Result<Command, String> {
         "clear-downloads" => Command::ClearDownloads,
         "show-usage" => Command::ShowUsage,
         "sleep-tab" => Command::SleepTab(tab()?),
+        "sleep-after" => Command::SleepAfter(match argument {
+            "never" => None,
+            seconds => {
+                let seconds = seconds.parse().map_err(|_| "sleep-after <seconds|never>")?;
+                Some(Duration::from_secs(seconds))
+            }
+        }),
         _ => return Err(format!("unknown command: {name}")),
     })
 }
@@ -408,6 +418,14 @@ mod tests {
             ("usage", Request::Usage),
             ("do show-usage", Request::Do(Command::ShowUsage)),
             ("do sleep-tab 1", Request::Do(Command::SleepTab(1))),
+            (
+                "do sleep-after 60",
+                Request::Do(Command::SleepAfter(Some(Duration::from_secs(60)))),
+            ),
+            (
+                "do sleep-after never",
+                Request::Do(Command::SleepAfter(None)),
+            ),
             ("type a b ", Request::Type("a b ".into())),
             ("history", Request::History(String::new())),
             ("history a b", Request::History("a b".into())),

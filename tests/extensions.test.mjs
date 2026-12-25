@@ -125,14 +125,14 @@ test('Extensions', { concurrency: 3 }, async t => {
       await popup(app, `await chrome.tabs.remove(${all[1][0]}); return 1`); await until('b.test closed', async () => (await app.state()).tabs.length === 2);
       await popup(app, 'await chrome.tabs.create({ url: "http://d.test/" }); return 1'); await until('d.test', async () => (await app.state()).tabs.some(t => t.url === 'http://d.test/'));
       const { events } = JSON.parse(await popup(app, 'return JSON.stringify(await chrome.runtime.sendMessage(1))')); for (const name of ['onCreated', 'onActivated', 'onRemoved', 'onUpdated']) assert.ok(events.includes(name), name);
-    }, { memory: { awake: 2, idle_ms: 400 } }),
+    }, { memory: { idle_ms: 400 } }),
     check('its own pages live in tabs, sleep, wake up and go away with it', async app => {
       const { id } = await install(app, zip('1.0')); await press(app, id); await popup(app, 'chrome.tabs.create({ url: chrome.runtime.getURL("page.html") }); return 1'); await app.send('close-popup');
       const front = async () => { const s = await app.state(); return s.tabs[s.active]; }; const shown = () => until('Control page', async () => (await front()).title === 'Control page' && await app.js('document.body.innerText') === 'page symbol'); await shown();
       await app.send('do reload'); await shown(); await visit(app, 'b.test'); await until('asleep', async () => (await app.state()).tabs.some(t => t.asleep && t.title === 'Control page'));
       const at = (await app.state()).tabs.findIndex(t => t.title === 'Control page'); await app.send(`do select-tab ${at}`); await shown(); assert.equal(await app.js('typeof chrome.runtime.sendMessage'), 'function', 'still a page of the extension');
       await app.send(`do toggle-extension ${id}`); await until('page closed', async () => !(await app.state()).tabs.some(t => t.title === 'Control page')); assert.ok((await app.state()).tabs.length);
-    }, { memory: { awake: 1, idle_ms: 400 } }),
+    }, { memory: { idle_ms: 400 } }),
     check('a page of the web only opens what an extension offers', async app => {
       const { id } = await install(app, zip('1.0')); const own = page => `webkit-extension://${id}/${page}`; const titles = async () => (await app.state()).tabs.map(t => t.title);
       for (const code of ['location.href = u', 'open(u)', 'Object.assign(document.body.appendChild(document.createElement("a")), { href: u, target: "_blank" }).click()']) { await visit(app, 'b.test'); await app.js(`{ const u = "${own('page.html')}"; ${code}; } 0`); await sleep(500); assert.ok(!(await titles()).includes('Control page'), code); }

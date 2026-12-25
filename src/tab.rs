@@ -2,7 +2,7 @@
 
 use std::time::Instant;
 
-use objc2::rc::Retained;
+use objc2::rc::{Retained, Weak};
 use objc2::runtime::AnyObject;
 use objc2_foundation::*;
 use objc2_web_kit::{WKFrameInfo, WKNavigation, WKWebView};
@@ -57,6 +57,8 @@ pub struct Awake {
     pub restarts: u8,
     /// Whether it ever had the user agent of Chrome.
     pub was_chrome: bool,
+    /// The page that opened this one with a script or a link, if it is still there.
+    pub opener: Weak<WKWebView>,
 }
 
 /// What would be lost with the document that a page shows.
@@ -99,6 +101,7 @@ impl Awake {
             started: false,
             restarts: 0,
             was_chrome: false,
+            opener: Weak::default(),
         }
     }
 }
@@ -107,6 +110,13 @@ impl Tab {
     pub fn page(&self) -> Option<&Page> {
         match &self.state {
             State::Awake(awake) => Some(&awake.page),
+            State::Asleep(_) => None,
+        }
+    }
+
+    pub fn awake(self) -> Option<Awake> {
+        match self.state {
+            State::Awake(awake) => Some(awake),
             State::Asleep(_) => None,
         }
     }

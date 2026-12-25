@@ -79,7 +79,7 @@ test('Tabs that come back', { concurrency: 4 }, async t => {
       // A closed tab keeps its history in memory, so there the question is needed.
       await open(app, '/buy'); await submit(app, 'document', '/bought'); await app.send('do close-tab'); await app.send('do reopen-tab');
       assert.match((await until('question', async () => (await app.state()).dialog)).title, /Enviar el formulario otra vez/); assert.equal(posts, sent + 1);
-    }, { memory: { awake: 1, idle_ms: 400 } }),
+    }, { memory: { idle_ms: 400 } }),
     check('closing the tabs one by one leaves nothing to bring back, and quitting does', async start => {
       let app = await start(at('/a')); await app.loaded(at('/a')); await app.quit();
       app = await start(); await shows(app, '[A]'); await app.loaded(at('/a')); await app.send('do close-tab').catch(() => {}); assert.equal(await app.exited, 0);

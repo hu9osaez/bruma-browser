@@ -31,7 +31,6 @@ use crate::command::{Key, Request};
 use crate::download_list::describe;
 use crate::downloads::{self, Download, Reason};
 use crate::extensions;
-use crate::memory::Policy;
 use crate::strip_automation;
 use crate::tab::Page;
 
@@ -40,8 +39,8 @@ pub struct Config {
     /// Local port of an HTTP CONNECT proxy for everything that pages ask for.
     pub proxy: Option<u16>,
     pub blocking: Option<Source>,
-    /// Without one the standard policy applies.
-    pub memory: Option<Policy>,
+    /// How long an unused tab stays awake, whatever the settings say.
+    pub idle: Option<Duration>,
     /// Folder of the installed extensions. Without one there are none.
     pub extensions: Option<PathBuf>,
     /// Folder for what the run keeps for the next one. Without one it keeps nothing.
@@ -62,12 +61,6 @@ impl Config {
                     .collect::<Option<_>>()?,
             })
         };
-        let policy = |memory: &Value| {
-            Some(Policy {
-                awake: memory["awake"].as_u64()?.try_into().ok()?,
-                idle: Duration::from_millis(memory["idle_ms"].as_u64()?),
-            })
-        };
         Some(Self {
             proxy: match config.get("proxy") {
                 Some(port) => Some(port.as_u64()?.try_into().ok()?),
@@ -77,8 +70,8 @@ impl Config {
                 Some(blocking) => Some(source(blocking)?),
                 None => None,
             },
-            memory: match config.get("memory") {
-                Some(memory) => Some(policy(memory)?),
+            idle: match config.get("memory") {
+                Some(memory) => Some(Duration::from_millis(memory["idle_ms"].as_u64()?)),
                 None => None,
             },
             extensions: match config.get("extensions") {

@@ -75,7 +75,7 @@ test('Rules of a site', { concurrency: 4 }, async t => {
       }
     }),
     check('a page that wakes up', async at => {
-      const app = await withRule(at, { memory: { awake: 1, idle_ms: 400 } }); await app.send(`do new-tab ${CHAT}/again`); await app.loaded(`${CHAT}/again`); await app.send('do select-tab 0'); await until('sleep', async () => (await app.state()).tabs[1].asleep); await at.said(app);
+      const app = await withRule(at, { memory: { idle_ms: 400 } }); await app.send(`do new-tab ${CHAT}/again`); await app.loaded(`${CHAT}/again`); await app.send('do select-tab 0'); await until('sleep', async () => (await app.state()).tabs[1].asleep); await at.said(app);
       await app.send('do select-tab 1'); await app.loaded(`${CHAT}/again`); const { asked, page } = await at.said(app); assert.equal(asked[0], 'chat.test/again Chrome'); assert.equal(page, 'chat.test Chrome');
     }),
     check('a page that did not leave, because the link was a download, stays the same', async at => {

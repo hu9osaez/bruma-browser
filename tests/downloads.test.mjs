@@ -81,7 +81,7 @@ test('Downloads', { concurrency: 4 }, async t => {
     check('a tab that sleeps does not break its download', '/links', async ({ app, read, are, half, slow, release }) => {
       await app.send(`do go ${slow}`); await half(); await app.send(`do new-tab ${at('/other')}`); await app.loaded(at('/other'));
       await until('sleep', async () => (await app.state()).tabs[0].asleep); await sleep(500); release(); await are('done'); assert.ok(read('big.bin').equals(big));
-    }, { memory: { awake: 0, idle_ms: 300 } }),
+    }, { memory: { idle_ms: 300 } }),
     check('closing Bruma in the middle asks first, and leaves no unfinished file', '/links', async ({ app, files, half, slow }) => {
       await app.send(`do go ${slow}`); await half(); await app.send('do close-tab');
       const { dialog, tabs } = await app.state(); assert.equal(dialog.title, 'Hay una descarga en curso. ¿Salir igual?'); assert.equal(tabs.length, 1);

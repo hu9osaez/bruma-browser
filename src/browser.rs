@@ -32,7 +32,6 @@ use crate::downloads::Downloads;
 use crate::extensions::Extensions;
 use crate::find::{Finder, Step};
 use crate::manager::Manager;
-use crate::memory::Policy;
 use crate::package::Id;
 use crate::print::Printing;
 use crate::reopen::Kept;
@@ -41,6 +40,7 @@ use crate::settings::Settings;
 use crate::settings_window::SettingsWindow;
 use crate::site_panel::SitePanel;
 use crate::sites::{Rule, Sites};
+use crate::sleep::Clock;
 use crate::strip::{Shown, Strip, Title};
 use crate::suggestions::Suggestions;
 use crate::tab::{self, Asleep, Awake, Document, EXTENSION_SCHEME, Page, State, Tab, extension_of};
@@ -125,6 +125,7 @@ pub struct Ivars {
     alerts: RefCell<Vec<Retained<NSAlert>>>,
     /// The last question of a page.
     page_sheet: RefCell<Weak<NSWindow>>,
+    clock: Clock,
     last_crash: Cell<Option<(*const WKWebView, Instant)>>,
     kept: Kept,
     printing: Printing,
@@ -378,6 +379,7 @@ define_class!(
         #[unsafe(method_id(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:))]
         fn create_page(&self, opener: &WKWebView, configuration: &WKWebViewConfiguration, _action: &WKNavigationAction, _features: &WKWindowFeatures) -> Option<Page> {
             let page = self.open_page(configuration, self.extension_of_page(opener), Placement::Front);
+            self.awake(&page, |awake| awake.opener = Weak::new(opener));
             // A pop-up that its opener fills in never navigates.
             self.ivars().blocker.apply(&page, unsafe { opener.URL() }.as_deref());
             self.present(&page, unsafe { opener.URL() }.as_deref());
@@ -475,7 +477,7 @@ impl Browser {
             Extensions::new(folder, &web, &configuration, &store, ephemeral)
         });
         let profile = profile(config.as_ref());
-        let policy = config.as_ref().and_then(|config| config.memory);
+        let idle = config.as_ref().and_then(|config| config.idle);
         let downloads = match &config {
             Some(_) => profile.as_ref().map(|profile| profile.join("Downloads")),
             None => user_folder(NSSearchPathDirectory::DownloadsDirectory),
@@ -538,6 +540,7 @@ impl Browser {
             usage: RefCell::default(),
             alerts: RefCell::default(),
             page_sheet: RefCell::default(),
+            clock: Clock::new(idle),
             printing: Printing::default(),
             last_crash: Cell::new(None),
             kept: Kept::default(),
@@ -576,7 +579,7 @@ impl Browser {
         this.ivars()
             .blocker
             .keep_updated(move || browser.blocking_changed());
-        this.save_memory(policy.unwrap_or(Policy::STANDARD));
+        this.watch_memory();
         this
     }
 
@@ -617,6 +620,10 @@ impl Browser {
 
     pub fn alerts(&self) -> &RefCell<Vec<Retained<NSAlert>>> {
         &self.ivars().alerts
+    }
+
+    pub fn clock(&self) -> &Clock {
+        &self.ivars().clock
     }
 
     pub fn page_sheet(&self) -> &RefCell<Weak<NSWindow>> {
@@ -978,6 +985,7 @@ impl Browser {
             Command::ClearDownloads => self.downloads().clear(),
             Command::ShowUsage => self.show_usage(),
             Command::SleepTab(index) => self.ask_to_sleep(index)?,
+            Command::SleepAfter(idle) => self.sleep_after(idle),
         }
         self.sync();
         Ok(())
@@ -1357,6 +1365,7 @@ impl Browser {
         }
         iv.site_panel.refresh();
         self.save_soon();
+        self.watch_unused();
     }
 
     /// Only the page in front is in the window: the others would keep their graphics memory.

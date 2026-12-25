@@ -43,7 +43,7 @@ Para que los enlaces de otras apps lleguen a Bruma, elígelo en Ajustes del Sist
 
 **Un grupo junta pestañas con un nombre y uno de nueve colores.** El clic derecho en una pestaña crea un grupo, la mete en otro o la saca. Un clic en el nombre del grupo oculta sus pestañas o las muestra. El clic derecho en el nombre permite editarlo, desagruparlo o cerrarlo. Los grupos vuelven al abrir Bruma.
 
-**Arrastrar cambia el orden.** Una pestaña entra en el grupo donde la sueltas, y un grupo se arrastra entero desde su nombre. Escape cancela. Las pestañas de un grupo oculto no cuentan entre las 10 que quedan despiertas, así que se duermen tras 5 minutos sin uso.
+**Arrastrar cambia el orden.** Una pestaña entra en el grupo donde la sueltas, y un grupo se arrastra entero desde su nombre. Escape cancela.
 
 ## Bloqueo de anuncios
 
@@ -53,18 +53,18 @@ La conversión de las listas ocurre en un proceso aparte (`bruma --update-lists`
 
 ## Pestañas dormidas
 
-Las 10 pestañas que usaste por última vez quedan despiertas. Cualquier otra se duerme tras 5 minutos sin uso: su página y su proceso desaparecen, y vuelven al mostrarla. Si el sistema se queda sin memoria, solo quedan despiertas 3.
+Solo la pestaña que estás viendo queda siempre despierta. Las demás se duermen tras 5 minutos sin uso: su página y su proceso desaparecen, y vuelven al mostrarla. Con 15 pestañas sin uso, 14 duermen. En Configuración puedes elegir otro tiempo. Si el sistema se queda sin memoria, se duermen todas las que pueden sin esperar.
 
-No se duerme una pestaña con texto escrito sin enviar, con sonido, cámara o micrófono, en pantalla completa, con el inspector abierto, cargando, o que muestra la respuesta a un formulario enviado. Bruma tampoco reenvía un formulario sin preguntarte.
+No se duerme una pestaña con texto escrito sin enviar, con sonido, cámara o micrófono, en pantalla completa, con el inspector abierto, cargando, o que muestra la respuesta a un formulario enviado. Tampoco una ventana que abrió otra página mientras las dos puedan hablarse, porque así funcionan muchos inicios de sesión. Bruma tampoco reenvía un formulario sin preguntarte.
 
-**La ventana Consumo (⌃⌘U) muestra lo que usa cada pestaña y cada extensión**, y permite dormir una pestaña sin esperar los 5 minutos. Si algo se perdería, Bruma la deja despierta y dice por qué. Dos pestañas del mismo sitio pueden compartir un proceso. Entonces la cifra aparece en una sola y la otra dice dónde se cuenta. La ventana solo mide mientras está a la vista. Si abres Bruma desde una terminal, macOS atribuye parte de sus procesos a la terminal, y la ventana avisa que el total está incompleto.
+**La ventana Consumo (⌃⌘U) muestra lo que usa cada pestaña y cada extensión**, y permite dormir una pestaña sin esperar ese tiempo. Si algo se perdería, Bruma la deja despierta y dice por qué. Dos pestañas del mismo sitio pueden compartir un proceso. Entonces la cifra aparece en una sola y la otra dice dónde se cuenta. La ventana solo mide mientras está a la vista. Si abres Bruma desde una terminal, macOS atribuye parte de sus procesos a la terminal, y la ventana avisa que el total está incompleto.
 
 ## Ajustes por sitio
 
 El escudo abre un panel con tres interruptores para el sitio que estás viendo y sus subdominios:
 
 - **Bloquear anuncios.**
-- **Mantener despierto:** sus pestañas nunca se duermen y no cuentan entre las 10.
+- **Mantener despierto:** sus pestañas nunca se duermen.
 - **Presentarse como Chrome:** para un sitio que rechaza a Bruma por su nombre. Solo cambia el user agent, así que un sitio que revisa otras funciones de Chrome igual lo nota.
 
 Cambiar un ajuste vuelve a cargar la página. Si escribiste algo que se perdería, Bruma pregunta antes.

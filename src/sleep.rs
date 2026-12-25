@@ -1,10 +1,11 @@
 //! Puts tabs to sleep: the page and its process go away, and `Browser::page` brings them back.
 //! Losing something is much worse than keeping a tab awake, so any doubt keeps it.
 
+use std::cell::RefCell;
 use std::mem;
 use std::ptr;
 use std::rc::Rc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use block2::RcBlock;
 use dispatch2::{
@@ -19,9 +20,9 @@ use objc2_web_kit::*;
 
 use crate::browser::{Browser, NO_TAB};
 use crate::inspector;
-use crate::memory::{Behind, Policy};
+use crate::memory;
 use crate::sites::Rule;
-use crate::tab::{Asleep, Awake, Page, State};
+use crate::tab::{Asleep, Awake, Page, State, Tab};
 
 /// Name of the handler that `unsent.js` calls.
 const EDITED: &str = "edited";
@@ -36,6 +37,7 @@ pub enum Stays {
     FullScreen,
     Sound,
     Inspected,
+    Linked,
     Unsent,
 }
 
@@ -50,7 +52,24 @@ impl Stays {
             Self::FullScreen => "está en pantalla completa",
             Self::Sound => "está sonando",
             Self::Inspected => "tiene abierto el inspector",
+            Self::Linked => "ella y otra pestaña se necesitan, como al iniciar sesión",
             Self::Unsent => "tiene texto que se perdería",
+        }
+    }
+}
+
+/// When to look again at the tabs that nobody uses.
+pub struct Clock {
+    /// How long they stay awake in an automated run, whatever the settings say.
+    idle: Option<Duration>,
+    next: RefCell<Option<Retained<NSTimer>>>,
+}
+
+impl Clock {
+    pub fn new(idle: Option<Duration>) -> Self {
+        Self {
+            idle,
+            next: RefCell::default(),
         }
     }
 }
@@ -59,16 +78,8 @@ impl Stays {
 type Done = Rc<dyn Fn(Result<(), Stays>)>;
 
 impl Browser {
-    pub fn save_memory(&self, policy: Policy) {
-        let this = self.retain();
-        let check = RcBlock::new(move |_| this.sleep_unused(policy));
-        let interval = policy.idle.as_secs_f64() / 5.0;
-        // SAFETY: the main thread schedules the timer and runs it.
-        let timer = unsafe {
-            NSTimer::scheduledTimerWithTimeInterval_repeats_block(interval, true, &check)
-        };
-        timer.setTolerance(interval / 2.0);
-
+    /// Listens to the system. What time does is in `watch_unused`.
+    pub fn watch_memory(&self) {
         let this = self.retain();
         let handler = RcBlock::new(move || this.memory_is_low());
         let levels =
@@ -89,11 +100,51 @@ impl Browser {
         mem::forget(source);
     }
 
+    /// Every tab that can sleep does it now.
     pub fn memory_is_low(&self) {
-        self.sleep_unused(Policy::PRESSURE);
+        self.sleep_unused(Duration::ZERO);
     }
 
-    fn sleep_unused(&self, policy: Policy) {
+    /// `None` when only the lack of memory puts tabs to sleep.
+    fn idle(&self) -> Option<Duration> {
+        self.clock().idle.or(self.settings().now().sleep_after)
+    }
+
+    pub fn sleep_after(&self, idle: Option<Duration>) {
+        self.settings().change(|now| now.sleep_after = idle);
+        if let Some(timer) = self.clock().next.take() {
+            timer.invalidate();
+        }
+        self.watch_unused();
+    }
+
+    /// Waits for the first of the tabs behind to be due. With none awake there it leaves nothing running.
+    pub fn watch_unused(&self) {
+        let next = &self.clock().next;
+        let is_running = next.borrow().is_some();
+        let Some(idle) = self.idle().filter(|_| !is_running) else {
+            return;
+        };
+        let behind = self.behind().into_iter().map(|(_, used)| used);
+        let Some(wait) = memory::wait(behind, idle, Instant::now()) else {
+            return;
+        };
+        let this = self.retain();
+        let check = RcBlock::new(move |_| {
+            this.clock().next.take();
+            this.sleep_unused(idle);
+            this.watch_unused();
+        });
+        let wait = wait.as_secs_f64();
+        // SAFETY: the main thread schedules the timer and runs it.
+        let timer =
+            unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(wait, false, &check) };
+        timer.setTolerance(wait / 5.0);
+        next.replace(Some(timer));
+    }
+
+    /// The awake tabs that are not in front, unless their site stays awake, and when each was last used.
+    fn behind(&self) -> Vec<(Page, Instant)> {
         let (tabs, active) = self.tabs();
         let stays_awake = |page: &WKWebView| self.site_has(page, Rule::StaysAwake);
         let behind = tabs
@@ -101,15 +152,15 @@ impl Browser {
             .enumerate()
             .filter_map(|(index, tab)| match tab.state {
                 State::Awake(awake) if index != active && !stays_awake(&awake.page) => {
-                    Some(Behind {
-                        tab: awake.page,
-                        used: awake.used,
-                        hidden: self.is_hidden(index),
-                    })
+                    Some((awake.page, awake.used))
                 }
                 _ => None,
             });
-        for (page, used) in policy.unused(behind.collect(), Instant::now()) {
+        behind.collect()
+    }
+
+    fn sleep_unused(&self, idle: Duration) {
+        for (page, used) in memory::unused(self.behind(), idle, Instant::now()) {
             if busy(&page).is_some() {
                 self.keep(&page);
             } else {
@@ -134,18 +185,40 @@ impl Browser {
             return done(Err(why));
         }
         let (this, asked) = (self.retain(), page.clone());
-        let answer = move |unsent| {
-            let stays = if unsent {
-                Some(Stays::Unsent)
-            } else {
-                this.stays(&page, used)
-            };
+        let answer = move |found: Option<Stays>| {
+            let stays = found.or_else(|| this.stays(&page, used));
             if stays.is_none() {
                 this.put_to_sleep(&page);
             }
             done(stays.map_or(Ok(()), Err));
         };
-        self.find_unsent(&asked, Rc::new(answer));
+        let (this, page) = (self.retain(), asked.clone());
+        let when_alone = move |is_linked| {
+            if is_linked {
+                return answer(Some(Stays::Linked));
+            }
+            let answer = answer.clone();
+            let unsent = move |unsent: bool| answer(unsent.then_some(Stays::Unsent));
+            this.find_unsent(&page, Rc::new(unsent));
+        };
+        find_opener_in(self.linked(&asked), Rc::new(when_alone));
+    }
+
+    /// The awake tabs that a page opened, and the page when an awake one opened it. Whether they still have a way to talk is something that only they know.
+    ///
+    /// A sign-in window gives its answer to the page that opened it, and it is lost if one of them sleeps while a person looks for a code in another tab.
+    fn linked(&self, page: &WKWebView) -> Vec<Page> {
+        let awake: Vec<Awake> = self.tabs().0.into_iter().filter_map(Tab::awake).collect();
+        let is_awake = |page: &Page| awake.iter().any(|one| one.page == *page);
+        let opened = |one: &&Awake| {
+            let opener = one.opener.load().filter(is_awake);
+            opener.is_some_and(|opener| *one.page == *page || *opener == *page)
+        };
+        awake
+            .iter()
+            .filter(opened)
+            .map(|one| one.page.clone())
+            .collect()
     }
 
     /// `None` when nobody used the page after `used` and it can come back the same.
@@ -244,6 +317,33 @@ fn find_unsent_in(
             ns_string!("brumaUnsent()"),
             Some(&frame),
             &asked_world,
+            Some(&answered),
+        );
+    }
+}
+
+/// Asks the pages one after the other whether the one that opened them can still hear them. One that does not answer never calls `answer`.
+fn find_opener_in(mut pages: Vec<Page>, answer: Rc<dyn Fn(bool)>) {
+    let Some(page) = pages.pop() else {
+        return answer(false);
+    };
+    let world = world(page.mtm());
+    let answered = RcBlock::new(move |has_opener: *mut AnyObject, _: *mut NSError| {
+        // SAFETY: WebKit passes a valid object or null.
+        let has_opener = unsafe { has_opener.as_ref() }
+            .and_then(|has_opener| has_opener.downcast_ref::<NSNumber>())
+            .is_some_and(|has_opener| has_opener.as_bool());
+        if has_opener {
+            answer(true);
+        } else {
+            find_opener_in(pages.clone(), answer.clone());
+        }
+    });
+    unsafe {
+        page.evaluateJavaScript_inFrame_inContentWorld_completionHandler(
+            ns_string!("window.opener !== null"),
+            None,
+            &world,
             Some(&answered),
         );
     }

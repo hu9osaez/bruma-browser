@@ -39,21 +39,40 @@ const pages = app => usage(app.pid).procs.filter(p => p.name.includes('WebConten
 const open = async (app, ...paths) => { for (const p of paths) { await app.send(`do new-tab ${at(p)}`); await app.loaded(at(p)); } };
 
 // Only the tab in front stays awake, and the others sleep almost at once.
-const EAGER = { awake: 1, idle_ms: 400 };
+const EAGER = { idle_ms: 400 };
 /** Longer than the policy above needs, checks included. */
 const LATER = 2000;
 
 test('Memory', { concurrency: 4 }, async t => {
   const check = (name, memory, first, body, more = {}) => t.test(name, async () => { const app = await launch({ memory, ...more }, at(first)); try { await app.loaded(at(first)); await body(app); } finally { await app.kill(); } });
   await Promise.all([
-    check('the tabs unused for longest go to sleep and their processes end', { awake: 2, idle_ms: 1500 }, '/a', async app => {
-      const first = pages(app); await open(app, '/b', '/c'); await app.send('do select-tab 0'); await open(app, '/d');
+    check('the tabs unused for longest go to sleep first and their processes end', { idle_ms: 4000 }, '/a', async app => {
+      const first = pages(app); await open(app, '/b', '/c'); await app.send('do select-tab 0'); await sleep(3000); await open(app, '/d');
       await shows(app, 'A (B) (C) D'); await until('processes gone', () => pages(app).length <= 3);
       assert.ok(first.some(pid => pages(app).includes(pid)), 'the tab used a moment ago keeps its process');
     }),
-    check('nothing sleeps before its time, unless the system runs out of memory', { awake: 1, idle_ms: 60_000 }, '/a', async app => {
+    check('with 15 tabs open 14 sleep, and only the page in front has a process', { idle_ms: 1500 }, '/a', async app => {
+      for (let i = 1; i < 15; i++) await app.send(`do new-tab ${at(`/${'abcde'[i % 5]}`)}`);
+      await until('14 asleep', async () => (await app.state()).tabs.filter(tab => tab.asleep).length === 14);
+      const { tabs } = await app.state(); assert.equal(tabs.length, 15); assert.equal(tabs.at(-1).asleep, false);
+      // WebKit keeps one more process ready for the next page.
+      await until('processes gone', () => pages(app).length <= 2);
+    }),
+    check('nothing sleeps before its time, unless the system runs out of memory', { idle_ms: 60_000 }, '/a', async app => {
       await open(app, '/b', '/c', '/d', '/e'); await sleep(LATER); assert.equal(await strip(app), 'A B C D E');
-      await app.send('pressure'); await shows(app, '(A) (B) C D E');
+      await app.send('pressure'); await shows(app, '(A) (B) (C) (D) E');
+    }),
+    check('the person chooses the time, or that it never comes', undefined, '/a', async app => {
+      await app.send('do sleep-after never'); await open(app, '/b'); await sleep(LATER); assert.equal(await strip(app), 'A B');
+      await app.send('do sleep-after 1'); await shows(app, '(A) B');
+    }),
+    check('a window and the page that opened it stay awake while they can talk', EAGER, '/a', async app => {
+      await app.js(`void open(${JSON.stringify(at('/b'))})`); await app.loaded(at('/b')); assert.equal(await app.js('String(opener !== null)'), 'true');
+      await open(app, '/c', '/d'); await shows(app, 'A B (C) D'); await sleep(LATER); assert.equal(await strip(app), 'A B (C) D');
+      await app.send('do select-tab 1'); await app.js('void (opener = null)'); await app.send('do select-tab 3'); await shows(app, '(A) (B) (C) D');
+    }),
+    check('a window that cannot talk to the page that opened it sleeps', EAGER, '/a', async app => {
+      await app.js(`void open(${JSON.stringify(at('/b'))}, '_blank', 'noopener')`); await app.loaded(at('/b')); await open(app, '/c'); await shows(app, '(A) (B) C');
     }),
     check('a tab wakes with its address, title, scroll, zoom and history', EAGER, '/a', async app => {
       await app.send(`do go ${at('/long')}`); await app.loaded(at('/long')); await app.js('scrollTo(0, 3000)'); await app.send('do zoom-in'); await sleep(300);
@@ -101,7 +120,7 @@ test('Memory', { concurrency: 4 }, async t => {
       await app.send('do select-tab 0'); await app.send('do reload'); await sleep(1000); assert.equal(posts, 1, 'reload asks first');
       execFileSync('kill', ['-9', ...pages(app).map(String)]); await sleep(1500); assert.equal(posts, 1, 'a crash does not send it either');
     }),
-    check('a hidden tab whose process dies waits asleep', { awake: 9, idle_ms: 60_000 }, '/c', async app => {
+    check('a hidden tab whose process dies waits asleep', { idle_ms: 60_000 }, '/c', async app => {
       await open(app, '/d'); execFileSync('kill', ['-9', ...pages(app).map(String)]); await shows(app, '(C) D');
       await app.send('do select-tab 0'); await until('page alive', () => Promise.race([app.js('document.body.innerText').then(x => x === 'c', () => false), sleep(1000)]));
     }),

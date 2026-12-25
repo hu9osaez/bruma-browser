@@ -23,7 +23,7 @@ const strip = async app => (await app.state()).tabs.map(t => t.asleep ? `(${t.ti
 const LATER = 2000;
 
 test('Sleeping tabs', { concurrency: 4 }, async t => {
-  const check = (name, first, body) => t.test(name, async () => { const app = await launch({ memory: { awake: 1, idle_ms: 400 } }, at(first)); try { await app.loaded(at(first)); await body(app); } finally { await app.kill(); } });
+  const check = (name, first, body) => t.test(name, async () => { const app = await launch({ memory: { idle_ms: 400 } }, at(first)); try { await app.loaded(at(first)); await body(app); } finally { await app.kill(); } });
   const openA = async app => { await app.send(`do new-tab ${at('/a')}`); await app.loaded(at('/a')); };
   await Promise.all([
     check('typed text counts when the site makes it the default of its field', '/default', async app => {
@@ -33,8 +33,8 @@ test('Sleeping tabs', { concurrency: 4 }, async t => {
       await app.js('type(f, "hola"); 0'); await app.send(`do go ${at('/a')}`); await app.loaded(at('/a')); await app.send('do back'); await app.loaded(at('/memory'));
       await until('page from memory', async () => await app.js('persisted + f.textContent') === 'truehola'); await openA(app); await sleep(LATER); assert.equal(await strip(app), 'memory A');
     }),
-    check('a pop-up written by its opener stays, because no address brings it back', '/opener', async app => {
-      await app.click('#go'); await until('pop-up', async () => (await strip(app)).endsWith(' receipt')); await openA(app); await sleep(LATER); assert.equal(await strip(app), '(opener) receipt A');
+    check('a pop-up written by its opener stays, because no address brings it back, and so does its opener', '/opener', async app => {
+      await app.click('#go'); await until('pop-up', async () => (await strip(app)).endsWith(' receipt')); await openA(app); await sleep(LATER); assert.equal(await strip(app), 'opener receipt A');
     }),
     check('a site that stays awake never sleeps, and sleeps again after taking the rule away', '/a', async app => {
       await app.send('do toggle-rule stays-awake'); await app.send(`do new-tab ${at('/form')}`); await app.loaded(at('/form')); await sleep(LATER); assert.equal(await strip(app), 'A form');

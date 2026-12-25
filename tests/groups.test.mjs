@@ -53,9 +53,6 @@ test('Groups', { concurrency: 4 }, async t => {
       await open(app, 'b'); await app.send('do group-tab 0'); const id = await group(app, 0); await app.send(`do join-group 1 ${id}`); await shows(app, '(a b*)'); await app.send(`do close-group ${id}`);
       await until('an empty tab', async () => { const { tabs, groups } = await app.state(); return tabs.length === 1 && !tabs[0].url && !groups.length; }); await app.send('do reopen-tab'); await until('one back', async () => (await app.state()).tabs.length === 2);
     }),
-    check('the tabs of a collapsed group sleep even when there is room for them', async app => {
-      await open(app, 'b', 'c'); await app.send('do group-tab 0'); await app.send(`do toggle-group ${await group(app, 0)}`); await shows(app, '[~a] b c*'); await sleep(900); await shows(app, '[~a] b c*');
-    }, { memory: { awake: 10, idle_ms: 400 } }),
     t.test('groups come back the next time', async () => {
       const profile = temporary('profile'); let app = await launch({ profile }, at('a'));
       try {
