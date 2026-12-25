@@ -15,6 +15,10 @@ if (globalThis.chrome?.runtime) {
     Object.defineProperty(object, name, { value: make(original.bind(object)) });
   };
 
+  // WebKit finds the listeners through `browser`. Proton Pass puts there something else, and it would hear nothing more.
+  const { browser } = globalThis;
+  if (browser) Object.defineProperty(globalThis, 'browser', { configurable: true, get: () => browser, set() {} });
+
   if (scripting && !scripting.ExecutionWorld) {
     scripting.ExecutionWorld = Object.freeze({ ISOLATED: 'ISOLATED', MAIN: 'MAIN' });
   }
@@ -45,6 +49,93 @@ if (globalThis.chrome?.runtime) {
     const given = { ...all, permissions: names.concat(needed.filter(name => name === 'offscreen')) };
     return answer ? answer(given) : given;
   });
+
+  // Many extensions listen to everything when they start, and the first name that is missing stops them there. These
+  // never happen in Bruma.
+  const add = (object, all) => {
+    if (!object) return;
+    kept.push(object);
+    for (const [name, value] of Object.entries(all)) object[name] ??= value;
+  };
+  const never = () => ({ addListener() {}, removeListener() {}, hasListener: () => false, hasListeners: () => false });
+  const events = (...names) => Object.fromEntries(names.map(name => [name, never()]));
+  const constants = (...names) => Object.freeze(Object.fromEntries(names.map(name => [name.replace(/[A-Z]/g, '_$&').toUpperCase(), name])));
+  const { action, contextMenus, tabs, webNavigation, webRequest } = chrome;
+  add(runtime, {
+    ...events('onUpdateAvailable', 'onSuspend', 'onSuspendCanceled', 'onRestartRequired', 'onUserScriptConnect', 'onUserScriptMessage'),
+    OnInstalledReason: constants('install', 'update', 'chrome_update', 'shared_module_update'),
+  });
+  add(tabs, events('onZoomChange'));
+  add(webNavigation, events('onReferenceFragmentUpdated', 'onTabReplaced', 'onCreatedNavigationTarget'));
+  add(webRequest, {
+    ...events('onActionIgnored'),
+    handlerBehaviorChanged: async () => {},
+    ResourceType: constants('main_frame', 'sub_frame', 'stylesheet', 'script', 'image', 'font', 'object', 'xmlhttprequest', 'ping', 'csp_report', 'media', 'websocket', 'webbundle', 'other'),
+    OnBeforeRequestOptions: constants('blocking', 'requestBody', 'extraHeaders'),
+    OnBeforeSendHeadersOptions: constants('requestHeaders', 'blocking', 'extraHeaders'),
+    OnSendHeadersOptions: constants('requestHeaders', 'extraHeaders'),
+    OnHeadersReceivedOptions: constants('blocking', 'responseHeaders', 'extraHeaders'),
+    OnAuthRequiredOptions: constants('responseHeaders', 'blocking', 'asyncBlocking', 'extraHeaders'),
+    OnBeforeRedirectOptions: constants('responseHeaders', 'extraHeaders'),
+    OnResponseStartedOptions: constants('responseHeaders', 'extraHeaders'),
+    OnCompletedOptions: constants('responseHeaders', 'extraHeaders'),
+    OnErrorOccurredOptions: constants('extraHeaders'),
+  });
+  add(action, { setBadgeTextColor: async () => {} });
+  add(contextMenus, {
+    ItemType: constants('normal', 'checkbox', 'radio', 'separator'),
+    ContextType: constants('all', 'page', 'frame', 'selection', 'link', 'editable', 'image', 'video', 'audio', 'launcher', 'browser_action', 'page_action', 'action'),
+  });
+
+  // Bruma has no groups. Without a number OneTab thinks that every tab is in one, and leaves them alone.
+  const alone = found => (Array.isArray(found) ? found.forEach(alone) : found && (found.groupId ??= -1), found);
+  for (const name of ['query', 'get', 'getCurrent', 'create', 'update', 'duplicate']) {
+    replace(tabs, name, call => (...given) => {
+      const answer = typeof given.at(-1) === 'function' && given.pop();
+      return answer ? call(...given, found => answer(alone(found))) : call(...given).then(alone);
+    });
+  }
+  const pressed = new WeakMap(), heard = listener => {
+    if (!pressed.has(listener)) pressed.set(listener, (tab, ...rest) => listener(alone(tab), ...rest));
+    return pressed.get(listener);
+  };
+  for (const name of ['addListener', 'removeListener', 'hasListener']) {
+    replace((action ?? chrome.browserAction)?.onClicked, name, call => listener => call(heard(listener)));
+  }
+
+  // A page that changes its address without loading anything. WebKit only says that the tab has another address.
+  if (tabs && webNavigation && !webNavigation.onHistoryStateUpdated) {
+    const listeners = new Map();
+    const fits = (url, filters) => !filters?.length || filters.some(filter => {
+      const { hostname: host, pathname: path, search, href } = new URL(url), parts = { host, path, query: search.slice(1), url: href };
+      return Object.entries(filter).every(([key, wanted]) => {
+        const [, part, how] = key.match(/^(host|path|query|url)(Contains|Equals|Prefix|Suffix|Matches)$/) ?? [], text = parts[part];
+        if (key === 'schemes') return wanted.includes(url.split(':')[0]);
+        if (how === 'Contains') return (part === 'host' ? `.${text}.` : text).includes(wanted);
+        if (how === 'Equals') return text === wanted;
+        if (how === 'Prefix') return text.startsWith(wanted);
+        if (how === 'Suffix') return text.endsWith(wanted);
+        return how !== 'Matches' || new RegExp(wanted).test(text);
+      });
+    });
+    const changed = (tabId, { url }, tab) => {
+      if (!url || tab.status !== 'complete') return;
+      const details = { tabId, url, frameId: 0, parentFrameId: -1, processId: -1, timeStamp: Date.now(), transitionType: 'link', transitionQualifiers: [], documentLifecycle: 'active', frameType: 'outermost_frame' };
+      for (const [listener, filters] of listeners) if (fits(url, filters)) listener(details);
+    };
+    webNavigation.onHistoryStateUpdated = {
+      addListener(listener, filter) {
+        // Without a listener WebKit does not have to start the extension for each tab.
+        if (!listeners.size) tabs.onUpdated.addListener(changed);
+        listeners.set(listener, filter?.url);
+      },
+      removeListener(listener) {
+        if (listeners.delete(listener) && !listeners.size) tabs.onUpdated.removeListener(changed);
+      },
+      hasListener: listener => listeners.has(listener),
+      hasListeners: () => listeners.size > 0,
+    };
+  }
 
   // WebKit says that an extension was installed each time it starts again or is turned on. Bitwarden starts again when it
   // locks, and it would open its welcome page. So the extension keeps which version it has been told about.

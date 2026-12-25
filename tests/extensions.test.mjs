@@ -135,6 +135,16 @@ test('Extensions', { concurrency: 3 }, async t => {
       await popup(app, 'return chrome.offscreen.createDocument({ url: "hidden.html", reasons: ["DOM_PARSER"], justification: "x" })'); await sleep(1000);
       assert.equal(await popup(app, 'return localStorage.tries + (await chrome.runtime.getContexts({ contextTypes: ["OFFSCREEN_DOCUMENT"] })).map(c => c.documentUrl).join()'), `1webkit-extension://${id}/hidden.html`);
     }),
+    check('works with what WebKit does not have, and does not see what Bruma uses', async app => {
+      const { id } = await install(app, make('Curiosa', ['tabs', 'webNavigation'], `chrome.runtime.onUpdateAvailable.addListener(() => 0); chrome.webNavigation.onReferenceFragmentUpdated.addListener(() => 0); chrome.action.setBadgeTextColor({ color: '#fff' });
+        const moves = []; chrome.webNavigation.onHistoryStateUpdated.addListener(({ url }) => moves.push(url), { url: [{ hostSuffix: '.test', pathPrefix: '/here' }] }); chrome.runtime.onMessage.addListener((m, from, answer) => { answer(moves.join()); });
+        setTimeout(() => { globalThis.browser = new Proxy({}, { get() {} }); });`, { host_permissions: ['*://*/*'] })); await sleep(500);
+      await app.js('history.pushState(null, "", "/other"); 1'); await sleep(300); await app.js('history.pushState(null, "", "/here/2"); 1'); await sleep(500); await press(app, id);
+      assert.equal(await popup(app, 'return chrome.runtime.sendMessage(1)'), 'http://a.test/here/2'); assert.equal(await popup(app, 'return (await chrome.tabs.query({})).map(tab => tab.groupId).join()'), '-1');
+      assert.equal(await popup(app, 'return typeof chrome.notifications + typeof chrome.offscreen'), 'undefinedundefined', 'only who asked for them'); const messages = '{ permissions: ["nativeMessaging"] }';
+      assert.equal(await popup(app, `return [await chrome.permissions.contains(${messages}), await chrome.permissions.request(${messages}), (await chrome.permissions.getAll()).permissions.includes("nativeMessaging")].join()`), 'false,false,false');
+      assert.equal(await popup(app, 'return chrome.runtime.sendNativeMessage("com.other", {}).then(() => "found", () => "none")'), 'none');
+    }),
     check('its button also closes its pop-up', async app => {
       const { id } = await install(app, zip('1.0')); const isOpen = () => popup(app, 'return 1').then(() => true, () => false);
       for (const open of [true, false, true]) { await app.send(`do press-extension ${id}`); await until(`open: ${open}`, async () => await isOpen() === open); }
