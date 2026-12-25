@@ -77,9 +77,10 @@ impl Browser {
         let mut awake = Box::new(Awake::new(page.clone(), extension));
         awake.secret_in_history = asleep.secret_in_history;
         awake.visit = Visit::before(&asleep);
+        // The empty tab is the only page of Bruma that a private one has.
         awake.beginning = asleep
             .to_beginning()
-            .filter(|_| tab.privacy == Privacy::Normal);
+            .filter(|beginning| tab.privacy == Privacy::Normal || beginning.inner == Inner::NewTab);
         self.change_tabs(|tabs| tabs.page_mut(index).state = State::Awake(awake));
         page
     }
@@ -114,6 +115,13 @@ impl Browser {
             awake.used = Instant::now();
         }
         change(&mut tabs)
+    }
+
+    /// `None` when it is not in a tab. Cheap enough for each request of a page.
+    pub fn privacy_of_tab(&self, page: &WKWebView) -> Option<Privacy> {
+        let tabs = self.ivars().tabs.borrow();
+        let is_own = |tab: &&Tab| tab.page().is_some_and(|own| ptr::eq(&**own, page));
+        tabs.pages().find(is_own).map(|tab| tab.privacy)
     }
 
     /// Changes what is known of a page. `None` when it is not in a tab any more.

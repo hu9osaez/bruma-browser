@@ -187,7 +187,7 @@ impl Layout {
 /// In the middle of `ground`, as wide as the column when there is room for it.
 pub fn center(view: &NSView, ground: &NSView) {
     let width = view.widthAnchor().constraintEqualToConstant(WIDTH);
-    width.setPriority(NSLayoutPriorityDefaultHigh);
+    width.setPriority(WISH);
     activate(&[
         width,
         view.widthAnchor()
@@ -195,6 +195,55 @@ pub fn center(view: &NSView, ground: &NSView) {
         view.centerXAnchor()
             .constraintEqualToAnchor(&ground.centerXAnchor()),
     ]);
+}
+
+/// How much a page insists on a size that it can do without. Over 500 the window would grow for it, and no person could
+/// make it smaller.
+pub const WISH: f32 = 480.0;
+
+/// `content` in the middle of the page, `width` wide when there is room for it. It scrolls when the page is not as tall.
+pub fn middle(content: &NSView, width: f64, mtm: MainThreadMarker) -> Retained<NSScrollView> {
+    // SAFETY: the signature of NSView's designated initializer.
+    let inside: Retained<Flipped> =
+        unsafe { msg_send![Flipped::alloc(mtm), initWithFrame: NSRect::ZERO] };
+    inside.setTranslatesAutoresizingMaskIntoConstraints(false);
+    inside.addSubview(content);
+    let scroll = NSScrollView::new(mtm);
+    // Its bar would take a column of the page, which would not be in the middle any more.
+    scroll.setHasVerticalScroller(false);
+    scroll.setDrawsBackground(false);
+    scroll.setDocumentView(Some(&inside));
+    let clip = scroll.contentView();
+    let own = content.widthAnchor().constraintEqualToConstant(width);
+    own.setPriority(WISH);
+    activate(&[
+        own,
+        content
+            .widthAnchor()
+            .constraintLessThanOrEqualToAnchor_constant(&inside.widthAnchor(), -2.0 * MARGIN),
+        content
+            .centerXAnchor()
+            .constraintEqualToAnchor(&inside.centerXAnchor()),
+        content
+            .centerYAnchor()
+            .constraintEqualToAnchor(&inside.centerYAnchor()),
+        content
+            .topAnchor()
+            .constraintGreaterThanOrEqualToAnchor_constant(&inside.topAnchor(), 2.0 * MARGIN),
+        inside
+            .topAnchor()
+            .constraintEqualToAnchor(&clip.topAnchor()),
+        inside
+            .leadingAnchor()
+            .constraintEqualToAnchor(&clip.leadingAnchor()),
+        inside
+            .widthAnchor()
+            .constraintEqualToAnchor(&clip.widthAnchor()),
+        inside
+            .heightAnchor()
+            .constraintGreaterThanOrEqualToAnchor(&clip.heightAnchor()),
+    ]);
+    scroll
 }
 
 pub fn activate(constraints: &[Retained<NSLayoutConstraint>]) {

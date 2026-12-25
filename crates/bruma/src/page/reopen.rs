@@ -158,6 +158,7 @@ impl Browser {
     }
 
     fn save_tabs(&self) {
+        self.start().save_blocked();
         let session = self.kept().session.borrow();
         let Some(session) = &*session else {
             return;

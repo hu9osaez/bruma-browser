@@ -86,6 +86,7 @@ impl Browser {
                 Command::PasteAndGo => self.has_copied_text(),
                 Command::DuplicateTab(None) => self.can_duplicate(),
                 Command::Stop => page.isLoading(),
+                Command::Find if self.front_inner().is_some() => true,
                 Command::Find
                 | Command::FindNext
                 | Command::FindPrevious
@@ -245,6 +246,7 @@ impl Browser {
             Command::AskToClearHistory => self.ask_to_clear_history(),
             Command::ClearHistory(span) => self.clear_history(span),
             Command::ForgetPages(addresses) => self.forget_pages(&addresses),
+            Command::Start(action) => self.act_on_start(action)?,
             Command::SavePage => self.save_page()?,
             Command::ExportPdf => self.export_pdf()?,
             Command::ShowDownloads => self.download_list().toggle(),
@@ -263,7 +265,8 @@ impl Browser {
     }
 
     pub(super) fn open_finder(&self) -> Result<(), &'static str> {
-        if !self.can_run(&Command::Find) {
+        // A page of Bruma has its own search or none: behind it there is only an empty web view.
+        if self.front_inner().is_some() || !self.can_run(&Command::Find) {
             return Err("no page to look in");
         }
         self.finder().open(&self.view_of(&self.page()));

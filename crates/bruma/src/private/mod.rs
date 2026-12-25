@@ -12,14 +12,15 @@ use objc2::{MainThreadOnly, msg_send, sel};
 use objc2_foundation::*;
 use objc2_web_kit::*;
 
+use bruma_core::address::inner::Inner;
 use bruma_core::lasting::Privacy;
 use bruma_core::sites::Sites;
 use bruma_core::sites::zooms::Zooms;
 use bruma_core::tabs::Placement;
 
 use crate::browser::{Browser, new_configuration, use_proxy};
+use crate::inner::Beginning;
 use crate::page::tab::Tab;
-use crate::private::notice::PrivateNotice;
 
 /// What `Browser` keeps for the private tabs.
 pub struct Private {
@@ -27,8 +28,6 @@ pub struct Private {
     proxy: Option<u16>,
     /// `None` while there are no private tabs.
     shared: RefCell<Option<Shared>>,
-    /// Only while an empty private tab is in front.
-    notice: RefCell<Option<Retained<PrivateNotice>>>,
 }
 
 struct Shared {
@@ -44,16 +43,7 @@ impl Private {
         Self {
             proxy,
             shared: RefCell::default(),
-            notice: RefCell::default(),
         }
-    }
-
-    /// Whether a person sees the text of an empty private tab.
-    pub fn is_noticed(&self) -> bool {
-        let notice = self.notice.borrow();
-        notice
-            .as_ref()
-            .is_some_and(|notice| notice.window().is_some())
     }
 }
 
@@ -121,8 +111,11 @@ impl Browser {
     pub fn open_private(&self, request: Option<&NSURLRequest>) {
         let (page, extension) = self.make_page(None, Privacy::Private);
         self.open_tab(&page, extension, Placement::Last);
-        if let Some(request) = request {
-            unsafe { page.loadRequest(request) };
+        match request {
+            Some(request) => {
+                unsafe { page.loadRequest(request) };
+            }
+            None => self.begin(&page, Beginning::in_front(Inner::NewTab)),
         }
     }
 
@@ -195,25 +188,5 @@ impl Browser {
         self.downloads().forget_private();
         self.certificates().forget_private();
         self.forget_usage();
-    }
-
-    /// Says what private means over an empty private tab.
-    pub fn show_private_notice(&self, page: &WKWebView) {
-        let is_needed =
-            self.privacy_of(page) == Privacy::Private && unsafe { page.URL() }.is_none();
-        let private = self.private();
-        if !is_needed {
-            if let Some(notice) = private.notice.take() {
-                notice.remove();
-            }
-            return;
-        }
-        let shown = private.notice.borrow().clone();
-        let notice = shown.unwrap_or_else(|| {
-            let notice = PrivateNotice::new(self.mtm());
-            private.notice.replace(Some(notice.clone()));
-            notice
-        });
-        notice.cover(page);
     }
 }

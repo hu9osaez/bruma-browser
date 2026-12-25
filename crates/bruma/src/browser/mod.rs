@@ -69,6 +69,7 @@ use crate::reader::panel::ReaderPanel;
 use crate::settings::SettingsWindow;
 use crate::sites::blocker::{self, Blocker, Source, Status};
 use crate::sites::panel::SitePanel;
+use crate::start::Start;
 use crate::strip::Strip;
 use crate::usage::window::UsageWindow;
 use crate::window::address_field::AddressField;
@@ -174,8 +175,8 @@ pub struct Ivars {
     downloads: Retained<Downloads>,
     download_list: OnceCell<Retained<DownloadList>>,
     clipboard: Retained<NSPasteboard>,
-    #[allow(dead_code)] // Until every page is in.
     asker: Asker,
+    start: Start,
     dock: Dock,
     /// Such a run starts behind the other windows, and other apps do not close what it opens.
     is_automated: bool,
@@ -457,6 +458,17 @@ define_class!(
         }
     }
 
+    /// `WKNavigationDelegatePrivate`, which is not public. A WebKit without it calls nobody.
+    impl Browser {
+        #[unsafe(method(_webView:contentRuleListWithIdentifier:performedAction:forURL:))]
+        fn rule_acted(&self, page: &WKWebView, list: &NSString, action: &AnyObject, _url: &NSURL) {
+            // SAFETY: `_WKContentRuleListAction` has it.
+            if unsafe { msg_send![action, blockedLoad] } && self.ivars().blocker.has(list) {
+                self.count_blocked(page);
+            }
+        }
+    }
+
     /// `_WKIconLoadingDelegate`, which is not public.
     impl Browser {
         #[unsafe(method(webView:shouldLoadIconWithParameters:completionHandler:))]
@@ -608,6 +620,7 @@ impl Browser {
             Some(None) => ask::From::Nobody,
             None => ask::From::Web,
         };
+        let place = config.as_ref().and_then(|config| config.place);
         let source = match config {
             Some(config) => config.blocking,
             None => Some(Source::standard(&support_folder())),
@@ -672,6 +685,7 @@ impl Browser {
             download_list: OnceCell::new(),
             clipboard: new_clipboard(ephemeral),
             asker: Asker::new(answers),
+            start: Start::new(profile.as_deref(), place),
             dock: Dock::default(),
             is_automated: ephemeral,
             in_sight,
@@ -866,7 +880,11 @@ impl Browser {
         &self.ivars().dock
     }
 
-    #[allow(dead_code)] // Until every page is in.
+    /// What the new tabs know.
+    pub fn start(&self) -> &Start {
+        &self.ivars().start
+    }
+
     pub fn asker(&self) -> &Asker {
         &self.ivars().asker
     }

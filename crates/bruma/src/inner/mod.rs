@@ -12,17 +12,19 @@ use objc2_web_kit::WKWebView;
 use serde_json::Value;
 
 use bruma_core::address::inner::Inner;
+use bruma_core::lasting::Privacy;
 use bruma_core::tabs::Placement;
 
 use crate::browser::Browser;
 use crate::page::tab::{Asleep, Awake, Page, State, Tab};
+use crate::private::notice::PrivatePage;
+use crate::start::page::NewTab;
 
 /// What draws one of them. It lives as long as its tab shows it.
 pub trait InnerPage {
     fn view(&self) -> &NSView;
 
     /// What it shows may not be true any more.
-    #[allow(dead_code)] // Until every page is in.
     fn refresh(&self) {}
 
     /// What gets the keys when the page comes to the front. `None` leaves them in the address.
@@ -94,9 +96,11 @@ impl Awake {
     }
 }
 
-fn draw(inner: Inner, browser: &Browser) -> Rc<dyn InnerPage> {
+fn draw(inner: Inner, privacy: Privacy, browser: &Browser) -> Rc<dyn InnerPage> {
     match inner {
-        Inner::NewTab | Inner::Welcome | Inner::History | Inner::Downloads | Inner::Extensions => {
+        Inner::NewTab if privacy == Privacy::Private => Rc::new(PrivatePage::new(browser)),
+        Inner::NewTab => Rc::new(NewTab::new(browser)),
+        Inner::Welcome | Inner::History | Inner::Downloads | Inner::Extensions => {
             Rc::new(plain::Plain::new(inner, browser.mtm()))
         }
     }
@@ -122,8 +126,9 @@ impl Browser {
             return;
         }
         let page = self.page();
-        let is_free =
-            self.inner_of(&page) == Some(Inner::NewTab) && unsafe { page.URL() }.is_none();
+        let is_free = self.inner_of(&page) == Some(Inner::NewTab)
+            && self.privacy_of(&page) == Privacy::Normal
+            && unsafe { page.URL() }.is_none();
         if !is_free {
             self.open_url(None, Placement::Last);
         }
@@ -133,7 +138,7 @@ impl Browser {
     pub fn begin(&self, page: &WKWebView, beginning: Beginning) {
         // Outlives the borrow, because a view that goes away can call the browser.
         let old = self.awake(page, |awake| awake.beginning.replace(beginning));
-        erase(old.flatten());
+        erase(old.flatten(), page);
     }
 
     /// Draws the page of Bruma of the tab in front, if it is the turn of one. Safe to call at any time.
@@ -141,13 +146,13 @@ impl Browser {
         let Some(inner) = self.inner_of(page) else {
             return;
         };
-        if self.awake(page, |awake| awake.drawn().is_some()) == Some(true) {
+        if let Some(drawn) = self.awake(page, |awake| awake.drawn()).flatten() {
+            // Another tab may have had it meanwhile.
+            put(drawn.view(), page);
             return;
         }
-        let new = draw(inner, self);
-        let view = new.view();
-        view.setFrame(page.bounds());
-        page.addSubview(view);
+        let new = draw(inner, self.privacy_of(page), self);
+        put(new.view(), page);
         self.awake(page, |awake| {
             if let Some(Beginning {
                 place: Place::Front { drawn, .. },
@@ -172,7 +177,7 @@ impl Browser {
                 place,
             })
         });
-        erase(left.flatten());
+        erase(left.flatten(), page);
     }
 
     /// Whether "Back" goes to the page of Bruma where the tab began.
@@ -239,7 +244,6 @@ impl Browser {
     }
 
     /// Every tab with that page of Bruma shows what there is now.
-    #[allow(dead_code)] // Until every page is in.
     pub fn inner_changed(&self, inner: Inner) {
         for tab in self.tabs().0 {
             let own = tab.as_awake().filter(|awake| awake.inner() == Some(inner));
@@ -250,13 +254,27 @@ impl Browser {
     }
 }
 
-fn erase(beginning: Option<Beginning>) {
+fn is_in(view: &NSView, page: &WKWebView) -> bool {
+    // SAFETY: a view that has another one lives.
+    unsafe { view.superview() }.is_some_and(|place| *place == **page)
+}
+
+fn put(view: &NSView, page: &WKWebView) {
+    if !is_in(view, page) {
+        view.setFrame(page.bounds());
+        page.addSubview(view);
+    }
+}
+
+/// Takes it from `page`. It may be already in another tab.
+fn erase(beginning: Option<Beginning>, page: &WKWebView) {
     if let Some(Beginning {
         place: Place::Front {
             drawn: Some(drawn), ..
         },
         ..
     }) = beginning
+        && is_in(drawn.view(), page)
     {
         drawn.view().removeFromSuperview();
     }

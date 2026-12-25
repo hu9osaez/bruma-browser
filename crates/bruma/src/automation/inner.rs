@@ -70,14 +70,33 @@ pub fn press(browser: &Browser, wanted: &str) -> Result<(), &'static str> {
     Err("no such button")
 }
 
-/// Writes `text` in the first field, in the place of what it has, as a person does.
+/// Chooses what the menu of a right click on the button offers.
+pub fn choose(browser: &Browser, button: &str, item: &str) -> Result<(), &'static str> {
+    let inner = browser.front_inner().ok_or("no page of Bruma")?;
+    let views = in_sight(inner.view());
+    let mut controls = views
+        .iter()
+        .filter_map(|view| view.downcast_ref::<NSControl>());
+    let control = controls.find(|control| name(control).as_deref() == Some(button));
+    let menu = control.ok_or("no such button")?.menu().ok_or("no menu")?;
+    let index = menu.indexOfItemWithTitle(&NSString::from_str(item));
+    if index < 0 {
+        return Err("no such item");
+    }
+    menu.performActionForItemAtIndex(index);
+    Ok(())
+}
+
+/// Writes `text` in the field in use or in the first one, in the place of what it has, as a person does.
 pub fn write(browser: &Browser, text: &str) -> Result<(), &'static str> {
     let inner = browser.front_inner().ok_or("no page of Bruma")?;
     let views = in_sight(inner.view());
     let fields = views
         .iter()
         .filter_map(|view| view.downcast_ref::<NSTextField>());
-    let field = fields.into_iter().find(|field| field.isEditable());
+    let fields: Vec<_> = fields.filter(|field| field.isEditable()).collect();
+    let in_use = fields.iter().find(|field| field.currentEditor().is_some());
+    let field = in_use.or(fields.first()).copied();
     let field = field.ok_or("no field")?;
     browser.window().makeFirstResponder(Some(field));
     let editor = field.currentEditor().ok_or("the field takes no text")?;

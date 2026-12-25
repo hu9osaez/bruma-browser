@@ -1,7 +1,5 @@
 //! What Bruma asks for on its own, without a page: how a search goes on and the weather. Nothing else sends what a person
 //! types, or where they are. The blocking lists have their own way, which sends nothing.
-#![allow(dead_code)] // Until every page is in.
-
 use std::cell::{Cell, OnceCell};
 use std::rc::Rc;
 use std::time::Duration;
