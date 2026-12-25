@@ -8,6 +8,7 @@ use objc2_foundation::*;
 use objc2_web_kit::{WKFrameInfo, WKNavigation, WKWebView};
 
 use crate::address::without_password;
+use crate::blocker;
 use crate::certificate::Refused;
 use crate::downloading::Allowance;
 use crate::gesture::Gesture;
@@ -18,6 +19,8 @@ use crate::package::Id;
 use crate::popups::Blocked;
 use crate::reader::{Probe, Reader};
 use crate::session::SavedTab;
+use crate::site_icon::Icon;
+use crate::strip_picture::Mark;
 use crate::tabs::Member;
 use crate::visits::Visit;
 use crate::web_tab::WebTab;
@@ -36,6 +39,8 @@ pub struct Tab {
     pub state: State,
     /// When it was last in front, or opened. `None` for one of the last time that nobody has seen yet.
     pub seen: Option<Instant>,
+    /// The one of its site, that it keeps while it sleeps.
+    pub icon: Option<Icon>,
 }
 
 #[derive(Clone)]
@@ -91,6 +96,8 @@ pub struct Document {
     /// The frames where something was edited.
     pub edited: Vec<Retained<WKFrameInfo>>,
     pub blocked: Blocked,
+    /// How wide its icon is, in pixels. Zero until it arrives.
+    pub icon: usize,
 }
 
 #[derive(Clone)]
@@ -194,6 +201,20 @@ impl Tab {
         match &self.state {
             State::Awake(awake) => title(&awake.page),
             State::Asleep(asleep) => asleep.title.clone(),
+        }
+    }
+
+    /// What goes before its title.
+    pub fn mark(&self) -> Mark {
+        let url = match &self.state {
+            State::Awake(awake) => unsafe { awake.page.URL() },
+            State::Asleep(asleep) => asleep.url.clone(),
+        };
+        let site = blocker::site(url.as_deref());
+        match &self.icon {
+            Some(icon) if site.as_ref() == Some(&icon.site) => Mark::Site(icon.clone()),
+            _ if url.is_some() => Mark::Globe,
+            _ => Mark::Nothing,
         }
     }
 

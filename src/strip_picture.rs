@@ -1,16 +1,18 @@
 //! What a person sees of the strip of tabs. GPUI paints it, and `Strip` keeps the pointer, the keyboard and VoiceOver.
 
 use std::borrow::Cow;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
 use gpui::{
-    AssetSource, Context, Div, FontWeight, Hsla, Result, Rgba, SharedString, Svg, Window, black,
-    div, ease_in_out, px, svg, white,
+    AssetSource, Context, Div, FontWeight, Hsla, ImageSource, RenderImage, Result, Rgba,
+    SharedString, Svg, Window, black, div, ease_in_out, img, px, svg, white,
 };
 use objc2_foundation::NSRect;
 
 use crate::palette::{self, Rgb};
+use crate::site_icon::Icon;
 use crate::strip::Key;
 use crate::tabs::{self, GroupId};
 
@@ -28,6 +30,9 @@ const MOVEMENT: Duration = Duration::from_millis(150);
 const CROSS: &str = "cross";
 const PLUS: &str = "plus";
 const GLASSES: &str = "glasses";
+const GLOBE: &str = "globe";
+const ICON: f32 = 16.0;
+const ICON_GAP: f32 = 6.0;
 
 /// In points, from the left top corner of what has it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -71,6 +76,16 @@ impl Place {
     }
 }
 
+/// What is before the title of a tab.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum Mark {
+    #[default]
+    Nothing,
+    /// For a site without an icon, or before it arrives.
+    Globe,
+    Site(Icon),
+}
+
 /// How a tab or a chip looks.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Face {
@@ -83,6 +98,7 @@ pub struct Face {
     pub asks: bool,
     /// With a pair of glasses.
     pub private: bool,
+    pub mark: Mark,
     pub hovered: bool,
     /// It follows the pointer over the others.
     pub lifted: bool,
@@ -186,6 +202,8 @@ impl Motion {
 pub struct Picture {
     look: Look,
     motions: Vec<Motion>,
+    /// The ones that GPUI still has and no tab uses.
+    old_icons: Vec<Arc<RenderImage>>,
 }
 
 impl Picture {
@@ -223,6 +241,14 @@ impl Picture {
                 is_animated && !line.is_held,
             );
         }
+        let icon = |thing: &Thing| match &thing.face.mark {
+            Mark::Site(icon) => Some(icon.picture.clone()),
+            _ => None,
+        };
+        let used: Vec<_> = look.things.iter().filter_map(icon).collect();
+        let old = self.look.things.iter().filter_map(icon);
+        self.old_icons
+            .extend(old.filter(|icon| !used.contains(icon)));
         self.look = look;
     }
 
@@ -240,6 +266,10 @@ impl Picture {
 impl Render for Picture {
     fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         let now = Instant::now();
+        for icon in self.old_icons.drain(..) {
+            // It only fails for one that GPUI never had.
+            let _ = window.drop_image(icon);
+        }
         if self.is_moving() {
             window.request_animation_frame();
         }
@@ -337,6 +367,16 @@ fn paint_tab(face: &Face, place: Place, colors: &Colors) -> Div {
         .when(face.private, |tab| {
             let glasses = symbol(GLASSES, 13.0, colors).mr(px(5.0));
             tab.child(glasses.text_color(colors.indigo))
+        })
+        .map(|tab| match &face.mark {
+            Mark::Nothing => tab,
+            Mark::Globe => tab.child(symbol(GLOBE, ICON, colors).mr(px(ICON_GAP))),
+            Mark::Site(icon) => tab.child(
+                img(ImageSource::Render(icon.picture.clone()))
+                    .size(px(ICON))
+                    .mr(px(ICON_GAP))
+                    .flex_none(),
+            ),
         })
         .child(title(face))
         .when_some(face.close, |tab, (close, hovered)| {
@@ -451,13 +491,21 @@ impl AssetSource for Symbols {
             GLASSES => Some(
                 br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 26 26"><g fill="none" stroke="black" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="6.6" cy="16" r="4.6"/><circle cx="19.4" cy="16" r="4.6"/><path d="M11.2 15.2C12 14 14 14 14.8 15.2M2.2 14.5 4.4 6.5H6.5M23.8 14.5 21.6 6.5H19.5"/></g></svg>"#,
             ),
+            GLOBE => Some(
+                br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><g fill="none" stroke="black" stroke-width="1.1"><circle cx="8" cy="8" r="6"/><ellipse cx="8" cy="8" rx="2.7" ry="6"/><path d="M2.3 6H13.7M2.3 10H13.7"/></g></svg>"#,
+            ),
             _ => None,
         };
         Ok(drawing.map(Cow::Borrowed))
     }
 
     fn list(&self, _: &str) -> Result<Vec<SharedString>> {
-        Ok(vec![CROSS.into(), PLUS.into(), GLASSES.into()])
+        Ok(vec![
+            CROSS.into(),
+            PLUS.into(),
+            GLASSES.into(),
+            GLOBE.into(),
+        ])
     }
 }
 

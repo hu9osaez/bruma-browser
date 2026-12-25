@@ -50,6 +50,7 @@ use crate::reopen::Kept;
 use crate::rows::Rows;
 use crate::settings::Settings;
 use crate::settings_window::SettingsWindow;
+use crate::site_icon::{self, Icon, Taker};
 use crate::site_panel::SitePanel;
 use crate::sites::{Rule, Sites};
 use crate::sleep::Clock;
@@ -384,7 +385,7 @@ define_class!(
                 if let Some(last) = &awake.document {
                     awake.left.leave(last.can_return && last.edited.is_empty(), Instant::now());
                 }
-                awake.document = Some(Document { can_return, is_error, edited: Vec::new(), blocked: Blocked::default() });
+                awake.document = Some(Document { can_return, is_error, edited: Vec::new(), blocked: Blocked::default(), icon: 0 });
                 awake.probe = Probe::default();
             });
             self.zoom_as_its_site(page);
@@ -432,6 +433,14 @@ define_class!(
         #[unsafe(method(webView:didReceiveAuthenticationChallenge:completionHandler:))]
         fn challenged(&self, page: &WKWebView, challenge: &NSURLAuthenticationChallenge, answer: &sign_in::Answer) {
             self.answer_challenge(page, challenge, answer);
+        }
+    }
+
+    /// `_WKIconLoadingDelegate`, which is not public.
+    impl Browser {
+        #[unsafe(method(webView:shouldLoadIconWithParameters:completionHandler:))]
+        fn icon_offered(&self, page: &WKWebView, icon: &AnyObject, taker: &Taker) {
+            self.icon_found(page, icon, taker);
         }
     }
 
@@ -597,6 +606,7 @@ impl Browser {
                 privacy: Privacy::Normal,
                 state: State::Asleep(Asleep::at(None)),
                 seen: None,
+                icon: None,
             })),
             web,
             extensions,
@@ -957,6 +967,16 @@ impl Browser {
             }
         };
         true
+    }
+
+    pub fn change_icon(&self, page: &WKWebView, icon: Icon) {
+        let mut tabs = self.ivars().tabs.borrow_mut();
+        let own = tabs
+            .pages_mut()
+            .find(|tab| tab.page().is_some_and(|p| ptr::eq(&**p, page)));
+        if let Some(tab) = own {
+            tab.icon = Some(icon);
+        }
     }
 
     pub fn address_text(&self) -> String {
@@ -1334,6 +1354,7 @@ impl Browser {
             privacy,
             state,
             seen,
+            icon: None,
         }
     }
 
@@ -1368,6 +1389,7 @@ impl Browser {
 
     fn adopt(&self, page: &WKWebView) {
         self.listen_to_edits(page);
+        site_icon::listen(page, self);
         if self.ivars().in_sight {
             // SAFETY: it takes a boolean and returns nothing. Only a test gets here.
             unsafe { msg_send![page, _setWindowOcclusionDetectionEnabled: false] }
@@ -1596,6 +1618,7 @@ impl Browser {
                 asleep: tab.page().is_none(),
                 asks: index != active && tab.page().is_some_and(|page| self.is_asking(page)),
                 private: tab.is_private(),
+                mark: tab.mark(),
             })
             .collect();
         iv.window

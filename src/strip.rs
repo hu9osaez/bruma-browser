@@ -20,7 +20,7 @@ use crate::group_editor::GroupEditor;
 use crate::layout::{Chip, Item, Layout, Measures, Placed, lines};
 use crate::strip_cell::{Cell, Quiet, chip_size, is_dark};
 use crate::strip_drag::Press;
-use crate::strip_picture::{Colors, Face, Line, Look, Picture, Plus, Symbols, Thing};
+use crate::strip_picture::{Colors, Face, Line, Look, Mark, Picture, Plus, Symbols, Thing};
 use crate::tabs::{Group, GroupId};
 
 const HEIGHT: f64 = 40.0;
@@ -71,6 +71,7 @@ pub struct Title {
     /// Its page waits for an answer.
     pub asks: bool,
     pub private: bool,
+    pub mark: Mark,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -634,6 +635,7 @@ impl Strip {
                 asleep: shown.tabs[index].asleep,
                 asks: shown.tabs[index].asks,
                 private: shown.tabs[index].private,
+                mark: shown.tabs[index].mark.clone(),
                 hovered: hovered == Some(item) && lifted.is_none(),
                 lifted: is_lifted,
                 divided: !self.is_column()

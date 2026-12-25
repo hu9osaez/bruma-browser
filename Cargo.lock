@@ -264,6 +264,7 @@ dependencies = [
  "futures-channel",
  "gpui",
  "gpui_platform_apple",
+ "image",
  "objc2",
  "objc2-app-kit",
  "objc2-core-foundation",

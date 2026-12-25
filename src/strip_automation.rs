@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use crate::command::Mouse;
 use crate::layout::Item;
 use crate::strip::Strip;
+use crate::strip_picture::Mark;
 
 /// What is in the strip, in its own points from its left top corner.
 pub fn state(strip: &Strip) -> Value {
@@ -20,6 +21,7 @@ pub fn state(strip: &Strip) -> Value {
                 one["tab"] = index.into();
                 one["private"] = shown.tabs[index].private.into();
                 one["close"] = close.map_or(Value::Null, rect);
+                one["icon"] = icon(&shown.tabs[index].mark);
             }
             Item::Chip(id) => {
                 one["group"] = id.to_string().into();
@@ -36,6 +38,15 @@ pub fn state(strip: &Strip) -> Value {
         "editing": strip.edited_name(),
         "painted": strip.painted(),
     })
+}
+
+/// The color in the middle, for the one of a site.
+fn icon(mark: &Mark) -> Value {
+    match mark {
+        Mark::Nothing => Value::Null,
+        Mark::Globe => "globe".into(),
+        Mark::Site(icon) => icon.middle().into(),
+    }
 }
 
 fn rect(rect: NSRect) -> Value {

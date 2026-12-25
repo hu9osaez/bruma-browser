@@ -22,8 +22,8 @@ test('Blocking', { concurrency: 4 }, async t => {
     const asked = [], store = temporary('test'), apps = [];
     const web = await proxy((q, s) => { asked.push(q.headers.host + q.url); s.writeHead(200, { 'content-type': q.url.endsWith('.js') ? 'text/javascript' : 'text/html', 'cache-control': 'no-store' }).end(q.url.endsWith('.js') ? '' : page); });
     const open = async (names, ...urls) => { const app = await launch({ proxy: web.port, blocking: { store, lists: from(...names) } }, ...urls); apps.push(app); return app; };
-    /** What a visit to `url` asked for, page included. */
-    const visit = async (app, url) => { asked.length = 0; await app.send(`do go ${url}`); await app.loaded(url); await sleep(200); return [...asked].sort(); };
+    /** What a visit to `url` asked for, page included. Its icon comes when the rest is there, so it may be late for this. */
+    const visit = async (app, url) => { asked.length = 0; await app.send(`do go ${url}`); await app.loaded(url); await sleep(200); return asked.filter(a => !a.endsWith('/favicon.ico')).sort(); };
     try { await body({ open, visit, asked }); } finally { for (const app of apps) await app.kill(); web.close(); fs.rmSync(store, { recursive: true, force: true }); }
   });
   await Promise.all([
