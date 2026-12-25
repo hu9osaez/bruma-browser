@@ -17,7 +17,7 @@ use objc2_foundation::*;
 use objc2_web_kit::*;
 
 use crate::browser::Browser;
-use crate::memory::Policy;
+use crate::memory::{Behind, Policy};
 use crate::tab::{Asleep, Awake, Page, State};
 
 /// Name of the handler that `unsent.js` calls.
@@ -60,11 +60,18 @@ impl Browser {
 
     fn sleep_unused(&self, policy: Policy) {
         let (tabs, active) = self.tabs();
+        let (groups, own) = self.groups();
+        let is_collapsed = |id| groups.iter().any(|g| Some(g.id) == id && g.look.collapsed);
         let behind = tabs
             .into_iter()
+            .zip(own)
             .enumerate()
-            .filter_map(|(index, tab)| match tab.state {
-                State::Awake(awake) if index != active => Some((awake.page, awake.used)),
+            .filter_map(|(index, (tab, group))| match tab.state {
+                State::Awake(awake) if index != active => Some(Behind {
+                    tab: awake.page,
+                    used: awake.used,
+                    hidden: is_collapsed(group),
+                }),
                 _ => None,
             });
         for (page, used) in policy.unused(behind.collect(), Instant::now()) {

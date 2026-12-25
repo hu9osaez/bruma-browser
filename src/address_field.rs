@@ -1,4 +1,4 @@
-//! The text field of the toolbar, inside a capsule that matches the buttons next to it.
+//! The text field with the address, inside a capsule.
 
 use std::cell::Cell;
 
@@ -7,7 +7,7 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_se
 use objc2_app_kit::*;
 use objc2_foundation::{NSPoint, NSRange, NSRect, NSSize, NSString, ns_string};
 
-const HEIGHT: f64 = 36.0;
+const HEIGHT: f64 = 32.0;
 const TEXT_HEIGHT: f64 = 18.0;
 const TEXT_INSET: f64 = 14.0;
 
@@ -72,7 +72,7 @@ impl AddressField {
 
     pub fn capsule_on_screen(&self) -> NSRect {
         let rect = self.convertRect_toView(self.capsule_rect(), None);
-        let window = self.window().expect("the address is in the toolbar");
+        let window = self.window().expect("the address is in the window");
         window.convertRectToScreen(rect)
     }
 
@@ -84,7 +84,7 @@ impl AddressField {
         }
     }
 
-    /// Puts the field in the view that goes in the toolbar.
+    /// Puts the field in the view that goes next to the buttons.
     pub fn capsule(&self) -> Retained<NSView> {
         let capsule = NSBox::new(self.mtm());
         capsule.setBoxType(NSBoxType::Custom);
@@ -103,7 +103,7 @@ impl AddressField {
             .heightAnchor()
             .constraintEqualToConstant(HEIGHT)
             .setActive(true);
-        // With a range the toolbar gives it all the free width.
+        // It takes all the width that the buttons leave.
         let width = capsule.widthAnchor();
         width
             .constraintGreaterThanOrEqualToConstant(160.0)

@@ -15,6 +15,7 @@ use objc2_app_kit::*;
 use objc2_foundation::*;
 use objc2_web_kit::*;
 
+use crate::bar::{BarButton, open_under};
 use crate::browser::Browser;
 use crate::dialogs::Question;
 use crate::library::{Library, Record};
@@ -39,7 +40,7 @@ pub struct Extensions {
     controller: Retained<WKWebExtensionController>,
     window: Retained<WebWindow>,
     library: Library,
-    /// In the order of the toolbar.
+    /// In the order of their buttons.
     installed: RefCell<Vec<Installed>>,
     popup: RefCell<Option<Popup>>,
     known: RefCell<Known>,
@@ -60,7 +61,7 @@ enum State {
     Loading {
         pressed: bool,
     },
-    On(Context, Retained<NSToolbarItem>),
+    On(Context, Retained<BarButton>),
     /// WebKit does not want it.
     Broken,
 }
@@ -228,7 +229,7 @@ impl Extensions {
     }
 
     /// The buttons of the extensions that are on.
-    pub fn items(&self) -> Vec<Retained<NSToolbarItem>> {
+    pub fn buttons(&self) -> Vec<Retained<BarButton>> {
         let all = self.all().into_iter();
         all.filter_map(|one| match one.state {
             State::On(_, item) => Some(item),
@@ -748,7 +749,7 @@ impl Browser {
             // WebKit does not draw, or run animations, in a window that nobody can see.
             self.window().orderFrontRegardless();
         }
-        popover.showRelativeToToolbarItem(&item);
+        open_under(&popover, &item);
         extensions.popup.replace(Some(Popup {
             action: action.retain(),
             popover,
@@ -914,17 +915,10 @@ impl Browser {
         }
     }
 
-    fn new_button(&self, package: &Package) -> Retained<NSToolbarItem> {
-        let name = NSString::from_str(package.id.as_str());
-        let item = NSToolbarItem::initWithItemIdentifier(NSToolbarItem::alloc(self.mtm()), &name);
-        item.setBordered(true);
-        item.setAutovalidates(false);
-        // SAFETY: `Browser` implements the action.
-        unsafe {
-            item.setTarget(Some(self));
-            item.setAction(Some(sel!(pressExtension:)));
-        }
-        item
+    fn new_button(&self, package: &Package) -> Retained<BarButton> {
+        let button = BarButton::new(Some(self), sel!(pressExtension:), self.mtm());
+        button.setIdentifier(Some(&NSString::from_str(package.id.as_str())));
+        button
     }
 
     /// After a change in what is installed or on.
@@ -954,11 +948,8 @@ impl Browser {
             };
             let name = NSString::from_str(&one.record.package.name);
             let label = if label.is_empty() { name } else { label };
-            item.setImage(icon.or_else(default_icon).as_deref());
-            item.setLabel(&label);
-            item.setToolTip(Some(&label));
-            let badge = (!badge.is_empty()).then(|| NSItemBadge::badgeWithText(&badge));
-            item.setBadge(badge.as_deref());
+            item.dress(icon.or_else(default_icon).as_deref(), &label);
+            item.set_badge(&badge.to_string());
             item.setEnabled(unsafe { action.isEnabled() });
         }
     }

@@ -349,14 +349,28 @@ fn flags(command: bool) -> NSEventModifierFlags {
 fn state(browser: &Browser) -> Value {
     let page = browser.page();
     let (tabs, active) = browser.tabs();
+    let (groups, own) = browser.groups();
     let tabs: Vec<Value> = tabs
         .iter()
-        .map(|tab| {
+        .zip(own)
+        .map(|(tab, group)| {
             json!({
+                "group": group.map(|id| id.to_string()),
                 "url": tab.url().to_string(),
                 "title": tab.title().to_string(),
                 "loading": tab.is_loading(),
                 "asleep": tab.page().is_none(),
+            })
+        })
+        .collect();
+    let groups: Vec<Value> = groups
+        .iter()
+        .map(|group| {
+            json!({
+                "id": group.id.to_string(),
+                "name": group.look.name,
+                "color": group.look.color.name(),
+                "collapsed": group.look.collapsed,
             })
         })
         .collect();
@@ -385,6 +399,7 @@ fn state(browser: &Browser) -> Value {
     });
     json!({
         "tabs": tabs,
+        "groups": groups,
         "active": active,
         "canGoBack": unsafe { page.canGoBack() },
         "canGoForward": unsafe { page.canGoForward() },

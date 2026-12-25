@@ -1,4 +1,4 @@
-//! The row of tabs under the toolbar. It knows titles and positions, nothing about pages.
+//! The row of tabs next to the buttons of the window. It knows titles and positions, nothing about pages.
 
 use std::cell::{Cell, RefCell};
 
@@ -10,7 +10,7 @@ use objc2_foundation::{
     NSInteger, NSNumber, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, ns_string,
 };
 
-const HEIGHT: f64 = 34.0;
+const HEIGHT: f64 = 40.0;
 const MARGIN: f64 = 8.0;
 const TAB_HEIGHT: f64 = 26.0;
 const CLOSE_SIZE: f64 = 18.0;
@@ -196,7 +196,7 @@ impl Strip {
     fn track(&self) -> NSRect {
         let bounds = self.bounds().size;
         NSRect::new(
-            NSPoint::new(MARGIN, HEIGHT - TAB_HEIGHT),
+            NSPoint::new(MARGIN, (HEIGHT - TAB_HEIGHT) / 2.0),
             NSSize::new(bounds.width - 2.0 * MARGIN, TAB_HEIGHT),
         )
     }

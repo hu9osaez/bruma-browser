@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 use base64::prelude::{BASE64_STANDARD, Engine};
 use serde_json::{Value, json};
 
+use crate::tabs::{Color, Look};
+
 const FILE: &str = "session.json";
 const BROKEN: &str = "session.broken";
 /// It is there from the start of a run until its first write.
@@ -40,6 +42,7 @@ pub struct Claim(#[expect(dead_code, reason = "open, it holds the lock")] Option
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Saved {
     pub tabs: Vec<SavedTab>,
+    pub groups: Vec<Look>,
     /// Position of the one in front. Nothing without tabs.
     pub active: usize,
 }
@@ -51,6 +54,8 @@ pub struct SavedTab {
     pub zoom: f64,
     /// History and scroll, as WebKit keeps them. `None` when they are not for the disk.
     pub state: Option<Vec<u8>>,
+    /// Position of its group in the ones of `Saved`.
+    pub group: Option<usize>,
 }
 
 pub struct Session {
@@ -119,10 +124,19 @@ fn to_json(saved: &Saved) -> Value {
             "title": tab.title,
             "zoom": tab.zoom,
             "state": tab.state.as_ref().map(|state| BASE64_STANDARD.encode(state)),
+            "group": tab.group,
+        })
+    };
+    let group = |look: &Look| {
+        json!({
+            "name": look.name,
+            "color": look.color.name(),
+            "collapsed": look.collapsed,
         })
     };
     let tabs: Vec<_> = saved.tabs.iter().map(tab).collect();
-    json!({ "tabs": tabs, "active": saved.active })
+    let groups: Vec<_> = saved.groups.iter().map(group).collect();
+    json!({ "tabs": tabs, "groups": groups, "active": saved.active })
 }
 
 fn from_json(value: &Value) -> Option<Saved> {
@@ -135,13 +149,29 @@ fn from_json(value: &Value) -> Option<Saved> {
                 Value::Null => None,
                 state => Some(BASE64_STANDARD.decode(state.as_str()?).ok()?),
             },
+            group: tab["group"].as_u64().map(|group| group as usize),
+        })
+    };
+    let group = |look: &Value| {
+        Some(Look {
+            name: look["name"].as_str()?.into(),
+            color: Color::named(look["color"].as_str()?)?,
+            collapsed: look["collapsed"].as_bool()?,
         })
     };
     let tabs = value["tabs"].as_array()?.iter();
     let tabs: Vec<_> = tabs.map(tab).collect::<Option<_>>()?;
+    // The files of the first versions have none.
+    let groups = value["groups"].as_array().map(Vec::as_slice);
+    let groups = groups.unwrap_or_default().iter().map(group);
+    let groups = groups.collect::<Option<_>>()?;
     let active = value["active"].as_u64()?.try_into().ok()?;
     // The last run may have closed every tab.
-    (active < tabs.len() || tabs.is_empty()).then_some(Saved { tabs, active })
+    (active < tabs.len() || tabs.is_empty()).then_some(Saved {
+        tabs,
+        groups,
+        active,
+    })
 }
 
 #[cfg(test)]
@@ -158,17 +188,23 @@ mod tests {
     }
 
     fn saved() -> Saved {
-        let tab = |url: &str, state| SavedTab {
+        let tab = |url: &str, state, group| SavedTab {
             url: url.into(),
             title: "«Ñ» \"1\"".into(),
             zoom: 1.1,
             state,
+            group,
         };
         Saved {
             tabs: vec![
-                tab("https://a.test/?q=1#x", Some(vec![0, 255, 7])),
-                tab("https://b.test/", None),
+                tab("https://a.test/?q=1#x", Some(vec![0, 255, 7]), None),
+                tab("https://b.test/", None, Some(0)),
             ],
+            groups: vec![Look {
+                name: "«Ñ»".into(),
+                color: Color::Cyan,
+                collapsed: true,
+            }],
             active: 1,
         }
     }
@@ -192,6 +228,13 @@ mod tests {
         assert_eq!(session.read(), Saved::default());
         assert!(file.exists());
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn reads_the_files_from_before_there_were_groups() {
+        let old = json!({ "tabs": [{ "url": "a:", "title": "", "zoom": 1.0, "state": null }], "active": 0 });
+        let saved = from_json(&old).unwrap();
+        assert_eq!((saved.tabs[0].group, saved.groups), (None, vec![]));
     }
 
     #[test]

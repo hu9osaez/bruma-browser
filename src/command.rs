@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use crate::address::Address;
 use crate::package::Id;
+use crate::tabs::{Color, GroupId, Place};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
@@ -16,6 +17,22 @@ pub enum Command {
     SelectLastTab,
     NextTab,
     PreviousTab,
+    MoveTab(usize, Place),
+    /// Puts the tab in a new group.
+    GroupTab(usize),
+    JoinGroup(usize, GroupId),
+    LeaveGroup(usize),
+    NewTabInGroup(GroupId),
+    /// To the place before the tab at a position.
+    MoveGroup(GroupId, usize),
+    /// Hides its tabs or shows them.
+    ToggleGroup(GroupId),
+    NameGroup(GroupId, String),
+    PaintGroup(GroupId, Color),
+    /// Its tabs stay.
+    Ungroup(GroupId),
+    /// With its tabs.
+    CloseGroup(GroupId),
     Go(Address),
     EditAddress,
     Back,
@@ -175,15 +192,47 @@ fn parse_modifier(word: Option<&str>) -> Option<bool> {
 
 fn parse_command(text: &str) -> Result<Command, String> {
     let (name, argument) = text.split_once(' ').unwrap_or((text, ""));
+    let words = || argument.splitn(3, ' ');
+    let number = |index| words().nth(index).and_then(|word| word.parse().ok());
+    let tab = || number(0).ok_or(format!("{name} <index>"));
+    let group = |index| {
+        let id = words().nth(index).and_then(|word| word.parse().ok());
+        id.ok_or(format!("{name} needs the number of a group"))
+    };
     let extension = || Id::parse(argument).ok_or(format!("{name} <identity>"));
     let download = || argument.parse().map_err(|_| format!("{name} <id>"));
     Ok(match name {
         "new-tab" => Command::NewTab(Address::from_typed(argument)),
         "close-tab" => Command::CloseActiveTab,
         "reopen-tab" => Command::ReopenTab,
-        "select-tab" => Command::SelectTab(argument.parse().map_err(|_| "select-tab <index>")?),
+        "select-tab" => Command::SelectTab(tab()?),
         "next-tab" => Command::NextTab,
         "previous-tab" => Command::PreviousTab,
+        "move-tab" => Command::MoveTab(
+            tab()?,
+            Place {
+                before: number(1).ok_or("move-tab <index> <before> [group]")?,
+                group: words().nth(2).map(|_| group(2)).transpose()?,
+            },
+        ),
+        "group-tab" => Command::GroupTab(tab()?),
+        "join-group" => Command::JoinGroup(tab()?, group(1)?),
+        "leave-group" => Command::LeaveGroup(tab()?),
+        "new-tab-in-group" => Command::NewTabInGroup(group(0)?),
+        "move-group" => {
+            Command::MoveGroup(group(0)?, number(1).ok_or("move-group <group> <before>")?)
+        }
+        "toggle-group" => Command::ToggleGroup(group(0)?),
+        "name-group" => {
+            let (_, name) = argument.split_once(' ').unwrap_or_default();
+            Command::NameGroup(group(0)?, name.into())
+        }
+        "paint-group" => {
+            let color = words().nth(1).and_then(Color::named);
+            Command::PaintGroup(group(0)?, color.ok_or("paint-group <group> <color>")?)
+        }
+        "ungroup" => Command::Ungroup(group(0)?),
+        "close-group" => Command::CloseGroup(group(0)?),
         "go" => Command::Go(Address::from_typed(argument).ok_or("go <address>")?),
         "back" => Command::Back,
         "forward" => Command::Forward,
@@ -271,6 +320,24 @@ mod tests {
             ),
             ("do select-tab 2", Request::Do(Command::SelectTab(2))),
             (
+                "do move-tab 2 0",
+                Request::Do(Command::MoveTab(
+                    2,
+                    Place {
+                        before: 0,
+                        group: None,
+                    },
+                )),
+            ),
+            (
+                "do name-group 7 a b  c",
+                Request::Do(Command::NameGroup("7".parse().unwrap(), "a b  c".into())),
+            ),
+            (
+                "do paint-group 7 cyan",
+                Request::Do(Command::PaintGroup("7".parse().unwrap(), Color::Cyan)),
+            ),
+            (
                 "key return command",
                 Request::Key {
                     key: Key::Return,
@@ -302,6 +369,10 @@ mod tests {
             "do",
             "do fly",
             "do select-tab x",
+            "do move-tab 1",
+            "do move-tab 1 2 x",
+            "do join-group 1",
+            "do paint-group 1 black",
             "do go",
             "do install-extension",
             "do clear-history",

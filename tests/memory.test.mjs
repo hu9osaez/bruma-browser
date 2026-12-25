@@ -48,7 +48,7 @@ test('Memory', { concurrency: 4 }, async t => {
   await Promise.all([
     check('the tabs unused for longest go to sleep and their processes end', { awake: 2, idle_ms: 1500 }, '/a', async app => {
       const first = pages(app); await open(app, '/b', '/c'); await app.send('do select-tab 0'); await open(app, '/d');
-      await shows(app, 'A D (B) (C)'); await until('processes gone', () => pages(app).length <= 3);
+      await shows(app, 'A (B) (C) D'); await until('processes gone', () => pages(app).length <= 3);
       assert.ok(first.some(pid => pages(app).includes(pid)), 'the tab used a moment ago keeps its process');
     }),
     check('nothing sleeps before its time, unless the system runs out of memory', { awake: 1, idle_ms: 60_000 }, '/a', async app => {

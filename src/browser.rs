@@ -22,6 +22,7 @@ use objc2_web_kit::*;
 use crate::address::Address;
 use crate::address_field::AddressField;
 use crate::automation::{self, Config};
+use crate::bar::{Bar, BarButton};
 use crate::blocker::{self, Blocker, Source, Status};
 use crate::command::Command;
 use crate::dialogs::{Question, site};
@@ -34,10 +35,11 @@ use crate::memory::Policy;
 use crate::package::Id;
 use crate::print::Printing;
 use crate::reopen::Kept;
+use crate::rows::Rows;
 use crate::strip::{Strip, Title};
 use crate::suggestions::Suggestions;
 use crate::tab::{self, Asleep, Awake, Document, EXTENSION_SCHEME, Page, State, Tab, extension_of};
-use crate::tabs::{Closed, Placement, Tabs};
+use crate::tabs::{Closed, Group, GroupId, Placement, Tabs};
 use crate::visits::{Visit, Visits};
 use crate::web_tab::{WebTab, WebWindow};
 use crate::{error_page, extensions, menu, sign_in, sleep};
@@ -52,7 +54,7 @@ const OBSERVED: [&str; 6] = [
     "canGoForward",
 ];
 
-/// Symbol, label and command of the toolbar buttons. The tag of an item is its position here.
+/// Symbol, label and command of the buttons next to the address, in their order. The tag of a button is its position here.
 const BUTTONS: [(&str, &str, Command); 8] = [
     ("chevron.left", "Atrás", Command::Back),
     ("chevron.right", "Adelante", Command::Forward),
@@ -63,7 +65,7 @@ const BUTTONS: [(&str, &str, Command); 8] = [
         Command::ToggleBlocking,
     ),
     ("plus", "Nueva pestaña", Command::NewTab(None)),
-    // The buttons below take the place of one above.
+    // The ones below take the place of one above.
     ("xmark", "Detener", Command::Stop),
     (
         "shield.slash",
@@ -89,15 +91,19 @@ const PROGRESS_HEIGHT: f64 = 2.0;
 const MIDDLE_BUTTON: NSInteger = 4;
 const CRASH_LOOP: Duration = Duration::from_secs(10);
 const NO_TAB: &str = "no such tab";
+const NO_GROUP: &str = "no such group";
 
 pub struct Ivars {
     window: Retained<NSWindow>,
-    items: Vec<Retained<NSToolbarItem>>,
+    rows: Rows,
+    bar: Bar,
+    /// The first ones of `BUTTONS`.
+    buttons: Vec<Retained<BarButton>>,
+    capsule: Retained<NSView>,
     address: Retained<AddressField>,
     progress: Retained<NSBox>,
     finder: Retained<Finder>,
     strip: Retained<Strip>,
-    strip_holder: Retained<NSTitlebarAccessoryViewController>,
     /// Every page of the web starts from it. WebKit makes its own copy.
     configuration: Retained<WKWebViewConfiguration>,
     blocker: Rc<Blocker>,
@@ -150,15 +156,15 @@ define_class!(
             })
         }
 
-        #[unsafe(method(runToolbarItem:))]
-        fn run_toolbar_item(&self, item: &NSToolbarItem) {
-            let (.., command) = &BUTTONS[item.tag() as usize];
+        #[unsafe(method(pressButton:))]
+        fn press_button(&self, button: &NSButton) {
+            let (.., command) = &BUTTONS[button.tag() as usize];
             self.run_from_window(command.clone());
         }
 
         #[unsafe(method(pressExtension:))]
-        fn press_extension_button(&self, item: &NSToolbarItem) {
-            if let Some(id) = Id::parse(&item.itemIdentifier().to_string()) {
+        fn press_extension_button(&self, button: &NSButton) {
+            if let Some(id) = button.identifier().and_then(|id| Id::parse(&id.to_string())) {
                 self.run_from_window(Command::PressExtension(id));
             }
         }
@@ -226,6 +232,7 @@ define_class!(
 
         #[unsafe(method(windowDidResize:))]
         fn window_did_resize(&self, _notification: &NSNotification) {
+            self.ivars().rows.fit(self.window());
             self.close_suggestions();
         }
 
@@ -238,23 +245,6 @@ define_class!(
         fn window_should_close(&self, _window: &NSWindow) -> bool {
             self.close_when_allowed(|this| this.window().close());
             false
-        }
-    }
-
-    unsafe impl NSToolbarDelegate for Browser {
-        #[unsafe(method_id(toolbar:itemForItemIdentifier:willBeInsertedIntoToolbar:))]
-        fn toolbar_item(&self, _toolbar: &NSToolbar, identifier: &NSString, _inserted: bool) -> Option<Retained<NSToolbarItem>> {
-            self.items().into_iter().find(|item| *item.itemIdentifier() == *identifier)
-        }
-
-        #[unsafe(method_id(toolbarAllowedItemIdentifiers:))]
-        fn allowed_items(&self, toolbar: &NSToolbar) -> Retained<NSArray<NSString>> {
-            self.toolbarDefaultItemIdentifiers(toolbar)
-        }
-
-        #[unsafe(method_id(toolbarDefaultItemIdentifiers:))]
-        fn toolbar_items(&self, _toolbar: &NSToolbar) -> Retained<NSArray<NSString>> {
-            self.items().iter().map(|item| item.itemIdentifier()).collect()
         }
     }
 
@@ -493,18 +483,23 @@ impl Browser {
         let finder = Finder::new(&content);
         let address = AddressField::new(mtm);
         let strip = Strip::new(mtm);
-        let strip_holder = NSTitlebarAccessoryViewController::new(mtm);
-        strip_holder.setView(&strip);
-        strip_holder.setLayoutAttribute(NSLayoutAttribute::Bottom);
+        let bar = Bar::new(mtm);
+        let button = |index| {
+            let button = BarButton::new(None, sel!(pressButton:), mtm);
+            dress(&button, index, None);
+            button
+        };
 
         let this = Self::alloc(mtm).set_ivars(Ivars {
-            items: toolbar_items(&address.capsule(), mtm),
+            rows: Rows::new(&window, &strip, bar.view()),
+            bar,
+            buttons: (0..=PLUS).map(button).collect(),
+            capsule: address.capsule(),
             window,
             address,
             progress,
             finder,
             strip,
-            strip_holder,
             configuration,
             blocker,
             tabs: RefCell::new(Tabs::new(Tab {
@@ -544,6 +539,7 @@ impl Browser {
         }
         this.sync();
         this.window().makeKeyAndOrderFront(None);
+        this.ivars().rows.fit(this.window());
         this.focus_page();
         let browser = this.clone();
         this.ivars()
@@ -560,23 +556,14 @@ impl Browser {
         menu::install(app, self);
         app.setDelegate(Some(ProtocolObject::from_ref(self)));
         self.show_visits_in_menu(app);
-        for item in &iv.items {
+        for button in &iv.buttons {
             // SAFETY: `Browser` implements the action.
-            unsafe {
-                item.setTarget(Some(self));
-                item.setAction(Some(sel!(runToolbarItem:)));
-            }
+            unsafe { button.setTarget(Some(self)) };
         }
+        self.place_buttons();
         // SAFETY: the browser outlives its window, which does not retain it.
         unsafe { iv.address.setDelegate(Some(ProtocolObject::from_ref(self))) };
         iv.window.setDelegate(Some(ProtocolObject::from_ref(self)));
-        let toolbar =
-            NSToolbar::initWithIdentifier(NSToolbar::alloc(self.mtm()), ns_string!("main"));
-        toolbar.setDelegate(Some(ProtocolObject::from_ref(self)));
-        toolbar.setDisplayMode(NSToolbarDisplayMode::IconOnly);
-        iv.window.setToolbar(Some(&toolbar));
-        iv.window
-            .addTitlebarAccessoryViewController(&iv.strip_holder);
     }
 
     pub fn window(&self) -> &NSWindow {
@@ -627,48 +614,42 @@ impl Browser {
         &self.ivars().download_list
     }
 
-    /// Of the toolbar, with the ones of the extensions and the downloads before the last.
-    fn items(&self) -> Vec<Retained<NSToolbarItem>> {
-        let mut items = self.ivars().items.clone();
-        let extensions = self.installed_extensions().map(Extensions::items);
-        let end = items.len() - 1;
-        let downloads = self.download_list().button();
-        items.splice(
-            end..end,
-            extensions.unwrap_or_default().into_iter().chain(downloads),
-        );
-        items
-    }
-
-    /// The only one that is always the last.
-    pub fn last_button(&self) -> Retained<NSToolbarItem> {
-        let last = self.ivars().items.last();
-        last.expect("a toolbar has items").clone()
-    }
-
-    /// Makes the toolbar have what `items` says. AppKit asks for each new one by its name.
-    pub fn place_buttons(&self) {
-        let Some(toolbar) = self.window().toolbar() else {
-            return;
+    /// The row with the address, with the buttons of the extensions and the downloads before the last.
+    fn bar_views(&self) -> Vec<Retained<NSView>> {
+        let iv = self.ivars();
+        let view = |button: Retained<BarButton>| {
+            Retained::into_super(Retained::into_super(Retained::into_super(button)))
         };
-        let wanted = self.items();
-        for (index, item) in toolbar.items().to_vec().iter().enumerate().rev() {
-            if !wanted.contains(item) {
-                toolbar.removeItemAtIndex(index as NSInteger);
-            }
-        }
-        for (index, item) in wanted.iter().enumerate() {
-            if !toolbar.items().containsObject(item) {
-                let name = item.itemIdentifier();
-                toolbar.insertItemWithItemIdentifier_atIndex(&name, index as NSInteger);
-            }
-        }
+        let mut buttons = iv.buttons.iter().cloned().map(view);
+        let mut views: Vec<_> = buttons.by_ref().take(PLUS).collect();
+        views.push(iv.capsule.clone());
+        let extensions = self.installed_extensions().map(Extensions::buttons);
+        let extensions = extensions.unwrap_or_default().into_iter();
+        views.extend(extensions.chain(self.download_list().button()).map(view));
+        views.extend(buttons);
+        views
+    }
+
+    /// What is always at the end of the row with the address.
+    pub fn last_button(&self) -> Retained<NSView> {
+        self.bar_views().pop().expect("the row is not empty")
+    }
+
+    pub fn place_buttons(&self) {
+        self.ivars().bar.show(&self.bar_views());
     }
 
     /// All the tabs as they are now, and the position of the one in front.
     pub fn tabs(&self) -> (Vec<Tab>, usize) {
         let tabs = self.ivars().tabs.borrow();
-        (tabs.pages().to_vec(), tabs.active_index())
+        (tabs.pages().cloned().collect(), tabs.active_index())
+    }
+
+    /// The groups as they are now, and the one of each tab.
+    pub fn groups(&self) -> (Vec<Group>, Vec<Option<GroupId>>) {
+        let tabs = self.ivars().tabs.borrow();
+        let own = (0..tabs.len()).map(|index| tabs.group_of(index));
+        (tabs.groups().to_vec(), own.collect())
     }
 
     pub fn front_tab(&self) -> Retained<WebTab> {
@@ -677,13 +658,13 @@ impl Browser {
 
     pub fn index_of(&self, web: &WebTab) -> Option<usize> {
         let tabs = self.ivars().tabs.borrow();
-        tabs.pages().iter().position(|tab| *tab.web == *web)
+        tabs.pages().position(|tab| *tab.web == *web)
     }
 
     /// `None` when it is closed.
     pub fn tab(&self, web: &WebTab) -> Option<Tab> {
         let index = self.index_of(web)?;
-        self.ivars().tabs.borrow().pages().get(index).cloned()
+        self.ivars().tabs.borrow().pages().nth(index).cloned()
     }
 
     /// The page in front, which wakes up if it was asleep.
@@ -694,9 +675,10 @@ impl Browser {
 
     /// The page of a tab that exists.
     pub fn wake(&self, index: usize) -> Page {
-        let asleep = match &self.ivars().tabs.borrow().pages()[index].state {
-            State::Awake(awake) => return awake.page.clone(),
-            State::Asleep(asleep) => asleep.clone(),
+        let tab = self.ivars().tabs.borrow().pages().nth(index).cloned();
+        let asleep = match tab.expect("the tab exists").state {
+            State::Awake(awake) => return awake.page,
+            State::Asleep(asleep) => asleep,
         };
         let (page, extension) = self.make_page(asleep.url.as_deref());
         // Nobody may see it half restored, so it comes before `adopt`.
@@ -705,7 +687,7 @@ impl Browser {
         let mut awake = Awake::new(page.clone(), extension);
         awake.secret_in_history = asleep.secret_in_history;
         awake.visit = Visit::before(&asleep);
-        self.change_tabs(|tabs| tabs.pages_mut()[index].state = State::Awake(awake));
+        self.change_tabs(|tabs| tabs.page_mut(index).state = State::Awake(awake));
         page
     }
 
@@ -740,13 +722,10 @@ impl Browser {
     /// Changes what is known of a page. `None` when it is not in a tab any more.
     pub fn awake<T>(&self, page: &WKWebView, change: impl FnOnce(&mut Awake) -> T) -> Option<T> {
         let mut tabs = self.ivars().tabs.borrow_mut();
-        let mut awake = tabs
-            .pages_mut()
-            .iter_mut()
-            .filter_map(|tab| match &mut tab.state {
-                State::Awake(awake) => Some(awake),
-                State::Asleep(_) => None,
-            });
+        let mut awake = tabs.pages_mut().filter_map(|tab| match &mut tab.state {
+            State::Awake(awake) => Some(awake),
+            State::Asleep(_) => None,
+        });
         awake.find(|awake| ptr::eq(&*awake.page, page)).map(change)
     }
 
@@ -757,7 +736,6 @@ impl Browser {
             let mut tabs = self.ivars().tabs.borrow_mut();
             let place = tabs
                 .pages_mut()
-                .iter_mut()
                 .find(|tab| tab.page().is_some_and(|p| ptr::eq(&**p, page)));
             match place {
                 Some(place) => mem::replace(&mut place.state, state),
@@ -822,11 +800,14 @@ impl Browser {
             let exists = self.change_tabs(|tabs| tabs.select(index));
             exists.then_some(()).ok_or(NO_TAB)
         };
+        let change = |change: &dyn Fn(&mut Tabs<Tab>) -> bool, error| {
+            self.change_tabs(change).then_some(()).ok_or(error)
+        };
         match command {
-            Command::NewTab(None) => drop(self.open_url(None, Placement::Front)),
+            Command::NewTab(None) => drop(self.open_url(None, Placement::Last)),
             Command::NewTab(Some(address)) => {
                 let request = request(&address)?;
-                self.load_in_new_page(&request, Placement::Front)
+                self.load_in_new_page(&request, Placement::Last)
             }
             Command::CloseTab(index) => self.close(index)?,
             Command::CloseActiveTab => self.close(self.tabs().1)?,
@@ -835,6 +816,35 @@ impl Browser {
             Command::SelectLastTab => select(self.tabs().0.len() - 1)?,
             Command::NextTab => self.change_tabs(Tabs::select_next),
             Command::PreviousTab => self.change_tabs(Tabs::select_previous),
+            Command::MoveTab(index, to) => change(
+                &|tabs| tabs.move_tab(index, to),
+                "the tab does not go there",
+            )?,
+            Command::GroupTab(index) => change(&|tabs| tabs.new_group(index).is_some(), NO_TAB)?,
+            Command::JoinGroup(index, id) => change(&|tabs| tabs.join(index, id), NO_GROUP)?,
+            Command::LeaveGroup(index) => change(&|tabs| tabs.leave(index), NO_GROUP)?,
+            Command::NewTabInGroup(id) => {
+                change(&|tabs| tabs.group(id).is_some(), NO_GROUP)?;
+                self.open_url(None, Placement::Last);
+                change(&|tabs| tabs.join(tabs.len() - 1, id), NO_GROUP)?
+            }
+            Command::MoveGroup(id, before) => {
+                let there = "the group does not go there";
+                change(&|tabs| tabs.move_group(id, before), there)?
+            }
+            Command::ToggleGroup(id) => {
+                change(&|tabs| tabs.group(id).is_some(), NO_GROUP)?;
+                if !self.change_tabs(|tabs| tabs.toggle(id)) {
+                    self.open_url(None, Placement::Last);
+                    change(&|tabs| tabs.toggle(id), NO_GROUP)?
+                }
+            }
+            Command::NameGroup(id, name) => {
+                change(&|tabs| tabs.rename(id, name.clone()), NO_GROUP)?
+            }
+            Command::PaintGroup(id, color) => change(&|tabs| tabs.paint(id, color), NO_GROUP)?,
+            Command::Ungroup(id) => change(&|tabs| tabs.ungroup(id), NO_GROUP)?,
+            Command::CloseGroup(id) => self.close_group(id)?,
             Command::Go(address) => {
                 let request = request(&address)?;
                 unsafe { page.loadRequest(&request) };
@@ -903,18 +913,30 @@ impl Browser {
     }
 
     fn close(&self, index: usize) -> Result<(), &'static str> {
-        let closed = self.change_tabs(|tabs| tabs.close(index)).ok_or(NO_TAB)?;
+        let (closed, group) = self.change_tabs(|tabs| {
+            let group = tabs.group_of(index).and_then(|id| tabs.group(id)).cloned();
+            (tabs.close(index), group)
+        });
+        let closed = closed.ok_or(NO_TAB)?;
         match closed {
             Closed::Window => self.close_when_allowed(|this| {
                 this.end_session();
                 this.window().close();
             }),
             Closed::Page(tab) => {
-                self.keep_closed(&tab);
+                self.keep_closed(&tab, group);
                 if let State::Awake(awake) = &tab.state {
                     self.retire(&awake.page);
                 }
             }
+        }
+        Ok(())
+    }
+
+    fn close_group(&self, id: GroupId) -> Result<(), &'static str> {
+        let range = self.ivars().tabs.borrow().range(id).ok_or(NO_GROUP)?;
+        for index in range.rev() {
+            self.close(index)?;
         }
         Ok(())
     }
@@ -932,7 +954,7 @@ impl Browser {
     /// For what an extension closes: the last tab would take the browser with it.
     pub fn close_but_not_the_window(&self, web: &WebTab) {
         if self.tabs().0.len() == 1 {
-            self.open_url(None, Placement::Front);
+            self.open_url(None, Placement::Last);
         }
         if let Some(index) = self.index_of(web) {
             let _ = self.close(index);
@@ -1198,24 +1220,26 @@ impl Browser {
             .collect();
         iv.window.setTitle(&titles[active].text);
         iv.strip.show(&titles, active, self);
-        iv.strip_holder.setHidden(tabs.len() == 1);
         if iv.address.currentEditor().is_none() {
             self.show_address();
         }
 
         let loading = unsafe { page.isLoading() };
-        dress(&iv.items[RELOAD], if loading { STOP } else { RELOAD }, None);
+        dress(
+            &iv.buttons[RELOAD],
+            if loading { STOP } else { RELOAD },
+            None,
+        );
         let site = blocker::site(unsafe { page.URL() }.as_deref());
         let (shield, site) = match self.blocking(page) {
             Status::Preparing => (SHIELD_PREPARING, None),
             Status::On => (SHIELD, site),
             Status::Off => (SHIELD_OFF, site),
         };
-        dress(&iv.items[SHIELD], shield, site.as_deref());
-        for item in &iv.items {
-            if let Some((.., command)) = BUTTONS.get(item.tag() as usize) {
-                item.setEnabled(self.can_run(command));
-            }
+        dress(&iv.buttons[SHIELD], shield, site.as_deref());
+        for button in &iv.buttons {
+            let (.., command) = &BUTTONS[button.tag() as usize];
+            button.setEnabled(self.can_run(command));
         }
         let mut frame = self.content().bounds();
         frame.origin.y = frame.size.height - PROGRESS_HEIGHT;
@@ -1346,7 +1370,6 @@ fn new_window(mtm: MainThreadMarker) -> Retained<NSWindow> {
         window.setReleasedWhenClosed(false);
         window
     };
-    window.setToolbarStyle(NSWindowToolbarStyle::Unified);
     window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
     window.setContentMinSize(NSSize::new(480.0, 240.0));
     window.setRestorable(false);
@@ -1363,50 +1386,22 @@ fn new_progress(content: &NSView, mtm: MainThreadMarker) -> Retained<NSBox> {
     bar
 }
 
-/// In toolbar order. All but the address have a tag for `BUTTONS`.
-fn toolbar_items(address: &NSView, mtm: MainThreadMarker) -> Vec<Retained<NSToolbarItem>> {
-    let new = |name: &str| {
-        NSToolbarItem::initWithItemIdentifier(NSToolbarItem::alloc(mtm), &NSString::from_str(name))
-    };
-    let button = |index: usize| {
-        let item = new(BUTTONS[index].0);
-        item.setBordered(true);
-        item.setAutovalidates(false);
-        dress(&item, index, None);
-        item
-    };
-    let field = new("address");
-    field.setTag(-1);
-    field.setLabel(ns_string!("Dirección"));
-    field.setView(Some(address));
-    vec![
-        button(0),
-        button(1),
-        button(RELOAD),
-        button(SHIELD),
-        field,
-        button(PLUS),
-    ]
-}
-
 /// `site` is the one that the button is about.
-fn dress(item: &NSToolbarItem, index: usize, site: Option<&str>) {
+fn dress(button: &BarButton, index: usize, site: Option<&str>) {
     let (symbol, label, _) = &BUTTONS[index];
     let label = match site {
         Some(site) => NSString::from_str(&format!("{label} en {site}")),
         None => NSString::from_str(label),
     };
-    if item.label() == label {
+    if button.toolTip().as_ref() == Some(&label) {
         return;
     }
     let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
         &NSString::from_str(symbol),
         Some(&label),
     );
-    item.setImage(image.as_deref());
-    item.setLabel(&label);
-    item.setToolTip(Some(&label));
-    item.setTag(index as NSInteger);
+    button.dress(image.as_deref(), &label);
+    button.setTag(index as NSInteger);
 }
 
 fn new_configuration(

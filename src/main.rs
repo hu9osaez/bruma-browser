@@ -1,6 +1,7 @@
 mod address;
 mod address_field;
 mod automation;
+mod bar;
 mod blocker;
 mod browser;
 mod command;
@@ -22,6 +23,7 @@ mod menu;
 mod package;
 mod print;
 mod reopen;
+mod rows;
 mod session;
 mod sign_in;
 mod sites;

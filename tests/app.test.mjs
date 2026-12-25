@@ -27,10 +27,10 @@ test('Bruma', { concurrency: 4 }, async t => {
   // Each check gets a fresh app, so they can run at the same time.
   const check = (name, first, body) => t.test(name, async () => { const app = await launch({}, at(first)); try { await app.loaded(at(first)); await body(app); } finally { await app.kill(); } });
   await Promise.all([
-    check('a new tab opens in front, next to the current one', '/a', async app => {
+    check('a new tab opens in front, after all the others', '/a', async app => {
       await app.send(`do new-tab ${at('/b')}`); await app.loaded(at('/b'));
       await app.send('do select-tab 0'); await app.send(`do new-tab ${at('/late')}`); await app.loaded(at('/late'));
-      assert.deepEqual(await titles(app), ['A', 'one', 'B']); assert.equal((await app.state()).active, 1);
+      assert.deepEqual(await titles(app), ['A', 'B', 'one']); assert.equal((await app.state()).active, 2);
     }),
     check('closing a tab shows its neighbour, and closing the last one quits', '/a', async app => {
       await app.send(`do new-tab ${at('/b')}`); await app.loaded(at('/b'));

@@ -10,6 +10,7 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_clas
 use objc2_app_kit::*;
 use objc2_foundation::*;
 
+use crate::bar::{BarButton, open_under};
 use crate::browser::Browser;
 use crate::command::Command;
 use crate::downloads::{Download, Reason, State};
@@ -29,7 +30,7 @@ const LINE: NSInteger = NSInteger::MAX;
 
 pub struct Ivars {
     browser: OnceCell<Retained<Browser>>,
-    button: Retained<NSToolbarItem>,
+    button: Retained<BarButton>,
     popover: Retained<NSPopover>,
     table: Retained<Table>,
     empty: Retained<NSTextField>,
@@ -134,15 +135,12 @@ define_class!(
 
 impl DownloadList {
     pub fn new(mtm: MainThreadMarker) -> Retained<Self> {
-        let button = NSToolbarItem::initWithItemIdentifier(
-            NSToolbarItem::alloc(mtm),
-            ns_string!("downloads"),
-        );
         // SAFETY: the signature of NSView's initializer.
         let table: Retained<Table> = unsafe { msg_send![Table::alloc(mtm), init] };
         let this = Self::alloc(mtm).set_ivars(Ivars {
             browser: OnceCell::new(),
-            button,
+            // Its action needs the list, which does not exist yet.
+            button: BarButton::new(None, sel!(show:), mtm),
             popover: NSPopover::new(mtm),
             table,
             empty: NSTextField::labelWithString(ns_string!("No hay descargas"), mtm),
@@ -164,11 +162,7 @@ impl DownloadList {
             ns_string!("arrow.down.circle"),
             Some(label),
         );
-        iv.button.setImage(image.as_deref());
-        iv.button.setLabel(label);
-        iv.button.setToolTip(Some(label));
-        iv.button.setBordered(true);
-        iv.button.setAutovalidates(false);
+        iv.button.dress(image.as_deref(), label);
 
         let column = NSTableColumn::initWithIdentifier(NSTableColumn::alloc(mtm), label);
         column.setWidth(WIDTH);
@@ -246,12 +240,12 @@ impl DownloadList {
     }
 
     /// Only with something to show.
-    pub fn button(&self) -> Option<Retained<NSToolbarItem>> {
+    pub fn button(&self) -> Option<Retained<BarButton>> {
         let iv = self.ivars();
         (!iv.rows.borrow().is_empty()).then(|| iv.button.clone())
     }
 
-    /// Opens the list, or closes it. Without a button it opens from the last one of the toolbar.
+    /// Opens the list, or closes it. Without a button it opens from the end of the row with the address.
     pub fn toggle(&self) {
         let iv = self.ivars();
         if iv.popover.isShown() {
@@ -264,8 +258,10 @@ impl DownloadList {
             // An automated run starts behind the other windows.
             self.browser().window().orderFrontRegardless();
         }
-        iv.popover
-            .showRelativeToToolbarItem(&self.button().unwrap_or(last));
+        match self.button() {
+            Some(button) => open_under(&iv.popover, &button),
+            None => open_under(&iv.popover, &last),
+        }
         self.refresh();
         if let Some(window) = iv.table.window() {
             window.makeFirstResponder(Some(&iv.table));
@@ -277,8 +273,12 @@ impl DownloadList {
         let iv = self.ivars();
         let rows = self.browser().downloads().all();
         let running = rows.iter().filter(|one| one.is_running()).count();
-        let badge = (running > 0).then(|| NSItemBadge::badgeWithCount(running as NSInteger));
-        iv.button.setBadge(badge.as_deref());
+        let badge = if running > 0 {
+            running.to_string()
+        } else {
+            String::new()
+        };
+        iv.button.set_badge(&badge);
         let selected = self.id_at(iv.table.selectedRow());
         let is_empty = rows.is_empty();
         let was_empty = iv.rows.replace(rows).is_empty();

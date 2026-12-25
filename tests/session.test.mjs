@@ -134,10 +134,10 @@ test('Tabs that come back', { concurrency: 4 }, async t => {
       let app = await start('http://a.test/'); await app.loaded('http://a.test/'); await app.send(`do install-extension ${zip}`); await until('question', async () => (await app.state()).dialog); await app.send('answer Instalar'); await until('installed', async () => (await app.state()).extensions.some(e => e.on));
       await app.send(`do press-extension ${(await app.state()).extensions[0].id}`); await until('pop-up', () => app.send('popup return chrome.tabs.create({ url: chrome.runtime.getURL("page.html") }).then(() => 1)').catch(() => {})); await shows(app, 'a.test [Mark page]');
       await app.send('do select-tab 0'); await app.send('do new-tab http://b.test/'); await app.loaded('http://b.test/'); assert.equal(await mark(app), 'yes'); await app.quit();
-      app = await start(); await shows(app, '(a.test) [b.test] (Mark page)'); await app.loaded('http://b.test/'); assert.equal(await mark(app), 'yes');
+      app = await start(); await shows(app, '(a.test) (Mark page) [b.test]'); await app.loaded('http://b.test/'); assert.equal(await mark(app), 'yes');
       await app.send('do select-tab 0'); await app.loaded('http://a.test/'); assert.equal(await mark(app), 'yes');
       // Its own pages do not even exist before it starts.
-      await app.send('do select-tab 2'); await app.quit(); app = await start(); await shows(app, '(a.test) (b.test) [Mark page]'); await until('page', async () => await app.js('document.body.innerText') === 'Mark');
+      await app.send('do select-tab 1'); await app.quit(); app = await start(); await shows(app, '(a.test) [Mark page] (b.test)'); await until('page', async () => await app.js('document.body.innerText') === 'Mark');
     }, { proxy: web.port, extensions: temporary('store') }),
   ]);
 });
