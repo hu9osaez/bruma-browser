@@ -593,7 +593,6 @@ impl ListCell {
             button.setAlphaValue(opacity(is_over));
         }
         if let Some(check) = &parts.check {
-            check.setAlphaValue(opacity(is_over || is_selected));
             check.setState(if is_selected {
                 NSControlStateValueOn
             } else {
