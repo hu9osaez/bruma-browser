@@ -80,27 +80,35 @@
 
   /** YouTube makes who takes out its ads wait as long as they last. It does not when it is asked as for a preview, which has none,
    *  so an answer with ads gets the video of a second one. All else stays, like the addresses that keep the history of the person. */
-  const again = own.find(rule => rule.do === 'again'), ask = fetch, Request = window.Request, { open } = XMLHttpRequest.prototype;
+  const again = own.find(rule => rule.do === 'again'), ask = fetch, { Request } = window;
   const PLAYER = '/youtubei/v1/player?prettyPrint=false';
   const isAgain = again ? matcher(again.url) : () => false;
+  /** Whether the second one was good. */
   const join = (first, second) => {
-    if (second.playabilityStatus?.status !== 'OK' || second.videoDetails?.videoId !== first.videoDetails?.videoId || again.sign in second || !second.streamingData) return;
+    if (second.playabilityStatus?.status !== 'OK' || second.videoDetails?.videoId !== first.videoDetails?.videoId || again.sign in second || !second.streamingData) return false;
     const start = first.playerConfig?.playbackStartConfig;
     first.streamingData = second.streamingData;
     first.playerConfig = start ? { ...second.playerConfig, playbackStartConfig: start } : second.playerConfig;
+    return true;
   };
-  /** The answer in the page is needed at once, before the script that comes after it. */
-  const improve = first => {
+  /** Asks for the second one, for as long as a person would wait. */
+  const askAsPreview = async (question, options) => {
+    const body = stringify({ ...question, params: again.params });
+    return (await ask(PLAYER, { ...options, method: 'POST', body, signal: AbortSignal.timeout(3000) })).json();
+  };
+  /** The script after the first answer reads it at once, and to make it wait is to stop the page. So the player begins with that one,
+   *  which only has a slow video, and changes to the second when it comes. */
+  const improve = async first => {
     if (!isObject(first) || !(again.sign in first)) return;
-    const get = name => window.ytcfg?.get?.(name), request = new XMLHttpRequest();
-    apply(open, request, ['POST', PLAYER, false]);
-    request.setRequestHeader('content-type', 'application/json');
-    request.setRequestHeader('x-goog-visitor-id', get('VISITOR_DATA') ?? '');
-    request.send(stringify({
-      context: get('INNERTUBE_CONTEXT'), videoId: first.videoDetails.videoId, params: again.params,
+    const get = name => window.ytcfg?.get?.(name), { videoId } = first.videoDetails;
+    const second = await askAsPreview({
+      context: get('INNERTUBE_CONTEXT'), videoId,
       playbackContext: { contentPlaybackContext: { signatureTimestamp: get('STS'), html5Preference: 'HTML5_PREF_WANTS' } },
-    }));
-    join(first, parse(request.responseText));
+    }, { headers: { 'content-type': 'application/json', 'x-goog-visitor-id': get('VISITOR_DATA') ?? '' } });
+    if (!join(first, second)) return;
+    const player = document.getElementById('movie_player'), [PLAYS, IS_PAUSED] = [1, 2];
+    // Without a player, the one to come reads the answer as it is now. The person may be in another video already.
+    if (player?.getVideoData?.().video_id === videoId && ![PLAYS, IS_PAUSED].includes(player.getPlayerState())) player.loadVideoByPlayerVars({ videoId, raw_player_response: first });
   };
   /** `request` is a copy of what the page sent, which may be compressed. */
   const askAgain = async (request, first) => {
@@ -109,14 +117,13 @@
     if (headers.get('content-encoding') === 'gzip') body = body.pipeThrough(new DecompressionStream('gzip'));
     headers.delete('content-encoding');
     const { context, playerRequest, ...own } = await new Response(body).json();
-    const question = { context, ...playerRequest ?? own, params: again.params };
-    const second = await ask(PLAYER, { method: 'POST', headers, credentials: request.credentials, body: stringify(question), signal: AbortSignal.timeout(3000) });
+    const second = await askAsPreview({ context, ...playerRequest ?? own }, { headers, credentials: request.credentials });
     // The answer to `get_watch` is a list, with the video in one of its parts.
     const part = [first].flat().find(part => part.playerResponse);
-    join(part?.playerResponse ?? first, await second.json());
+    join(part?.playerResponse ?? first, second);
   };
 
-  if (again) try { follow(window, 'ytInitialPlayerResponse', improve); } catch {}
+  if (again) try { follow(window, 'ytInitialPlayerResponse', first => { improve(first).catch(() => {}); }); } catch {}
   for (const { chain, value } of own.filter(rule => rule.do === 'set')) try { hold(window, chain, value); } catch {}
 
   const pruned = own.filter(rule => rule.do === 'prune' && !rule.by);
