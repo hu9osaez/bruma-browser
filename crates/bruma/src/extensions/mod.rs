@@ -1,0 +1,1149 @@
+//! Chrome extensions: what is installed, the WebKit controller that runs it, and what a person can do with it.
+
+pub mod bridge;
+pub mod manager;
+pub mod notices;
+pub mod offscreen;
+
+use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::thread;
+
+use block2::RcBlock;
+use dispatch2::{DispatchQueue, MainThreadBound};
+use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
+use objc2::{AnyThread, MainThreadMarker, MainThreadOnly, Message, msg_send, sel};
+use objc2_app_kit::*;
+use objc2_foundation::*;
+use objc2_web_kit::*;
+
+use bruma_core::tabs::Placement;
+use bruma_extensions::library::{Library, Record};
+use bruma_extensions::package::{self, Id, Package};
+
+use crate::browser::Browser;
+use crate::extensions::notices::Notices;
+use crate::extensions::offscreen::Hidden;
+use crate::page::dialogs::Question;
+use crate::page::held::wait_until_seen;
+use crate::page::tab::EXTENSION_SCHEME;
+use crate::page::web_tab::{WebTab, WebWindow};
+use crate::usage::{self, Pid};
+use crate::window::bar::{BarButton, open_under};
+
+/// WebKit keeps the data of the extensions under this name. Another one would lose the data of everybody.
+const CONTROLLER: &str = "5B1D5E0A-6B7C-4E1B-9C5E-B1A7C0E5F3D2";
+/// Bitwarden looks for its Safari app, again and again, in anything that says it is Safari.
+const AGENT: &str = "Chrome/143.0.0.0 Safari/537.36";
+const ICON_SIZE: f64 = 18.0;
+/// The symbol for an extension without an icon.
+const DEFAULT_ICON: &str = "puzzlepiece.extension";
+/// It lets `bridge.js` talk to Bruma, and `compat.js` hides it from the extension.
+const MESSAGES: &str = "nativeMessaging";
+const NOT_INSTALLED: &str = "that extension is not installed";
+const NOT_READY: &str = "that extension cannot be pressed now";
+
+type Context = Retained<WKWebExtensionContext>;
+
+pub struct Extensions {
+    controller: Retained<WKWebExtensionController>,
+    window: Retained<WebWindow>,
+    library: Library,
+    /// In the order of their buttons.
+    installed: RefCell<Vec<Installed>>,
+    popup: RefCell<Option<Popup>>,
+    known: RefCell<Known>,
+    notices: Notices,
+    hidden: Hidden,
+    /// A person does not see the pop-up, so nothing but a command may close it.
+    automated: bool,
+}
+
+#[derive(Clone)]
+struct Installed {
+    record: Record,
+    state: State,
+}
+
+#[derive(Clone)]
+enum State {
+    Off,
+    /// WebKit is reading the package. A press waits for it.
+    Loading {
+        pressed: bool,
+    },
+    On(Context, Retained<BarButton>),
+    /// WebKit does not want it.
+    Broken,
+}
+
+struct Popup {
+    action: Retained<WKWebExtensionAction>,
+    popover: Retained<NSPopover>,
+    page: Retained<WKWebView>,
+}
+
+/// The tabs as WebKit was told that they are.
+#[derive(Clone, Default)]
+struct Known {
+    tabs: Vec<Seen>,
+    front: Option<Retained<WebTab>>,
+}
+
+impl Known {
+    fn find(&self, web: &WebTab) -> Option<&Seen> {
+        self.tabs.iter().find(|seen| *seen.web == *web)
+    }
+}
+
+#[derive(Clone)]
+struct Seen {
+    web: Retained<WebTab>,
+    url: Retained<NSString>,
+    title: Retained<NSString>,
+    loading: bool,
+}
+
+/// What an extension wants on top of what it was installed with.
+pub enum Ask {
+    Permissions(Vec<String>),
+    Sites(Vec<String>),
+}
+
+/// What a person sees of an extension.
+pub struct Summary {
+    pub id: Id,
+    pub name: String,
+    pub version: String,
+    pub status: Status,
+    pub icon: Option<Retained<NSImage>>,
+    pub badge: String,
+    pub has_options: bool,
+    /// `None` when nothing of it is running.
+    pub memory_mb: Option<f64>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Status {
+    Off,
+    Loading,
+    On,
+    Broken,
+}
+
+impl Extensions {
+    /// `configuration` is the one of the pages of the web, which get their scripts and rules through it.
+    pub fn new(
+        folder: PathBuf,
+        window: &Retained<WebWindow>,
+        configuration: &WKWebViewConfiguration,
+        store: &WKWebsiteDataStore,
+        automated: bool,
+    ) -> Self {
+        let mtm = window.mtm();
+        let controller = unsafe {
+            let own_pages = WKWebViewConfiguration::new(mtm);
+            own_pages.setApplicationNameForUserAgent(Some(&NSString::from_str(AGENT)));
+            own_pages.setWebsiteDataStore(store);
+            add_what_chrome_has(&own_pages.userContentController());
+            let identifier = NSUUID::from_string(&NSString::from_str(CONTROLLER));
+            let settings = WKWebExtensionControllerConfiguration::configurationWithIdentifier(
+                &identifier.expect("a valid UUID"),
+                mtm,
+            );
+            settings.setWebViewConfiguration(Some(&own_pages));
+            settings.setDefaultWebsiteDataStore(Some(store));
+            let controller = WKWebExtensionController::initWithConfiguration(
+                WKWebExtensionController::alloc(mtm),
+                &settings,
+            );
+            controller.setDelegate(Some(ProtocolObject::from_ref(&**window)));
+            configuration.setWebExtensionController(Some(&controller));
+            controller
+        };
+        let center = NSNotificationCenter::defaultCenter();
+        for name in unsafe {
+            [
+                WKWebExtensionContextPermissionsWereGrantedNotification,
+                WKWebExtensionContextGrantedPermissionsWereRemovedNotification,
+                WKWebExtensionContextPermissionMatchPatternsWereGrantedNotification,
+                WKWebExtensionContextGrantedPermissionMatchPatternsWereRemovedNotification,
+            ]
+        } {
+            // SAFETY: `WebWindow` implements the action and lasts as long as the app.
+            unsafe {
+                center.addObserver_selector_name_object(
+                    window,
+                    sel!(grantsChanged:),
+                    Some(name),
+                    None,
+                );
+            }
+        }
+        let library = Library::new(folder);
+        let installed = library.open().into_iter().map(|record| {
+            let state = if record.on {
+                State::Loading { pressed: false }
+            } else {
+                State::Off
+            };
+            Installed { record, state }
+        });
+        Self {
+            controller,
+            window: window.clone(),
+            installed: RefCell::new(installed.collect()),
+            library,
+            popup: RefCell::default(),
+            known: RefCell::default(),
+            notices: Notices::new(automated),
+            hidden: Hidden::default(),
+            automated,
+        }
+    }
+
+    fn all(&self) -> Vec<Installed> {
+        self.installed.borrow().clone()
+    }
+
+    pub fn has_any(&self) -> bool {
+        !self.installed.borrow().is_empty()
+    }
+
+    fn find(&self, id: &Id) -> Option<Installed> {
+        let installed = self.installed.borrow();
+        installed
+            .iter()
+            .find(|one| one.record.package.id == *id)
+            .cloned()
+    }
+
+    /// Returns the state it had, for the caller to let go of it with nothing borrowed.
+    fn set_state(&self, id: &Id, state: State) -> Option<State> {
+        let mut installed = self.installed.borrow_mut();
+        let one = installed
+            .iter_mut()
+            .find(|one| one.record.package.id == *id)?;
+        Some(std::mem::replace(&mut one.state, state))
+    }
+
+    fn save(&self) -> Result<(), &'static str> {
+        let installed = self.installed.borrow();
+        let records = installed.iter().map(|one| &one.record);
+        self.library
+            .write(records)
+            .map_err(|_| "the list of extensions could not be saved")
+    }
+
+    fn save_or_beep(&self) {
+        if self.save().is_err() {
+            NSBeep();
+        }
+    }
+
+    /// The buttons of the extensions that are on.
+    pub fn buttons(&self) -> Vec<Retained<BarButton>> {
+        let all = self.all().into_iter();
+        all.filter_map(|one| match one.state {
+            State::On(_, item) => Some(item),
+            _ => None,
+        })
+        .collect()
+    }
+
+    /// Whether a page of the web can open `path`, a file of the extension.
+    pub fn offers(&self, id: &Id, path: &str) -> bool {
+        self.find(id)
+            .is_some_and(|installed| installed.record.package.offers(path))
+    }
+
+    /// The configuration for the pages of an extension, which only works while it is on.
+    pub fn configuration(&self, id: &Id) -> Option<Retained<WKWebViewConfiguration>> {
+        match self.find(id)?.state {
+            State::On(context, _) => unsafe { context.webViewConfiguration() },
+            _ => None,
+        }
+    }
+
+    pub fn notices(&self) -> &Notices {
+        &self.notices
+    }
+
+    pub fn hidden(&self) -> &Hidden {
+        &self.hidden
+    }
+
+    /// An installed package and the folder where it is.
+    pub fn package(&self, id: &Id) -> Option<(Package, PathBuf)> {
+        let record = self.find(id)?.record;
+        Some((record.package, self.library.path(&record.folder)))
+    }
+
+    fn open_popup(&self) -> Option<Retained<WKWebView>> {
+        let popup = self.popup.borrow();
+        let popup = popup.as_ref()?;
+        popup.popover.isShown().then(|| popup.page.clone())
+    }
+
+    /// Closing its window instead would keep any later pop-up from opening. Returns whose it was, if it was open.
+    fn close_popup(&self) -> Option<Context> {
+        let popup = self.popup.take()?;
+        let was_open = popup.popover.isShown();
+        unsafe {
+            popup.action.closePopup();
+            popup.action.webExtensionContext().filter(|_| was_open)
+        }
+    }
+
+    fn context(&self, record: &Record, extension: &WKWebExtension) -> Context {
+        let id = record.package.id.as_str();
+        let base = NSString::from_str(&format!("{EXTENSION_SCHEME}://{id}/"));
+        let base = NSURL::URLWithString(&base).expect("letters make a valid host");
+        let granted = WKWebExtensionContextPermissionStatus::GrantedExplicitly;
+        unsafe {
+            let context = WKWebExtensionContext::contextForExtension(extension);
+            // WebKit finds the data of the extension by these two.
+            context.setUniqueIdentifier(&NSString::from_str(id));
+            context.setBaseURL(&base);
+            context.setInspectable(true);
+            // The pages of automated runs count as private. Those of the private tabs have no extensions in any run.
+            context.setHasAccessToPrivateData(self.automated);
+            // With one that WebKit does not know, an extension would believe that it has what is missing.
+            let known = [
+                extension.requestedPermissions(),
+                extension.optionalPermissions(),
+            ];
+            for permission in &record.package.permissions {
+                let permission = NSString::from_str(permission);
+                if known.iter().any(|known| known.containsObject(&permission)) {
+                    context.setPermissionStatus_forPermission(granted, &permission);
+                }
+            }
+            context.setPermissionStatus_forPermission(granted, &NSString::from_str(MESSAGES));
+            for site in &record.package.sites {
+                let site = NSString::from_str(site);
+                let mtm = self.window.mtm();
+                if let Some(site) = WKWebExtensionMatchPattern::matchPatternWithString(&site, mtm) {
+                    context.setPermissionStatus_forMatchPattern(granted, &site);
+                }
+            }
+            context
+        }
+    }
+
+    /// Gives `done` the package as WebKit read it, or nothing when it is not valid.
+    fn read(&self, folder: &str, done: impl Fn(Option<Retained<WKWebExtension>>) + 'static) {
+        let folder = NSURL::from_directory_path(self.library.path(folder));
+        let Some(folder) = folder else {
+            return done(None);
+        };
+        // SAFETY: WebKit passes a valid extension or null.
+        let done = RcBlock::new(move |extension, _: *mut NSError| {
+            done(unsafe { Retained::retain(extension) });
+        });
+        let mtm = self.window.mtm();
+        unsafe {
+            WKWebExtension::extensionWithResourceBaseURL_completionHandler(&folder, &done, mtm)
+        };
+    }
+
+    fn unload(&self, context: &WKWebExtensionContext) {
+        let _ = unsafe { self.controller.unloadExtensionContext_error(context) };
+    }
+
+    /// Removes what WebKit keeps for an extension that is not loaded.
+    fn remove_data(&self, id: &Id) {
+        let mtm = self.window.mtm();
+        let id = NSString::from_str(id.as_str());
+        let types = unsafe { WKWebExtensionController::allExtensionDataTypes(mtm) };
+        let (controller, wanted, all) = (self.controller.clone(), id.clone(), types.clone());
+        let found = RcBlock::new(move |records: std::ptr::NonNull<NSArray<_>>| {
+            // SAFETY: WebKit passes a valid array.
+            let records: &NSArray<WKWebExtensionDataRecord> = unsafe { records.as_ref() };
+            let own = records
+                .iter()
+                .filter(|record| unsafe { record.uniqueIdentifier() } == wanted);
+            let own: Retained<NSArray<_>> = own.collect();
+            let done = RcBlock::new(|| ());
+            unsafe {
+                controller.removeDataOfTypes_fromDataRecords_completionHandler(&types, &own, &done);
+            }
+        });
+        unsafe {
+            self.controller
+                .fetchDataRecordsOfTypes_completionHandler(&all, &found);
+        }
+
+        let store = unsafe { self.controller.configuration().defaultWebsiteDataStore() };
+        let Some(store) = store else { return };
+        let types = unsafe { WKWebsiteDataStore::allWebsiteDataTypes(mtm) };
+        let (kept_by, all) = (store.clone(), types.clone());
+        let found = RcBlock::new(move |records: std::ptr::NonNull<NSArray<_>>| {
+            // SAFETY: WebKit passes a valid array.
+            let records: &NSArray<WKWebsiteDataRecord> = unsafe { records.as_ref() };
+            let own = records
+                .iter()
+                .filter(|record| unsafe { record.displayName() } == id);
+            let own: Retained<NSArray<_>> = own.collect();
+            let done = RcBlock::new(|| ());
+            unsafe {
+                kept_by.removeDataOfTypes_forDataRecords_completionHandler(&types, &own, &done);
+            }
+        });
+        unsafe { store.fetchDataRecordsOfTypes_completionHandler(&all, &found) };
+    }
+}
+
+/// For every page of an extension. Its worker gets the same from its package.
+pub fn add_what_chrome_has(controller: &WKUserContentController) {
+    unsafe {
+        controller.addUserScript(
+            &WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
+                WKUserScript::alloc(controller.mtm()),
+                &NSString::from_str(package::SHIMS_FOR_PAGES),
+                WKUserScriptInjectionTime::AtDocumentStart,
+                false,
+            ),
+        );
+    }
+}
+
+impl Browser {
+    fn extensions(&self) -> Result<&Extensions, &'static str> {
+        self.installed_extensions()
+            .ok_or("this run has no extensions")
+    }
+
+    /// Loads what was on in the last run, and calls `done` when all of it can act on a page.
+    pub fn start_extensions(&self, done: impl Fn() + 'static) {
+        let Ok(extensions) = self.extensions() else {
+            return done();
+        };
+        let all = extensions.all().into_iter();
+        let on: Vec<_> = all
+            .filter(|one| one.record.on)
+            .map(|one| one.record)
+            .collect();
+        if on.is_empty() {
+            return done();
+        }
+        let (left, done) = (Rc::new(Cell::new(on.len())), Rc::new(done));
+        for record in on {
+            let (left, done) = (Rc::clone(&left), Rc::clone(&done));
+            self.start_extension(record, move || {
+                left.set(left.get() - 1);
+                if left.get() == 0 {
+                    done();
+                }
+            });
+        }
+    }
+
+    /// Takes an extension from `Loading` to `On`, unless something else happened to it in the meantime.
+    fn start_extension(&self, record: Record, done: impl Fn() + 'static) {
+        let Ok(extensions) = self.extensions() else {
+            return;
+        };
+        let this = self.retain();
+        let folder = record.folder.clone();
+        package::refresh(&extensions.library.path(&folder));
+        extensions.read(&folder, move |extension| {
+            this.extension_was_read(&record, extension.as_deref());
+            done();
+        });
+    }
+
+    fn extension_was_read(&self, record: &Record, extension: Option<&WKWebExtension>) {
+        let Ok(extensions) = self.extensions() else {
+            return;
+        };
+        let id = &record.package.id;
+        let Some(Installed {
+            state: State::Loading { pressed },
+            record: current,
+        }) = extensions.find(id)
+        else {
+            return;
+        };
+        if current.folder != record.folder {
+            return;
+        }
+        let state = extension
+            .and_then(|extension| self.run_extension(extensions, record, extension))
+            .unwrap_or(State::Broken);
+        extensions.set_state(id, state);
+        self.show_extensions();
+        if pressed && self.press_extension(id).is_err() {
+            NSBeep();
+        }
+    }
+
+    fn run_extension(
+        &self,
+        extensions: &Extensions,
+        record: &Record,
+        extension: &WKWebExtension,
+    ) -> Option<State> {
+        // WebKit asks for the tabs while it loads.
+        self.tell_extensions();
+        let context = extensions.context(record, extension);
+        unsafe { extensions.controller.loadExtensionContext_error(&context) }.ok()?;
+        Some(State::On(context, self.new_button(&record.package)))
+    }
+
+    /// The folder of the package is in the library already when the person decides.
+    pub fn install_extension(&self, file: PathBuf) -> Result<(), &'static str> {
+        let extensions = self.extensions()?;
+        let folder = extensions.library.new_folder();
+        let into = extensions.library.path(&folder);
+        let languages = NSLocale::preferredLanguages();
+        let languages: Vec<_> = languages
+            .iter()
+            .map(|language| language.to_string())
+            .collect();
+        let back = MainThreadBound::new(self.retain(), self.mtm());
+        thread::spawn(move || {
+            let package = Package::unpack(&file, &into, &languages);
+            DispatchQueue::main().exec_async(move || {
+                let mtm = MainThreadMarker::new().expect("the main queue");
+                back.get(mtm).package_was_unpacked(folder, package);
+            });
+        });
+        Ok(())
+    }
+
+    fn package_was_unpacked(&self, folder: String, package: package::Result<Package>) {
+        let Ok(extensions) = self.extensions() else {
+            return;
+        };
+        let package = match package {
+            Ok(package) => package,
+            Err(reason) => {
+                extensions.library.discard(&folder);
+                return self.say_not_installed(reason);
+            }
+        };
+        // It gets what the old one has, and nobody checks that both come from the same people.
+        let old = extensions.find(&package.id).map(|old| old.record.package);
+        let (mut permissions, mut sites) = (package.permissions.clone(), package.sites.clone());
+        if let Some(old) = &old {
+            add_missing(&mut permissions, &old.permissions);
+            add_missing(&mut sites, &old.sites);
+        }
+        let powers = package::explain(&permissions, &sites);
+        let detail = format!("Versión {}\n\n{powers}", package.version);
+        let old = old.map(|old| old.name);
+        let (accept, title, detail) = match old {
+            None => ("Instalar", format!("¿Instalar «{}»?", package.name), detail),
+            Some(old) if old == package.name => (
+                "Actualizar",
+                format!("¿Actualizar «{old}»?"),
+                format!(
+                    "{detail}\n\nRecibe los datos y los permisos de la que ya tienes. Bruma no puede comprobar quién hizo el archivo."
+                ),
+            ),
+            Some(old) => (
+                "Reemplazar",
+                format!("¿Reemplazar «{old}» por «{}»?", package.name),
+                format!(
+                    "{detail}\n\nEste archivo dice ser «{old}» con otro nombre. Si aceptas, recibe sus datos y sus permisos, y «{old}» desaparece."
+                ),
+            ),
+        };
+        let question = Question {
+            title,
+            detail: &NSString::from_str(&detail),
+            accept,
+            can_refuse: true,
+            field: None,
+        };
+        let this = self.retain();
+        self.show_sheet(question, move |answer| {
+            let Ok(extensions) = this.extensions() else {
+                return;
+            };
+            if answer.is_none() {
+                return extensions.library.discard(&folder);
+            }
+            let (this, package, folder) = (this.clone(), package.clone(), folder.clone());
+            extensions.read(&folder.clone(), move |extension| {
+                let done = extension.and_then(|e| this.put_extension(&package, &folder, &e));
+                if done.is_none() {
+                    this.discard_package(&folder);
+                    this.say_not_installed("WebKit no pudo cargar la extensión.");
+                }
+            });
+        });
+    }
+
+    fn discard_package(&self, folder: &str) {
+        if let Ok(extensions) = self.extensions() {
+            extensions.library.discard(folder);
+        }
+    }
+
+    fn say_not_installed(&self, reason: &str) {
+        let question = Question {
+            title: "No se pudo instalar la extensión".into(),
+            detail: &NSString::from_str(reason),
+            accept: "Aceptar",
+            can_refuse: false,
+            field: None,
+        };
+        self.show_sheet(question, |_| ());
+    }
+
+    /// Installs a package, or puts it in the place of the version that is there. `None` leaves everything as it was.
+    fn put_extension(
+        &self,
+        package: &Package,
+        folder: &str,
+        extension: &WKWebExtension,
+    ) -> Option<()> {
+        let extensions = self.extensions().ok()?;
+        let old = extensions.find(&package.id);
+        let mut record = Record {
+            package: package.clone(),
+            folder: folder.into(),
+            on: old.as_ref().is_none_or(|old| old.record.on),
+        };
+        if let Some(old) = &old {
+            add_missing(
+                &mut record.package.permissions,
+                &old.record.package.permissions,
+            );
+            add_missing(&mut record.package.sites, &old.record.package.sites);
+            self.stop_extension(&package.id);
+        }
+        let state = if record.on {
+            self.run_extension(extensions, &record, extension)
+        } else {
+            Some(State::Off)
+        };
+        let saved = state.and_then(|state| {
+            self.keep_extension(extensions, Installed { record, state });
+            extensions.save().ok()
+        });
+        if saved.is_some() {
+            if let Some(old) = old {
+                extensions.library.discard(&old.record.folder);
+            }
+            self.show_extensions();
+            return saved;
+        }
+        self.stop_extension(&package.id);
+        match old {
+            Some(mut old) => {
+                old.state = match old.state {
+                    State::On(context, item) => {
+                        let loaded =
+                            unsafe { extensions.controller.loadExtensionContext_error(&context) };
+                        loaded.map_or(State::Broken, |()| State::On(context, item))
+                    }
+                    other => other,
+                };
+                self.keep_extension(extensions, old);
+            }
+            None => drop(self.forget_extension(extensions, &package.id)),
+        }
+        self.show_extensions();
+        None
+    }
+
+    /// In the place of the one with the same identity, or at the end.
+    fn keep_extension(&self, extensions: &Extensions, new: Installed) {
+        // The old one outlives the borrow, because letting a context go calls WebKit.
+        let _old = {
+            let mut installed = extensions.installed.borrow_mut();
+            let id = &new.record.package.id;
+            match installed
+                .iter_mut()
+                .find(|one| one.record.package.id == *id)
+            {
+                Some(place) => Some(std::mem::replace(place, new)),
+                None => {
+                    installed.push(new);
+                    None
+                }
+            }
+        };
+    }
+
+    fn forget_extension(&self, extensions: &Extensions, id: &Id) -> Option<Installed> {
+        let mut installed = extensions.installed.borrow_mut();
+        let place = installed
+            .iter()
+            .position(|one| one.record.package.id == *id)?;
+        Some(installed.remove(place))
+    }
+
+    /// Ends everything of an extension that runs, its pages included.
+    fn stop_extension(&self, id: &Id) {
+        let Ok(extensions) = self.extensions() else {
+            return;
+        };
+        if let Some(State::On(context, _)) = extensions.find(id).map(|one| one.state) {
+            extensions.close_popup();
+            self.close_pages_of(id);
+            self.close_hidden_pages(id);
+            self.forget_notices(id);
+            extensions.set_state(id, State::Off);
+            extensions.unload(&context);
+        }
+    }
+
+    pub fn toggle_extension(&self, id: &Id) -> Result<(), &'static str> {
+        let extensions = self.extensions()?;
+        let one = extensions.find(id).ok_or(NOT_INSTALLED)?;
+        let on = !one.record.on;
+        self.stop_extension(id);
+        let mut record = one.record;
+        record.on = on;
+        let state = if on {
+            State::Loading { pressed: false }
+        } else {
+            State::Off
+        };
+        let new = Installed {
+            record: record.clone(),
+            state,
+        };
+        self.keep_extension(extensions, new);
+        extensions.save_or_beep();
+        if on {
+            self.start_extension(record, || ());
+        }
+        self.show_extensions();
+        Ok(())
+    }
+
+    pub fn ask_to_remove_extension(&self, id: &Id) -> Result<(), &'static str> {
+        let one = self.extensions()?.find(id).ok_or(NOT_INSTALLED)?;
+        let question = Question {
+            title: format!("¿Quitar «{}»?", one.record.package.name),
+            detail: ns_string!("También se borran los datos que guardó en este equipo."),
+            accept: "Quitar",
+            can_refuse: true,
+            field: None,
+        };
+        let (this, id) = (self.retain(), id.clone());
+        self.show_sheet(question, move |answer| {
+            if answer.is_some() {
+                this.remove_extension(&id);
+            }
+        });
+        Ok(())
+    }
+
+    fn remove_extension(&self, id: &Id) {
+        let Ok(extensions) = self.extensions() else {
+            return;
+        };
+        self.stop_extension(id);
+        let Some(one) = self.forget_extension(extensions, id) else {
+            return;
+        };
+        extensions.save_or_beep();
+        extensions.library.discard(&one.record.folder);
+        extensions.remove_data(id);
+        self.show_extensions();
+    }
+
+    pub fn press_extension(&self, id: &Id) -> Result<(), &'static str> {
+        let extensions = self.extensions()?;
+        match extensions.find(id).ok_or(NOT_INSTALLED)?.state {
+            State::On(context, _) => {
+                let front = self.front_known_tab().ok_or(NOT_READY)?;
+                let action = unsafe { context.actionForTab(Some(front.any())) };
+                if !action.is_some_and(|action| unsafe { action.isEnabled() }) {
+                    return Err(NOT_READY);
+                }
+                let closed = extensions.close_popup();
+                if closed.is_none_or(|closed| closed != context) {
+                    unsafe { context.performActionForTab(Some(front.any())) };
+                }
+            }
+            State::Loading { .. } => {
+                extensions.set_state(id, State::Loading { pressed: true });
+            }
+            State::Off | State::Broken => return Err(NOT_READY),
+        }
+        Ok(())
+    }
+
+    pub fn show_extension_options(&self, id: &Id) -> Result<(), &'static str> {
+        let State::On(context, _) = self.extensions()?.find(id).ok_or(NOT_INSTALLED)?.state else {
+            return Err(NOT_READY);
+        };
+        let url = unsafe { context.optionsPageURL() }.ok_or("it has no options")?;
+        self.open_url(Some(&url), Placement::Front);
+        self.window().makeKeyAndOrderFront(None);
+        Ok(())
+    }
+
+    pub fn show_popup(&self, context: &WKWebExtensionContext, action: &WKWebExtensionAction) {
+        let Ok(extensions) = self.extensions() else {
+            return;
+        };
+        let item = extensions
+            .all()
+            .into_iter()
+            .find_map(|one| match one.state {
+                State::On(own, item) if *own == *context => Some(item),
+                _ => None,
+            });
+        let (popover, page) = unsafe { (action.popupPopover(), action.popupWebView()) };
+        let (Some(item), Some(popover), Some(page)) = (item, popover, page) else {
+            return;
+        };
+        // WebKit closes the next pop-up when the animation of this one ends.
+        popover.setAnimates(false);
+        if extensions.automated {
+            popover.setBehavior(NSPopoverBehavior::ApplicationDefined);
+            // WebKit does not draw, or run animations, in a window that nobody can see.
+            self.window().orderFrontRegardless();
+        }
+        open_under(&popover, &item);
+        extensions.popup.replace(Some(Popup {
+            action: action.retain(),
+            popover,
+            page,
+        }));
+    }
+
+    pub fn open_popup(&self) -> Option<Retained<WKWebView>> {
+        self.installed_extensions()?.open_popup()
+    }
+
+    /// The page of the open pop-up when it is the one of that extension.
+    pub fn popup_of(&self, id: &Id) -> Option<Retained<WKWebView>> {
+        let extensions = self.installed_extensions()?;
+        let context = unsafe {
+            extensions
+                .popup
+                .borrow()
+                .as_ref()?
+                .action
+                .webExtensionContext()
+        };
+        let is_own = self.extension_of(&*context?).as_ref() == Some(id);
+        extensions.open_popup().filter(|_| is_own)
+    }
+
+    pub fn extension_of(&self, context: &WKWebExtensionContext) -> Option<Id> {
+        let all = self.installed_extensions()?.all().into_iter();
+        let mut on = all.filter_map(|one| match one.state {
+            State::On(own, _) => Some((own, one.record.package.id)),
+            _ => None,
+        });
+        Some(on.find(|(own, _)| **own == *context)?.1)
+    }
+
+    /// Calls `done` when what runs behind the extension runs, or cannot.
+    pub fn start_background(&self, id: &Id, done: impl Fn() + 'static) {
+        let one = self.installed_extensions().and_then(|all| all.find(id));
+        if let Some(State::On(context, _)) = one.map(|one| one.state) {
+            let done = RcBlock::new(move |_: *mut NSError| done());
+            unsafe { context.loadBackgroundContentWithCompletionHandler(&done) };
+        }
+    }
+
+    pub fn close_popup(&self) {
+        if let Some(extensions) = self.installed_extensions() {
+            extensions.close_popup();
+        }
+    }
+
+    /// `answer` gets whether the person agrees. Nobody is asked while there is another question.
+    pub fn ask_for_extension(
+        &self,
+        context: &WKWebExtensionContext,
+        ask: Ask,
+        answer: impl Fn(bool) + 'static,
+    ) {
+        let all = self.extensions().map(Extensions::all).unwrap_or_default();
+        let asking = all.into_iter().find(|one| match &one.state {
+            State::On(own, _) => **own == *context,
+            _ => false,
+        });
+        let (Some(asking), None) = (asking, self.open_alert()) else {
+            return answer(false);
+        };
+        let powers = match ask {
+            Ask::Permissions(names) => package::explain(&names, &[]),
+            Ask::Sites(names) => package::explain(&[], &names),
+        };
+        let question = Question {
+            title: format!("«{}» pide permiso", asking.record.package.name),
+            detail: &NSString::from_str(&powers),
+            accept: "Permitir",
+            can_refuse: true,
+            field: None,
+        };
+        // Nobody expects it, and a key that was for the page must not answer.
+        let alert = self.new_alert(&question);
+        wait_until_seen(&alert);
+        self.show_alert(&alert, move |button| answer(button == Some(0)));
+    }
+
+    /// Makes what WebKit says that the person granted last until the next run.
+    pub fn keep_grants(&self, context: &WKWebExtensionContext) {
+        let Ok(extensions) = self.extensions() else {
+            return;
+        };
+        // Those for one use of a button end on their own.
+        let forever = NSDate::distantFuture();
+        let lasts = |date: &NSDate| date.compare(&forever) != NSComparisonResult::Ascending;
+        let (permissions, sites) = unsafe {
+            (
+                context.grantedPermissions(),
+                context.grantedPermissionMatchPatterns(),
+            )
+        };
+        let (names, dates) = permissions.to_vecs();
+        let permissions = names.iter().zip(dates).filter(|(_, date)| lasts(date));
+        let mut permissions: Vec<_> = permissions.map(|(name, _)| name.to_string()).collect();
+        let (patterns, dates) = sites.to_vecs();
+        let sites = patterns.iter().zip(dates).filter(|(_, date)| lasts(date));
+        let sites: Vec<_> = sites
+            .map(|(pattern, _)| unsafe { pattern.string() }.to_string())
+            .collect();
+        let changed = {
+            let mut installed = extensions.installed.borrow_mut();
+            let own = installed.iter_mut().find(|one| match &one.state {
+                State::On(own, _) => **own == *context,
+                _ => false,
+            });
+            let Some(own) = own else { return };
+            let package = &mut own.record.package;
+            // It is Bruma that needs it.
+            if !package.permissions.iter().any(|name| name == MESSAGES) {
+                permissions.retain(|name| name != MESSAGES);
+            }
+            // WebKit does not hold the ones that it does not know.
+            permissions.sort();
+            let changed = package.permissions != permissions || package.sites != sites;
+            package.permissions = permissions;
+            package.sites = sites;
+            changed
+        };
+        if changed {
+            extensions.save_or_beep();
+        }
+    }
+
+    /// The tabs that WebKit knows, and the one in front.
+    pub fn known_tabs(&self) -> (Vec<Retained<WebTab>>, Option<Retained<WebTab>>) {
+        let Ok(extensions) = self.extensions() else {
+            return (Vec::new(), None);
+        };
+        let known = extensions.known.borrow();
+        let tabs = known.tabs.iter().map(|seen| seen.web.clone());
+        (tabs.collect(), known.front.clone())
+    }
+
+    /// The one in front, when extensions may know that it is there.
+    fn front_known_tab(&self) -> Option<Retained<WebTab>> {
+        let (mut tabs, front) = self.tabs();
+        let front = tabs.swap_remove(front);
+        (!front.is_private()).then_some(front.web)
+    }
+
+    /// Tells WebKit what changed in the tabs since the last time, but the private ones, which are not there for any extension.
+    /// Safe to call at any time.
+    pub fn tell_extensions(&self) {
+        let Ok(extensions) = self.extensions() else {
+            return;
+        };
+        let tabs = self.tabs().0;
+        let before = extensions.known.borrow().clone();
+        let tabs = tabs.iter().filter(|tab| !tab.is_private());
+        let seen = tabs.map(|tab| Seen {
+            web: tab.web.clone(),
+            url: tab.url(),
+            title: tab.title(),
+            loading: tab.is_loading(),
+        });
+        let after = Known {
+            tabs: seen.collect(),
+            front: self.front_known_tab(),
+        };
+        let is_known = |web: &WebTab| after.find(web).is_some();
+        // WebKit asks for the tabs when it hears about one, and it has to find the new ones.
+        extensions.known.replace(after.clone());
+
+        let controller = &extensions.controller;
+        unsafe {
+            for closed in before.tabs.iter().filter(|seen| !is_known(&seen.web)) {
+                controller.didCloseTab_windowIsClosing(closed.web.any(), false);
+            }
+            for seen in &after.tabs {
+                let web = seen.web.any();
+                let Some(old) = before.find(&seen.web) else {
+                    controller.didOpenTab(web);
+                    continue;
+                };
+                let mut changed = WKWebExtensionTabChangedProperties::empty();
+                for (property, is_same) in [
+                    (WKWebExtensionTabChangedProperties::URL, old.url == seen.url),
+                    (
+                        WKWebExtensionTabChangedProperties::Title,
+                        old.title == seen.title,
+                    ),
+                    (
+                        WKWebExtensionTabChangedProperties::Loading,
+                        old.loading == seen.loading,
+                    ),
+                ] {
+                    if !is_same {
+                        changed |= property;
+                    }
+                }
+                if !changed.is_empty() {
+                    controller.didChangeTabProperties_forTab(changed, web);
+                }
+            }
+            if let Some(front) = &after.front
+                && before.front != after.front
+            {
+                let previous = before.front.as_ref().filter(|web| is_known(web));
+                controller.didActivateTab_previousActiveTab(
+                    front.any(),
+                    previous.map(|previous| previous.any()),
+                );
+            }
+        }
+        if before.front != after.front {
+            self.show_buttons();
+        }
+    }
+
+    fn new_button(&self, package: &Package) -> Retained<BarButton> {
+        let button = BarButton::new(Some(self), sel!(pressExtension:), self.mtm());
+        button.setIdentifier(Some(&NSString::from_str(package.id.as_str())));
+        button
+    }
+
+    /// After a change in what is installed or on.
+    fn show_extensions(&self) {
+        self.place_buttons();
+        self.show_buttons();
+        self.extensions_changed();
+        self.sync();
+    }
+
+    /// Makes the buttons of the extensions look as they say for the tab in front.
+    pub fn show_buttons(&self) {
+        let Some(extensions) = self.installed_extensions() else {
+            return;
+        };
+        let front = self.front_known_tab();
+        let front = front.as_ref().map(|front| front.any());
+        for one in extensions.all() {
+            let State::On(context, item) = one.state else {
+                continue;
+            };
+            let Some(action) = (unsafe { context.actionForTab(front) }) else {
+                continue;
+            };
+            let (label, badge, icon) = unsafe {
+                let size = NSSize::new(ICON_SIZE, ICON_SIZE);
+                (action.label(), action.badgeText(), action.iconForSize(size))
+            };
+            let name = NSString::from_str(&one.record.package.name);
+            let label = if label.is_empty() { name } else { label };
+            item.dress(icon.or_else(default_icon).as_deref(), &label);
+            item.set_badge(&badge.to_string());
+            item.setEnabled(front.is_some() && unsafe { action.isEnabled() });
+        }
+    }
+
+    pub fn extension_summaries(&self) -> Vec<Summary> {
+        let Some(extensions) = self.installed_extensions() else {
+            return Vec::new();
+        };
+        let front = self.front_known_tab();
+        let front = front.as_ref().map(|front| front.any());
+        let summary = |one: Installed| {
+            let package = one.record.package;
+            let (status, context) = match one.state {
+                State::Off => (Status::Off, None),
+                State::Loading { .. } => (Status::Loading, None),
+                State::On(context, _) => (Status::On, Some(context)),
+                State::Broken => (Status::Broken, None),
+            };
+            let action = context
+                .as_ref()
+                .and_then(|context| unsafe { context.actionForTab(front) });
+            // Not from WebKit, which only reads the packages of the ones that are on.
+            let icon = package.icon.as_ref().and_then(|icon| {
+                let file = extensions.library.path(&one.record.folder).join(icon);
+                NSImage::initWithContentsOfFile(
+                    NSImage::alloc(),
+                    &NSString::from_str(file.to_str()?),
+                )
+            });
+            Summary {
+                memory_mb: context
+                    .as_ref()
+                    .and_then(|context| usage::read(self.process_of(&package.id, context)?))
+                    .map(|reading| reading.memory_mb()),
+                has_options: context
+                    .as_ref()
+                    .is_some_and(|context| unsafe { context.optionsPageURL() }.is_some()),
+                icon: icon.or_else(default_icon),
+                badge: action.map_or_else(String::new, |a| unsafe { a.badgeText() }.to_string()),
+                id: package.id,
+                name: package.name,
+                version: package.version,
+                status,
+            }
+        };
+        extensions.all().into_iter().map(summary).collect()
+    }
+
+    /// The extensions that run, with their names and processes.
+    pub fn running_extensions(&self) -> Vec<(Id, String, Pid)> {
+        let all = self.installed_extensions().map(Extensions::all);
+        let running = |one: Installed| {
+            let State::On(context, _) = one.state else {
+                return None;
+            };
+            let package = one.record.package;
+            let process = self.process_of(&package.id, &context)?;
+            Some((package.id, package.name, process))
+        };
+        let all = all.unwrap_or_default().into_iter();
+        all.filter_map(running).collect()
+    }
+
+    /// Its hidden document can go on when the background rests, and it is in the same process.
+    fn process_of(&self, id: &Id, context: &WKWebExtensionContext) -> Option<Pid> {
+        background_of(context).or_else(|| usage::process_of(&*self.document_of(id)?))
+    }
+}
+
+fn default_icon() -> Option<Retained<NSImage>> {
+    let name = NSString::from_str(DEFAULT_ICON);
+    NSImage::imageWithSystemSymbolName_accessibilityDescription(&name, None)
+}
+
+fn add_missing(to: &mut Vec<String>, from: &[String]) {
+    for text in from {
+        if !to.contains(text) {
+            to.push(text.clone());
+        }
+    }
+}
+
+/// The process of the background. `None` while it rests. The name is private: without it nothing is known.
+fn background_of(context: &WKWebExtensionContext) -> Option<Pid> {
+    if !context.respondsToSelector(sel!(_backgroundWebView)) {
+        return None;
+    }
+    // SAFETY: it takes nothing and returns a page.
+    let page: Option<Retained<AnyObject>> = unsafe { msg_send![context, _backgroundWebView] };
+    usage::process_of(&*page?.downcast::<WKWebView>().ok()?)
+}

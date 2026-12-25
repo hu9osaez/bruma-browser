@@ -1,10 +1,10 @@
-// Whether src/article_probe.js tells the articles from the other pages, and how long it takes. Usage: node research/reader/probe.mjs <folder of snapshot.mjs>
+// Whether crates/bruma/src/reader/article_probe.js tells the articles from the other pages, and how long it takes. Usage: node research/reader/probe.mjs <folder of snapshot.mjs>
 import fs from 'node:fs'; import path from 'node:path';
 import { launch } from '../../bench/app.mjs'; import { listen } from '../../bench/server.mjs';
 
 const [folder] = process.argv.slice(2);
 const { articles, others } = JSON.parse(fs.readFileSync(new URL('pages.json', import.meta.url)));
-const probe = fs.readFileSync(new URL('../../src/article_probe.js', import.meta.url), 'utf8').replace(/^\s*\/\/.*$/gm, '').replace(/\n\s*/g, ' ');
+const probe = fs.readFileSync(new URL('../../crates/bruma/src/reader/article_probe.js', import.meta.url), 'utf8').replace(/^\s*\/\/.*$/gm, '').replace(/\n\s*/g, ' ');
 const server = await listen((q, s) => s.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(fs.readFileSync(path.join(folder, `${q.url.slice(1)}.html`))));
 const app = await launch({}), times = [];
 for (const { name, body } of [...articles, ...others]) {

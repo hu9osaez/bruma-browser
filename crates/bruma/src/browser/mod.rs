@@ -1,0 +1,863 @@
+//! The window: it owns the tabs, runs commands and answers to AppKit and WebKit.
+//!
+//! What an awake page is (title, address, whether it loads) is asked to its web view every time, never kept.
+//! AppKit and WebKit call back into this object, so no borrow of `tabs` may be alive while calling them.
+
+pub mod command;
+pub mod dock;
+pub mod menu;
+mod pages;
+mod run;
+mod setup;
+mod shown;
+mod tabs;
+
+pub use setup::{new_configuration, profile, use_proxy};
+
+use std::cell::{Cell, OnceCell, RefCell};
+use std::ffi::c_void;
+use std::mem;
+use std::ptr;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use block2::DynBlock;
+use objc2::rc::{Retained, Weak};
+use objc2::runtime::{AnyObject, Bool, ProtocolObject, Sel};
+use objc2::{DefinedClass, MainThreadOnly, Message, define_class, msg_send, sel};
+use objc2_app_kit::*;
+use objc2_foundation::*;
+use objc2_web_kit::*;
+
+use bruma_core::address::Address;
+use bruma_core::lasting::{Lasting, Privacy};
+use bruma_core::settings;
+use bruma_core::settings::Settings;
+use bruma_core::sites::quirks;
+use bruma_core::sites::{Rule, Sites};
+use bruma_core::tabs::{Placement, Tabs};
+use bruma_extensions::package::Id;
+
+use self::pages::request;
+use self::setup::{dress, new_progress, new_window, old_sites, support_folder, user_folder};
+use crate::automation::{self, Config};
+use crate::bookmarks::Bookmarks;
+use crate::browser::command::Command;
+use crate::browser::dock::Dock;
+use crate::downloads::Downloads;
+use crate::downloads::list::DownloadList;
+use crate::extensions::Extensions;
+use crate::extensions::manager::Manager;
+use crate::history::visits::Visits;
+use crate::page::actions::new_clipboard;
+use crate::page::certificate::Certificates;
+use crate::page::dialogs::Question;
+use crate::page::find::Finder;
+use crate::page::held::Held;
+use crate::page::popup_notice::Notice;
+use crate::page::popups::{Blocked, Popups};
+use crate::page::print::Printing;
+use crate::page::reopen::Kept;
+use crate::page::site_icon::Taker;
+use crate::page::sleep::Clock;
+use crate::page::tab::{self, Asleep, Document, Page, State, Tab};
+use crate::page::web_tab::{WebTab, WebWindow};
+use crate::page::{inspector, sign_in};
+use crate::private::Private;
+use crate::reader::Probe;
+use crate::reader::panel::ReaderPanel;
+use crate::settings::SettingsWindow;
+use crate::sites::blocker::{self, Blocker, Source, Status};
+use crate::sites::panel::SitePanel;
+use crate::strip::Strip;
+use crate::usage::window::UsageWindow;
+use crate::window::address_field::AddressField;
+use crate::window::bar::{Bar, BarButton};
+use crate::window::column::Column;
+use crate::window::rows::Rows;
+use crate::window::suggestions::Suggestions;
+use crate::window::switcher::Switcher;
+
+/// What `sync` shows, and so what has to trigger it.
+const OBSERVED: [&str; 6] = [
+    "title",
+    "URL",
+    "loading",
+    "estimatedProgress",
+    "canGoBack",
+    "canGoForward",
+];
+
+/// Symbol, label and command of the buttons next to the address, in their order. The tag of a button is its position here.
+const BUTTONS: [(&str, &str, Command); 7] = [
+    ("chevron.left", "Atrás", Command::Back),
+    ("chevron.right", "Adelante", Command::Forward),
+    ("arrow.clockwise", "Recargar", Command::Reload),
+    (
+        "shield.lefthalf.filled",
+        "Bloqueo de anuncios activado",
+        Command::ShowSite,
+    ),
+    // The ones below take the place of one above.
+    ("xmark", "Detener", Command::Stop),
+    (
+        "shield.slash",
+        "Bloqueo de anuncios desactivado",
+        Command::ShowSite,
+    ),
+    (
+        "shield",
+        "Preparando el bloqueo de anuncios",
+        Command::ShowSite,
+    ),
+];
+const RELOAD: usize = 2;
+const SHIELD: usize = 3;
+const STOP: usize = 4;
+const SHIELD_OFF: usize = 5;
+const SHIELD_PREPARING: usize = 6;
+
+const PROGRESS_HEIGHT: f64 = 2.0;
+/// `WKNavigationAction.buttonNumber` for the middle button.
+const MIDDLE_BUTTON: NSInteger = 4;
+const CRASH_LOOP: Duration = Duration::from_secs(10);
+/// How long a click may take to open a tab behind.
+const CLICK: Duration = Duration::from_secs(1);
+pub const NO_TAB: &str = "no such tab";
+const NO_GROUP: &str = "no such group";
+
+pub struct Ivars {
+    window: Retained<NSWindow>,
+    rows: Rows,
+    bar: Bar,
+    column: Column,
+    /// The first ones of `BUTTONS`.
+    buttons: Vec<Retained<BarButton>>,
+    capsule: Retained<NSView>,
+    address: Retained<AddressField>,
+    progress: Retained<NSBox>,
+    /// This one, the panel and the list start with their first use.
+    finder: OnceCell<Retained<Finder>>,
+    strip: Retained<Strip>,
+    /// Every page of the web starts from it, but the private ones. WebKit makes its own copy.
+    configuration: Retained<WKWebViewConfiguration>,
+    private: Private,
+    settings: Rc<settings::Kept>,
+    blocker: Rc<Blocker>,
+    tabs: RefCell<Tabs<Tab>>,
+    web: Retained<WebWindow>,
+    /// Without them no page can have extensions.
+    extensions: Option<Extensions>,
+    manager: RefCell<Option<Retained<Manager>>>,
+    site_panel: OnceCell<Retained<SitePanel>>,
+    reader_panel: Retained<ReaderPanel>,
+    settings_window: RefCell<Option<Retained<SettingsWindow>>>,
+    usage: RefCell<Option<Retained<UsageWindow>>>,
+    /// The questions that wait for an answer.
+    alerts: RefCell<Vec<Retained<NSAlert>>>,
+    /// The last question of a page.
+    page_sheet: RefCell<Weak<NSWindow>>,
+    clock: Clock,
+    held: Held,
+    popups: Popups,
+    /// Only while the page in front has something in it.
+    notice: RefCell<Option<Retained<Notice>>>,
+    certificates: Certificates,
+    last_crash: Cell<Option<(*const WKWebView, Instant)>>,
+    kept: Kept,
+    printing: Printing,
+    visits: Visits,
+    bookmarks: Bookmarks,
+    suggestions: Suggestions,
+    /// `None` while it is closed.
+    switcher: RefCell<Option<Retained<Switcher>>>,
+    downloads: Retained<Downloads>,
+    download_list: OnceCell<Retained<DownloadList>>,
+    clipboard: Retained<NSPasteboard>,
+    dock: Dock,
+    /// Such a run starts behind the other windows, and other apps do not close what it opens.
+    is_automated: bool,
+    in_sight: bool,
+}
+
+define_class!(
+    // SAFETY: NSObject has no subclassing requirements, and `Browser` does not implement `Drop`.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = Ivars]
+    pub struct Browser;
+
+    unsafe impl NSObjectProtocol for Browser {}
+
+    impl Browser {
+        #[unsafe(method(runMenuItem:))]
+        fn run_menu_item(&self, item: &NSMenuItem) {
+            let Some(command) = menu::command(item.tag()) else { return };
+            // The keys that close a tab close any other window of Bruma when it is the one in use.
+            match self.other_window_in_use() {
+                Some(window) if *command == Command::CloseActiveTab => window.close(),
+                _ => self.run_from_window(command.clone()),
+            }
+        }
+
+        #[unsafe(method(validateMenuItem:))]
+        fn validate_menu_item(&self, item: &NSMenuItem) -> bool {
+            menu::command(item.tag()).is_none_or(|command| {
+                let on = match command {
+                    Command::ToggleRule(Rule::ShowsAds) => self.blocking(&self.page()) == Status::On,
+                    Command::ToggleRule(rule) => self.site_has(&self.page(), *rule),
+                    Command::ToggleColumn => self.strip().is_column(),
+                    Command::ToggleFloating => self.floating_tab().is_some(),
+                    Command::ToggleInspector => inspector::is_open(&self.page()),
+                    Command::Bookmarks(action) => self.is_on_in_bookmarks(action),
+                    Command::ToggleReader => self.is_reading(),
+                    _ => false,
+                };
+                item.setState(if on { NSControlStateValueOn } else { NSControlStateValueOff });
+                self.can_run(command)
+            })
+        }
+
+        #[unsafe(method(pressButton:))]
+        fn press_button(&self, button: &NSButton) {
+            let (.., command) = &BUTTONS[button.tag() as usize];
+            self.run_from_window(command.clone());
+        }
+
+        #[unsafe(method(pressExtension:))]
+        fn press_extension_button(&self, button: &NSButton) {
+            if let Some(id) = button.identifier().and_then(|id| Id::parse(&id.to_string())) {
+                self.run_from_window(Command::PressExtension(id));
+            }
+        }
+
+        /// "Download Image" and "Download Linked File" of the menu of a page. The name is private: without it they do nothing.
+        #[unsafe(method(_webView:contextMenuDidCreateDownload:))]
+        fn menu_downloads(&self, page: &WKWebView, download: &WKDownload) {
+            self.person_downloads(page, download);
+        }
+
+        /// The button of a PDF. The name is private: without it the button does nothing.
+        #[unsafe(method(_webView:saveDataToFile:suggestedFilename:mimeType:originatingURL:))]
+        fn save_pdf(&self, page: &WKWebView, bytes: &NSData, name: &NSString, _kind: &NSString, _url: &NSURL) {
+            if self.downloads().are_possible() {
+                self.downloads().save(&name.to_string(), bytes, unsafe { page.URL() }, self.privacy_of(page));
+            }
+        }
+
+        #[unsafe(method(observeValueForKeyPath:ofObject:change:context:))]
+        fn page_changed(&self, key: Option<&NSString>, page: Option<&WKWebView>, _change: *mut AnyObject, _context: *mut c_void) {
+            if let (Some(key), Some(page)) = (key, page) {
+                self.follow_visit(&key.to_string(), page);
+            }
+            self.sync();
+        }
+    }
+
+    unsafe impl NSApplicationDelegate for Browser {
+        /// Links from other apps.
+        #[unsafe(method(application:openURLs:))]
+        fn open_links(&self, _app: &NSApplication, urls: &NSArray<NSURL>) {
+            self.open_from_outside(urls.to_vec());
+            // It may be minimized.
+            self.window().makeKeyAndOrderFront(None);
+        }
+
+        #[unsafe(method(applicationShouldTerminate:))]
+        fn should_terminate(&self, app: &NSApplication) -> NSApplicationTerminateReply {
+            self.dismiss_sheet();
+            let app = app.retain();
+            self.ask_before_leaving(move |_, yes| app.replyToApplicationShouldTerminate(yes))
+        }
+
+        #[unsafe(method(applicationWillTerminate:))]
+        fn will_terminate(&self, _notification: &NSNotification) {
+            self.downloads().discard_unfinished();
+            if let Some(extensions) = self.installed_extensions() {
+                extensions.notices().end();
+            }
+        }
+    }
+
+    unsafe impl NSWindowDelegate for Browser {
+        #[unsafe(method(windowWillClose:))]
+        fn window_will_close(&self, _notification: &NSNotification) {
+            NSApplication::sharedApplication(self.mtm()).terminate(None);
+        }
+
+        #[unsafe(method(windowDidResize:))]
+        fn window_did_resize(&self, _notification: &NSNotification) {
+            self.place_column();
+            self.close_suggestions();
+            self.close_switcher();
+        }
+
+        #[unsafe(method(windowDidResignKey:))]
+        fn window_did_resign_key(&self, _notification: &NSNotification) {
+            self.close_suggestions();
+        }
+
+        #[unsafe(method(windowDidEndSheet:))]
+        fn sheet_ended(&self, _notification: &NSNotification) {
+            self.ask_held_soon();
+        }
+
+        #[unsafe(method(windowShouldClose:))]
+        fn window_should_close(&self, _window: &NSWindow) -> bool {
+            self.close_when_allowed(|this| this.window().close());
+            false
+        }
+    }
+
+    unsafe impl NSControlTextEditingDelegate for Browser {
+        #[unsafe(method(control:textView:doCommandBySelector:))]
+        fn address_key(&self, _control: &NSControl, editor: &NSTextView, action: Sel) -> bool {
+            if self.press_in_suggestions(editor, action) {
+                true
+            } else if action == sel!(insertNewline:) {
+                if let Some(address) = Address::from_typed(&editor.string().to_string()) {
+                    self.run_from_window(Command::Go(address));
+                }
+                true
+            } else if action == sel!(cancelOperation:) {
+                self.ivars().address.abortEditing();
+                self.show_address();
+                self.focus_page();
+                true
+            } else {
+                false
+            }
+        }
+
+        #[unsafe(method(controlTextDidChange:))]
+        fn address_changed(&self, _notification: &NSNotification) {
+            self.address_typed();
+        }
+
+        #[unsafe(method(controlTextDidEndEditing:))]
+        fn address_left(&self, _notification: &NSNotification) {
+            self.close_suggestions();
+            self.show_address();
+        }
+    }
+
+    unsafe impl NSTextFieldDelegate for Browser {}
+
+    unsafe impl WKNavigationDelegate for Browser {
+        #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
+        fn decide_policy(&self, page: &WKWebView, action: &WKNavigationAction, decide: &DynBlock<dyn Fn(WKNavigationActionPolicy)>) {
+            if unsafe { action.navigationType() } == WKNavigationType::FormResubmitted {
+                self.ask_to_send_again(page, action, decide);
+            } else {
+                decide.call((self.policy(page, action),));
+            }
+        }
+
+        #[unsafe(method(webView:decidePolicyForNavigationResponse:decisionHandler:))]
+        fn decide_response_policy(&self, page: &WKWebView, response: &WKNavigationResponse, decide: &DynBlock<dyn Fn(WKNavigationResponsePolicy)>) {
+            decide.call((self.response_policy(page, response),));
+        }
+
+        #[unsafe(method(webView:navigationAction:didBecomeDownload:))]
+        fn link_became_download(&self, page: &WKWebView, _action: &WKNavigationAction, download: &WKDownload) {
+            self.navigation_ended(page);
+            self.page_downloads(page, download);
+        }
+
+        #[unsafe(method(webView:navigationResponse:didBecomeDownload:))]
+        fn answer_became_download(&self, page: &WKWebView, response: &WKNavigationResponse, download: &WKDownload) {
+            self.navigation_ended(page);
+            self.answer_downloads(page, response, download);
+        }
+
+        #[unsafe(method(webView:didStartProvisionalNavigation:))]
+        fn navigation_started(&self, page: &WKWebView, navigation: Option<&WKNavigation>) {
+            self.awake(page, |awake| {
+                awake.started = true;
+                let is_own = |going: &mut Retained<WKNavigation>| navigation.is_some_and(|new| ptr::eq(new, &**going));
+                awake.going.take_if(|going| !is_own(going))
+            });
+            self.sync();
+        }
+
+        #[unsafe(method(webView:didCommitNavigation:))]
+        fn page_arrived(&self, page: &WKWebView, navigation: Option<&WKNavigation>) {
+            self.navigation_ended(page);
+            // What the last document asked is about nothing now.
+            self.refuse_held(page);
+            let url = unsafe { page.URL() };
+            let written_by_another = tab::is_written_by_another(url.as_deref());
+            let has_password = tab::has_password(url.as_deref());
+            self.awake(page, |awake| {
+                awake.secret_in_history |= mem::take(&mut awake.form_on_its_way) || has_password;
+                let can_return = !awake.sending_form && !written_by_another;
+                awake.downloads.leave();
+                awake.gesture.leave();
+                awake.restarts = 0;
+                let failure = awake.failure.take();
+                let is_error = failure.is_some_and(|failure| navigation.is_some_and(|n| ptr::eq(n, &*failure)));
+                if !is_error {
+                    awake.refused = None;
+                }
+                if let Some(last) = &awake.document {
+                    awake.left.leave(last.can_return, Instant::now());
+                }
+                awake.document = Some(Document { can_return, is_error, edited: Vec::new(), blocked: Blocked::default(), icon: 0 });
+                awake.probe = Probe::default();
+            });
+            self.zoom_as_its_site(page);
+            self.leave_reader(page);
+            self.count_visit(page);
+        }
+
+        /// The usual answer to a login sends the browser somewhere else, and then the form is not in the history.
+        #[unsafe(method(webView:didReceiveServerRedirectForProvisionalNavigation:))]
+        fn page_redirected(&self, page: &WKWebView, _navigation: Option<&WKNavigation>) {
+            self.awake(page, |awake| awake.form_on_its_way &= awake.sending_form);
+        }
+
+        #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
+        fn load_failed(&self, page: &WKWebView, _navigation: Option<&WKNavigation>, error: &NSError) {
+            self.navigation_ended(page);
+            self.wait_for_download(page);
+            self.page_failed(page, error);
+        }
+
+        /// WebKit would leave the tab blank. One that nobody sees waits asleep.
+        /// One that dies again right after is not reloaded, or it could go on forever.
+        #[unsafe(method(webViewWebContentProcessDidTerminate:))]
+        fn page_crashed(&self, page: &WKWebView) {
+            if *self.page() != *page {
+                return self.put_to_sleep(page);
+            }
+            self.awake(page, |awake| awake.document = None);
+            // The article does not need it, and the page comes back when the person leaves it.
+            if self.is_reading() {
+                return;
+            }
+            let crash = (ptr::from_ref(page), Instant::now());
+            let last = self.ivars().last_crash.replace(Some(crash));
+            if last.is_some_and(|(p, at)| p == crash.0 && at.elapsed() < CRASH_LOOP) {
+                let item = unsafe { page.backForwardList().currentItem() };
+                if let Some(item) = item {
+                    let url = unsafe { item.URL() };
+                    self.show_error(page, &url, "La página dejó de funcionar.");
+                }
+            } else {
+                unsafe { page.reload() };
+            }
+        }
+
+        #[unsafe(method(webView:didReceiveAuthenticationChallenge:completionHandler:))]
+        fn challenged(&self, page: &WKWebView, challenge: &NSURLAuthenticationChallenge, answer: &sign_in::Answer) {
+            self.answer_challenge(page, challenge, answer);
+        }
+    }
+
+    /// `_WKIconLoadingDelegate`, which is not public.
+    impl Browser {
+        #[unsafe(method(webView:shouldLoadIconWithParameters:completionHandler:))]
+        fn icon_offered(&self, page: &WKWebView, icon: &AnyObject, taker: &Taker) {
+            self.icon_found(page, icon, taker);
+        }
+    }
+
+    unsafe impl WKUIDelegate for Browser {
+        #[unsafe(method_id(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:))]
+        fn create_page(&self, opener: &WKWebView, configuration: &WKWebViewConfiguration, action: &WKNavigationAction, _features: &WKWindowFeatures) -> Option<Page> {
+            self.window_for(opener, configuration, action)
+        }
+
+        #[unsafe(method(webViewDidClose:))]
+        fn page_closed(&self, page: &WKWebView) {
+            let tabs = self.tabs().0;
+            let index = tabs.iter().position(|tab| tab.page().is_some_and(|p| **p == *page));
+            // Only a person closes the window.
+            if index.is_some() && tabs.len() == 1 {
+                self.open_url(None, Placement::Last);
+            }
+            if index.is_some_and(|index| self.close(index).is_ok()) {
+                self.sync();
+            }
+        }
+
+        #[unsafe(method(webView:runJavaScriptAlertPanelWithMessage:initiatedByFrame:completionHandler:))]
+        fn alert(&self, page: &WKWebView, message: &NSString, frame: &WKFrameInfo, done: &DynBlock<dyn Fn()>) {
+            let done = done.copy();
+            let question = Question { title: String::new(), detail: message, accept: "Aceptar", can_refuse: false, field: None };
+            self.ask_from(page, frame, question, move |_| done.call(()));
+        }
+
+        #[unsafe(method(webView:runJavaScriptConfirmPanelWithMessage:initiatedByFrame:completionHandler:))]
+        fn confirm(&self, page: &WKWebView, message: &NSString, frame: &WKFrameInfo, done: &DynBlock<dyn Fn(Bool)>) {
+            let done = done.copy();
+            let question = Question { title: String::new(), detail: message, accept: "Aceptar", can_refuse: true, field: None };
+            self.ask_from(page, frame, question, move |answer| done.call((answer.is_some().into(),)));
+        }
+
+        #[unsafe(method(webView:runJavaScriptTextInputPanelWithPrompt:defaultText:initiatedByFrame:completionHandler:))]
+        fn prompt(&self, page: &WKWebView, message: &NSString, text: Option<&NSString>, frame: &WKFrameInfo, done: &DynBlock<dyn Fn(*mut NSString)>) {
+            let done = done.copy();
+            let field = Some(text.unwrap_or(ns_string!("")));
+            let question = Question { title: String::new(), detail: message, accept: "Aceptar", can_refuse: true, field };
+            self.ask_from(page, frame, question, move |answer| {
+                done.call((answer.as_ref().map_or(ptr::null_mut(), |text| Retained::as_ptr(text).cast_mut()),));
+            });
+        }
+
+        #[unsafe(method(webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:))]
+        fn open_panel(&self, page: &WKWebView, parameters: &WKOpenPanelParameters, _frame: &WKFrameInfo, done: &DynBlock<dyn Fn(*mut NSArray<NSURL>)>) {
+            self.choose_files(page, parameters, done);
+        }
+    }
+
+    // Not public. Without them `window.print()` does nothing.
+    impl Browser {
+        #[unsafe(method(_webView:printFrame:pdfFirstPageSize:completionHandler:))]
+        fn asked_to_print(&self, page: &WKWebView, frame: &AnyObject, _size: NSSize, done: &DynBlock<dyn Fn()>) {
+            self.print_frame(page, frame, done);
+        }
+
+        #[unsafe(method(printOperationDidRun:success:contextInfo:))]
+        fn print_ended(&self, _operation: &NSPrintOperation, _success: bool, _context: *mut std::ffi::c_void) {
+            self.printed();
+        }
+    }
+
+    unsafe impl WKScriptMessageHandler for Browser {
+        /// `unsent.js` sends `false` when something is edited for the first time in a document, and `true` when somebody leaves one with text.
+        #[unsafe(method(userContentController:didReceiveScriptMessage:))]
+        fn frame_edited(&self, _controller: &WKUserContentController, message: &WKScriptMessage) {
+            let (page, frame, body) = unsafe { (message.webView(), message.frameInfo(), message.body()) };
+            let is_leaving = body.downcast_ref::<NSNumber>().is_some_and(NSNumber::as_bool);
+            let Some(page) = page else {
+                return;
+            };
+            self.awake(&page, |awake| {
+                if is_leaving {
+                    awake.left.leave_text();
+                } else if let Some(document) = &mut awake.document {
+                    document.edited.push(frame);
+                }
+            });
+        }
+    }
+);
+
+impl Browser {
+    /// Opens the window with the tabs of the last time and one per address, or with an empty one.
+    /// With a `config` it only sees and leaves what is in the folders that it says.
+    pub fn open(
+        app: &NSApplication,
+        addresses: impl IntoIterator<Item = Address>,
+        config: Option<Config>,
+    ) -> Retained<Self> {
+        let mtm = app.mtm();
+        let ephemeral = config.is_some();
+        let in_sight = config.as_ref().is_some_and(|config| config.in_sight);
+        let configuration = new_configuration(mtm);
+        let proxy = config.as_ref().and_then(|config| config.proxy);
+        if let Some(config) = &config {
+            let store = unsafe {
+                if config.keeps_data {
+                    WKWebsiteDataStore::defaultDataStore(mtm)
+                } else {
+                    WKWebsiteDataStore::nonPersistentDataStore(mtm)
+                }
+            };
+            use_proxy(&store, proxy);
+            unsafe { configuration.setWebsiteDataStore(&store) };
+            automation::mock_devices(&configuration);
+        }
+        let web = WebWindow::new(mtm);
+        let folder = match &config {
+            Some(config) => config.extensions.clone(),
+            None => Some(support_folder().join("extensions")),
+        };
+        let extensions = folder.map(|folder| {
+            // Unlike the pages of an automated run, extensions keep their data. Such a run has a home of its own.
+            let store = unsafe { WKWebsiteDataStore::defaultDataStore(mtm) };
+            use_proxy(&store, proxy);
+            Extensions::new(folder, &web, &configuration, &store, ephemeral)
+        });
+        let profile = profile(config.as_ref());
+        let idle = config.as_ref().and_then(|config| config.idle);
+        let downloads = match &config {
+            Some(_) => profile.as_ref().map(|profile| profile.join("Downloads")),
+            None => user_folder(NSSearchPathDirectory::DownloadsDirectory),
+        };
+        let settings = profile.as_deref().and_then(settings::Kept::read);
+        let settings = settings.unwrap_or_else(|| {
+            let old = if ephemeral {
+                Sites::default()
+            } else {
+                old_sites()
+            };
+            let first = Settings {
+                sites: Lasting::was_kept(old),
+                ..Settings::default()
+            };
+            settings::Kept::new(profile.as_deref(), first)
+        });
+        let settings = Rc::new(settings);
+        let source = match config {
+            Some(config) => config.blocking,
+            None => Some(Source::standard(&support_folder())),
+        };
+        let blocker = Blocker::new(source, mtm);
+        let window = new_window(mtm);
+        let column = Column::new(&window);
+        let progress = new_progress(column.page_area(), mtm);
+        let address = AddressField::new(mtm);
+        let strip = Strip::new(mtm);
+        let bar = Bar::new(mtm);
+        let button = |index| {
+            let button = BarButton::new(None, sel!(pressButton:), mtm);
+            dress(&button, index, None);
+            button
+        };
+
+        let this = Self::alloc(mtm).set_ivars(Ivars {
+            rows: Rows::new(&window),
+            bar,
+            column,
+            buttons: (0..=SHIELD).map(button).collect(),
+            capsule: address.capsule(),
+            window,
+            address,
+            progress,
+            finder: OnceCell::new(),
+            strip,
+            configuration,
+            private: Private::new(proxy),
+            settings,
+            blocker,
+            tabs: RefCell::new(Tabs::new(Tab {
+                web: WebTab::new(&web),
+                privacy: Privacy::Normal,
+                state: State::Asleep(Asleep::at(None)),
+                seen: None,
+                icon: None,
+            })),
+            web,
+            extensions,
+            manager: RefCell::default(),
+            site_panel: OnceCell::new(),
+            reader_panel: ReaderPanel::new(mtm),
+            settings_window: RefCell::default(),
+            usage: RefCell::default(),
+            alerts: RefCell::default(),
+            page_sheet: RefCell::default(),
+            clock: Clock::new(idle),
+            held: Held::default(),
+            popups: Popups::default(),
+            notice: RefCell::default(),
+            certificates: Certificates::default(),
+            printing: Printing::default(),
+            last_crash: Cell::new(None),
+            kept: Kept::default(),
+            visits: Visits::open(profile.as_deref()),
+            bookmarks: Bookmarks::open(profile.as_deref()),
+            suggestions: Suggestions::default(),
+            switcher: RefCell::default(),
+            downloads: Downloads::new(downloads, mtm),
+            download_list: OnceCell::new(),
+            clipboard: new_clipboard(ephemeral),
+            dock: Dock::default(),
+            is_automated: ephemeral,
+            in_sight,
+        });
+        // SAFETY: the signature of NSObject's initializer.
+        let this: Retained<Self> = unsafe { msg_send![super(this), init] };
+        this.connect(app);
+        this.ivars().reader_panel.connect_browser(&this);
+        this.ivars().strip.connect_browser(&this);
+        this.column().connect_browser(&this);
+        this.arrange();
+        this.watch_actions();
+
+        let urls = addresses
+            .into_iter()
+            .filter_map(|a| request(&a).ok()?.URL());
+        this.open_from_outside(urls.collect());
+        let browser = this.clone();
+        // The window does not wait for the extensions, but the first pages do, or they could not act on them.
+        this.start_extensions(move || browser.open_first_tabs(profile.as_deref()));
+        if !ephemeral {
+            let name = ns_string!("Bruma");
+            this.window().setFrameUsingName(name);
+            this.window().setFrameAutosaveName(name);
+        }
+        this.sync();
+        this.window().makeKeyAndOrderFront(None);
+        this.place_column();
+        this.focus_page();
+        this.say_when_bookmarks_broke();
+        let browser = this.clone();
+        this.ivars()
+            .blocker
+            .keep_updated(move || browser.blocking_changed());
+        this.watch_memory();
+        this
+    }
+
+    fn connect(&self, app: &NSApplication) {
+        let iv = self.ivars();
+        iv.web.connect(self);
+        iv.downloads.connect(self);
+        menu::install(app, self);
+        app.setDelegate(Some(ProtocolObject::from_ref(self)));
+        self.show_visits_in_menu(app);
+        self.connect_bookmarks(app);
+        for button in &iv.buttons {
+            // SAFETY: `Browser` implements the action.
+            unsafe { button.setTarget(Some(self)) };
+        }
+        self.place_buttons();
+        // SAFETY: the browser outlives its window, which does not retain it.
+        unsafe { iv.address.setDelegate(Some(ProtocolObject::from_ref(self))) };
+        iv.window.setDelegate(Some(ProtocolObject::from_ref(self)));
+    }
+
+    pub fn window(&self) -> &NSWindow {
+        &self.ivars().window
+    }
+
+    pub fn web_configuration(&self) -> &WKWebViewConfiguration {
+        &self.ivars().configuration
+    }
+
+    pub fn private(&self) -> &Private {
+        &self.ivars().private
+    }
+
+    pub fn settings(&self) -> &settings::Kept {
+        &self.ivars().settings
+    }
+
+    /// Whether the site of `page` has `rule`.
+    pub fn site_has(&self, page: &WKWebView, rule: Rule) -> bool {
+        let site = blocker::site(self.url_of(page).as_deref());
+        site.is_some_and(|site| {
+            let applies = |sites: &Sites| quirks::applies(sites, &site, rule);
+            self.with_sites(self.privacy_of(page), applies)
+        })
+    }
+
+    pub fn installed_extensions(&self) -> Option<&Extensions> {
+        self.ivars().extensions.as_ref()
+    }
+
+    pub fn alerts(&self) -> &RefCell<Vec<Retained<NSAlert>>> {
+        &self.ivars().alerts
+    }
+
+    pub fn clock(&self) -> &Clock {
+        &self.ivars().clock
+    }
+
+    pub fn page_sheet(&self) -> &RefCell<Weak<NSWindow>> {
+        &self.ivars().page_sheet
+    }
+
+    pub fn held(&self) -> &Held {
+        &self.ivars().held
+    }
+
+    pub fn popups(&self) -> &Popups {
+        &self.ivars().popups
+    }
+
+    pub fn notice(&self) -> &RefCell<Option<Retained<Notice>>> {
+        &self.ivars().notice
+    }
+
+    pub fn certificates(&self) -> &Certificates {
+        &self.ivars().certificates
+    }
+
+    pub fn printing(&self) -> &Printing {
+        &self.ivars().printing
+    }
+
+    pub fn strip(&self) -> &Strip {
+        &self.ivars().strip
+    }
+
+    pub fn rows(&self) -> &Rows {
+        &self.ivars().rows
+    }
+
+    pub fn bar(&self) -> &Bar {
+        &self.ivars().bar
+    }
+
+    pub fn column(&self) -> &Column {
+        &self.ivars().column
+    }
+
+    pub fn is_automated(&self) -> bool {
+        self.ivars().is_automated
+    }
+
+    pub fn finder(&self) -> &Finder {
+        let new = || Finder::new(self.content());
+        self.ivars().finder.get_or_init(new)
+    }
+
+    /// `None` while nobody has looked for anything.
+    pub fn used_finder(&self) -> Option<&Finder> {
+        self.ivars().finder.get().map(|finder| &**finder)
+    }
+
+    fn site_panel(&self) -> &SitePanel {
+        let new = || SitePanel::new(self);
+        self.ivars().site_panel.get_or_init(new)
+    }
+
+    pub fn kept(&self) -> &Kept {
+        &self.ivars().kept
+    }
+
+    pub fn visits(&self) -> &Visits {
+        &self.ivars().visits
+    }
+
+    pub fn bookmarks(&self) -> &Bookmarks {
+        &self.ivars().bookmarks
+    }
+
+    pub fn suggestions(&self) -> &Suggestions {
+        &self.ivars().suggestions
+    }
+
+    pub fn switcher(&self) -> &RefCell<Option<Retained<Switcher>>> {
+        &self.ivars().switcher
+    }
+
+    pub fn address_field(&self) -> &AddressField {
+        &self.ivars().address
+    }
+
+    pub fn downloads(&self) -> &Downloads {
+        &self.ivars().downloads
+    }
+
+    pub fn download_list(&self) -> &DownloadList {
+        let new = || DownloadList::new(self);
+        self.ivars().download_list.get_or_init(new)
+    }
+
+    /// Where the pages keep their data. In a person's run the extensions have theirs there too.
+    pub fn store(&self) -> Retained<WKWebsiteDataStore> {
+        unsafe { self.ivars().configuration.websiteDataStore() }
+    }
+
+    pub fn dock(&self) -> &Dock {
+        &self.ivars().dock
+    }
+
+    pub fn clipboard(&self) -> &NSPasteboard {
+        &self.ivars().clipboard
+    }
+}

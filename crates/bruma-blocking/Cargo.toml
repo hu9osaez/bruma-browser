@@ -1,0 +1,18 @@
+[package]
+name = "bruma-blocking"
+description = "From filter lists to the rules that WebKit applies."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+adblock.workspace = true
+block2.workspace = true
+objc2-foundation.workspace = true
+objc2-web-kit.workspace = true
+objc2.workspace = true
+serde_json.workspace = true
+
+[[example]]
+name = "verdicts"
+path = "../../bench/verdicts.rs"

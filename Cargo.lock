@@ -256,11 +256,59 @@ dependencies = [
 name = "bruma"
 version = "0.1.0"
 dependencies = [
- "adblock",
- "anyhow",
- "base64",
  "block2",
+ "bruma-blocking",
+ "bruma-core",
+ "bruma-extensions",
+ "bruma-paint",
  "dispatch2",
+ "gpui",
+ "image",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-core-graphics",
+ "objc2-foundation",
+ "objc2-user-notifications",
+ "objc2-web-kit",
+ "serde_json",
+]
+
+[[package]]
+name = "bruma-blocking"
+version = "0.1.0"
+dependencies = [
+ "adblock",
+ "block2",
+ "objc2",
+ "objc2-foundation",
+ "objc2-web-kit",
+ "serde_json",
+]
+
+[[package]]
+name = "bruma-core"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "objc2-foundation",
+ "rusqlite",
+ "serde_json",
+]
+
+[[package]]
+name = "bruma-extensions"
+version = "0.1.0"
+dependencies = [
+ "objc2",
+ "objc2-foundation",
+ "serde_json",
+]
+
+[[package]]
+name = "bruma-paint"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
  "futures-channel",
  "gpui",
  "gpui_platform_apple",
@@ -271,11 +319,7 @@ dependencies = [
  "objc2-core-graphics",
  "objc2-foundation",
  "objc2-quartz-core",
- "objc2-user-notifications",
- "objc2-web-kit",
  "raw-window-handle",
- "rusqlite",
- "serde_json",
 ]
 
 [[package]]

@@ -142,7 +142,7 @@ Las extensiones corren sobre el soporte de WebKit. `compat.js`, `bridge.js` y `w
 ## Probar
 
 ```sh
-cargo test                       # lo que no depende de la interfaz de macOS
+cargo test                       # lo que no depende de la interfaz de macOS, de todos los paquetes
 ./bench/setup.sh                 # una vez: compila los medidores y baja las páginas de prueba
 node --test --test-concurrency=3 'tests/*.test.mjs'   # maneja la app real, un minuto o dos
 node bench/gate.mjs              # presupuesto de rendimiento, unos 5 minutos
@@ -161,20 +161,29 @@ cargo run --release --example history -- <carpeta nueva> 100000   # el historial
 
 | Carpeta | Contenido |
 |---|---|
-| `src/` | La app. La primera línea de cada archivo dice qué hace |
+| `crates/` | El código, en cinco paquetes de Rust |
 | `bench/` | Medidores, páginas de prueba y presupuesto |
 | `tests/` | Lo que una persona puede observar en la app real |
 | `research/` | Experimentos que justifican las decisiones. No es producto |
 | `vendor/` | Código de otros, sin cambios |
 
-Para entrar al código:
+| Paquete | Qué hace | De qué depende |
+|---|---|---|
+| [`bruma-core`](crates/bruma-core) | Lo que Bruma sabe y decide: direcciones, pestañas, sesión, historial, marcadores y ajustes | De nada de la ventana ni de WebKit |
+| [`bruma-blocking`](crates/bruma-blocking) | Convierte las listas de filtros en reglas de WebKit | `adblock` |
+| [`bruma-extensions`](crates/bruma-extensions) | Lee, revisa y guarda los paquetes de las extensiones | |
+| [`bruma-paint`](crates/bruma-paint) | Muestra lo que dibuja GPUI sin usar la GPU | `gpui` |
+| [`bruma`](crates/bruma) | La app: la ventana, las pestañas y lo que se ve en ellas | De los cuatro anteriores |
 
-- **`browser.rs`** es dueño de la ventana y ejecuta cada `Command` de `command.rs`, venga del menú, de un botón o de una prueba.
-- **`tabs.rs` y `tab.rs`** son las pestañas. `memory.rs` decide cuáles duermen y `sleep.rs` las duerme. `session.rs` las guarda y `reopen.rs` las devuelve.
-- **`strip.rs`** es la tira de pestañas. `strip_picture.rs` la dibuja con [GPUI](https://github.com/zed-industries/gpui), `pixels.rs` pone los píxeles sin usar la GPU y `gpui_port.rs` conecta GPUI con la ventana de macOS. `strip_cell.rs` es lo que encuentran el teclado y VoiceOver.
-- **`blocker.rs`** aplica las reglas de bloqueo y `update.rs` las prepara en otro proceso.
-- **`lasting.rs`** es la puerta por la que pasa todo lo que se escribe en el disco sobre una pestaña. Una privada no la cruza.
-- **`extensions.rs`** instala y ejecuta las extensiones, y `package.rs` lee sus paquetes.
+Dentro de [`crates/bruma/src`](crates/bruma/src) hay una carpeta por tema, y la primera línea de cada archivo dice qué hace:
+
+- **`browser/`** es dueño de la ventana. `command.rs` nombra cada orden y `run.rs` la ejecuta, venga del menú, de un botón o de una prueba.
+- **`window/`** es lo que rodea a la página: la dirección, las sugerencias y sus botones. **`strip/`** es la tira de pestañas.
+- **`page/`** es una pestaña y todo lo que su página le pide a la persona. `sleep.rs` la duerme y `reopen.rs` la devuelve.
+- **`bookmarks/`, `history/`, `downloads/`, `extensions/`, `reader/`, `private/`, `sites/`, `settings/` y `usage/`** tienen cada función completa, con sus ventanas.
+- **`automation/`** es la puerta de las pruebas.
+
+Dos reglas que el código hace cumplir: `bruma-core` no puede usar AppKit ni WebKit, y todo lo que se escribe en el disco sobre una pestaña pasa por `lasting.rs`, que una pestaña privada no cruza.
 
 Las pruebas usan `bruma --automation`, que recibe una orden por línea y responde en JSON. Ese modo nunca usa tus datos: guarda las sesiones solo en memoria.
 

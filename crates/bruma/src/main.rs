@@ -1,0 +1,96 @@
+mod automation;
+mod bookmarks;
+mod browser;
+mod downloads;
+mod extensions;
+mod history;
+mod page;
+mod private;
+mod reader;
+mod settings;
+mod sites;
+mod strip;
+mod usage;
+mod window;
+
+use std::path::Path;
+use std::process::ExitCode;
+
+use automation::Config;
+use browser::Browser;
+use objc2::MainThreadMarker;
+use objc2::rc::autoreleasepool;
+use objc2_app_kit::{NSApplication, NSApplicationActivationOptions, NSRunningApplication};
+use objc2_foundation::ns_string;
+
+use bruma_blocking::update;
+use bruma_core::address::Address;
+use bruma_core::session;
+
+const USAGE: &str = "bruma [--automation <json>] [address...], bruma --update-lists <folder> <url>... or bruma --version";
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mtm = MainThreadMarker::new().expect("main runs on the main thread");
+    let (config, addresses) = match args.as_slice() {
+        ["--update-lists", folder, urls @ ..] => {
+            return match update::run(Path::new(folder), urls, mtm) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("{error}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
+        ["--automation", json, addresses @ ..] => match Config::parse(json) {
+            Some(config) => (Some(config), addresses),
+            None => {
+                eprintln!(
+                    "--automation takes {{ proxy?: port, blocking?: {{ store, lists }}, memory?: {{ idle_ms }}, extensions?: folder, profile?: folder, keeps_data?: bool, in_sight?: bool }}, and extensions need CFFIXED_USER_HOME"
+                );
+                return ExitCode::FAILURE;
+            }
+        },
+        ["--version"] => {
+            println!("Bruma {}", env!("CARGO_PKG_VERSION"));
+            return ExitCode::SUCCESS;
+        }
+        // As an address it would open Bruma with what the person has there.
+        [option, ..] if option.starts_with("--") => {
+            eprintln!("{USAGE}");
+            return ExitCode::FAILURE;
+        }
+        addresses => (None, addresses),
+    };
+    let addresses = addresses
+        .iter()
+        .filter_map(|text| Address::from_typed(text));
+
+    let claim = browser::profile(config.as_ref()).map(|folder| session::claim(&folder));
+    if matches!(claim, Some(None)) {
+        show_the_other_run();
+        return ExitCode::SUCCESS;
+    }
+
+    let app = NSApplication::sharedApplication(mtm);
+    let automated = config.is_some();
+    // The pool of `run` never sees what is made here, and the first tabs would keep their processes until the end.
+    let browser = autoreleasepool(|_| Browser::open(&app, addresses, config));
+    if automated {
+        automation::start(browser);
+    }
+    app.run();
+    ExitCode::SUCCESS
+}
+
+/// The one that already has the tabs of the person.
+fn show_the_other_run() {
+    let own = std::process::id() as i32;
+    let all = NSRunningApplication::runningApplicationsWithBundleIdentifier(ns_string!(
+        "app.bruma.Bruma"
+    ));
+    if let Some(other) = all.iter().find(|app| app.processIdentifier() != own) {
+        other.activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows);
+    }
+}

@@ -1,0 +1,16 @@
+[package]
+name = "bruma-core"
+description = "What Bruma knows and decides, without a window or a page."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+base64.workspace = true
+objc2-foundation.workspace = true
+rusqlite.workspace = true
+serde_json.workspace = true
+
+[[example]]
+name = "history"
+path = "../../bench/history.rs"

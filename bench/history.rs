@@ -1,20 +1,11 @@
 //! How long the history takes with many pages: `cargo run --release --example history -- <new folder> [pages]`.
 //! Each line is a step with its median, fastest and slowest time in milliseconds. The folder keeps the database, and the next time it is not made again.
 
-#![allow(dead_code)]
-
-#[path = "../src/address.rs"]
-mod address;
-#[path = "../src/history.rs"]
-mod history;
-#[path = "../src/lasting.rs"]
-mod lasting;
-
 use std::path::Path;
 use std::time::Instant;
 
-use history::History;
-use lasting::Lasting;
+use bruma_core::history::{self, History};
+use bruma_core::lasting::Lasting;
 
 const TIMES: usize = 21;
 const SITES: usize = 2_000;

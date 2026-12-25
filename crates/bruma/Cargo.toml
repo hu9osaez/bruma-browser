@@ -1,0 +1,23 @@
+[package]
+name = "bruma"
+description = "The browser: its window, its tabs and what shows in them."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+block2.workspace = true
+bruma-blocking.workspace = true
+bruma-core.workspace = true
+bruma-extensions.workspace = true
+bruma-paint.workspace = true
+dispatch2.workspace = true
+gpui.workspace = true
+image.workspace = true
+objc2-app-kit.workspace = true
+objc2-core-graphics.workspace = true
+objc2-foundation.workspace = true
+objc2-user-notifications.workspace = true
+objc2-web-kit.workspace = true
+objc2.workspace = true
+serde_json.workspace = true
