@@ -19,6 +19,7 @@ mod find;
 mod group_editor;
 mod history;
 mod history_window;
+mod inspector;
 mod layout;
 mod library;
 mod manager;

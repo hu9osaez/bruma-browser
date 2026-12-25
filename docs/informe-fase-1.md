@@ -231,7 +231,7 @@ Los comandos son `node --test tests/sites.test.mjs` y una visita a cada sitio co
 
 - **Casi solo API pública.** WebKit se actualiza con macOS, así que los parches de seguridad del motor no dependen de Bruma [I]. Las excepciones están en la tabla de abajo.
 - **La interfaz es nativa.** Una interfaz hecha en HTML sumaría otro proceso de contenido, unos 27 MB [I]. Un kit de Rust también cuesta más. Con una página abierta en la pantalla Retina, la ventana de GPUI 0.3.0 ocupa 72,5 MB (72,1 a 114,8) y la de AppKit 28,5 MB (28,4 a 29,3), con 5 repeticiones cada una [M]. Las pruebas están en `research/ui`. GPUI conviene si Bruma sale de macOS.
-- **El gestor de memoria es el núcleo del producto.** Duerme las pestañas que no usas, y más cuando macOS se queda sin memoria. Nunca toca las que tienen audio, cámara, texto sin enviar o la respuesta a un formulario. Una descarga sigue aunque su pestaña se duerma o se cierre.
+- **El gestor de memoria es el núcleo del producto.** Duerme las pestañas que no usas, y más cuando macOS se queda sin memoria. Nunca toca las que tienen audio, cámara, texto sin enviar, el inspector abierto o la respuesta a un formulario. Una descarga sigue aunque su pestaña se duerma o se cierre.
 - **Las extensiones muestran su costo.** El usuario debe ver cuánta memoria usa cada una.
 
 **Nombres privados de WebKit en uso.** Ninguna API pública hace lo mismo. Con ellos la app no puede entrar a la Mac App Store [I].
@@ -241,6 +241,7 @@ Los comandos son `node --test tests/sites.test.mjs` y una visita a cada sitio co
 | Memoria de cada extensión | `_backgroundWebView`, `_webProcessIdentifier` | La ventana Extensiones no muestra ese número |
 | Consumo de cada pestaña | `_webProcessIdentifier`, `_webContentProcessInfo`, `_networkingProcessInfo`, `_gpuProcessInfo` | La ventana Consumo pierde esas filas |
 | Consumo de los ayudantes de gráficos y sonido | `responsibility_get_pid_responsible_for_pid`, de macOS | El total pierde unos 16 MB y la ventana lo dice |
+| Abrir el inspector web | `_setDeveloperExtrasEnabled:`, `_inspector` | Solo se abre desde Safari, y una pestaña inspeccionada puede dormirse |
 | Saber si una pestaña suena | `_isPlayingAudio` | Las pestañas dejan de dormirse |
 | Botón de imprimir de un sitio | `_webView:printFrame:pdfFirstPageSize:completionHandler:`, `_printOperationWithPrintInfo:forFrame:` | Ese botón no hace nada. ⌘P sigue igual |
 | Bajar un enlace o una imagen desde su menú | `_webView:contextMenuDidCreateDownload:` | Esa opción del menú no hace nada |
@@ -257,7 +258,9 @@ Los comandos son `node --test tests/sites.test.mjs` y una visita a cada sitio co
 6. Registro de quirks por dominio, con motivo y fecha de revisión.
 7. Inspector web de WebKit.
 
-**Faltan tres cosas de esta lista:** elegir sitios que nunca duermen (3), el consumo de cada pestaña (5, el de las extensiones sí está) y el registro de quirks (6). Ninguna impide usar Bruma a diario.
+**La lista está completa desde el 25-12-2026.** Ese día entraron los sitios que nunca duermen (3), el consumo de cada pestaña (5), el registro de quirks (6) y el inspector dentro de Bruma (7), que antes solo se abría desde el menú Desarrollo de Safari.
+
+**También entraron tres cosas que no estaban en la lista:** las pestañas sobre la dirección, la vista con las pestañas a un costado y los grupos.
 
 **Queda fuera:**
 - Sincronización, perfiles múltiples y gestor de contraseñas propio.

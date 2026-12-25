@@ -121,6 +121,7 @@ static MENUS: &[(&str, &[Entry])] = &[
             ),
             Separator,
             Run("Pestañas al costado", NONE, "", Command::ToggleColumn),
+            Run("Inspector web", CMD_OPTION, "i", Command::ToggleInspector),
             Separator,
             Run("Tamaño real", CMD, "0", Command::ActualSize),
             Run("Ampliar", CMD, "+", Command::ZoomIn),

@@ -48,7 +48,7 @@ use crate::tabs::{Closed, Group, GroupId, Placement, Tabs};
 use crate::usage_window::UsageWindow;
 use crate::visits::{Visit, Visits};
 use crate::web_tab::{WebTab, WebWindow};
-use crate::{error_page, extensions, menu, quirks, settings, sign_in, sleep};
+use crate::{error_page, extensions, inspector, menu, quirks, settings, sign_in, sleep};
 
 /// What `sync` shows, and so what has to trigger it.
 const OBSERVED: [&str; 6] = [
@@ -161,6 +161,7 @@ define_class!(
                     Command::ToggleRule(Rule::ShowsAds) => self.blocking(&self.page()) == Status::On,
                     Command::ToggleRule(rule) => self.site_has(&self.page(), *rule),
                     Command::ToggleColumn => self.strip().is_column(),
+                    Command::ToggleInspector => inspector::is_open(&self.page()),
                     _ => false,
                 };
                 item.setState(if on { NSControlStateValueOn } else { NSControlStateValueOff });
@@ -845,9 +846,11 @@ impl Browser {
                 Command::Forward => page.canGoForward(),
                 Command::Reload => page.URL().is_some(),
                 Command::Stop => page.isLoading(),
-                Command::Find | Command::FindNext | Command::FindPrevious | Command::Print => {
-                    page.URL().is_some()
-                }
+                Command::Find
+                | Command::FindNext
+                | Command::FindPrevious
+                | Command::Print
+                | Command::ToggleInspector => page.URL().is_some(),
                 Command::ReopenTab => self.can_reopen(),
                 Command::SavePage => self.can_save_page(),
                 Command::ToggleRule(rule) => {
@@ -948,6 +951,7 @@ impl Browser {
             Command::ShowSettings => self.show_settings(),
             Command::ToggleColumn => self.toggle_column(),
             Command::Print => self.print(&page),
+            Command::ToggleInspector => inspector::toggle(&page)?,
             Command::Find => self.open_finder()?,
             Command::FindNext => self.find(Step::Next)?,
             Command::FindPrevious => self.find(Step::Previous)?,
@@ -1405,7 +1409,7 @@ impl Browser {
         &self.ivars().usage
     }
 
-    /// Any window of Bruma but the one with the tabs, when a person is using it.
+    /// Any window of Bruma but the one with the tabs, when a person is using it. WebKit has its own for its inspector.
     pub fn other_window_in_use(&self) -> Option<Retained<NSWindow>> {
         let window = NSApplication::sharedApplication(self.mtm()).keyWindow()?;
         let can_close = window.styleMask().contains(NSWindowStyleMask::Closable);
@@ -1615,6 +1619,7 @@ fn new_page(
             extensions::add_what_chrome_has(&controller);
         }
         configuration.setUserContentController(&controller);
+        inspector::allow(configuration);
         let page =
             WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), frame, configuration);
         page.setAutoresizingMask(

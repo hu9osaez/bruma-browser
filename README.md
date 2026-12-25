@@ -27,6 +27,7 @@ Para que los enlaces de otras apps lleguen a Bruma, elígelo en Ajustes del Sist
 | ⌘S, ⌘P | Guarda o imprime la página |
 | ⌘, | Abre la configuración |
 | ⌃⌘U | Muestra cuánta memoria y procesador usa cada pestaña |
+| ⌥⌘I | Abre el inspector web de la página |
 
 **Al abrir Bruma vuelven las pestañas de la última vez**, dormidas menos la que estaba al frente. Cada una conserva sus páginas anteriores y el lugar donde ibas. Bruma guarda los cambios cada 5 segundos, así que un cierre forzado pierde como mucho eso.
 
@@ -54,7 +55,7 @@ La conversión de las listas ocurre en un proceso aparte (`bruma --update-lists`
 
 Las 10 pestañas que usaste por última vez quedan despiertas. Cualquier otra se duerme tras 5 minutos sin uso: su página y su proceso desaparecen, y vuelven al mostrarla. Si el sistema se queda sin memoria, solo quedan despiertas 3.
 
-No se duerme una pestaña con texto escrito sin enviar, con sonido, cámara o micrófono, en pantalla completa, cargando, o que muestra la respuesta a un formulario enviado. Bruma tampoco reenvía un formulario sin preguntarte.
+No se duerme una pestaña con texto escrito sin enviar, con sonido, cámara o micrófono, en pantalla completa, con el inspector abierto, cargando, o que muestra la respuesta a un formulario enviado. Bruma tampoco reenvía un formulario sin preguntarte.
 
 **La ventana Consumo (⌃⌘U) muestra lo que usa cada pestaña y cada extensión**, y permite dormir una pestaña sin esperar los 5 minutos. Si algo se perdería, Bruma la deja despierta y dice por qué. Dos pestañas del mismo sitio pueden compartir un proceso. Entonces la cifra aparece en una sola y la otra dice dónde se cuenta. La ventana solo mide mientras está a la vista. Si abres Bruma desde una terminal, macOS atribuye parte de sus procesos a la terminal, y la ventana avisa que el total está incompleto.
 
