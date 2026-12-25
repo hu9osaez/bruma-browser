@@ -78,7 +78,7 @@ test('Bruma', { concurrency: 4 }, async t => {
       for (let i = 0; i < 40; i++) {
         await app.send(`do go http://localhost:${dead.port}/`); await sleep(i % 8); await app.send(`do go ${at(i % 2 ? '/a' : '/b')}`);
         const wanted = i % 2 ? 'A' : 'B'; let title;
-        await until('page', async () => (title = (await active(app)).title) === wanted, 1500).catch(() => assert.fail(`attempt ${i} shows ${title}`));
+        await until('page', async () => (title = (await active(app)).title) === wanted).catch(() => assert.fail(`attempt ${i} shows ${title}`));
       }
     }),
     check('a tab whose process dies comes back', '/a', async app => {
