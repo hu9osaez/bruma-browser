@@ -1,0 +1,38 @@
+_version: 2
+weather:
+  clear:
+    es: "Despejado"
+    en: "Clear"
+  mostly_clear:
+    es: "Casi despejado"
+    en: "Mostly clear"
+  partly_cloudy:
+    es: "Parcialmente nublado"
+    en: "Partly cloudy"
+  cloudy:
+    es: "Nublado"
+    en: "Cloudy"
+  fog:
+    es: "Niebla"
+    en: "Fog"
+  drizzle:
+    es: "Llovizna"
+    en: "Drizzle"
+  rain:
+    es: "Lluvia"
+    en: "Rain"
+  snow:
+    es: "Nieve"
+    en: "Snow"
+  showers:
+    es: "Chubascos"
+    en: "Showers"
+  snow_showers:
+    es: "Chubascos de nieve"
+    en: "Snow showers"
+  storm:
+    es: "Tormenta"
+    en: "Thunderstorm"
+  unknown:
+    es: "Sin descripción"
+    en: "No description"

@@ -63,17 +63,23 @@ impl NewTabView {
         let weather = self.weather();
         let (symbol, title, spoken) = match (self.city(), &weather) {
             (None, _) => {
-                let title = "Agregar el clima";
-                ("cloud.sun", title.to_owned(), title.to_owned())
+                let title = t!("weather.add");
+                ("cloud.sun", title.to_string(), title.to_string())
             }
             (Some(city), None) => {
-                let spoken = format!("Clima en {}", city.name);
+                let spoken = t!("weather.in_city", city = city.name).into();
                 ("cloud", city.name, spoken)
             }
             (Some(City { name, .. }), Some(weather)) => (
                 weather.symbol(),
                 format!("{name}  {}°", weather.now),
-                format!("Clima en {name}: {}°, {}", weather.now, weather.words()),
+                t!(
+                    "weather.now_in_city",
+                    city = name,
+                    degrees = weather.now,
+                    words = weather.words()
+                )
+                .into(),
             ),
         };
         let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
@@ -185,33 +191,26 @@ impl NewTabView {
             now.addArrangedSubview(&image);
             let degrees = format!("{}°", weather.now);
             now.addArrangedSubview(&label(&degrees, &NSFont::systemFontOfSize(32.0), mtm));
-            let words = label(weather.words(), &NSFont::systemFontOfSize(15.0), mtm);
+            let words = label(&weather.words(), &NSFont::systemFontOfSize(15.0), mtm);
             words.setTextColor(Some(&NSColor::secondaryLabelColor()));
             now.addArrangedSubview(&words);
             content.addArrangedSubview(&now);
-            let day = format!("Máxima {}°  ·  Mínima {}°", weather.most, weather.least);
+            let day = t!("weather.day", most = weather.most, least = weather.least);
             let size = NSFont::systemFontSize();
             content.addArrangedSubview(&label(&day, &NSFont::systemFontOfSize(size), mtm));
         } else {
-            let text =
-                "No se pudo saber el clima. Bruma lo intenta otra vez cuando abres una pestaña.";
-            content.addArrangedSubview(&note(text, mtm));
+            content.addArrangedSubview(&note(&t!("weather.unknown"), mtm));
         }
         let tools = NSStackView::new(mtm);
         tools.setSpacing(8.0);
-        let change = HandButton::new("Cambiar la ciudad", self, sel!(chooseCity:), mtm);
-        let remove = HandButton::new("Quitar el clima", self, sel!(removeWeather:), mtm);
+        let change = HandButton::new(&t!("weather.change_city"), self, sel!(chooseCity:), mtm);
+        let remove = HandButton::new(&t!("weather.remove"), self, sel!(removeWeather:), mtm);
         for button in [&change, &remove] {
             tools.addArrangedSubview(button);
         }
         content.setCustomSpacing_afterView(14.0, &content.arrangedSubviews().lastObject().unwrap());
         content.addArrangedSubview(&tools);
-        let source = HandButton::link(
-            "Datos de Open-Meteo, CC BY 4.0",
-            self,
-            sel!(openSource:),
-            mtm,
-        );
+        let source = HandButton::link(&t!("weather.source"), self, sel!(openSource:), mtm);
         source.setFont(Some(&NSFont::systemFontOfSize(
             NSFont::smallSystemFontSize(),
         )));
@@ -222,10 +221,10 @@ impl NewTabView {
     pub fn choose_city(&self) {
         let mtm = self.mtm();
         let content = column(10.0, mtm);
-        content.addArrangedSubview(&heading("¿Dónde quieres ver el clima?", mtm));
+        content.addArrangedSubview(&heading(&t!("weather.where"), mtm));
         let field = NSTextField::textFieldWithString(ns_string!(""), mtm);
-        field.setPlaceholderString(Some(ns_string!("Escribe una ciudad")));
-        field.setAccessibilityLabel(Some(ns_string!("Ciudad")));
+        field.setPlaceholderString(Some(&say!("weather.type_city")));
+        field.setAccessibilityLabel(Some(&say!("weather.city")));
         field.setBezelStyle(NSTextFieldBezelStyle::RoundedBezel);
         field.setControlSize(NSControlSize::Large);
         if let Some(cell) = field.cell() {
@@ -238,7 +237,7 @@ impl NewTabView {
             field.setDelegate(Some(ProtocolObject::from_ref(self)));
         }
         let results = column(8.0, mtm);
-        let here = HandButton::new("Usar mi ubicación", self, sel!(useLocation:), mtm);
+        let here = HandButton::new(&t!("weather.use_location"), self, sel!(useLocation:), mtm);
         let pin = NSImage::imageWithSystemSymbolName_accessibilityDescription(
             ns_string!("location"),
             None,
@@ -247,10 +246,7 @@ impl NewTabView {
         here.setImagePosition(NSCellImagePosition::ImageLeading);
         // Without it, who does not see hears the name of the symbol.
         here.setAccessibilityLabel(Some(&here.title()));
-        let privacy = note(
-            "Open-Meteo recibe la ciudad que buscas y una ubicación aproximada, con un margen de unos 11 km.",
-            mtm,
-        );
+        let privacy = note(&t!("weather.privacy"), mtm);
         privacy.setFont(Some(&NSFont::systemFontOfSize(
             NSFont::smallSystemFontSize(),
         )));
@@ -315,7 +311,7 @@ impl NewTabView {
         if name.is_empty() {
             return;
         }
-        self.say("Buscando…", Vec::new());
+        self.say(&t!("weather.searching"), Vec::new());
         let this = objc2::rc::Weak::new(self);
         let address = forecast::address_of_places(name);
         let asked = self.browser().asker().get(&address, move |answer| {
@@ -324,10 +320,10 @@ impl NewTabView {
             };
             match answer.and_then(|answer| forecast::read_places(&answer)) {
                 Some(found) if found.is_empty() => {
-                    this.say("Ninguna ciudad se llama así.", found);
+                    this.say(&t!("weather.none_found"), found);
                 }
                 Some(found) => this.say("", found),
-                None => this.say("No se pudo buscar. Revisa tu conexión.", Vec::new()),
+                None => this.say(&t!("weather.cannot_search"), Vec::new()),
             }
         });
         self.with_panel(|panel| {
@@ -355,7 +351,7 @@ impl NewTabView {
             // A test never asks where this Mac is.
             return self.located(start.place.ok_or(Refusal::Forbidden));
         }
-        self.say("Buscando tu ubicación…", Vec::new());
+        self.say(&t!("weather.locating"), Vec::new());
         let this = objc2::rc::Weak::new(self);
         let finder = Finder::new(self.mtm(), move |place| {
             if let Some(this) = this.load() {
@@ -379,17 +375,15 @@ impl NewTabView {
                 let finder = self.with_panel(|panel| panel.choice.as_ref()?.finder.take());
                 self.close_panel();
                 // Nobody is asked for the name of the place: that would tell somebody else where the person is.
-                let city = City::near("Mi ubicación", place.latitude, place.longitude);
+                let city = City::near(&t!("weather.my_location"), place.latitude, place.longitude);
                 self.browser().change_city(Some(city));
                 drop(finder);
                 return;
             }
-            Err(Refusal::Forbidden) => {
-                "macOS no deja que Bruma vea tu ubicación. Puedes cambiarlo en Ajustes del Sistema, Privacidad y seguridad, Localización, o escribir una ciudad."
-            }
-            Err(Refusal::Unknown) => "No se pudo saber dónde estás. Escribe una ciudad.",
+            Err(Refusal::Forbidden) => t!("weather.not_allowed"),
+            Err(Refusal::Unknown) => t!("weather.not_located"),
         };
-        self.say(text, Vec::new());
+        self.say(&text, Vec::new());
     }
 
     pub fn open_source(&self) {

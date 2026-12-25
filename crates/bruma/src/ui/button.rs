@@ -243,15 +243,15 @@ impl HandSegments {
 }
 
 impl HandPopUp {
-    pub fn new<'a>(
-        titles: impl IntoIterator<Item = &'a str>,
+    pub fn new(
+        titles: impl IntoIterator<Item = impl AsRef<str>>,
         target: &AnyObject,
         action: Sel,
         mtm: MainThreadMarker,
     ) -> Retained<Self> {
         let choice = Self::empty(mtm);
         for title in titles {
-            choice.addItemWithTitle(&NSString::from_str(title));
+            choice.addItemWithTitle(&NSString::from_str(title.as_ref()));
         }
         // SAFETY: as in `HandButton`.
         unsafe {

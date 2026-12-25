@@ -211,7 +211,7 @@ impl Switcher {
             field: NSTextField::new(mtm),
             line: NSBox::new(mtm),
             icon: NSImageView::new(mtm),
-            nothing: NSTextField::labelWithString(ns_string!("Ninguna pestaña coincide"), mtm),
+            nothing: NSTextField::labelWithString(&say!("switcher.none_found"), mtm),
             scroll: NSScrollView::new(mtm),
             table,
             rows: RefCell::default(),
@@ -230,7 +230,7 @@ impl Switcher {
         iv.window.setHasShadow(true);
         iv.window.setHidesOnDeactivate(false);
         iv.window
-            .setAccessibilityLabel(Some(ns_string!("Buscar pestaña")));
+            .setAccessibilityLabel(Some(&say!("switcher.title")));
         let back = NSVisualEffectView::new(mtm);
         back.setMaterial(NSVisualEffectMaterial::Menu);
         back.setState(NSVisualEffectState::Active);
@@ -245,10 +245,9 @@ impl Switcher {
         iv.field.setFocusRingType(NSFocusRingType::None);
         iv.field.setUsesSingleLineMode(true);
         iv.field.setFont(Some(&NSFont::systemFontOfSize(17.0)));
+        iv.field.setPlaceholderString(Some(&say!("switcher.hint")));
         iv.field
-            .setPlaceholderString(Some(ns_string!("Busca una pestaña abierta")));
-        iv.field
-            .setAccessibilityLabel(Some(ns_string!("Buscar pestaña")));
+            .setAccessibilityLabel(Some(&say!("switcher.title")));
         iv.line.setBoxType(NSBoxType::Separator);
         iv.nothing
             .setTextColor(Some(&NSColor::secondaryLabelColor()));
@@ -264,7 +263,7 @@ impl Switcher {
         iv.table.setIntercellSpacing(NSSize::ZERO);
         iv.table.setRefusesFirstResponder(true);
         iv.table
-            .setAccessibilityLabel(Some(ns_string!("Pestañas abiertas")));
+            .setAccessibilityLabel(Some(&say!("switcher.open_tabs")));
         iv.scroll.setDrawsBackground(false);
         iv.scroll.setHasVerticalScroller(true);
         iv.scroll.setAutohidesScrollers(true);
@@ -471,8 +470,8 @@ fn cell(row: &Row, mtm: MainThreadMarker) -> Retained<NSView> {
         let moon = NSImageView::new(mtm);
         moon.setImage(symbol("moon.fill").as_deref());
         moon.setContentTintColor(Some(&NSColor::tertiaryLabelColor()));
-        moon.setToolTip(Some(ns_string!("Dormida para ahorrar memoria")));
-        moon.setAccessibilityLabel(Some(ns_string!("Dormida")));
+        moon.setToolTip(Some(&say!("switcher.asleep_help")));
+        moon.setAccessibilityLabel(Some(&say!("switcher.asleep")));
         cell.addView_inGravity(&moon, NSStackViewGravity::Trailing);
     }
     Retained::into_super(cell)

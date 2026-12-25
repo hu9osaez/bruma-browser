@@ -240,6 +240,12 @@ define_class!(
 );
 
 impl Quiet {
+    pub fn name(&self, label: &str) {
+        let label = NSString::from_str(label);
+        self.setToolTip(Some(&label));
+        self.setAccessibilityLabel(Some(&label));
+    }
+
     /// Tells `target` with `hoverButton:` when the pointer comes and goes.
     pub fn new(
         label: &str,
@@ -257,11 +263,9 @@ impl Quiet {
             this.setAction(Some(action));
             this
         };
-        let label = NSString::from_str(label);
         this.setTitle(ns_string!(""));
         this.setBordered(false);
-        this.setToolTip(Some(&label));
-        this.setAccessibilityLabel(Some(&label));
+        this.name(label);
         let options = NSTrackingAreaOptions::MouseEnteredAndExited
             | NSTrackingAreaOptions::ActiveInActiveApp
             | NSTrackingAreaOptions::InVisibleRect;

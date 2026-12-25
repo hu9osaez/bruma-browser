@@ -75,9 +75,7 @@ impl Notice {
             NSLayoutPriorityDefaultLow,
             NSLayoutConstraintOrientation::Horizontal,
         );
-        button.setToolTip(Some(ns_string!(
-            "La página quiso abrir una ventana sin que hicieras nada"
-        )));
+        button.setToolTip(Some(&say!("popups.help")));
         this
     }
 
@@ -147,15 +145,12 @@ impl Browser {
 
     fn permission(&self) -> Option<String> {
         let site = self.site_of(&self.page()).ok()?;
-        Some(format!("Permitir siempre en {site}"))
+        Some(t!("popups.always_allow", site = site).into())
     }
 }
 
 fn write(button: &NSButton, count: usize) {
-    let title = match count {
-        1 => "Ventana bloqueada".into(),
-        count => format!("{count} ventanas bloqueadas"),
-    };
+    let title = many!("popups.blocked", count);
     let title = NSString::from_str(&title);
     if button.title() != title {
         button.setTitle(&title);
@@ -165,7 +160,7 @@ fn write(button: &NSButton, count: usize) {
 fn openings(blocked: &Blocked) -> Vec<String> {
     let addresses = blocked.addresses();
     addresses
-        .map(|address| format!("Abrir {}", short(address)))
+        .map(|address| t!("popups.open", address = short(address)).into())
         .collect()
 }
 

@@ -17,6 +17,7 @@ use super::{Browser, CLICK, MIDDLE_BUTTON};
 use crate::page::certificate::{self};
 use crate::page::dialogs::Question;
 use crate::page::error_page;
+use crate::page::failure;
 use crate::page::tab::{EXTENSION_SCHEME, Page, extension_of, url_on_screen};
 
 impl Browser {
@@ -183,11 +184,9 @@ impl Browser {
         decide: &DynBlock<dyn Fn(WKNavigationActionPolicy)>,
     ) {
         let question = Question {
-            title: "¿Enviar el formulario otra vez?".into(),
-            detail: ns_string!(
-                "Esta página es la respuesta a un formulario. Para mostrarla de nuevo hay que volver a enviarlo, y eso podría repetir una compra o cualquier otra acción."
-            ),
-            accept: "Enviar otra vez",
+            title: t!("form.title").into(),
+            detail: &say!("form.detail"),
+            accept: &t!("form.send"),
             can_refuse: true,
             field: None,
         };
@@ -203,7 +202,7 @@ impl Browser {
             if is_blank == Some(true)
                 && let Some(url) = unsafe { action.request() }.URL()
             {
-                this.show_error(&asking, &url, "El formulario no se volvió a enviar.");
+                this.show_error(&asking, &url, &t!("form.not_sent"));
             }
         });
     }
@@ -220,7 +219,7 @@ impl Browser {
         if let Some(url) = url.and_then(|url| url.downcast::<NSURL>().ok())
             && !self.goes_on(page, &url)
         {
-            let reason = error.localizedDescription().to_string();
+            let reason = failure::reason(error);
             let Some(refused) = self.refused_certificate(error, &url) else {
                 self.awake(page, |awake| awake.refused = None);
                 return self.show_error(page, &url, &reason);

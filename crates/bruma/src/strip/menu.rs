@@ -28,10 +28,14 @@ impl Strip {
     pub fn empty_menu(&self) -> Retained<NSMenu> {
         self.ivars().offered.take();
         let menu = NSMenu::new(self.mtm());
-        self.offer(&menu, "Nueva pestaña", Command::NewTab(None));
-        self.offer(&menu, "Nueva pestaña privada", Command::NewPrivateTab(None));
+        self.offer(&menu, &t!("menu.file.new_tab"), Command::NewTab(None));
+        self.offer(
+            &menu,
+            &t!("menu.file.new_private_tab"),
+            Command::NewPrivateTab(None),
+        );
         menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
-        let side = self.offer(&menu, "Pestañas al costado", Command::ToggleColumn);
+        let side = self.offer(&menu, &t!("menu.view.tabs_on_side"), Command::ToggleColumn);
         side.setState(if self.is_column() {
             NSControlStateValueOn
         } else {
@@ -47,48 +51,56 @@ impl Strip {
         if let Some(id) = own {
             self.offer(
                 &menu,
-                "Nueva pestaña en el grupo",
+                &t!("menu.tab.new_in_group"),
                 Command::NewTabInGroup(id),
             );
         }
-        self.offer(&menu, "Nueva pestaña privada", Command::NewPrivateTab(None));
+        self.offer(
+            &menu,
+            &t!("menu.file.new_private_tab"),
+            Command::NewPrivateTab(None),
+        );
         menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
         if !shown.tabs[index].private {
             self.offer_groups(&menu, index, &shown);
             menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
         }
         let duplicate = Command::DuplicateTab(Some(index));
-        self.offer(&menu, "Duplicar pestaña", duplicate);
+        self.offer(&menu, &t!("menu.file.duplicate_tab"), duplicate);
         if !shown.tabs[index].asleep {
             let stop = Command::StopSound(Some(index));
-            self.offer(&menu, "Detener sonido y video", stop);
+            self.offer(&menu, &t!("menu.view.stop_sound"), stop);
         }
-        self.offer(&menu, "Cerrar pestaña", Command::CloseTab(index));
+        self.offer(&menu, &t!("menu.file.close_tab"), Command::CloseTab(index));
         menu
     }
 
     /// What a private tab does not have.
     fn offer_groups(&self, menu: &NSMenu, index: usize, shown: &Shown) {
         let own = shown.own[index];
-        self.offer(menu, "Agregar a un grupo nuevo", Command::GroupTab(index));
+        self.offer(menu, &t!("menu.tab.new_group"), Command::GroupTab(index));
         let others: Vec<_> = shown.groups.iter().filter(|g| Some(g.id) != own).collect();
         if !others.is_empty() {
             let list = NSMenu::new(self.mtm());
             for group in others {
                 let name = match group.look.name.trim() {
-                    "" => "Grupo sin nombre",
-                    name => name,
+                    "" => t!("menu.tab.unnamed_group"),
+                    name => name.into(),
                 };
-                let item = self.offer(&list, name, Command::JoinGroup(index, group.id));
+                let item = self.offer(&list, &name, Command::JoinGroup(index, group.id));
                 item.setImage(dot(group).as_deref());
             }
             let holder = NSMenuItem::new(self.mtm());
-            holder.setTitle(ns_string!("Agregar al grupo"));
+            holder.setTitle(&say!("menu.tab.join_group"));
             holder.setSubmenu(Some(&list));
             menu.addItem(&holder);
         }
         if own.is_some() {
-            self.offer(menu, "Quitar del grupo", Command::LeaveGroup(index));
+            self.offer(
+                menu,
+                &t!("menu.tab.leave_group"),
+                Command::LeaveGroup(index),
+            );
         }
     }
 
@@ -96,20 +108,20 @@ impl Strip {
         let id = group.id;
         let menu = NSMenu::new(self.mtm());
         let toggle = if group.look.collapsed {
-            "Mostrar pestañas"
+            t!("menu.tab.show_tabs")
         } else {
-            "Ocultar pestañas"
+            t!("menu.tab.hide_tabs")
         };
         for (title, command) in [
-            ("Nueva pestaña en el grupo", Command::NewTabInGroup(id)),
-            ("Cambiar nombre y color…", Command::EditGroup(id)),
+            (t!("menu.tab.new_in_group"), Command::NewTabInGroup(id)),
+            (t!("menu.tab.edit_group"), Command::EditGroup(id)),
             (toggle, Command::ToggleGroup(id)),
         ] {
-            self.offer(&menu, title, command);
+            self.offer(&menu, &title, command);
         }
         menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
-        self.offer(&menu, "Desagrupar", Command::Ungroup(id));
-        self.offer(&menu, "Cerrar grupo", Command::CloseGroup(id));
+        self.offer(&menu, &t!("menu.tab.ungroup"), Command::Ungroup(id));
+        self.offer(&menu, &t!("menu.tab.close_group"), Command::CloseGroup(id));
         menu
     }
 

@@ -208,7 +208,11 @@ impl Browser {
         self.ivars().settings_window.borrow().clone()
     }
 
-    pub(super) fn show_settings(&self) {
+    pub fn take_settings_window(&self) -> Option<Retained<SettingsWindow>> {
+        self.ivars().settings_window.take()
+    }
+
+    pub fn show_settings(&self) {
         let window = self.settings_window().unwrap_or_else(|| {
             let window = SettingsWindow::new(self);
             let own = &self.ivars().settings_window;

@@ -33,7 +33,7 @@ const ICON: f64 = 20.0;
 /// What `Browser` keeps for the import.
 #[derive(Default)]
 pub struct Import {
-    window: RefCell<Option<Retained<ImportWindow>>>,
+    pub window: RefCell<Option<Retained<ImportWindow>>>,
     /// The last one that somebody opened.
     chooser: RefCell<Weak<Chooser>>,
     /// The folders that the person chose, for the browsers that macOS closes. They last for this run, like the permission.
@@ -51,7 +51,7 @@ impl Import {
 }
 
 impl Browser {
-    pub(super) fn show_import(&self) {
+    pub fn show_import(&self) {
         let own = &self.bookmarks().import.window;
         let window = own.borrow().clone();
         let window = window.unwrap_or_else(|| {
@@ -248,11 +248,11 @@ impl Chooser {
         let mut rows: Vec<Retained<NSStackView>> = Vec::new();
         for (index, source) in sources.iter().enumerate() {
             let button = if source.is_closed() {
-                let button = HandButton::new("Dar permiso…", self, sel!(allow:), mtm);
-                let label = format!("Dar permiso para {}", source.label);
+                let button = HandButton::new(&t!("import.allow"), self, sel!(allow:), mtm);
+                let label = t!("import.allow_for", name = source.label);
                 button.setAccessibilityLabel(Some(&NSString::from_str(&label)));
                 let icon = NSImageView::imageViewWithImage(&icon(source.browser), mtm);
-                let detail = "macOS protege sus marcadores.";
+                let detail = &t!("import.protected");
                 rows.push(row(Some(&icon), &source.label, detail, &[&button], mtm));
                 button
             } else {
@@ -269,22 +269,16 @@ impl Chooser {
             button.setTag(index as NSInteger);
         }
         let (name, detail) = if sources.is_empty() {
-            (
-                "No encontramos otro navegador",
-                "Si exportaste tus marcadores como archivo HTML, elígelo aquí.",
-            )
+            (t!("import.no_browser"), t!("import.no_browser_detail"))
         } else {
-            (
-                "Desde un archivo",
-                "El HTML que exportan todos los navegadores.",
-            )
+            (t!("import.from_file"), t!("import.from_file_detail"))
         };
-        let choose = HandButton::new("Elegir archivo…", self, sel!(chooseFile:), mtm);
-        rows.push(row(None, name, detail, &[&choose], mtm));
+        let choose = HandButton::new(&t!("import.choose_file"), self, sel!(chooseFile:), mtm);
+        rows.push(row(None, &name, &detail, &[&choose], mtm));
         let rows: Vec<&NSView> = rows.iter().map(|row| &***row as &NSView).collect();
         let list = card(&rows, mtm);
 
-        let title = "Traer marcadores";
+        let title = &t!("import.start");
         let import = if iv.is_main.get() {
             HandButton::main(title, self, sel!(import:), mtm)
         } else {
@@ -328,12 +322,9 @@ impl Chooser {
         let folder = home.join(other.folder);
         panel.setDirectoryURL(NSURL::from_directory_path(&folder).as_deref());
         let name = folder.file_name().unwrap_or_default().to_string_lossy();
-        let message = format!(
-            "macOS protege los marcadores de {}. Para que Bruma pueda leerlos, elige la carpeta «{name}», que ya está abierta.",
-            other.name
-        );
+        let message = t!("import.choose_folder", browser = other.name, folder = name);
         panel.setMessage(Some(&NSString::from_str(&message)));
-        panel.setPrompt(Some(ns_string!("Permitir")));
+        panel.setPrompt(Some(&say!("common.allow")));
         let (this, chosen) = (self.retain(), panel.clone());
         let done = RcBlock::new(move |response| {
             let folder = chosen.URL().and_then(|url| url.to_file_path());
@@ -352,11 +343,9 @@ impl Chooser {
         let found = files::look_in(other, folder);
         let name = other.name;
         if found.is_empty() {
-            self.say(&format!("En esa carpeta no hay marcadores de {name}."));
+            self.say(&t!("import.none_there", browser = name));
         } else if found.iter().any(Source::is_closed) {
-            self.say(&format!(
-                "macOS sigue sin dejar leerlos. Exporta tus marcadores desde {name} como archivo HTML y elígelo aquí."
-            ));
+            self.say(&t!("import.still_closed", browser = name));
         } else {
             let mut allowed = iv.browser.bookmarks().import.allowed.borrow_mut();
             allowed.retain(|(one, _)| *one != other);
@@ -465,14 +454,11 @@ impl ImportWindow {
             window.setReleasedWhenClosed(false);
             window
         };
-        window.setTitle(ns_string!("Importar de otro navegador"));
+        window.setTitle(&say!("import.title"));
         window.setRestorable(false);
         let chooser = Chooser::new(browser, true);
         let all = column(16.0, mtm);
-        let first = note(
-            "Elige de dónde traer tus marcadores. Bruma solo los lee: en el otro navegador no cambia nada.",
-            mtm,
-        );
+        let first = note(&t!("import.from_where"), mtm);
         let content = NSView::new(mtm);
         content.addSubview(&all);
         window.setContentView(Some(&content));

@@ -1,0 +1,94 @@
+_version: 2
+usage:
+  name:
+    es: "Nombre"
+    en: "Name"
+  memory:
+    es: "Memoria"
+    en: "Memory"
+  cpu:
+    es: "Procesador"
+    en: "CPU"
+  sleeps:
+    es: "«%{name}» duerme."
+    en: "“%{name}” is asleep."
+  stays_awake:
+    es: "«%{name}» sigue despierta: %{why}."
+    en: "“%{name}” stays awake: %{why}."
+  shared:
+    es: "Red y gráficos"
+    en: "Network and graphics"
+  shared_detail:
+    es: "Para todas las pestañas"
+    en: "For all tabs"
+  spare:
+    es: "Reserva"
+    en: "Spare"
+  spare_detail:
+    es: "Para abrir páginas y volver más rápido"
+    en: "To open pages and go back faster"
+  counts_in:
+    es: "Se cuenta en «%{name}»"
+    en: "Counted in “%{name}”"
+  quoted:
+    es: "«%{name}»"
+    en: "“%{name}”"
+  includes:
+    es: "Incluye %{names}"
+    en: "Includes %{names}"
+  sleep_help:
+    es: "Libera la memoria de la pestaña. Vuelve a cargarse cuando la abres."
+    en: "Frees the memory of the tab. It loads again when you open it."
+  summary:
+    one:
+      es: "Memoria de Bruma con %{count} pestaña"
+      en: "Memory of Bruma with %{count} tab"
+    other:
+      es: "Memoria de Bruma con %{count} pestañas"
+      en: "Memory of Bruma with %{count} tabs"
+  asleep:
+    one:
+      es: "%{count} dormida"
+      en: "%{count} asleep"
+    other:
+      es: "%{count} dormidas"
+      en: "%{count} asleep"
+  of_a_core:
+    es: "%{percent} de un núcleo"
+    en: "%{percent} of one core"
+  title:
+    es: "Consumo"
+    en: "Resource Usage"
+  cpu_help:
+    es: "100 % es un núcleo entero."
+    en: "100% is one whole core."
+  table:
+    es: "Consumo de cada pestaña"
+    en: "Usage of each tab"
+  total:
+    es: "Memoria total"
+    en: "Total memory"
+  missing:
+    es: "Falta parte de lo que usan la red y los gráficos, porque macOS no dice cuánto es."
+    en: "Part of what the network and graphics use is missing, because macOS does not say how much it is."
+  sleep:
+    es: "Dormir"
+    en: "Put to sleep"
+  checking:
+    es: "Comprobando que no se pierda nada…"
+    en: "Checking that nothing gets lost…"
+  extension:
+    es: "Extensión"
+    en: "Extension"
+  private:
+    es: "Privada"
+    en: "Private"
+  in_front:
+    es: "Al frente"
+    en: "In front"
+  is_asleep:
+    es: "Dormida"
+    en: "Asleep"
+  browser:
+    es: "El navegador"
+    en: "The browser"

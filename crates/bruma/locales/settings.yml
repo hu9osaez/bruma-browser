@@ -1,0 +1,129 @@
+_version: 2
+settings:
+  tabs_top:
+    es: "Arriba, sobre la dirección"
+    en: "At the top, above the address"
+  tabs_side:
+    es: "A un costado de la página"
+    en: "On the side of the page"
+  sleep_detail:
+    es: "Una pestaña dormida no usa memoria y se vuelve a cargar al mostrarla. La que estás usando no se duerme, ni las que suenan o tienen texto sin enviar."
+    en: "A sleeping tab uses no memory and loads again when you show it. The one that you are using does not sleep, nor do the ones that play sound or have unsent text."
+  no_sites:
+    es: "Ningún sitio tiene ajustes propios. Para agregar uno, ábrelo y presiona el escudo que está junto a la dirección."
+    en: "No site has its own settings. To add one, open it and press the shield next to the address."
+  sites_detail:
+    es: "Lo que decidiste para cada sitio y sus subdominios."
+    en: "What you decided for each site and its subdomains."
+  size:
+    es: "Tamaño: %{percent}"
+    en: "Size: %{percent}"
+  rule_on:
+    es: "%{rule} en %{site}"
+    en: "%{rule} on %{site}"
+  forget:
+    es: "Quitar %{site}"
+    en: "Remove %{site}"
+  only_if_needed:
+    es: "solo si falta memoria"
+    en: "only when memory is low"
+  after_hour:
+    es: "después de 1 hora"
+    en: "after 1 hour"
+  after:
+    one:
+      es: "después de %{count} minuto"
+      en: "after %{count} minute"
+    other:
+      es: "después de %{count} minutos"
+      en: "after %{count} minutes"
+  review_late:
+    es: "Había que revisarlo antes del %{date}: puede que ya no haga falta."
+    en: "It was due for review before %{date}: it may no longer be needed."
+  review:
+    es: "Se revisa antes del %{date}."
+    en: "To be reviewed before %{date}."
+  title:
+    es: "Configuración"
+    en: "Settings"
+  sleep:
+    es: "Dormir una pestaña sin uso"
+    en: "Put an unused tab to sleep"
+  sites:
+    es: "Sitios"
+    en: "Sites"
+  quirks:
+    es: "Ajustes que trae Bruma"
+    en: "Settings that come with Bruma"
+  quirks_detail:
+    es: "Sitios que solo funcionan si Bruma se presenta como Chrome. Lo que decidas para ellos va primero."
+    en: "Sites that only work if Bruma identifies as Chrome. What you decide for them goes first."
+  tabs:
+    es: "Pestañas"
+    en: "Tabs"
+  tabs_detail:
+    es: "También puedes cambiarlas desde el menú Visualización."
+    en: "You can also change this from the View menu."
+  memory:
+    es: "Memoria"
+    en: "Memory"
+  data:
+    es: "Datos de los sitios"
+    en: "Website data"
+  data_detail:
+    es: "Las cookies, lo que cada sitio guarda en este Mac y las copias de sus archivos."
+    en: "Cookies, what each site keeps on this Mac and the copies of its files."
+  data_site:
+    es: "Sitio con datos en este Mac"
+    en: "Site with data on this Mac"
+  clear_one:
+    es: "Borrar sus datos…"
+    en: "Clear its data…"
+  clear_all:
+    es: "Borrar los de todos…"
+    en: "Clear all…"
+  no_data:
+    es: "Ningún sitio tiene datos"
+    en: "No site has data"
+  last_tabs:
+    es: "Las pestañas de la última vez"
+    en: "The tabs from last time"
+  home_page:
+    es: "La página de inicio"
+    en: "The home page"
+  home_button:
+    es: "Mostrar su botón junto a la dirección"
+    en: "Show its button next to the address"
+  suggests:
+    es: "Mostrar lo que otros buscan mientras escribes"
+    en: "Show what others search for as you type"
+  on_start:
+    es: "Al abrir Bruma"
+    en: "When Bruma opens"
+  search_with:
+    es: "Buscar con"
+    en: "Search with"
+  use_open:
+    es: "Usar la página abierta"
+    en: "Use the open page"
+  start:
+    es: "Inicio"
+    en: "Start"
+  start_detail:
+    es: "La página de inicio también se abre con ⇧⌘H. Sin una dirección es la nueva pestaña."
+    en: "⇧⌘H also opens the home page. Without an address it is the new tab."
+  search:
+    es: "Buscador"
+    en: "Search engine"
+  search_detail:
+    es: "Lo que escribes en la dirección va al buscador mientras lo escribes, sin cookies. Nunca va lo que parece una dirección, ni nada de una pestaña privada."
+    en: "What you type in the address goes to the search engine as you type it, without cookies. What looks like an address never does, nor anything from a private tab."
+  language:
+    es: "Idioma"
+    en: "Language"
+  language_detail:
+    es: "Lo que pone macOS, como los paneles para abrir y guardar, cambia la próxima vez que abras Bruma. Los sitios siguen recibiendo el idioma del sistema."
+    en: "What comes from macOS, such as the panels to open and save, changes the next time you open Bruma. Sites still get the language of the system."
+  system_language:
+    es: "El del sistema"
+    en: "Same as system"

@@ -1,0 +1,57 @@
+_version: 2
+history:
+  last_hour:
+    es: "La última hora"
+    en: "The last hour"
+  today:
+    es: "Hoy"
+    en: "Today"
+  all:
+    es: "Todo"
+    en: "All of it"
+  cannot_clear:
+    es: "No se pudo borrar el historial"
+    en: "Could not clear the history"
+  cannot_clear_detail:
+    es: "Puede que el disco esté lleno. Libera espacio y vuelve a intentarlo."
+    en: "The disk may be full. Free some space and try again."
+  ask_clear:
+    es: "¿Qué parte del historial quieres borrar?"
+    en: "Which part of the history do you want to clear?"
+  ask_clear_detail:
+    es: "Las páginas se borran de este Mac y no se pueden recuperar. Se quedan las cookies, los demás datos de los sitios, la lista de descargas y las pestañas abiertas con sus páginas anteriores."
+    en: "The pages are deleted from this Mac and cannot be recovered. Cookies, other website data, the list of downloads and open tabs with their previous pages stay."
+  part:
+    es: "Parte del historial"
+    en: "Part of the history"
+  remove:
+    one:
+      es: "Quitar %{count} página"
+      en: "Remove %{count} page"
+    other:
+      es: "Quitar %{count} páginas"
+      en: "Remove %{count} pages"
+  choose:
+    es: "Elegir"
+    en: "Select"
+  visited:
+    es: "Páginas visitadas"
+    en: "Visited pages"
+  clear:
+    es: "Borrar historial…"
+    en: "Clear history…"
+  search:
+    es: "Buscar en el historial"
+    en: "Search history"
+  empty:
+    es: "Aquí aparecen las páginas que visitas."
+    en: "The pages that you visit appear here."
+  none_found:
+    es: "Ninguna página tiene esas palabras."
+    en: "No page has those words."
+  open:
+    es: "Abrir en otra pestaña"
+    en: "Open in another tab"
+  forget:
+    es: "Quitar del historial"
+    en: "Remove from history"

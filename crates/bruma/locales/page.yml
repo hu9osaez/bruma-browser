@@ -1,0 +1,11 @@
+_version: 2
+page:
+  unnamed:
+    es: "Página"
+    en: "Page"
+  cannot_export:
+    es: "No se puede exportar esta página"
+    en: "This page cannot be exported"
+  cannot_export_detail:
+    es: "Prueba con Imprimir, que también puede guardar un PDF."
+    en: "Try Print, which can also save a PDF."

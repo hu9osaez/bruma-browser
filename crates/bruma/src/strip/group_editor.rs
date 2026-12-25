@@ -1,5 +1,6 @@
 //! The name and the color of a group, in a popover under its chip. What a person does there is done at once.
 
+use std::borrow::Cow;
 use std::cell::{Cell, OnceCell};
 
 use objc2::rc::Retained;
@@ -127,9 +128,9 @@ impl GroupEditor {
         let height = 3.0 * EDGE + FIELD + SWATCH;
         content.setFrameSize(NSSize::new(width + 2.0 * EDGE, height));
 
-        let label = ns_string!("Nombre del grupo");
-        iv.field.setPlaceholderString(Some(label));
-        iv.field.setAccessibilityLabel(Some(label));
+        let label = say!("strip.group_name");
+        iv.field.setPlaceholderString(Some(&label));
+        iv.field.setAccessibilityLabel(Some(&label));
         iv.field.setFrame(NSRect::new(
             NSPoint::new(EDGE, 2.0 * EDGE + SWATCH),
             NSSize::new(width, FIELD),
@@ -149,7 +150,7 @@ impl GroupEditor {
             };
             swatch.setButtonType(NSButtonType::Radio);
             swatch.setTag(index as NSInteger);
-            let label = NSString::from_str(spanish(*color));
+            let label = NSString::from_str(&name_of(*color));
             swatch.setToolTip(Some(&label));
             swatch.setAccessibilityLabel(Some(&label));
             swatch.setFrame(NSRect::new(
@@ -217,16 +218,16 @@ impl GroupEditor {
     }
 }
 
-fn spanish(color: Color) -> &'static str {
+fn name_of(color: Color) -> Cow<'static, str> {
     match color {
-        Color::Grey => "Gris",
-        Color::Blue => "Azul",
-        Color::Red => "Rojo",
-        Color::Yellow => "Amarillo",
-        Color::Green => "Verde",
-        Color::Pink => "Rosa",
-        Color::Purple => "Morado",
-        Color::Cyan => "Celeste",
-        Color::Orange => "Naranja",
+        Color::Grey => t!("strip.gray"),
+        Color::Blue => t!("strip.blue"),
+        Color::Red => t!("strip.red"),
+        Color::Yellow => t!("strip.yellow"),
+        Color::Green => t!("strip.green"),
+        Color::Pink => t!("strip.pink"),
+        Color::Purple => t!("strip.purple"),
+        Color::Cyan => t!("strip.cyan"),
+        Color::Orange => t!("strip.orange"),
     }
 }

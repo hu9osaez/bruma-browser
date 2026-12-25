@@ -1,0 +1,29 @@
+_version: 2
+bar:
+  back:
+    es: "Atrás"
+    en: "Back"
+  forward:
+    es: "Adelante"
+    en: "Forward"
+  reload:
+    es: "Recargar"
+    en: "Reload"
+  home:
+    es: "Página de inicio"
+    en: "Home page"
+  blocking_on:
+    es: "Bloqueo de anuncios activado"
+    en: "Ads blocked"
+  stop:
+    es: "Detener"
+    en: "Stop"
+  blocking_off:
+    es: "Bloqueo de anuncios desactivado"
+    en: "Ads allowed"
+  blocking_waits:
+    es: "Preparando el bloqueo de anuncios"
+    en: "Preparing to block ads"
+  on_site:
+    es: "%{what} en %{site}"
+    en: "%{what} on %{site}"

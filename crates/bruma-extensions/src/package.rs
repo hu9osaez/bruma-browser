@@ -1,21 +1,28 @@
 //! What an extension is before WebKit sees it: Bruma's own copy of the package, who it is and what it asks for.
 
+use std::borrow::Cow;
 use std::ffi::{OsStr, c_uchar, c_uint, c_void};
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Component, Path, PathBuf};
 use std::process::{Command, Stdio};
 
+use bruma_core::many;
 use objc2::AnyThread;
 use objc2_foundation::{NSData, NSDataBase64DecodingOptions, NSString};
+use rust_i18n::t;
 use serde_json::{Value, json};
 
-/// The text is for the person who installs.
+/// The error is the name of a text for the person who installs. `why` says it.
 pub type Result<T> = std::result::Result<T, &'static str>;
 
+pub fn why(refused: &'static str) -> Cow<'static, str> {
+    t!(refused)
+}
+
 const MANIFEST: &str = "manifest.json";
-const NOT_A_PACKAGE: &str = "El archivo no es una extensión de Chrome o está dañado.";
-const NO_ROOM: &str = "No se pudo guardar la extensión en el disco.";
+const NOT_A_PACKAGE: &str = "refused.not_a_package";
+const NO_ROOM: &str = "refused.no_room";
 /// A name longer than this would fill the window.
 const LONGEST_NAME: usize = 75;
 /// Chrome does not take a longer one.
@@ -86,21 +93,20 @@ impl Package {
     /// Leaves in the new folder `into` a copy of `source` (a folder, a .zip or a .crx) that WebKit can run.
     /// `languages` are the ones of the person, best first. A failure can leave something in `into`.
     pub fn unpack(source: &Path, into: &Path, languages: &[String]) -> Result<Self> {
-        let kind = fs::metadata(source).map_err(|_| "El archivo ya no está o no se puede leer.")?;
+        let kind = fs::metadata(source).map_err(|_| "refused.gone")?;
         fs::create_dir_all(into).map_err(|_| NO_ROOM)?;
         let mut signed_id = None;
         if kind.is_dir() {
             // Whatever else was chosen, like a home folder, is not worth copying.
             if !source.join(MANIFEST).is_file() {
-                return Err("La carpeta no tiene un manifest.json.");
+                return Err("refused.no_manifest");
             }
             copy_folder(source, into)?;
         } else {
             signed_id = extract(source, into)?;
             check_folder(into)?;
         }
-        let mut manifest = read_json(&into.join(MANIFEST))
-            .ok_or("El archivo no tiene un manifest.json que se pueda leer.")?;
+        let mut manifest = read_json(&into.join(MANIFEST)).ok_or("refused.bad_manifest")?;
         allow_redirects(&mut manifest);
         let package = Self::read(&manifest, signed_id, into, languages)?;
         adapt_rules(&manifest, into).map_err(|_| NO_ROOM)?;
@@ -120,10 +126,10 @@ impl Package {
             text.filter(|text| !text.is_empty())
         };
         if !matches!(manifest["manifest_version"].as_u64(), Some(2 | 3)) {
-            return Err("La extensión usa una versión de manifiesto que Bruma no conoce.");
+            return Err("refused.strange_version");
         }
         let (Some(name), Some(version)) = (text("name"), text("version")) else {
-            return Err("La extensión no dice su nombre o su versión.");
+            return Err("refused.no_name");
         };
         let default_locale = text("default_locale").unwrap_or_default();
         let default_name = translate(name, folder, default_locale).unwrap_or(name.into());
@@ -262,7 +268,7 @@ fn decode_base64(text: &str) -> Option<Vec<u8>> {
 
 /// Returns the identity that a .crx carries.
 fn extract(file: &Path, into: &Path) -> Result<Option<Id>> {
-    let mut package = File::open(file).map_err(|_| "No se pudo leer el archivo.")?;
+    let mut package = File::open(file).map_err(|_| "refused.unreadable")?;
     let mut start = [0; 12];
     let is_crx = package.read_exact(&mut start).is_ok() && start.starts_with(b"Cr24");
     if !is_crx {
@@ -271,7 +277,7 @@ fn extract(file: &Path, into: &Path) -> Result<Option<Id>> {
     let number = |at: usize| u32::from_le_bytes(start[at..at + 4].try_into().expect("four bytes"));
     let (version, length) = (number(4), u64::from(number(8)));
     if version != 3 {
-        return Err("El archivo .crx usa un formato antiguo que Bruma no conoce.");
+        return Err("refused.old_crx");
     }
     let mut header = Vec::new();
     let read = package.by_ref().take(length).read_to_end(&mut header);
@@ -340,7 +346,7 @@ fn protobuf_field(mut message: &[u8], wanted: u64) -> Option<&[u8]> {
     }
 }
 
-const NOT_PLAIN: &str = "La extensión contiene enlaces u otros archivos que no son normales.";
+const NOT_PLAIN: &str = "refused.not_plain";
 
 fn copy_folder(from: &Path, into: &Path) -> Result<()> {
     for (entry, is_folder) in entries(from)? {
@@ -366,7 +372,7 @@ fn check_folder(folder: &Path) -> Result<()> {
 
 /// What is in a folder, and whether each thing is a folder too. Fails when there is something that is neither that nor a file.
 fn entries(folder: &Path) -> Result<Vec<(PathBuf, bool)>> {
-    let unreadable = |_| "Hay una parte de la extensión que no se puede leer.";
+    let unreadable = |_| "refused.part_unreadable";
     let mut found = Vec::new();
     for entry in fs::read_dir(folder).map_err(unreadable)? {
         let entry = entry.map_err(unreadable)?;
@@ -507,7 +513,7 @@ pub fn refresh(folder: &Path) -> Option<()> {
     Some(())
 }
 
-/// What a permission means for a person.
+/// What a permission means for a person, as the name of a text.
 enum Meaning {
     Can(&'static str),
     /// Not worth a line: alone it lets the extension do nothing that a person would notice.
@@ -518,104 +524,93 @@ enum Meaning {
 use Meaning::{Can, Missing, Nothing};
 
 const MEANINGS: &[(&str, Meaning)] = &[
-    ("tabs", Can("Ver el título y la dirección de tus pestañas")),
-    ("webNavigation", Can("Ver por qué páginas navegas")),
-    ("webRequest", Can("Ver lo que piden las páginas a la red")),
-    ("cookies", Can("Leer y cambiar las cookies de esos sitios")),
-    (
-        "activeTab",
-        Can("Leer y cambiar la página que ves cuando uses su botón"),
-    ),
-    (
-        "declarativeNetRequest",
-        Can("Bloquear o desviar lo que piden las páginas"),
-    ),
+    ("tabs", Can("powers.can.tabs")),
+    ("webNavigation", Can("powers.can.navigation")),
+    ("webRequest", Can("powers.can.requests")),
+    ("cookies", Can("powers.can.cookies")),
+    ("activeTab", Can("powers.can.active_tab")),
+    ("declarativeNetRequest", Can("powers.can.block")),
     (
         "declarativeNetRequestWithHostAccess",
-        Can("Bloquear o desviar lo que piden las páginas"),
+        Can("powers.can.block"),
     ),
-    (
-        "declarativeNetRequestFeedback",
-        Can("Ver qué bloqueó en cada página"),
-    ),
-    ("storage", Can("Guardar datos en este equipo")),
-    ("clipboardWrite", Can("Escribir en el portapapeles")),
-    ("contextMenus", Can("Agregar opciones al menú contextual")),
-    ("menus", Can("Agregar opciones al menú contextual")),
+    ("declarativeNetRequestFeedback", Can("powers.can.blocked")),
+    ("storage", Can("powers.can.storage")),
+    ("clipboardWrite", Can("powers.can.write_clipboard")),
+    ("contextMenus", Can("powers.can.menus")),
+    ("menus", Can("powers.can.menus")),
     ("scripting", Nothing),
     ("alarms", Nothing),
     ("unlimitedStorage", Nothing),
-    ("notifications", Can("Mostrarte notificaciones")),
-    ("nativeMessaging", Missing("hablar con otras apps")),
-    ("clipboardRead", Missing("leer el portapapeles")),
-    ("sidePanel", Missing("panel lateral")),
+    ("notifications", Can("powers.can.notices")),
+    ("nativeMessaging", Missing("powers.missing.apps")),
+    ("clipboardRead", Missing("powers.missing.read_clipboard")),
+    ("sidePanel", Missing("powers.missing.side_panel")),
     ("offscreen", Nothing),
-    ("userScripts", Missing("scripts del usuario")),
-    ("fontSettings", Missing("lista de tipos de letra")),
-    ("idle", Missing("saber si estás usando el equipo")),
-    ("privacy", Missing("ajustes de privacidad")),
-    ("history", Missing("historial")),
-    ("bookmarks", Missing("marcadores")),
-    ("downloads", Missing("descargas")),
-    ("identity", Missing("cuentas del navegador")),
-    ("management", Missing("ver otras extensiones")),
-    ("proxy", Missing("ajustes de proxy")),
-    (
-        "webRequestBlocking",
-        Missing("decidir sobre cada petición de una página"),
-    ),
-    (
-        "webRequestAuthProvider",
-        Missing("responder a sitios que piden contraseña"),
-    ),
+    ("userScripts", Missing("powers.missing.user_scripts")),
+    ("fontSettings", Missing("powers.missing.fonts")),
+    ("idle", Missing("powers.missing.idle")),
+    ("privacy", Missing("powers.missing.privacy")),
+    ("history", Missing("powers.missing.history")),
+    ("bookmarks", Missing("powers.missing.bookmarks")),
+    ("downloads", Missing("powers.missing.downloads")),
+    ("identity", Missing("powers.missing.identity")),
+    ("management", Missing("powers.missing.management")),
+    ("proxy", Missing("powers.missing.proxy")),
+    ("webRequestBlocking", Missing("powers.missing.decide")),
+    ("webRequestAuthProvider", Missing("powers.missing.sign_in")),
 ];
 
 /// What these permissions and sites will let an extension do, in plain Spanish.
 pub fn explain(permissions: &[String], sites: &[String]) -> String {
-    tell("Podrá", permissions, sites)
+    tell("powers.will", permissions, sites)
 }
 
 /// The same for one that has them.
 pub fn explain_granted(permissions: &[String], sites: &[String]) -> String {
-    tell("Puede", permissions, sites)
+    tell("powers.has", permissions, sites)
 }
 
-fn tell(verb: &str, permissions: &[String], sites: &[String]) -> String {
-    let sites = name_sites(sites).map(|sites| format!("Leer y cambiar lo que ves en {sites}"));
-    let (mut can, mut missing) = (Vec::from_iter(sites), Vec::new());
+/// `title` is a text with a place for the list.
+fn tell(title: &str, permissions: &[String], sites: &[String]) -> String {
+    let mut can = Vec::from_iter(about_sites(sites));
+    let mut missing = Vec::new();
     for permission in permissions {
         let known = MEANINGS.iter().find(|(name, _)| name == permission);
         match known.map(|(_, meaning)| meaning) {
-            Some(Can(words)) if !can.iter().any(|said| said == words) => {
-                can.push(words.to_string())
+            Some(Can(words)) => {
+                let words = t!(*words);
+                if !can.contains(&words) {
+                    can.push(words);
+                }
             }
-            Some(Can(_) | Nothing) => {}
-            Some(Missing(words)) => missing.push(*words),
-            None => missing.push(permission),
+            Some(Nothing) => {}
+            Some(Missing(words)) => missing.push(t!(*words)),
+            None => missing.push(permission.into()),
         }
     }
     let mut text = if can.is_empty() {
-        "No pide acceso a tus páginas ni a tus datos.".into()
+        t!("powers.nothing").into_owned()
     } else {
-        format!("{verb}:\n• {}", can.join("\n• "))
+        t!(title, list = can.join("\n• ")).into_owned()
     };
     if !missing.is_empty() {
-        text += "\n\nTambién pide algo que Bruma todavía no ofrece: ";
-        text += &missing.join(", ");
-        text += ".";
+        text += "\n\n";
+        text += &t!("powers.not_yet", list = missing.join(", "));
     }
     text
 }
 
-fn name_sites(patterns: &[String]) -> Option<String> {
-    let mut names = Vec::new();
+/// What it can do in the sites of those patterns. `None` without any.
+fn about_sites(patterns: &[String]) -> Option<Cow<'static, str>> {
+    let mut names: Vec<Cow<str>> = Vec::new();
     for pattern in patterns {
         let (scheme, rest) = pattern.split_once("://").unwrap_or(("*", "*"));
         let host = rest.split('/').next().unwrap_or_default();
         let name = match (scheme, host.trim_start_matches("*.")) {
-            ("file", _) => "los archivos de este equipo",
-            (_, "*" | "") => return Some("todos los sitios".into()),
-            (_, host) => host,
+            ("file", _) => t!("powers.files"),
+            (_, "*" | "") => return Some(t!("powers.all_sites")),
+            (_, host) => host.into(),
         };
         if !names.contains(&name) {
             names.push(name);
@@ -626,9 +621,8 @@ fn name_sites(patterns: &[String]) -> Option<String> {
     let shown = names.join(", ");
     match more {
         _ if names.is_empty() => None,
-        0 => Some(shown),
-        1 => Some(format!("{shown} y 1 sitio más")),
-        _ => Some(format!("{shown} y {more} sitios más")),
+        0 => Some(t!("powers.sites", sites = shown)),
+        _ => Some(many!("powers.more_sites", more, sites = shown).into()),
     }
 }
 
@@ -991,16 +985,16 @@ mod tests {
     fn names_few_sites() {
         for all in ["<all_urls>", "*://*/*", "https://*/*"] {
             assert_eq!(
-                name_sites(&list(&["*://a.com/*", all])).unwrap(),
-                "todos los sitios"
+                about_sites(&list(&["*://a.com/*", all])).unwrap(),
+                "Leer y cambiar lo que ves en todos los sitios"
             );
         }
         let many: Vec<_> = (0..8).map(|n| format!("*://{n}.com/*")).collect();
-        let named = name_sites(&many).unwrap();
+        let named = about_sites(&many).unwrap();
         assert_eq!(
             named,
-            "0.com, 1.com, 2.com, 3.com, 4.com, 5.com y 2 sitios más"
+            "Leer y cambiar lo que ves en 0.com, 1.com, 2.com, 3.com, 4.com, 5.com y 2 sitios más"
         );
-        assert_eq!(name_sites(&[]), None);
+        assert_eq!(about_sites(&[]), None);
     }
 }

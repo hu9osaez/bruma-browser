@@ -1,0 +1,7 @@
+/* What macOS says in the name of Bruma. The same texts are in Info.plist. */
+"NSCameraUsageDescription" = "Los sitios a los que des permiso podrán usar la cámara.";
+"NSMicrophoneUsageDescription" = "Los sitios a los que des permiso podrán usar el micrófono.";
+"NSLocationWhenInUseUsageDescription" = "Bruma usa tu ubicación aproximada para mostrar el clima en la nueva pestaña.";
+"NSDownloadsFolderUsageDescription" = "Bruma guarda en esta carpeta los archivos que descargas.";
+"NSLocalNetworkUsageDescription" = "Bruma necesita la red local para abrir páginas de tus propios dispositivos.";
+"Sitio web" = "Sitio web";

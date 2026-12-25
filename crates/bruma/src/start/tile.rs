@@ -109,15 +109,15 @@ impl TileButton {
         });
         // SAFETY: the signature of NSView's designated initializer.
         let this: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] };
-        let name = tile.map_or("Agregar", |tile| &tile.name);
+        let name = tile.map_or_else(|| t!("start.add"), |tile| tile.name.as_str().into());
         this.setBordered(false);
-        this.setTitle(&NSString::from_str(name));
+        this.setTitle(&NSString::from_str(&name));
         this.setImage(Some(&plate(tile, icon)));
         this.setImagePosition(NSCellImagePosition::ImageAbove);
         this.setFont(Some(&NSFont::systemFontOfSize(12.0)));
         this.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-        let label = tile.map_or("Agregar un sitio", |tile| &tile.name);
-        this.setAccessibilityLabel(Some(&NSString::from_str(label)));
+        let label = tile.map_or_else(|| t!("start.add_site"), |tile| tile.name.as_str().into());
+        this.setAccessibilityLabel(Some(&NSString::from_str(&label)));
         if let Some(tile) = tile {
             this.setToolTip(Some(&NSString::from_str(&tile.address)));
             // SAFETY: the owner is the view that has the area, and it takes the events of the mouse.
@@ -151,7 +151,7 @@ impl TileButton {
     fn more(&self) -> &HandButton {
         self.ivars().more.get_or_init(|| {
             const SIDE: f64 = 22.0;
-            let label = format!("Opciones de {}", self.title());
+            let label = t!("start.options_of", name = self.title());
             let action = sel!(showMenu:);
             let more = HandButton::symbol("ellipsis", &label, self, action, self.mtm());
             more.setBezelStyle(NSBezelStyle::Circular);
@@ -172,25 +172,28 @@ impl TileButton {
     fn new_menu(&self, tile: &Tile) -> Retained<NSMenu> {
         let address = || tile.address.clone();
         let fix = if tile.is_fixed {
-            ("Dejar de fijar", Action::Release(address()))
+            ("menu.tile.release", Action::Release(address()))
         } else {
             let (old, name) = (None, tile.name.clone());
             let address = address();
-            ("Fijar", Action::Fix { old, address, name })
+            ("menu.tile.fix", Action::Fix { old, address, name })
         };
-        let mut offered = vec![Some(fix), Some(("Editar…", Action::Edit(Some(address()))))];
-        offered.extend([Some(("Quitar", Action::Remove(address()))), None]);
+        let mut offered = vec![
+            Some(fix),
+            Some(("menu.tile.edit", Action::Edit(Some(address())))),
+        ];
+        offered.extend([Some(("menu.tile.remove", Action::Remove(address()))), None]);
         if self.ivars().browser.has_room_for_sites() {
-            offered.push(Some(("Agregar un sitio…", Action::Edit(None))));
+            offered.push(Some(("menu.tile.add", Action::Edit(None))));
         }
         if self.ivars().browser.has_hidden_sites() {
-            offered.push(Some(("Volver a mostrar los que quitaste", Action::Restore)));
+            offered.push(Some(("menu.tile.restore", Action::Restore)));
         }
         let mut commands = Vec::new();
         let menu = NSMenu::new(self.mtm());
         let add = |title: &str, command: Command, commands: &mut Vec<Command>| {
             let item = NSMenuItem::new(self.mtm());
-            item.setTitle(&NSString::from_str(title));
+            item.setTitle(&say!(title));
             item.setTag(commands.len() as isize);
             // SAFETY: `TileButton` implements the action.
             unsafe {
@@ -202,7 +205,7 @@ impl TileButton {
         };
         if let Some(address) = Address::from_typed(&tile.address) {
             let open = Command::NewTab(Some(address));
-            add("Abrir en una pestaña nueva", open, &mut commands);
+            add("menu.tile.open", open, &mut commands);
             menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
         }
         for item in offered {

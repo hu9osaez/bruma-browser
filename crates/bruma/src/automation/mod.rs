@@ -3,6 +3,7 @@
 pub mod bookmarks;
 pub mod inner;
 pub mod strip;
+pub mod texts;
 
 use std::env;
 use std::ffi::{CString, c_char};
@@ -30,6 +31,7 @@ use objc2_foundation::{
 use objc2_web_kit::{WKContentWorld, WKWebViewConfiguration};
 use serde_json::{Value, json};
 
+use bruma_core::language::Language;
 use bruma_core::lasting::Privacy;
 
 use crate::browser::Browser;
@@ -37,7 +39,6 @@ use crate::browser::command::{Act, Command, Key, Request};
 use crate::downloads::row::describe;
 use crate::downloads::{self, Download, Reason};
 use crate::extensions;
-use crate::page::find::Finder;
 use crate::page::tab::Page;
 use crate::sites::blocker::{Source, Status};
 use crate::window::bar::BarButton;
@@ -67,6 +68,8 @@ pub struct Config {
     pub welcome: bool,
     /// Where this Mac says that it is: how far north and how far east. Without one it does not say.
     pub place: Option<(f64, f64)>,
+    /// The language of the system. The tests look for Spanish names when they do not say it.
+    pub language: Language,
 }
 
 impl Config {
@@ -116,6 +119,10 @@ impl Config {
             place: match config.get("place") {
                 Some(place) => Some((place[0].as_f64()?, place[1].as_f64()?)),
                 None => None,
+            },
+            language: match config.get("language") {
+                Some(language) => Language::named(language.as_str()?)?,
+                None => Language::Spanish,
             },
             answers: match config.get("answers") {
                 Some(port) => Some(port.as_u64()?.try_into().ok()?),
@@ -233,6 +240,17 @@ fn answer_line(browser: &Browser, line: &str, reply: mpsc::Sender<Value>) {
                 Ok(()) => inner::shown(browser),
                 Err(error) => json!({ "error": error }),
             }
+        }
+        Ok(Request::Texts(name)) => match name.map(|name| texts::press(browser, &name)) {
+            Some(Err(error)) => json!({ "error": error }),
+            _ => texts::shown(browser),
+        },
+        Ok(Request::PageMenu(point)) => {
+            if let Some((x, y)) = point {
+                browser.last_page_menu().take();
+                click_right(browser, NSPoint::new(x, y));
+            }
+            json!({ "menu": *browser.last_page_menu().borrow() })
         }
         Ok(Request::ExtensionsMenu(name)) => extensions_menu(browser, name.as_deref()),
         Ok(Request::Bookmarks(text)) => bookmarks::answer(browser, &text),
@@ -390,6 +408,23 @@ fn answer_line(browser: &Browser, line: &str, reply: mpsc::Sender<Value>) {
         Err(error) => json!({ "error": error }),
     };
     let _ = reply.send(answer);
+}
+
+/// WebKit makes the menu later. Such a run keeps its texts and does not open it, because it would wait for a person.
+fn click_right(browser: &Browser, point: NSPoint) {
+    let page = browser.view_of(&browser.page());
+    let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+        NSEventType::RightMouseDown,
+        page.convertPoint_toView(point, None),
+        NSEventModifierFlags::empty(),
+        NSProcessInfo::processInfo().systemUptime(),
+        browser.window().windowNumber(),
+        None,
+        0,
+        1,
+        1.0,
+    );
+    page.rightMouseDown(&event.expect("a mouse event"));
 }
 
 /// Goes straight to the page, because a window that is not active would swallow its first click.
@@ -682,8 +717,8 @@ fn state(browser: &Browser) -> Value {
         "floating": browser.floating_tab().map(|(index, _)| index),
         "dock": browser.dock().shown().map(|dock| json!({ "running": dock.running, "percent": dock.percent })),
         "covered": browser.window().attachedSheet().is_some(),
-        "finding": browser.used_finder().is_some_and(Finder::is_open),
-        "foundNothing": browser.used_finder().is_some_and(Finder::found_nothing),
+        "finding": browser.used_finder().is_some_and(|finder| finder.is_open()),
+        "foundNothing": browser.used_finder().is_some_and(|finder| finder.found_nothing()),
     })
 }
 

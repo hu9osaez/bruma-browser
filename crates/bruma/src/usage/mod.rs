@@ -17,6 +17,8 @@ use objc2::{msg_send, sel};
 use objc2_foundation::{NSArray, NSComparisonResult, NSString};
 use objc2_web_kit::WKWebView;
 
+use bruma_core::language::{self, Language};
+
 pub type Pid = c_int;
 
 const MB: f64 = 1024.0 * 1024.0;
@@ -337,7 +339,7 @@ pub fn total_text(bytes: u64) -> String {
 }
 
 pub fn cpu_text(cpu: Option<f64>) -> String {
-    cpu.map_or_else(|| "–".into(), |cpu| format!("{} %", number(cpu)))
+    cpu.map_or_else(|| "–".into(), |cpu| language::percent(number(cpu)))
 }
 
 /// Only small figures have a decimal.
@@ -352,7 +354,7 @@ fn number(value: f64) -> String {
 }
 
 fn decimals(value: f64) -> String {
-    format!("{value:.1}").replace('.', ",")
+    Language::now().tenths(value)
 }
 
 #[cfg(test)]

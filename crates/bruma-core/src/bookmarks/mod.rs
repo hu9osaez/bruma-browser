@@ -5,11 +5,13 @@
 pub mod file;
 pub mod import;
 
+use std::borrow::Cow;
 use std::cell::{Cell, Ref, RefCell};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
+use rust_i18n::t;
 use serde_json::{Value, json};
 
 use crate::address::without_password;
@@ -151,15 +153,15 @@ pub struct Tree {
 
 impl Default for Tree {
     fn default() -> Self {
-        let root = |id, name: &str| Node {
+        let root = |id, name: Cow<str>| Node {
             id,
             name: name.into(),
             kind: Kind::Folder(Vec::new()),
         };
         Self {
             roots: [
-                root(BAR, "Barra de marcadores"),
-                root(OTHER, "Otros marcadores"),
+                root(BAR, t!("bookmarks.bar")),
+                root(OTHER, t!("bookmarks.others")),
             ],
             next: OTHER.0 + 1,
         }
@@ -167,6 +169,13 @@ impl Default for Tree {
 }
 
 impl Tree {
+    /// Calls its own two folders as the language of now does.
+    pub fn name_roots(&mut self) {
+        for (root, new) in self.roots.iter_mut().zip(Self::default().roots) {
+            root.name = new.name;
+        }
+    }
+
     pub fn roots(&self) -> &[Node; 2] {
         &self.roots
     }

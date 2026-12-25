@@ -112,7 +112,7 @@ pub struct Article {
     rtl: bool,
     /// Already HTML.
     body: String,
-    minutes: usize,
+    pub minutes: usize,
 }
 
 impl Article {
@@ -141,12 +141,7 @@ impl Article {
     pub fn html(&self, style: &Style) -> String {
         let about = [&self.author, &self.date].map(|text| escaped(text));
         let mut about: Vec<_> = about.into_iter().filter(|text| !text.is_empty()).collect();
-        let unit = if self.minutes == 1 {
-            "minuto"
-        } else {
-            "minutos"
-        };
-        about.push(format!("{} {unit} de lectura", self.minutes));
+        about.push(reading_time(self.minutes));
         // Each in its own direction, for an article in Arabic with its date in Spanish.
         let about: Vec<_> = about
             .iter()
@@ -168,6 +163,16 @@ impl Article {
             body = self.body,
         )
     }
+}
+
+fn reading_time(minutes: usize) -> String {
+    many!("article.minutes", minutes)
+}
+
+/// Says the time in the language of now, in an article that is already open. It is the last thing under the title.
+pub fn time_script(minutes: usize) -> String {
+    let text = Value::from(reading_time(minutes));
+    format!("document.querySelector('header p bdi:last-child').textContent = {text}")
 }
 
 /// What a tag of the page becomes. `None` leaves only what it has inside.

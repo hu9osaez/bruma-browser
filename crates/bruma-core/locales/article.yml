@@ -1,0 +1,9 @@
+_version: 2
+article:
+  minutes:
+    one:
+      es: "%{count} minuto de lectura"
+      en: "%{count} min read"
+    other:
+      es: "%{count} minutos de lectura"
+      en: "%{count} min read"

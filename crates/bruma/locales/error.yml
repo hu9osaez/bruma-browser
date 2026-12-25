@@ -1,0 +1,62 @@
+_version: 2
+error:
+  stopped:
+    es: "La página dejó de funcionar."
+    en: "The page stopped working."
+  enter:
+    es: "Entrar de todos modos"
+    en: "Enter anyway"
+  title:
+    es: "No se puede abrir la página"
+    en: "The page cannot be opened"
+  retry:
+    es: "Reintentar"
+    en: "Try again"
+  certificate:
+    es: "El certificado de este servidor no es de confianza."
+    en: "The certificate of this server is not trusted."
+  certificate_detail:
+    es: "Es normal en un router o en otro aparato de tu red. En cualquier otro sitio, alguien podría leer lo que escribas. Si entras, Bruma lo recuerda hasta que la cierres."
+    en: "This is normal on a router or another device on your network. Anywhere else, someone could read what you type. If you enter, Bruma remembers it until you quit."
+  offline:
+    es: "No hay conexión a internet."
+    en: "There is no internet connection."
+  cut:
+    es: "Se cortó la conexión con el servidor."
+    en: "The connection to the server was lost."
+  slow:
+    es: "El servidor tardó demasiado en responder."
+    en: "The server took too long to answer."
+  no_server:
+    es: "No se encontró ningún servidor con ese nombre."
+    en: "No server with that name was found."
+  refused:
+    es: "No se pudo conectar con el servidor."
+    en: "Could not connect to the server."
+  redirects:
+    es: "La página lleva a otra demasiadas veces."
+    en: "The page redirects too many times."
+  bad_address:
+    es: "Bruma no puede abrir ese tipo de dirección."
+    en: "Bruma cannot open that kind of address."
+  bad_answer:
+    es: "El servidor dio una respuesta que no se entiende."
+    en: "The server gave an answer that makes no sense."
+  not_secure:
+    es: "No se pudo hacer una conexión segura con el servidor."
+    en: "Could not make a secure connection to the server."
+  own_certificate:
+    es: "El servidor pide un certificado que este Mac no tiene."
+    en: "The server asks for a certificate that this Mac does not have."
+  no_file:
+    es: "Ese archivo no existe."
+    en: "That file does not exist."
+  is_folder:
+    es: "Eso es una carpeta, no un archivo."
+    en: "That is a folder, not a file."
+  no_permission:
+    es: "Bruma no tiene permiso para leer ese archivo."
+    en: "Bruma does not have permission to read that file."
+  other:
+    es: "Falló sin decir por qué (%{domain} %{code})."
+    en: "It failed without saying why (%{domain} %{code})."

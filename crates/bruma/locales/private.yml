@@ -1,0 +1,23 @@
+_version: 2
+private:
+  cleared:
+    es: "Se borra al cerrar la última pestaña privada"
+    en: "Deleted when you close the last private tab"
+  cleared_detail:
+    es: "Las cookies, los datos de los sitios, los ajustes que cambies para un sitio y la lista de descargas. Lo que visitas no entra en el historial y estas pestañas no se pueden reabrir."
+    en: "Cookies, website data, the settings that you change for a site and the list of downloads. What you visit is not added to the history, and these tabs cannot be reopened."
+  stays:
+    es: "Se queda"
+    en: "What stays"
+  stays_detail:
+    es: "Los archivos que descargues. Tu red y los sitios que visitas pueden ver lo que haces."
+    en: "The files that you download. Your network and the sites that you visit can see what you do."
+  differs:
+    es: "Funciona distinto"
+    en: "What works differently"
+  differs_detail:
+    es: "Las extensiones no actúan aquí. El bloqueo de anuncios sí."
+    en: "Extensions do not work here. Ad blocking does."
+  title:
+    es: "Pestaña privada"
+    en: "Private tab"

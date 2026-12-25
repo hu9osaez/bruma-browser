@@ -10,6 +10,7 @@ use crate::address::Address;
 use crate::address::inner::Inner;
 use crate::article::{Look, Style};
 use crate::disk;
+use crate::language::Language;
 use crate::lasting::Lasting;
 use crate::search::Engine;
 use crate::sites::zooms::Zooms;
@@ -21,6 +22,8 @@ const WIDTH: f64 = 220.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
+    /// `None` follows the system.
+    pub language: Option<Language>,
     pub side: Side,
     /// Of the column, that keeps it while the tabs are at the top.
     pub width: f64,
@@ -114,6 +117,7 @@ pub struct City {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            language: None,
             side: Side::default(),
             width: WIDTH,
             sleep_after: Some(memory::IDLE),
@@ -187,7 +191,7 @@ impl Kept {
     }
 }
 
-/// `{"tabs": {"side": "top", "width": 220.0, "sleep_after": 300}, "sites": {"news.test": ["shows-ads"]}, "zoom": {"news.test": 1.21}, "bookmark_bar": false, "reader": {"look": "sepia", "size": 19, "serif": true}, "search": {"engine": "google", "suggests": true}, "home": {"button": true, "address": null, "start": "last-tabs"}, "city": {"name": "Santiago", "latitude": -33.4, "longitude": -70.7}, "welcomed": true, "pinned": null}`
+/// `{"language": null, "tabs": {"side": "top", "width": 220.0, "sleep_after": 300}, "sites": {"news.test": ["shows-ads"]}, "zoom": {"news.test": 1.21}, "bookmark_bar": false, "reader": {"look": "sepia", "size": 19, "serif": true}, "search": {"engine": "google", "suggests": true}, "home": {"button": true, "address": null, "start": "last-tabs"}, "city": {"name": "Santiago", "latitude": -33.4, "longitude": -70.7}, "welcomed": true, "pinned": null}`
 fn to_json(settings: &Settings) -> Value {
     let mut sites = Map::new();
     for (site, rule) in settings.sites.pairs() {
@@ -208,6 +212,7 @@ fn to_json(settings: &Settings) -> Value {
         |city| json!({ "name": city.name, "latitude": city.latitude, "longitude": city.longitude }),
     );
     json!({
+        "language": settings.language.map(Language::code),
         "tabs": {
             "side": side,
             "width": settings.width,
@@ -249,6 +254,7 @@ fn from_json(value: &Value) -> Option<Settings> {
     let zooms = value["zoom"].as_object().into_iter().flatten();
     let zooms = zooms.filter_map(|(site, zoom)| Some((site.clone(), zoom.as_f64()?)));
     Some(Settings {
+        language: value["language"].as_str().and_then(Language::named),
         side,
         width: tabs["width"].as_f64().unwrap_or(WIDTH),
         sleep_after: match tabs.get("sleep_after") {
@@ -328,6 +334,7 @@ mod tests {
         kept.change(|now| {
             (now.side, now.width, now.sleep_after) = (Side::Left, 230.0, None);
             now.shows_bookmarks = true;
+            now.language = Some(Language::English);
             let mut sites = Sites::default();
             sites.toggle("a.test", Rule::ShowsAds);
             sites.toggle("b.test", Rule::StaysAwake);
@@ -359,6 +366,7 @@ mod tests {
         assert_eq!((again.now().side, again.now().width), (Side::Left, 230.0));
         assert_eq!(again.now().sleep_after, None);
         assert!(again.now().shows_bookmarks);
+        assert_eq!(again.now().language, Some(Language::English));
         for (host, rule, has) in [
             ("a.test", Rule::ShowsAds, true),
             ("a.test", Rule::StaysAwake, true),
@@ -378,6 +386,7 @@ mod tests {
         fs::write(folder.join(FILE), before).unwrap();
         let old = Kept::read(&folder).unwrap();
         assert_eq!(old.now().sleep_after, Some(memory::IDLE));
+        assert_eq!(old.now().language, None);
         assert_eq!(
             (old.now().side, old.now().zooms.of("c.test")),
             (Side::Left, 1.0)

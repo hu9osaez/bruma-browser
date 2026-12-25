@@ -12,11 +12,11 @@ use block2::{DynBlock, RcBlock};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
-use objc2_app_kit::{NSAutoresizingMaskOptions, NSBeep};
+use objc2_app_kit::{NSAutoresizingMaskOptions, NSBeep, NSMenu};
 use objc2_foundation::*;
 use objc2_web_kit::*;
 
-use bruma_core::article::{Article, Change, Style};
+use bruma_core::article::{Article, Change, Style, time_script};
 use bruma_core::tabs::Placement;
 
 use crate::browser::Browser;
@@ -49,6 +49,7 @@ pub struct Ivars {
     url: Retained<NSURL>,
     view: Page,
     has_loaded: Cell<bool>,
+    minutes: usize,
 }
 
 impl Drop for Ivars {
@@ -102,6 +103,12 @@ define_class!(
 
     impl Reader {
         /// The same as in the pages.
+        #[unsafe(method(_webView:getContextMenuFromProposedMenu:forElement:userInfo:completionHandler:))]
+        fn page_menu(&self, _view: &WKWebView, menu: &NSMenu, _element: &AnyObject, _info: Option<&AnyObject>, done: &DynBlock<dyn Fn(*mut NSMenu)>) {
+            self.ivars().browser.show_page_menu(menu, done);
+        }
+
+        /// The same as in the pages.
         #[unsafe(method(_webView:contextMenuDidCreateDownload:))]
         fn menu_downloads(&self, _view: &WKWebView, download: &WKDownload) {
             self.ivars().browser.person_downloads(&self.ivars().page, download);
@@ -125,6 +132,7 @@ impl Reader {
             url,
             view,
             has_loaded: Cell::default(),
+            minutes: article.minutes,
         });
         // SAFETY: the signature of NSObject's initializer.
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
@@ -173,7 +181,11 @@ impl Reader {
     }
 
     fn restyle(&self, style: &Style) {
-        let code = NSString::from_str(&style.script());
+        self.run(&style.script());
+    }
+
+    fn run(&self, code: &str) {
+        let code = NSString::from_str(code);
         unsafe {
             self.view()
                 .evaluateJavaScript_inFrame_inContentWorld_completionHandler(
@@ -189,6 +201,18 @@ impl Reader {
 impl Browser {
     fn reader(&self, page: &WKWebView) -> Option<Retained<Reader>> {
         self.awake(page, |awake| awake.reader.clone()).flatten()
+    }
+
+    /// The articles that are open say how long they are in the language of now.
+    pub fn say_reading_times(&self) {
+        for reader in self
+            .tabs()
+            .0
+            .iter()
+            .filter_map(|tab| self.reader(tab.page()?))
+        {
+            reader.run(&time_script(reader.ivars().minutes));
+        }
     }
 
     pub fn is_reading(&self) -> bool {

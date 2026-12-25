@@ -159,12 +159,7 @@ impl Browser {
 impl BookmarkBar {
     fn new(browser: &Browser) -> Retained<Self> {
         let mtm = browser.mtm();
-        let nothing = NSTextField::labelWithString(
-            ns_string!(
-                "Los marcadores de esta barra aparecen aquí. Guarda una página con la estrella."
-            ),
-            mtm,
-        );
+        let nothing = NSTextField::labelWithString(&say!("bookmarks.bar_empty"), mtm);
         nothing.setTextColor(Some(&NSColor::secondaryLabelColor()));
         nothing.setFont(Some(&NSFont::systemFontOfSize(
             NSFont::smallSystemFontSize(),
@@ -174,7 +169,7 @@ impl BookmarkBar {
             holder: NSTitlebarAccessoryViewController::new(mtm),
             buttons: RefCell::default(),
             fits: Cell::new(0),
-            more: new_button(What::More, "»", "Más marcadores", mtm),
+            more: new_button(What::More, "»", &t!("bookmarks.more"), mtm),
             nothing,
         });
         let frame = NSRect::new(NSPoint::ZERO, NSSize::new(0.0, HEIGHT));
@@ -188,7 +183,7 @@ impl BookmarkBar {
         this.setAccessibilityElement(true);
         // SAFETY: the role is a constant of AppKit.
         this.setAccessibilityRole(Some(unsafe { NSAccessibilityToolbarRole }));
-        this.setAccessibilityLabel(Some(ns_string!("Barra de marcadores")));
+        this.setAccessibilityLabel(Some(&say!("bookmarks.bar")));
         iv.holder.setLayoutAttribute(NSLayoutAttribute::Bottom);
         iv.holder.setView(&this);
         this.place();

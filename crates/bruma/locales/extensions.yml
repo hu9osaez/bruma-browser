@@ -1,0 +1,116 @@
+_version: 2
+extensions:
+  not_in_private:
+    es: "Las extensiones no funcionan en las pestañas privadas"
+    en: "Extensions do not work in private tabs"
+  all_off:
+    es: "Todas las extensiones están desactivadas"
+    en: "All extensions are turned off"
+  unpin:
+    es: "Quitar %{name} de la barra"
+    en: "Unpin %{name} from the toolbar"
+  pin:
+    es: "Fijar %{name} en la barra"
+    en: "Pin %{name} to the toolbar"
+  manage:
+    es: "Administrar extensiones"
+    en: "Manage extensions"
+  version:
+    es: "Versión %{version}"
+    en: "Version %{version}"
+  install:
+    es: "Instalar"
+    en: "Install"
+  ask_install:
+    es: "¿Instalar «%{name}»?"
+    en: "Install “%{name}”?"
+  update:
+    es: "Actualizar"
+    en: "Update"
+  ask_update:
+    es: "¿Actualizar «%{name}»?"
+    en: "Update “%{name}”?"
+  update_detail:
+    es: "Recibe los datos y los permisos de la que ya tienes. Bruma no puede comprobar quién hizo el archivo."
+    en: "It gets the data and permissions of the one that you already have. Bruma cannot check who made the file."
+  replace:
+    es: "Reemplazar"
+    en: "Replace"
+  ask_replace:
+    es: "¿Reemplazar «%{old}» por «%{new}»?"
+    en: "Replace “%{old}” with “%{new}”?"
+  replace_detail:
+    es: "Este archivo dice ser «%{old}» con otro nombre. Si aceptas, recibe sus datos y sus permisos, y «%{old}» desaparece."
+    en: "This file claims to be “%{old}” with another name. If you accept, it gets its data and permissions, and “%{old}” goes away."
+  ask_remove:
+    es: "¿Quitar «%{name}»?"
+    en: "Remove “%{name}”?"
+  asks:
+    es: "«%{name}» pide permiso"
+    en: "“%{name}” asks for permission"
+  cannot_load:
+    es: "WebKit no pudo cargar la extensión."
+    en: "WebKit could not load the extension."
+  not_installed:
+    es: "No se pudo instalar la extensión"
+    en: "Could not install the extension"
+  remove_detail:
+    es: "También se borran los datos que guardó en este equipo."
+    en: "The data that it kept on this Mac is deleted too."
+  what:
+    es: "Las extensiones agregan funciones a Bruma, como guardar contraseñas u oscurecer las páginas. Son las mismas de Chrome, aunque no todas funcionan aquí."
+    en: "Extensions add features to Bruma, such as saving passwords or darkening pages. They are the same ones as in Chrome, although not all of them work here."
+  how:
+    es: "Bruma las instala desde un archivo .zip o .crx, o desde su carpeta. Muchos autores publican ese archivo en el sitio de su proyecto. En la Chrome Web Store puedes ver las que hay, pero su botón para agregarlas solo funciona en Chrome."
+    en: "Bruma installs them from a .zip or .crx file, or from their folder. Many authors publish that file on the site of their project. You can see what there is in the Chrome Web Store, but its button to add them only works in Chrome."
+  turn_on:
+    es: "Activar %{name}"
+    en: "Turn on %{name}"
+  details_of:
+    es: "Detalles de %{name}"
+    en: "Details of %{name}"
+  options:
+    es: "Opciones"
+    en: "Options"
+  options_of:
+    es: "Opciones de %{name}"
+    en: "Options of %{name}"
+  remove:
+    es: "Quitar…"
+    en: "Remove…"
+  remove_it:
+    es: "Quitar %{name}"
+    en: "Remove %{name}"
+  details:
+    es: "Detalles"
+    en: "Details"
+  hide_details:
+    es: "Ocultar detalles"
+    en: "Hide details"
+  uses:
+    es: "Usa %{mb} MB"
+    en: "Uses %{mb} MB"
+  install_file:
+    es: "Instalar extensión…"
+    en: "Install extension…"
+  empty:
+    es: "Todavía no tienes extensiones"
+    en: "You have no extensions yet"
+  off:
+    es: "Desactivada"
+    en: "Off"
+  loading:
+    es: "Cargando…"
+    en: "Loading…"
+  broken:
+    es: "No se pudo cargar"
+    en: "Could not load"
+  idle:
+    es: "En reposo"
+    en: "Idle"
+  choose_file:
+    es: "Elige el archivo .zip o .crx de una extensión de Chrome, o su carpeta."
+    en: "Choose the .zip or .crx file of a Chrome extension, or its folder."
+  install_chosen:
+    es: "Instalar…"
+    en: "Install…"

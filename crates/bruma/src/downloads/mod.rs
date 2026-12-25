@@ -32,10 +32,11 @@ use bruma_core::history::{address_to_keep, now};
 use bruma_core::lasting::{Lasting, Privacy};
 
 use crate::browser::Browser;
+use crate::page::failure;
 
 const NOT_THERE: &str = "no such download";
-const NOT_ASKED_FOR: &str = "La página la empezó sin que hicieras nada";
-const CANNOT_SAVE: &str = "No se pudo guardar el archivo";
+const NOT_ASKED_FOR: Why = Why::Known("downloads.not_asked_for");
+const CANNOT_SAVE: Why = Why::Known("downloads.cannot_save");
 /// How long the button of the bar stays after the last one ends.
 pub const STAYS: Duration = Duration::from_secs(5 * 60);
 
@@ -74,7 +75,28 @@ pub enum State {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Reason {
     Cancelled,
-    Failed(String),
+    Failed(Why),
+}
+
+/// Why one failed. It stays in the list, so it is said in the language of whoever reads it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Why {
+    /// The name of its text.
+    Known(&'static str),
+    /// The answer of the server.
+    Status(isize),
+    /// The words of the system.
+    Other(String),
+}
+
+impl Why {
+    pub fn text(&self) -> String {
+        match self {
+            Self::Known(name) => t!(*name).into(),
+            Self::Status(status) => t!("downloads.status", status = status).into(),
+            Self::Other(text) => text.clone(),
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -462,7 +484,7 @@ impl Downloads {
     }
 
     fn finish(&self, one: &Download) {
-        let path = one.path.clone().ok_or(CANNOT_SAVE.to_string());
+        let path = one.path.clone().ok_or(CANNOT_SAVE);
         match path.and_then(|path| self.give_name(one, path)) {
             Ok(path) => {
                 // The file of an older one with this name went away, and this one is not it.
@@ -485,7 +507,7 @@ impl Downloads {
     }
 
     /// Turns the file that is complete into the one that the person sees. Returns where it is.
-    fn give_name(&self, one: &Download, mut path: PathBuf) -> Result<PathBuf, String> {
+    fn give_name(&self, one: &Download, mut path: PathBuf) -> Result<PathBuf, Why> {
         let from = NSURL::from_file_path(unfinished(&path)).ok_or(CANNOT_SAVE)?;
         one.mark(&unfinished(&path));
         loop {
@@ -499,7 +521,7 @@ impl Downloads {
                     let free = self.free_path(folder, &one.name, one.id);
                     path = free.map_err(|_| CANNOT_SAVE)?;
                 }
-                Err(_) => return Err(CANNOT_SAVE.into()),
+                Err(_) => return Err(CANNOT_SAVE),
             }
         }
     }
@@ -577,7 +599,7 @@ impl Downloads {
                 let _ = fs::remove_file(set_aside(id));
                 unsafe { page.startDownloadUsingRequest_completionHandler(request, &started) };
             }
-            _ => self.stop(id, Reason::Failed(CANNOT_SAVE.into()), None),
+            _ => self.stop(id, Reason::Failed(CANNOT_SAVE), None),
         }
         Ok(())
     }
@@ -642,7 +664,7 @@ impl Downloads {
                 if let State::Asking(download, None) = &one.state {
                     unsafe { download.cancel(None) };
                 }
-                self.stop(one.id, Reason::Failed(NOT_ASKED_FOR.into()), None);
+                self.stop(one.id, Reason::Failed(NOT_ASKED_FOR), None);
             }
             return;
         }
@@ -708,7 +730,7 @@ impl Downloads {
         if let Some(Ok(())) = written {
             self.finish(&one);
         } else {
-            self.stop(one.id, Reason::Failed(CANNOT_SAVE.into()), None);
+            self.stop(one.id, Reason::Failed(CANNOT_SAVE), None);
         }
     }
 
@@ -941,21 +963,23 @@ fn sends_a_form(request: &NSURLRequest) -> bool {
 }
 
 /// What comes with an error is a page that explains it, and not the file.
-fn check(response: &NSURLResponse) -> Result<(), String> {
+fn check(response: &NSURLResponse) -> Result<(), Why> {
     let http = response.downcast_ref::<NSHTTPURLResponse>();
     match http.map(NSHTTPURLResponse::statusCode) {
-        Some(404 | 410) => Err("El archivo ya no está en el servidor".into()),
-        Some(status @ 400..) => Err(format!("El servidor respondió con el error {status}")),
+        Some(404 | 410) => Err(Why::Known("downloads.not_on_server")),
+        Some(status @ 400..) => Err(Why::Status(status)),
         _ => Ok(()),
     }
 }
 
 fn reason(error: &NSError) -> Reason {
     let is_url = error.domain().to_string() == "NSURLErrorDomain";
-    let text = match error.code() {
+    let why = match error.code() {
         code if is_url && code == NSURLErrorCancelled => return Reason::Cancelled,
-        code if is_url && code == NSURLErrorNotConnectedToInternet => "Sin conexión",
-        code if is_url && code == NSURLErrorNetworkConnectionLost => "Se cortó la conexión",
+        code if is_url && code == NSURLErrorNotConnectedToInternet => {
+            Why::Known("downloads.offline")
+        }
+        code if is_url && code == NSURLErrorNetworkConnectionLost => Why::Known("downloads.cut"),
         code if is_url
             && [
                 NSURLErrorTimedOut,
@@ -964,7 +988,7 @@ fn reason(error: &NSError) -> Reason {
             ]
             .contains(&code) =>
         {
-            "No se pudo conectar con el servidor"
+            Why::Known("downloads.no_server")
         }
         code if is_url
             && (NSURLErrorDownloadDecodingFailedToComplete..=NSURLErrorCannotCreateFile)
@@ -972,7 +996,7 @@ fn reason(error: &NSError) -> Reason {
         {
             CANNOT_SAVE
         }
-        _ => return Reason::Failed(error.localizedDescription().to_string()),
+        _ => Why::Other(failure::reason(error)),
     };
-    Reason::Failed(text.into())
+    Reason::Failed(why)
 }

@@ -13,6 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::vec::IntoIter;
 
+use rust_i18n::t;
 use serde_json::{Deserializer, Value};
 
 use self::files::Unread;
@@ -25,9 +26,8 @@ const LEVELS: usize = DEEPEST - 3;
 const MOST: usize = 100_000;
 /// How many bytes all their names and addresses have. A small file can say the same long address many times.
 const TEXT: usize = 16 * 1024 * 1024;
-/// What Chrome and Firefox bring from the phone of the person.
-const PHONE: &str = "Marcadores del teléfono";
-const NO_NAME: &str = "Carpeta sin nombre";
+/// The name for what Chrome and Firefox bring from the phone of the person.
+const PHONE: &str = "bookmarks.phone";
 
 /// One in the list of a browser.
 #[derive(Debug, PartialEq)]
@@ -108,7 +108,7 @@ impl Gathering {
                     if let Some((Some(name), _)) = open.pop() {
                         let inside = folders.pop().expect("one for each name");
                         let all = folders.last_mut().expect("the first one");
-                        add_folder(all, &name_or(name, NO_NAME), inside);
+                        add_folder(all, &name_or(name, "bookmarks.no_name"), inside);
                     }
                 }
             }
@@ -133,9 +133,10 @@ impl Gathering {
     }
 }
 
+/// `usual` is a text of ours.
 fn name_or(name: String, usual: &str) -> String {
     match name.trim() {
-        "" => usual.into(),
+        "" => t!(usual).into_owned(),
         _ => name,
     }
 }
@@ -210,7 +211,7 @@ pub struct Put {
 
 /// The folder for what comes from `browser`.
 pub fn folder_name(browser: &str) -> String {
-    clean(&format!("Importado de {browser}"))
+    clean(&t!("bookmarks.imported_from", browser = browser))
 }
 
 /// Adds what is not there yet. A page that is already kept stays only where it is, because the person may have moved it
@@ -286,59 +287,53 @@ pub fn report(all: &[(String, Outcome)]) -> String {
     });
     lines.extend(match (places.next(), places.next()) {
         (None, _) => None,
-        (Some((_, Place::Same)), _) => Some("Conservan las carpetas que tenían.".into()),
-        (Some((name, Place::Folder)), None) => Some(format!(
-            "Están en la carpeta «{}», dentro de «Otros marcadores».",
-            folder_name(name)
-        )),
-        _ => Some("Cada navegador tiene su carpeta dentro de «Otros marcadores».".into()),
+        (Some((_, Place::Same)), _) => Some(t!("bookmarks.report.same").into()),
+        (Some((name, Place::Folder)), None) => {
+            Some(t!("bookmarks.report.one_folder", folder = folder_name(name)).into())
+        }
+        _ => Some(t!("bookmarks.report.folders").into()),
     });
     lines.join("\n")
 }
 
 fn line(name: &str, outcome: Outcome) -> String {
-    let said = match outcome {
+    match outcome {
         Outcome::Put {
             put,
             is_cut,
             skipped,
             is_partial,
         } => {
-            let new: String = match (put.added, put.repeated) {
-                (0, _) => "ya tenías todos sus marcadores".into(),
-                (1, 0) => "llegó 1 marcador".into(),
-                (added, 0) => format!("llegaron {added} marcadores"),
-                (1, repeated) => format!("1 nuevo y {repeated} que ya tenías"),
-                (added, repeated) => format!("{added} nuevos y {repeated} que ya tenías"),
-            };
-            let cut = if is_cut {
-                ". Tiene más de los que caben, y el resto quedó fuera"
-            } else {
-                ""
-            };
-            let skipped = match skipped {
-                0 => String::new(),
-                1 => ". Uno quedó fuera porque su dirección no es una página".into(),
-                _ => format!(". {skipped} quedaron fuera porque sus direcciones no son páginas"),
-            };
-            let partial = if is_partial {
-                ". Uno de sus archivos está dañado, y lo que tenía quedó fuera"
-            } else {
-                ""
-            };
-            new + cut + &skipped + partial
+            let repeated = put.repeated;
+            let mut all: Vec<String> = vec![match (put.added, repeated) {
+                (0, _) => t!("bookmarks.report.had_all", browser = name).into(),
+                (added, 0) => many!("bookmarks.report.added", added, browser = name),
+                (added, _) => many!(
+                    "bookmarks.report.added_some",
+                    added,
+                    browser = name,
+                    repeated = repeated
+                ),
+            }];
+            if is_cut {
+                all.push(t!("bookmarks.report.cut").into());
+            }
+            if skipped > 0 {
+                all.push(many!("bookmarks.report.skipped", skipped));
+            }
+            if is_partial {
+                all.push(t!("bookmarks.report.partial").into());
+            }
+            all.join(" ")
         }
         Outcome::Empty {
             is_partial: true, ..
-        } => "uno de sus archivos está dañado, y en el otro no hay marcadores".into(),
-        Outcome::Empty { skipped: 0, .. } => "no tiene marcadores".into(),
-        Outcome::Empty { .. } => "ninguno de sus marcadores es una página".into(),
-        Outcome::Unread(Unread::Closed) => "macOS no deja que Bruma los lea".into(),
-        Outcome::Unread(Unread::Strange) => {
-            "no se pudieron leer. Cierra ese navegador y vuelve a intentarlo".into()
-        }
-    };
-    format!("{name}: {said}.")
+        } => t!("bookmarks.report.empty_partial", browser = name).into(),
+        Outcome::Empty { skipped: 0, .. } => t!("bookmarks.report.empty", browser = name).into(),
+        Outcome::Empty { .. } => t!("bookmarks.report.no_pages", browser = name).into(),
+        Outcome::Unread(Unread::Closed) => t!("bookmarks.report.closed", browser = name).into(),
+        Outcome::Unread(Unread::Strange) => t!("bookmarks.report.strange", browser = name).into(),
+    }
 }
 
 fn count(all: &[New]) -> usize {

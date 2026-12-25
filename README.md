@@ -54,6 +54,12 @@ La primera vez, Bruma saluda en una pestaña con tres pasos: dónde van las pest
 
 **Borrar lo que guardan los sitios:** el menú Historial y la ventana Configuración borran las cookies y los datos de un sitio o de todos. Lo que guardan las extensiones se queda. Una página abierta conserva lo suyo hasta que la recargas.
 
+## Idioma
+
+**Bruma habla español e inglés**, con las fechas y los números de cada uno. Usa el idioma del sistema: el primero de tu lista que sea español o inglés, y si no hay ninguno, inglés. En la configuración, «Idioma» elige otro y cambia al momento.
+
+Lo que escribe macOS, como los paneles para abrir y guardar, cambia la próxima vez que abras Bruma. Los nombres ya guardados, como los de tus carpetas, se quedan igual. Los sitios siguen recibiendo los idiomas del sistema.
+
 ## Búsqueda y página de inicio
 
 **La dirección busca con Google**, y en la configuración puedes elegir otro buscador. Mientras escribes, Bruma le manda ese texto al buscador para mostrar lo que otros buscan. Lo hace sin cookies, nunca en una pestaña privada y nunca con algo que parece una dirección. Se apaga con «Mostrar lo que otros buscan mientras escribes».
@@ -193,6 +199,7 @@ cargo run --release --example history -- <carpeta nueva> 100000   # el historial
 | `crates/` | El código, en cinco paquetes de Rust |
 | `bench/` | Medidores, páginas de prueba y presupuesto |
 | `tests/` | Lo que una persona puede observar en la app real |
+| `locales/` | Lo que macOS dice en nombre de Bruma, como el permiso para usar la cámara |
 | `research/` | Experimentos que justifican las decisiones. No es producto |
 | `vendor/` | Código de otros, sin cambios |
 
@@ -200,7 +207,7 @@ cargo run --release --example history -- <carpeta nueva> 100000   # el historial
 |---|---|---|
 | [`bruma-core`](crates/bruma-core) | Lo que Bruma sabe y decide: direcciones, pestañas, sesión, historial, marcadores y ajustes | De nada de la ventana ni de WebKit |
 | [`bruma-blocking`](crates/bruma-blocking) | Convierte las listas de filtros en reglas de WebKit y saca los anuncios que un sitio mezcla con su contenido | `bruma-core` y `adblock` |
-| [`bruma-extensions`](crates/bruma-extensions) | Lee, revisa y guarda los paquetes de las extensiones | |
+| [`bruma-extensions`](crates/bruma-extensions) | Lee, revisa y guarda los paquetes de las extensiones | `bruma-core` |
 | [`bruma-paint`](crates/bruma-paint) | Muestra lo que dibuja GPUI sin usar la GPU | `gpui` |
 | [`bruma`](crates/bruma) | La app: la ventana, las pestañas y lo que se ve en ellas | De los cuatro anteriores |
 
@@ -212,11 +219,23 @@ Dentro de [`crates/bruma/src`](crates/bruma/src) hay una carpeta por tema, y la 
 - **`start/`** es la pestaña nueva: el buscador, los sitios, el clima y el fondo.
 - **`page/`** es una pestaña y todo lo que su página le pide a la persona. `sleep.rs` la duerme y `reopen.rs` la devuelve.
 - **`bookmarks/`, `history/`, `downloads/`, `extensions/`, `reader/`, `private/`, `sites/`, `settings/` y `usage/`** tienen cada función completa, con sus ventanas.
+- **`language.rs`** elige el idioma y vuelve a escribir lo que está abierto.
 - **`automation/`** es la puerta de las pruebas.
 
 Dos reglas que el código hace cumplir: `bruma-core` no puede usar AppKit ni WebKit, y todo lo que se escribe en el disco sobre una pestaña pasa por `lasting.rs`, que una pestaña privada no cruza.
 
-Las pruebas usan `bruma --automation`, que recibe una orden por línea y responde en JSON. Ese modo nunca usa tus datos: guarda las sesiones solo en memoria.
+**Los textos** están en la carpeta `locales` de cada paquete, un archivo por tema. Para agregar uno, escribe la frase completa en los dos idiomas:
+
+```yaml
+# crates/bruma/locales/downloads.yml
+  more:
+    es: "¿Permitir que %{site} descargue más archivos?"
+    en: "Allow %{site} to download more files?"
+```
+
+En el código, `t!("downloads.more", site = name)` da el texto y `say!` lo da como lo recibe AppKit. Si cambia con una cantidad, el texto tiene `one` y `other`, y se pide con `many!("history.remove", count)`. `cargo test -p bruma-core --test texts` falla si falta un idioma, si sobra un texto, si el código pide uno que no existe o si quedó uno escrito en el código.
+
+Las pruebas usan `bruma --automation`, que recibe una orden por línea y responde en JSON. Ese modo nunca usa tus datos: guarda las sesiones solo en memoria. Habla español, salvo que la prueba pida otro idioma.
 
 ## Código de otros
 

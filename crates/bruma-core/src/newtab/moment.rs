@@ -1,28 +1,44 @@
 //! What the new tab says about the time.
 
+use std::borrow::Cow;
+
+use rust_i18n::t;
+
+/// The texts with the names of the days.
 const DAYS: [&str; 7] = [
-    "domingo",
-    "lunes",
-    "martes",
-    "miércoles",
-    "jueves",
-    "viernes",
-    "sábado",
+    "calendar.weekday.sunday",
+    "calendar.weekday.monday",
+    "calendar.weekday.tuesday",
+    "calendar.weekday.wednesday",
+    "calendar.weekday.thursday",
+    "calendar.weekday.friday",
+    "calendar.weekday.saturday",
 ];
 const MONTHS: [&str; 12] = [
-    "enero",
-    "febrero",
-    "marzo",
-    "abril",
-    "mayo",
-    "junio",
-    "julio",
-    "agosto",
-    "septiembre",
-    "octubre",
-    "noviembre",
-    "diciembre",
+    "calendar.month.january",
+    "calendar.month.february",
+    "calendar.month.march",
+    "calendar.month.april",
+    "calendar.month.may",
+    "calendar.month.june",
+    "calendar.month.july",
+    "calendar.month.august",
+    "calendar.month.september",
+    "calendar.month.october",
+    "calendar.month.november",
+    "calendar.month.december",
 ];
+
+/// Of the one with this number, where January is 1.
+pub fn month_name(month: usize) -> Cow<'static, str> {
+    name(&MONTHS, month)
+}
+
+fn name(names: &[&'static str], number: usize) -> Cow<'static, str> {
+    let index = number.checked_sub(1);
+    let name = index.and_then(|index| names.get(index));
+    name.map_or(Cow::Borrowed(""), |name| t!(*name))
+}
 
 /// A time where the person is. The weekday starts with 1 for Sunday, as in a calendar of macOS, and the month with 1 too.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -47,23 +63,20 @@ impl Moment {
     }
 
     pub fn date(&self) -> String {
-        let name = |names: &[&'static str], number: usize| {
-            let index = number.checked_sub(1);
-            index.and_then(|index| names.get(index).copied())
-        };
-        let day = name(&DAYS, self.weekday).unwrap_or_default();
-        let month = name(&MONTHS, self.month).unwrap_or_default();
+        let day = name(&DAYS, self.weekday);
+        // Spanish writes it in lower case, and here it starts a line.
         let mut letters = day.chars();
         let first = letters.next().into_iter().flat_map(char::to_uppercase);
         let day: String = first.chain(letters).collect();
-        format!("{day}, {} de {month}", self.day)
+        let month = month_name(self.month);
+        t!("calendar.day", weekday = day, day = self.day, month = month).into()
     }
 
-    pub fn greeting(&self) -> &'static str {
+    pub fn greeting(&self) -> Cow<'static, str> {
         match self.hour {
-            5..12 => "Buenos días",
-            12..20 => "Buenas tardes",
-            _ => "Buenas noches",
+            5..12 => t!("newtab.greeting.morning"),
+            12..20 => t!("newtab.greeting.afternoon"),
+            _ => t!("newtab.greeting.night"),
         }
     }
 

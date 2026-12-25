@@ -1,0 +1,23 @@
+_version: 2
+question:
+  asks:
+    es: "%{who} pregunta:"
+    en: "%{who} asks:"
+  says:
+    es: "%{who} dice:"
+    en: "%{who} says:"
+  open_in_app:
+    es: "¿Abrir este enlace en «%{app}»?"
+    en: "Open this link in “%{app}”?"
+  this_page:
+    es: "esta página"
+    en: "this page"
+  embedded:
+    es: "un contenido incrustado en %{page}"
+    en: "content embedded in %{page}"
+  stop:
+    es: "No mostrar más"
+    en: "Stop Showing"
+  no_app:
+    es: "Ninguna app puede abrir este enlace"
+    en: "No app can open this link"

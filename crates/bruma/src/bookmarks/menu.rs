@@ -109,7 +109,7 @@ impl Menus {
 
     /// Puts the two folders at the end of the menu of the bookmarks.
     pub fn fill_menu_bar(&self, app: &NSApplication) {
-        let title = NSString::from_str(menu::BOOKMARKS_MENU);
+        let title = say!(menu::BOOKMARKS_MENU);
         let menu = app.mainMenu().and_then(|bar| bar.itemWithTitle(&title));
         let Some(menu) = menu.and_then(|item| item.submenu()) else {
             return;
@@ -151,12 +151,12 @@ impl Menus {
         if inside.is_empty() {
             // Without an action nobody can choose it.
             let nothing = NSMenuItem::new(self.mtm());
-            nothing.setTitle(ns_string!("Vacía"));
+            nothing.setTitle(&say!("menu.bookmark.empty"));
             menu.addItem(&nothing);
         }
         if inside.iter().any(|node| !node.is_folder()) {
             menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
-            menu.addItem(&self.new_item("Abrir todas en pestañas", sel!(openAll:), id));
+            menu.addItem(&self.new_item(&t!("menu.bookmark.open_all"), sel!(openAll:), id));
         }
     }
 
@@ -203,23 +203,23 @@ impl Menus {
         self.ivars().offered.take();
         if let Some((id, is_folder)) = node {
             if is_folder {
-                self.offer(&menu, "Abrir todas en pestañas", Action::OpenAll(id));
+                self.offer(&menu, &t!("menu.bookmark.open_all"), Action::OpenAll(id));
             } else {
                 self.offer(
                     &menu,
-                    "Abrir en una pestaña nueva",
+                    &t!("menu.bookmark.open_new_tab"),
                     Action::Open(id, Behind::Yes),
                 );
             }
             menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
-            self.offer(&menu, "Editar…", Action::Edit(id));
-            self.offer(&menu, "Quitar", Action::Remove(vec![id]));
+            self.offer(&menu, &t!("menu.bookmark.edit"), Action::Edit(id));
+            self.offer(&menu, &t!("menu.bookmark.remove"), Action::Remove(vec![id]));
             menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
         }
         let folder = Action::NewFolder(String::new(), BAR);
-        self.offer(&menu, "Nueva carpeta", folder);
-        self.offer(&menu, "Mostrar todos los marcadores", Action::ShowAll);
-        self.offer(&menu, "Ocultar la barra de marcadores", Action::ToggleBar);
+        self.offer(&menu, &t!("menu.bookmark.new_folder"), folder);
+        self.offer(&menu, &t!("menu.bookmark.show_all"), Action::ShowAll);
+        self.offer(&menu, &t!("menu.bookmark.hide_bar"), Action::ToggleBar);
         menu
     }
 
@@ -244,22 +244,22 @@ impl Menus {
             menu.addItem(&item);
         };
         if is_folder {
-            self.offer(&menu, "Abrir todas en pestañas", Action::OpenAll(id));
+            self.offer(&menu, &t!("menu.bookmark.open_all"), Action::OpenAll(id));
         } else {
-            in_window("Abrir", sel!(openSelected:));
-            in_window("Abrir en una pestaña nueva", sel!(openInNewTabs:));
+            in_window(&t!("menu.bookmark.open"), sel!(openSelected:));
+            in_window(&t!("menu.bookmark.open_new_tab"), sel!(openInNewTabs:));
         }
         menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
         if !stays {
-            in_window("Cambiar el nombre", sel!(editName:));
+            in_window(&t!("menu.bookmark.rename"), sel!(editName:));
         }
         if !is_folder {
-            in_window("Cambiar la dirección", sel!(editAddress:));
+            in_window(&t!("menu.bookmark.edit_address"), sel!(editAddress:));
         }
-        in_window("Nueva carpeta", sel!(newFolder:));
+        in_window(&t!("menu.bookmark.new_folder"), sel!(newFolder:));
         if !stays {
             menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
-            self.offer(&menu, "Quitar", Action::Remove(chosen));
+            self.offer(&menu, &t!("menu.bookmark.remove"), Action::Remove(chosen));
         }
         menu
     }
@@ -287,7 +287,10 @@ impl Menus {
 
 pub fn folder_image() -> Option<Retained<NSImage>> {
     let name = ns_string!("folder");
-    NSImage::imageWithSystemSymbolName_accessibilityDescription(name, Some(ns_string!("Carpeta")))
+    NSImage::imageWithSystemSymbolName_accessibilityDescription(
+        name,
+        Some(&say!("bookmarks.folder")),
+    )
 }
 
 fn mark(item: &NSMenuItem) -> Mark {

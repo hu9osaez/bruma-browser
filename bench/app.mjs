@@ -18,10 +18,10 @@ export function temporary(name) {
 }
 
 /** `disclaim` makes Bruma responsible for its own helpers; without it macOS charges them to the terminal. */
-export function start(config, urls, stdio) {
+export function start({ exe = EXE, ...config }, urls, stdio) {
   const env = { ...process.env };
   if (config.extensions) fs.mkdirSync(env.CFFIXED_USER_HOME = path.join(config.extensions, 'home'), { recursive: true });
-  return spawn(`${build}disclaim`, [EXE, '--automation', JSON.stringify(config), ...urls], { stdio, env });
+  return spawn(`${build}disclaim`, [exe, '--automation', JSON.stringify(config), ...urls], { stdio, env });
 }
 
 /** The time is for a busy computer: with every suite at once, a process took 16 s to end. */
@@ -31,6 +31,7 @@ export async function until(what, check, ms = 30_000) {
 }
 
 /** `config`: `proxy` is a local port that answers for every site. `blocking` is `{ store, lists }`: a folder for the compiled rules and the URLs of the filter lists.
+ *  `language` is the one of the system, `es` or `en`: without it Bruma speaks Spanish. `exe` is another build, and Bruma does not get it.
  *  `profile` is a folder for what the run keeps for the next one, like its tabs.
  *  `keeps_data` keeps the data of the pages next to the one of the extensions, as in a person's run. Only with `extensions`.
  *  `extensions` is a folder for the installed extensions. WebKit keeps their data under the home folder, so such a run gets a home of its own inside it. */

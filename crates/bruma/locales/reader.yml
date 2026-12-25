@@ -1,0 +1,50 @@
+_version: 2
+reader:
+  size:
+    es: "%{size} puntos"
+    en: "%{size} points"
+  smaller:
+    es: "Letra más pequeña"
+    en: "Smaller text"
+  bigger:
+    es: "Letra más grande"
+    en: "Bigger text"
+  look:
+    es: "Aspecto de la lectura"
+    en: "Reader appearance"
+  leave:
+    es: "Salir del modo lectura"
+    en: "Hide reader"
+  enter:
+    es: "Modo lectura"
+    en: "Show reader"
+  system:
+    es: "Sistema"
+    en: "System"
+  light:
+    es: "Claro"
+    en: "Light"
+  sepia:
+    es: "Sepia"
+    en: "Sepia"
+  dark:
+    es: "Oscuro"
+    en: "Dark"
+  colors:
+    es: "Colores"
+    en: "Colors"
+  serif:
+    es: "Con serifa"
+    en: "Serif"
+  sans:
+    es: "Sin serifa"
+    en: "Sans serif"
+  font:
+    es: "Letra"
+    en: "Font"
+  text_size:
+    es: "Tamaño de la letra"
+    en: "Text size"
+  size_name:
+    es: "Tamaño"
+    en: "Size"

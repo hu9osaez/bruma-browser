@@ -54,12 +54,13 @@ impl Browser {
         if is_stopped == Some(true) {
             return answer(None);
         }
-        let verb = if question.can_refuse {
-            "pregunta"
+        let who = at_start(site(frame));
+        let title = if question.can_refuse {
+            t!("question.asks", who = who)
         } else {
-            "dice"
+            t!("question.says", who = who)
         };
-        let title = format!("{} {verb}:", at_start(site(frame)));
+        let title = title.into();
         let question = Own::new(Question { title, ..question });
         let asking = page.retain();
         self.when_in_front(page, move |this, can| {
@@ -68,7 +69,7 @@ impl Browser {
             }
             let (alert, field) = this.alert_with_field(&question.borrow());
             if this.awake(&asking, |awake| awake.dialogs.next()) == Some(true) {
-                alert.addButtonWithTitle(ns_string!("No mostrar más"));
+                alert.addButtonWithTitle(&say!("question.stop"));
             }
             let stop = 1 + usize::from(question.can_refuse);
             let shown = this.retain();
@@ -123,7 +124,7 @@ impl Browser {
         alert.setInformativeText(&NSString::from_str(&detail));
         alert.addButtonWithTitle(&NSString::from_str(question.accept));
         if question.can_refuse {
-            let cancel = alert.addButtonWithTitle(ns_string!("Cancelar"));
+            let cancel = alert.addButtonWithTitle(&say!("common.cancel"));
             // AppKit does this on its own only for a button in the language of the system.
             cancel.setKeyEquivalent(ns_string!("\u{1b}"));
         }
@@ -163,11 +164,15 @@ impl Browser {
             .map(|path| NSFileManager::defaultManager().displayNameAtPath(&path));
         let question = Question {
             title: match &app {
-                Some(app) => format!("¿Abrir este enlace en «{app}»?"),
-                None => "Ninguna app puede abrir este enlace".into(),
+                Some(app) => t!("question.open_in_app", app = app).into(),
+                None => t!("question.no_app").into(),
             },
             detail: &detail,
-            accept: if app.is_some() { "Abrir" } else { "Aceptar" },
+            accept: &if app.is_some() {
+                t!("common.open")
+            } else {
+                t!("common.accept")
+            },
             can_refuse: app.is_some(),
             field: None,
         };
@@ -223,10 +228,8 @@ impl Browser {
     pub fn choose_extension(&self) {
         let panel = NSOpenPanel::openPanel(self.mtm());
         panel.setCanChooseDirectories(true);
-        panel.setMessage(Some(ns_string!(
-            "Elige el archivo .zip o .crx de una extensión de Chrome, o su carpeta."
-        )));
-        panel.setPrompt(Some(ns_string!("Instalar…")));
+        panel.setMessage(Some(&say!("extensions.choose_file")));
+        panel.setPrompt(Some(&say!("extensions.install_chosen")));
         let (this, chosen) = (self.retain(), panel.clone());
         let done = RcBlock::new(move |response| {
             let file = chosen.URL().and_then(|url| url.to_file_path());
@@ -289,15 +292,15 @@ pub fn site(frame: &WKFrameInfo) -> String {
     let own = unsafe { name(&origin.host().to_string(), origin.port()) };
     own.unwrap_or_else(|| {
         if unsafe { frame.isMainFrame() } {
-            return "esta página".into();
+            return t!("question.this_page").into();
         }
         let url = unsafe { frame.webView() }.and_then(|page| url_on_screen(&page));
         let around = url.and_then(|url| {
             let port = url.port().map_or(0, |port| port.integerValue());
             name(&url.host()?.to_string(), port)
         });
-        let around = around.unwrap_or_else(|| "esta página".into());
-        format!("un contenido incrustado en {around}")
+        let around = around.unwrap_or_else(|| t!("question.this_page").into());
+        t!("question.embedded", page = around).into()
     })
 }
 

@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use bruma_core::address::Address;
 use bruma_core::article::{Change, Look};
+use bruma_core::language::Language;
 use bruma_core::search::Engine;
 use bruma_core::settings::Start;
 use bruma_core::sites::Rule;
@@ -69,6 +70,8 @@ pub enum Command {
     /// What Bruma opens with from the next time.
     StartWith(Start),
     SearchWith(Engine),
+    /// `None` is the one of the system.
+    Speak(Option<Language>),
     /// Whether the engine gets what somebody types in the address, to say what others look for.
     ToggleSuggestions,
     Reload,
@@ -180,6 +183,10 @@ pub enum Request {
     Size(f64, f64),
     /// What the page of Bruma in front shows, after doing something in it.
     Inner(Act),
+    /// All the texts of the menu bar and of the open windows, after pressing something in one of them.
+    Texts(Option<String>),
+    /// What the menu of a right click has at a point of the page, in CSS pixels. Without one, what the last had.
+    PageMenu(Option<(f64, f64)>),
     /// What the bar and the panel have of the extensions, after pressing something in the panel.
     ExtensionsMenu(Option<String>),
     /// What there is of the bookmarks, after doing something with them.
@@ -306,6 +313,12 @@ impl Request {
             "history" => Ok(Self::History(rest.into())),
             "inner" => parse_act(rest)
                 .ok_or("inner [press <name>|write <text>|accept|choose <name> | <item>]".into()),
+            "texts" => Ok(Self::Texts(rest.strip_prefix("press ").map(Into::into))),
+            "page-menu" => {
+                let point = rest.split_once(' ');
+                let point = point.and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)));
+                Ok(Self::PageMenu(point))
+            }
             "extensions-menu" => Ok(Self::ExtensionsMenu(
                 (!rest.is_empty()).then(|| rest.into()),
             )),
@@ -514,6 +527,10 @@ fn parse_command(text: &str) -> Result<Command, String> {
         "search-with" => {
             Command::SearchWith(Engine::named(argument).ok_or("search-with <engine>")?)
         }
+        "speak" => Command::Speak(match argument {
+            "system" => None,
+            code => Some(Language::named(code).ok_or("speak <system|es|en>")?),
+        }),
         "toggle-suggestions" => Command::ToggleSuggestions,
         "reload" => Command::Reload,
         "reload-without-cache" => Command::ReloadWithoutCache,

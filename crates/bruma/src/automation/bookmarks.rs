@@ -5,7 +5,7 @@ use std::path::Path;
 use objc2::MainThreadOnly;
 use objc2::rc::Retained;
 use objc2_app_kit::{NSApplication, NSMenu, NSMenuDelegate};
-use objc2_foundation::{NSInteger, NSString};
+use objc2_foundation::NSInteger;
 use serde_json::{Value, json};
 
 use bruma_core::bookmarks::to_json;
@@ -110,7 +110,7 @@ fn nothing() -> Value {
 /// One of the two folders of the menu bar, with what it has when it opens.
 fn open_folder(browser: &Browser, index: usize) -> Option<Retained<NSMenu>> {
     let app = NSApplication::sharedApplication(browser.window().mtm());
-    let title = NSString::from_str(BOOKMARKS_MENU);
+    let title = say!(BOOKMARKS_MENU);
     let menu = app.mainMenu()?.itemWithTitle(&title)?.submenu()?;
     let folders = menu.itemArray();
     let mut folders = folders.iter().filter_map(|item| item.submenu());

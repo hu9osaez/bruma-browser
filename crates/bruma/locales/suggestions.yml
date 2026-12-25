@@ -1,0 +1,17 @@
+_version: 2
+suggestions:
+  is_kept:
+    es: "marcador"
+    en: "bookmark"
+  search_for:
+    es: "%{text}, buscar"
+    en: "%{text}, search"
+  bookmark:
+    es: "Marcador"
+    en: "Bookmark"
+  search:
+    es: "Buscar"
+    en: "Search"
+  title:
+    es: "Sugerencias"
+    en: "Suggestions"

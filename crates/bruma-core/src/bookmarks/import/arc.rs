@@ -33,7 +33,7 @@ pub(super) fn read(file: &[u8]) -> Option<Imported> {
             inside.extend(gathering.gather(table.open(list), |id| table.open(id)));
         }
         let name = space["title"].as_str().unwrap_or_default().into();
-        spaces.push((name_or(name, "Espacio"), inside));
+        spaces.push((name_or(name, "bookmarks.space"), inside));
     }
     spaces.retain(|(_, inside)| !inside.is_empty());
     let mut other = Vec::new();

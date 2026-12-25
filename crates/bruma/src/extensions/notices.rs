@@ -19,6 +19,7 @@ use objc2_foundation::*;
 use objc2_user_notifications::*;
 use serde_json::{Value, json};
 
+use bruma_core::language;
 use bruma_extensions::package::{Id, Package};
 
 use crate::browser::Browser;
@@ -88,7 +89,7 @@ impl Notice {
             .into_iter()
             .chain(items)
             .chain([option("contextMessage")])
-            .chain(progress.map(|part| format!("{part} %")))
+            .chain(progress.map(language::percent))
             .filter(|line| !line.trim().is_empty());
         let buttons = list("buttons").unwrap_or_default().into_iter();
         let title = option("title");

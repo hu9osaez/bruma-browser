@@ -115,9 +115,9 @@ impl Editor {
             tree.get(id).is_some_and(|node| node.is_folder())
         };
         let title = match (is_new, is_folder) {
-            (true, _) => ns_string!("Marcador guardado"),
-            (false, false) => ns_string!("Editar marcador"),
-            (false, true) => ns_string!("Editar carpeta"),
+            (true, _) => &say!("bookmarks.saved"),
+            (false, false) => &say!("bookmarks.edit"),
+            (false, true) => &say!("bookmarks.edit_folder"),
         };
         let this = Self::alloc(mtm).set_ivars(Ivars {
             browser: browser.retain(),
@@ -158,8 +158,8 @@ impl Editor {
         iv.title.setFont(Some(&bold));
         put(&iv.title, EDGE, line(0.0), WIDTH - 2.0 * EDGE);
         let rows: [(&NSString, &NSControl, f64); 2] = [
-            (ns_string!("Nombre"), &iv.name, line(1.0)),
-            (ns_string!("Carpeta"), &iv.choice, line(2.0)),
+            (&say!("bookmarks.name"), &iv.name, line(1.0)),
+            (&say!("bookmarks.folder"), &iv.choice, line(2.0)),
         ];
         for (text, control, y) in rows {
             let label = NSTextField::labelWithString(text, mtm);
@@ -175,8 +175,8 @@ impl Editor {
             iv.choice.setTarget(Some(self));
             iv.choice.setAction(Some(sel!(folderChosen:)));
             (
-                HandButton::new("Quitar", self, sel!(remove:), mtm),
-                HandButton::main("Listo", self, sel!(done:), mtm),
+                HandButton::new(&t!("common.remove"), self, sel!(remove:), mtm),
+                HandButton::main(&t!("common.done"), self, sel!(done:), mtm),
             )
         };
         put(&remove, EDGE, EDGE, 84.0);

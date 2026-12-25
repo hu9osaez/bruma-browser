@@ -1,5 +1,11 @@
 //! What Bruma knows and decides, without a window or a page. Nothing here may use AppKit or WebKit.
 
+#[macro_use]
+pub mod language;
+
+rust_i18n::i18n!("locales", fallback = "en");
+test_in_spanish!();
+
 pub mod address;
 pub mod article;
 pub mod bookmarks;

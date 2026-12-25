@@ -14,18 +14,9 @@ use crate::ui::layout::{Ground, activate, column, label, middle, note};
 pub const SYMBOL: &str = "sunglasses.fill";
 const WIDTH: f64 = 440.0;
 const PARTS: [(&str, &str); 3] = [
-    (
-        "Se borra al cerrar la última pestaña privada",
-        "Las cookies, los datos de los sitios, los ajustes que cambies para un sitio y la lista de descargas. Lo que visitas no entra en el historial y estas pestañas no se pueden reabrir.",
-    ),
-    (
-        "Se queda",
-        "Los archivos que descargues. Tu red y los sitios que visitas pueden ver lo que haces.",
-    ),
-    (
-        "Funciona distinto",
-        "Las extensiones no actúan aquí. El bloqueo de anuncios sí.",
-    ),
+    ("private.cleared", "private.cleared_detail"),
+    ("private.stays", "private.stays_detail"),
+    ("private.differs", "private.differs_detail"),
 ];
 
 /// The page of an empty private tab. It knows nothing of the person: no sites of theirs, no place and no picture.
@@ -43,7 +34,11 @@ impl PrivatePage {
             content.addArrangedSubview(&image);
             content.setCustomSpacing_afterView(12.0, &image);
         }
-        let title = label("Pestaña privada", &NSFont::boldSystemFontOfSize(22.0), mtm);
+        let title = label(
+            &t!("private.title"),
+            &NSFont::boldSystemFontOfSize(22.0),
+            mtm,
+        );
         content.addArrangedSubview(&title);
         content.setCustomSpacing_afterView(18.0, &title);
         let (field, search) = SearchField::new(browser);
@@ -55,8 +50,8 @@ impl PrivatePage {
             .constraintEqualToAnchor(&content.widthAnchor())]);
         let size = NSFont::systemFontSize();
         for (name, detail) in PARTS {
-            let name = label(name, &NSFont::boldSystemFontOfSize(size), mtm);
-            let detail = note(detail, mtm);
+            let name = label(&t!(name), &NSFont::boldSystemFontOfSize(size), mtm);
+            let detail = note(&t!(detail), mtm);
             content.addArrangedSubview(&name);
             content.addArrangedSubview(&detail);
             content.setCustomSpacing_afterView(16.0, &detail);

@@ -1,0 +1,35 @@
+_version: 2
+stays:
+  in_use:
+    es: "la estás usando"
+    en: "you are using it"
+  loading:
+    es: "todavía está cargando"
+    en: "it is still loading"
+  cannot_return:
+    es: "su página no se puede volver a cargar igual"
+    en: "its page cannot be loaded again as it is"
+  call:
+    es: "usa la cámara o el micrófono"
+    en: "it uses the camera or the microphone"
+  full_screen:
+    es: "está en pantalla completa"
+    en: "it is in full screen"
+  sound:
+    es: "está sonando"
+    en: "it is playing sound"
+  floating:
+    es: "tiene un video flotando"
+    en: "it has a floating video"
+  inspected:
+    es: "tiene abierto el inspector"
+    en: "its inspector is open"
+  linked:
+    es: "ella y otra pestaña se necesitan, como al iniciar sesión"
+    en: "it and another tab need each other, as when signing in"
+  unsent:
+    es: "tiene texto que se perdería"
+    en: "it has text that would be lost"
+  asking:
+    es: "tiene una pregunta para ti"
+    en: "it has a question for you"

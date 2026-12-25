@@ -230,14 +230,14 @@ impl DownloadsPage {
     pub fn new(browser: &Browser) -> Retained<Self> {
         let mtm = browser.mtm();
         let search = NSSearchField::new(mtm);
-        let list = List::new("Descargas", mtm);
+        let list = List::new(&t!("common.downloads"), mtm);
         let nothing = label("", &NSFont::systemFontOfSize(NSFont::systemFontSize()), mtm);
         nothing.setTextColor(Some(&NSColor::secondaryLabelColor()));
         // The button needs the page, which does not exist yet.
-        let clear = HandButton::new("Vaciar la lista", &NSObject::new(), sel!(clear:), mtm);
-        clear.setToolTip(Some(ns_string!("Los archivos se quedan donde están")));
+        let clear = HandButton::new(&t!("downloads.clear"), &NSObject::new(), sel!(clear:), mtm);
+        clear.setToolTip(Some(&say!("downloads.clear_help")));
         let scroll = NSScrollView::new(mtm);
-        let ground = Layout::with_list("Descargas", &[&search, &clear], &scroll, mtm);
+        let ground = Layout::with_list(&t!("common.downloads"), &[&search, &clear], &scroll, mtm);
         let this = Self::alloc(mtm).set_ivars(Ivars {
             browser: browser.retain(),
             hands: Hands::new(browser),
@@ -262,7 +262,7 @@ impl DownloadsPage {
             iv.clear.setTarget(Some(self));
             iv.search.setDelegate(Some(ProtocolObject::from_ref(self)));
         }
-        let hint = ns_string!("Buscar por nombre o sitio");
+        let hint = &say!("downloads.search");
         iv.search.setPlaceholderString(Some(hint));
         iv.search.setAccessibilityLabel(Some(hint));
         let width = iv.search.widthAnchor();
@@ -326,10 +326,10 @@ impl DownloadsPage {
         let iv = self.ivars();
         let chosen = self.selected().and_then(|row| self.file(row));
         iv.nothing.setHidden(!lines.is_empty());
-        iv.nothing.setStringValue(if iv.search.isHidden() {
-            ns_string!("Aquí aparecen los archivos que descargas.")
+        iv.nothing.setStringValue(&*if iv.search.isHidden() {
+            say!("downloads.empty")
         } else {
-            ns_string!("Ninguna descarga tiene esas palabras.")
+            say!("downloads.none_found")
         });
         let is_chosen = |line: &Line| {
             line.file()

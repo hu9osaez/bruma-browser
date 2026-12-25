@@ -24,7 +24,6 @@ const ROW: f64 = 30.0;
 const ICON: NSSize = NSSize::new(18.0, 18.0);
 /// Between an icon and the name.
 const ROOM: f64 = 8.0;
-const PRIVATE: &str = "Las extensiones no funcionan en las pestañas privadas";
 const BADGE_HEIGHT: f64 = 15.0;
 
 pub struct Ivars {
@@ -145,8 +144,12 @@ impl ExtensionsMenu {
         let button = self.button();
         let name = NSString::from_str(DEFAULT_ICON);
         let icon = NSImage::imageWithSystemSymbolName_accessibilityDescription(&name, None);
-        let label = if is_private { PRIVATE } else { "Extensiones" };
-        button.dress(icon.as_deref(), &NSString::from_str(label));
+        let label = if is_private {
+            t!("extensions.not_in_private")
+        } else {
+            t!("menu.extensions.title")
+        };
+        button.dress(icon.as_deref(), &NSString::from_str(&label));
         // It still opens the panel, which says it too.
         let color = is_private.then(NSColor::tertiaryLabelColor);
         button.setContentTintColor(color.as_deref());
@@ -194,13 +197,12 @@ impl ExtensionsMenu {
             old.removeFromSuperview();
         }
         let says = if is_private {
-            Some(PRIVATE)
+            Some(t!("extensions.not_in_private"))
         } else {
-            rows.is_empty()
-                .then_some("Todas las extensiones están desactivadas")
+            rows.is_empty().then(|| t!("extensions.all_off"))
         };
         if let Some(says) = says {
-            let says = note(says, mtm);
+            let says = note(&says, mtm);
             let holder = NSStackView::new(mtm);
             holder.setEdgeInsets(NSEdgeInsets {
                 top: 6.0,
@@ -223,7 +225,7 @@ impl ExtensionsMenu {
             let view = before.objectAtIndex(index);
             panel.content.setCustomSpacing_afterView(6.0, &view);
         }
-        let manage = HandButton::wide("Administrar extensiones", None, self, sel!(manage:), mtm);
+        let manage = HandButton::wide(&t!("extensions.manage"), None, self, sel!(manage:), mtm);
         add(panel, &manage);
         panel.content.layoutSubtreeIfNeeded();
         panel.popover.setContentSize(panel.content.fittingSize());
@@ -236,9 +238,9 @@ impl ExtensionsMenu {
         let open = HandButton::wide(&row.name, icon.as_deref(), self, sel!(press:), mtm);
         open.setEnabled(row.is_enabled);
         let (symbol, label) = if row.is_pinned {
-            ("pin.fill", format!("Quitar {} de la barra", row.name))
+            ("pin.fill", t!("extensions.unpin", name = row.name))
         } else {
-            ("pin", format!("Fijar {} en la barra", row.name))
+            ("pin", t!("extensions.pin", name = row.name))
         };
         let pin = HandButton::symbol(symbol, &label, self, sel!(pin:), mtm);
         let color = if row.is_pinned {

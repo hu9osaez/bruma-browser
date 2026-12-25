@@ -1,0 +1,78 @@
+_version: 2
+bookmarks:
+  bar:
+    es: "Barra de marcadores"
+    en: "Bookmarks Bar"
+  others:
+    es: "Otros marcadores"
+    en: "Other Bookmarks"
+  no_name:
+    es: "Carpeta sin nombre"
+    en: "Untitled Folder"
+  imported:
+    es: "Importados"
+    en: "Imported"
+  imported_from:
+    es: "Importado de %{browser}"
+    en: "Imported from %{browser}"
+  phone:
+    es: "Marcadores del teléfono"
+    en: "Mobile Bookmarks"
+  space:
+    es: "Espacio"
+    en: "Space"
+  report:
+    had_all:
+      es: "%{browser}: ya tenías todos sus marcadores."
+      en: "%{browser}: you already had all its bookmarks."
+    added:
+      one:
+        es: "%{browser}: llegó %{count} marcador."
+        en: "%{browser}: %{count} bookmark added."
+      other:
+        es: "%{browser}: llegaron %{count} marcadores."
+        en: "%{browser}: %{count} bookmarks added."
+    added_some:
+      one:
+        es: "%{browser}: %{count} nuevo y %{repeated} que ya tenías."
+        en: "%{browser}: %{count} new and %{repeated} you already had."
+      other:
+        es: "%{browser}: %{count} nuevos y %{repeated} que ya tenías."
+        en: "%{browser}: %{count} new and %{repeated} you already had."
+    cut:
+      es: "Tiene más de los que caben, y el resto quedó fuera."
+      en: "It has more than Bruma can keep, so the rest were left out."
+    skipped:
+      one:
+        es: "Uno quedó fuera porque su dirección no es una página."
+        en: "One was left out because its address is not a page."
+      other:
+        es: "%{count} quedaron fuera porque sus direcciones no son páginas."
+        en: "%{count} were left out because their addresses are not pages."
+    partial:
+      es: "Uno de sus archivos está dañado, y lo que tenía quedó fuera."
+      en: "One of its files is damaged, so what it had was left out."
+    empty_partial:
+      es: "%{browser}: uno de sus archivos está dañado, y en el otro no hay marcadores."
+      en: "%{browser}: one of its files is damaged, and the other has no bookmarks."
+    empty:
+      es: "%{browser}: no tiene marcadores."
+      en: "%{browser}: it has no bookmarks."
+    no_pages:
+      es: "%{browser}: ninguno de sus marcadores es una página."
+      en: "%{browser}: none of its bookmarks is a page."
+    closed:
+      es: "%{browser}: macOS no deja que Bruma los lea."
+      en: "%{browser}: macOS doesn’t let Bruma read them."
+    strange:
+      es: "%{browser}: no se pudieron leer. Cierra ese navegador y vuelve a intentarlo."
+      en: "%{browser}: they couldn’t be read. Quit that browser and try again."
+    same:
+      es: "Conservan las carpetas que tenían."
+      en: "They keep the folders they had."
+    one_folder:
+      es: "Están en la carpeta «%{folder}», dentro de «Otros marcadores»."
+      en: "They are in the folder “%{folder}”, inside “Other Bookmarks”."
+    folders:
+      es: "Cada navegador tiene su carpeta dentro de «Otros marcadores»."
+      en: "Each browser has its own folder inside “Other Bookmarks”."

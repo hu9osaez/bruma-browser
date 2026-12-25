@@ -113,7 +113,8 @@ impl Browser {
         let title = unsafe { page.title() }.filter(|title| !title.is_empty());
         let title = title.map(|title| title.to_string());
         let name = title.or_else(|| blocker::site(url.as_deref()));
-        let name = format!("{}.pdf", name.as_deref().unwrap_or("Página"));
+        let unnamed = t!("page.unnamed");
+        let name = format!("{}.pdf", name.as_deref().unwrap_or(&unnamed));
         let (this, asking) = (self.retain(), page.clone());
         let privacy = self.privacy_of(page);
         let made = RcBlock::new(move |pdf: *mut NSData, _error: *mut NSError| {
@@ -128,9 +129,9 @@ impl Browser {
 
     fn say_not_exported(&self, page: &Page) {
         let question = Question {
-            title: "No se puede exportar esta página".into(),
-            detail: ns_string!("Prueba con Imprimir, que también puede guardar un PDF."),
-            accept: "Aceptar",
+            title: t!("page.cannot_export").into(),
+            detail: &say!("page.cannot_export_detail"),
+            accept: &t!("common.accept"),
             can_refuse: false,
             field: None,
         };

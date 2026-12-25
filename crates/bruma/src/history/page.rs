@@ -262,18 +262,23 @@ impl HistoryPage {
     pub fn new(browser: &Browser) -> Retained<Self> {
         let mtm = browser.mtm();
         let search = NSSearchField::new(mtm);
-        let list = List::new("Páginas visitadas", mtm);
+        let list = List::new(&t!("history.visited"), mtm);
         let nothing = label("", &NSFont::systemFontOfSize(NSFont::systemFontSize()), mtm);
         nothing.setTextColor(Some(&NSColor::secondaryLabelColor()));
         // The controls need the page, which does not exist yet.
         let nobody = NSObject::new();
         let button = |title: &str, action| HandButton::new(title, nobody.as_ref(), action, mtm);
         let (remove, clear) = (
-            button("Quitar", sel!(removeSelected:)),
-            button("Borrar historial…", sel!(clear:)),
+            button(&t!("common.remove"), sel!(removeSelected:)),
+            button(&t!("history.clear"), sel!(clear:)),
         );
         let scroll = NSScrollView::new(mtm);
-        let ground = Layout::with_list("Historial", &[&search, &remove, &clear], &scroll, mtm);
+        let ground = Layout::with_list(
+            &t!("common.history"),
+            &[&search, &remove, &clear],
+            &scroll,
+            mtm,
+        );
         let this = Self::alloc(mtm).set_ivars(Ivars {
             browser: browser.retain(),
             ground,
@@ -300,7 +305,7 @@ impl HistoryPage {
         }
         // SAFETY: the field does not keep its delegate.
         unsafe { iv.search.setDelegate(Some(ProtocolObject::from_ref(self))) };
-        let hint = ns_string!("Buscar en el historial");
+        let hint = &say!("history.search");
         iv.search.setPlaceholderString(Some(hint));
         iv.search.setAccessibilityLabel(Some(hint));
         let width = iv
@@ -346,10 +351,7 @@ impl HistoryPage {
         let chosen = iv.list.numberOfSelectedRows();
         iv.remove.setHidden(chosen == 0);
         iv.clear.setHidden(chosen > 0);
-        let title = match chosen {
-            1 => "Quitar 1 página".into(),
-            n => format!("Quitar {n} páginas"),
-        };
+        let title = many!("history.remove", chosen);
         iv.remove.setTitle(&NSString::from_str(&title));
     }
 
@@ -385,10 +387,10 @@ impl HistoryPage {
         let is_empty = iv.lines.borrow().is_empty();
         iv.nothing.setHidden(!is_empty);
         iv.nothing
-            .setStringValue(if iv.search.stringValue().is_empty() {
-                ns_string!("Aquí aparecen las páginas que visitas.")
+            .setStringValue(&*if iv.search.stringValue().is_empty() {
+                say!("history.empty")
             } else {
-                ns_string!("Ninguna página tiene esas palabras.")
+                say!("history.none_found")
             });
         iv.list.reloadData();
         iv.list.hover_again();
@@ -511,7 +513,11 @@ impl HistoryPage {
             view.setImage(icon.or_else(globe).as_deref());
         }
         let buttons = parts.check.iter().chain(&parts.quiet);
-        for (button, what) in buttons.zip(["Elegir", "Abrir en otra pestaña", "Quitar"]) {
+        for (button, what) in buttons.zip([
+            t!("history.choose"),
+            t!("history.open"),
+            t!("common.remove"),
+        ]) {
             let text = format!("{what}: {}", page.name());
             button.setAccessibilityLabel(Some(&NSString::from_str(&text)));
         }
@@ -549,10 +555,10 @@ impl HistoryPage {
         let quiet = vec![
             button(
                 "plus.square.on.square",
-                "Abrir en otra pestaña",
+                &t!("history.open"),
                 sel!(openBehind:),
             ),
-            button("xmark", "Quitar del historial", sel!(removeRow:)),
+            button("xmark", &t!("history.forget"), sel!(removeRow:)),
         ];
 
         let row = NSStackView::new(mtm);

@@ -33,9 +33,9 @@ const RECENT: usize = 10;
 const MENU_TITLE: usize = 60;
 /// What to delete, in the order of the question.
 const SPANS: [(&str, Span); 3] = [
-    ("La última hora", Span::Hour),
-    ("Hoy", Span::Today),
-    ("Todo", Span::All),
+    ("history.last_hour", Span::Hour),
+    ("history.today", Span::Today),
+    ("history.all", Span::All),
 ];
 
 /// What `Browser` keeps for the history.
@@ -179,11 +179,9 @@ impl Browser {
         self.inner_changed(Inner::History);
         if !is_deleted {
             let question = Question {
-                title: "No se pudo borrar el historial".into(),
-                detail: ns_string!(
-                    "Puede que el disco esté lleno. Libera espacio y vuelve a intentarlo."
-                ),
-                accept: "Aceptar",
+                title: t!("history.cannot_clear").into(),
+                detail: &say!("history.cannot_clear_detail"),
+                accept: &t!("common.accept"),
                 can_refuse: false,
                 field: None,
             };
@@ -194,18 +192,16 @@ impl Browser {
     pub fn ask_to_clear_history(&self) {
         let mtm = self.mtm();
         let alert = NSAlert::new(mtm);
-        alert.setMessageText(ns_string!("¿Qué parte del historial quieres borrar?"));
-        alert.setInformativeText(ns_string!(
-            "Las páginas se borran de este Mac y no se pueden recuperar. Se quedan las cookies, los demás datos de los sitios, la lista de descargas y las pestañas abiertas con sus páginas anteriores."
-        ));
-        alert.addButtonWithTitle(ns_string!("Borrar"));
-        let cancel = alert.addButtonWithTitle(ns_string!("Cancelar"));
+        alert.setMessageText(&say!("history.ask_clear"));
+        alert.setInformativeText(&say!("history.ask_clear_detail"));
+        alert.addButtonWithTitle(&say!("common.clear"));
+        let cancel = alert.addButtonWithTitle(&say!("common.cancel"));
         cancel.setKeyEquivalent(ns_string!("\u{1b}"));
         let choice = NSPopUpButton::new(mtm);
         for (title, _) in SPANS {
-            choice.addItemWithTitle(&NSString::from_str(title));
+            choice.addItemWithTitle(&say!(title));
         }
-        choice.setAccessibilityLabel(Some(ns_string!("Parte del historial")));
+        choice.setAccessibilityLabel(Some(&say!("history.part")));
         choice.setFrameSize(NSSize::new(230.0, 26.0));
         alert.setAccessoryView(Some(&choice));
         let this = self.retain();
@@ -219,7 +215,7 @@ impl Browser {
 
     /// Puts the last pages at the end of the menu of the history whenever it opens.
     pub fn show_visits_in_menu(&self, app: &NSApplication) {
-        let title = NSString::from_str(menu::HISTORY_MENU);
+        let title = say!(menu::HISTORY_MENU);
         let menu = app.mainMenu().and_then(|bar| bar.itemWithTitle(&title));
         let Some(menu) = menu.and_then(|item| item.submenu()) else {
             return;

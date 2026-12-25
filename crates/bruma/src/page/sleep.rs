@@ -1,6 +1,7 @@
 //! Puts tabs to sleep: the page and its process go away, and `Browser::page` brings them back.
 //! Losing something is much worse than keeping a tab awake, so any doubt keeps it.
 
+use std::borrow::Cow;
 use std::cell::RefCell;
 use std::mem;
 use std::ptr;
@@ -47,19 +48,19 @@ pub enum Stays {
 
 impl Stays {
     /// The end of a sentence about the tab.
-    pub fn text(self) -> &'static str {
+    pub fn text(self) -> Cow<'static, str> {
         match self {
-            Self::InUse => "la estás usando",
-            Self::Loading => "todavía está cargando",
-            Self::CannotReturn => "su página no se puede volver a cargar igual",
-            Self::Call => "usa la cámara o el micrófono",
-            Self::FullScreen => "está en pantalla completa",
-            Self::Sound => "está sonando",
-            Self::Floating => "tiene un video flotando",
-            Self::Inspected => "tiene abierto el inspector",
-            Self::Linked => "ella y otra pestaña se necesitan, como al iniciar sesión",
-            Self::Unsent => "tiene texto que se perdería",
-            Self::Asking => "tiene una pregunta para ti",
+            Self::InUse => t!("stays.in_use"),
+            Self::Loading => t!("stays.loading"),
+            Self::CannotReturn => t!("stays.cannot_return"),
+            Self::Call => t!("stays.call"),
+            Self::FullScreen => t!("stays.full_screen"),
+            Self::Sound => t!("stays.sound"),
+            Self::Floating => t!("stays.floating"),
+            Self::Inspected => t!("stays.inspected"),
+            Self::Linked => t!("stays.linked"),
+            Self::Unsent => t!("stays.unsent"),
+            Self::Asking => t!("stays.asking"),
         }
     }
 }

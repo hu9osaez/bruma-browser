@@ -3,7 +3,7 @@
 //!
 //! The panel never gets the keyboard. The field keeps it, and what its keys do comes here first.
 
-use std::cell::{Cell, OnceCell, RefCell};
+use std::cell::{Cell, RefCell};
 
 use block2::RcBlock;
 use objc2::rc::Retained;
@@ -21,6 +21,7 @@ use bruma_core::search::read_suggestions;
 use crate::ask::Asked;
 use crate::browser::Browser;
 use crate::browser::command::Command;
+use crate::ui::spoken::Spoken;
 
 /// How many pages to show, and how many of them are for the history when the bookmarks have something too.
 const MOST: usize = 6;
@@ -42,7 +43,7 @@ pub struct Suggestions {
     typing: RefCell<Option<Typing>>,
     /// Whether the change of the text comes from here and not from a person.
     is_filling: Cell<bool>,
-    panel: OnceCell<Retained<Panel>>,
+    panel: Spoken<Retained<Panel>>,
 }
 
 /// A row of the panel.
@@ -353,9 +354,9 @@ impl Browser {
         is_filling.set(false);
     }
 
-    fn suggestions_panel(&self) -> &Panel {
+    fn suggestions_panel(&self) -> Retained<Panel> {
         let panel = &self.suggestions().panel;
-        panel.get_or_init(|| Panel::new(self))
+        panel.get_or_make(|| Panel::new(self))
     }
 }
 
@@ -513,7 +514,7 @@ impl Panel {
         table.setRowHeight(ROW_HEIGHT);
         table.setIntercellSpacing(NSSize::ZERO);
         table.setRefusesFirstResponder(true);
-        table.setAccessibilityLabel(Some(ns_string!("Sugerencias")));
+        table.setAccessibilityLabel(Some(&say!("suggestions.title")));
         back.addSubview(&table);
 
         let this = Self::alloc(mtm).set_ivars(Ivars {
@@ -574,10 +575,14 @@ impl Panel {
         if let Some(row) = selected {
             let text = match &rows[row] {
                 Suggested::Page(page) => {
-                    let kept = if page.is_kept { ", marcador" } else { "" };
-                    format!("{}, {}{kept}", page.name(), short(&page.address))
+                    let text = format!("{}, {}", page.name(), short(&page.address));
+                    if page.is_kept {
+                        format!("{text}, {}", t!("suggestions.is_kept"))
+                    } else {
+                        text
+                    }
                 }
-                Suggested::Search(text) => format!("{text}, buscar"),
+                Suggested::Search(text) => t!("suggestions.search_for", text = text).into(),
             };
             say(&text, browser.window());
         }
@@ -599,14 +604,19 @@ impl Panel {
         let (symbol, kind, title, address) = match row {
             Suggested::Page(page) => {
                 let (symbol, kind) = match page.is_kept {
-                    true => ("star.fill", "Marcador"),
-                    false => ("clock", "Historial"),
+                    true => ("star.fill", t!("suggestions.bookmark")),
+                    false => ("clock", t!("common.history")),
                 };
                 let has_title = !page.title.is_empty();
                 let address = has_title.then(|| short(&page.address));
                 (symbol, kind, page.name(), address)
             }
-            Suggested::Search(text) => ("magnifyingglass", "Buscar", text.as_str(), None),
+            Suggested::Search(text) => (
+                "magnifyingglass",
+                t!("suggestions.search"),
+                text.as_str(),
+                None,
+            ),
         };
         let label = |text: &str| {
             let label = NSTextField::labelWithString(&NSString::from_str(text), mtm);
@@ -621,7 +631,7 @@ impl Panel {
         address.setContentCompressionResistancePriority_forOrientation(300.0, across);
         title.setContentHuggingPriority_forOrientation(400.0, across);
         let cell = NSTableCellView::new(mtm);
-        add_symbol(&cell, symbol, kind);
+        add_symbol(&cell, symbol, &kind);
         cell.addSubview(&title);
         cell.addSubview(&address);
         NSLayoutConstraint::activateConstraints(&NSArray::from_retained_slice(&[

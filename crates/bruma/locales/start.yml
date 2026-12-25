@@ -1,0 +1,44 @@
+_version: 2
+start:
+  edit_site:
+    es: "Editar el sitio"
+    en: "Edit the site"
+  add_site:
+    es: "Agregar un sitio"
+    en: "Add a site"
+  needs_address:
+    es: "Escribe una dirección, como ejemplo.com."
+    en: "Type an address, such as example.com."
+  address:
+    es: "Dirección"
+    en: "Address"
+  name:
+    es: "Nombre (opcional)"
+    en: "Name (optional)"
+  save:
+    es: "Guardar"
+    en: "Save"
+  choose_picture_for:
+    es: "Elige una imagen para la nueva pestaña."
+    en: "Choose a picture for the new tab."
+  choose:
+    es: "Elegir"
+    en: "Choose"
+  background:
+    es: "Fondo"
+    en: "Background"
+  choose_picture:
+    es: "Elegir una imagen…"
+    en: "Choose a picture…"
+  background_of:
+    es: "Fondo de la nueva pestaña"
+    en: "Background of the new tab"
+  search:
+    es: "Buscar con %{engine} o escribir una dirección"
+    en: "Search with %{engine} or type an address"
+  add:
+    es: "Agregar"
+    en: "Add"
+  options_of:
+    es: "Opciones de %{name}"
+    en: "Options of %{name}"

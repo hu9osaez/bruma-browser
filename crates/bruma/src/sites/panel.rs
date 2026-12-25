@@ -102,7 +102,7 @@ impl SitePanel {
         self.add(&iv.site);
         self.add(&iv.reason);
         for (index, (line, rule)) in iv.lines.iter().zip(Rule::SWITCHES).enumerate() {
-            let name = NSString::from_str(title(rule));
+            let name = NSString::from_str(&title(rule));
             let text = NSStackView::new(mtm);
             text.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
             text.setAlignment(NSLayoutAttribute::Leading);
@@ -126,7 +126,7 @@ impl SitePanel {
         let separator = NSBox::new(mtm);
         separator.setBoxType(NSBoxType::Separator);
         self.add(&separator);
-        let all = HandButton::link("Todos los sitios…", self, sel!(showAll:), mtm);
+        let all = HandButton::link(&t!("sites.all"), self, sel!(showAll:), mtm);
         iv.content.addArrangedSubview(&all);
 
         // The popover lets through what is behind it, and over a white page nobody could read white text.
@@ -167,6 +167,10 @@ impl SitePanel {
     }
 
     /// Opens the panel under `button`, or closes it.
+    pub fn close(&self) {
+        self.ivars().popover.close();
+    }
+
     pub fn toggle(&self, button: &NSView) {
         let iv = self.ivars();
         if iv.popover.isShown() {
@@ -196,17 +200,15 @@ impl SitePanel {
         let page = browser.page();
         let site = browser.site_of(&page);
         let is_preparing = browser.blocking(&page) == Status::Preparing;
-        let name = site.as_deref().unwrap_or("Sin sitio");
-        iv.site.setStringValue(&NSString::from_str(name));
+        let name = site.clone().unwrap_or_else(|_| t!("sites.none").into());
+        iv.site.setStringValue(&NSString::from_str(&name));
         let privacy = browser.privacy_of(&page);
         let reason = match &site {
-            Err(reason) => reason,
-            Ok(_) if privacy == Privacy::Private => {
-                "Lo que cambies aquí dura hasta que cierres la última pestaña privada."
-            }
-            Ok(_) => "",
+            Err(reason) => t!(*reason),
+            Ok(_) if privacy == Privacy::Private => t!("sites.private_detail"),
+            Ok(_) => "".into(),
         };
-        show(&iv.reason, reason);
+        show(&iv.reason, &reason);
         for (line, rule) in iv.lines.iter().zip(Rule::SWITCHES) {
             let waits = rule == Rule::ShowsAds && is_preparing;
             let on = site.as_ref().is_ok_and(|site| {
@@ -216,16 +218,16 @@ impl SitePanel {
             line.switch.setEnabled(site.is_ok() && !waits);
             let quirk = site.as_deref().ok().and_then(quirks::of);
             let detail = match (rule, quirk) {
-                (Rule::ShowsAds, _) if waits => "Preparando las listas de bloqueo…",
-                (Rule::ShowsAds, _) => "",
-                (Rule::StaysAwake, _) => "Sus páginas nunca se duermen.",
-                (Rule::OpensWindows, _) => "Las que abre sin que hagas nada.",
-                (_, Some(quirk)) => quirk.reason,
-                (_, None) => "Para sitios que rechazan a Bruma.",
+                (Rule::ShowsAds, _) if waits => t!("sites.preparing"),
+                (Rule::ShowsAds, _) => "".into(),
+                (Rule::StaysAwake, _) => t!("sites.keep_awake_detail"),
+                (Rule::OpensWindows, _) => t!("sites.allow_windows_detail"),
+                (_, Some(quirk)) => quirk.reason(),
+                (_, None) => t!("sites.as_chrome_detail"),
             };
-            show(&line.detail, detail);
+            show(&line.detail, &detail);
             line.switch
-                .setAccessibilityHelp(Some(&NSString::from_str(detail)));
+                .setAccessibilityHelp(Some(&NSString::from_str(&detail)));
         }
         iv.content.layoutSubtreeIfNeeded();
         iv.popover.setContentSize(iv.content.fittingSize());

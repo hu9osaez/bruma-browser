@@ -180,8 +180,7 @@ pub struct NewTab(Retained<NewTabView>);
 
 impl NewTab {
     pub fn new(browser: &Browser) -> Self {
-        let shared = browser.start().view.get_or_init(|| Self::draw(browser));
-        Self(shared.clone())
+        Self(browser.start().view.get_or_make(|| Self::draw(browser)))
     }
 
     fn draw(browser: &Browser) -> Retained<NewTabView> {
@@ -352,12 +351,11 @@ impl NewTabView {
     }
 
     fn new_paint(&self) -> Retained<HandPopUp> {
-        const NAME: &str = "Fondo";
         let drawn = Background::DRAWN.map(Background::title);
-        let titles = [NAME]
+        let titles = [t!("start.background")]
             .into_iter()
             .chain(drawn)
-            .chain(["Elegir una imagen…"]);
+            .chain([t!("start.choose_picture")]);
         let paint = HandPopUp::new(titles, self, sel!(paint:), self.mtm());
         paint.setPullsDown(true);
         paint.setBezelStyle(NSBezelStyle::AccessoryBar);
@@ -368,7 +366,7 @@ impl NewTabView {
         {
             cell.setArrowPosition(NSPopUpArrowPosition::NoArrow);
         }
-        paint.setAccessibilityLabel(Some(ns_string!("Fondo de la nueva pestaña")));
+        paint.setAccessibilityLabel(Some(&say!("start.background_of")));
         let image =
             NSImage::imageWithSystemSymbolName_accessibilityDescription(ns_string!("photo"), None);
         if let Some(name) = paint.itemAtIndex(0) {
