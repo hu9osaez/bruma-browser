@@ -80,7 +80,8 @@
 
   /** YouTube makes who takes out its ads wait as long as they last. It does not when it is asked as for a preview, which has none,
    *  so an answer with ads gets the video of a second one. All else stays, like the addresses that keep the history of the person. */
-  const again = own.find(rule => rule.do === 'again'), ask = fetch, Request = window.Request;
+  const again = own.find(rule => rule.do === 'again'), ask = fetch, Request = window.Request, { open } = XMLHttpRequest.prototype;
+  const PLAYER = '/youtubei/v1/player?prettyPrint=false';
   const isAgain = again ? matcher(again.url) : () => false;
   const join = (first, second) => {
     if (second.playabilityStatus?.status !== 'OK' || second.videoDetails?.videoId !== first.videoDetails?.videoId || again.sign in second || !second.streamingData) return;
@@ -92,7 +93,7 @@
   const improve = first => {
     if (!isObject(first) || !(again.sign in first)) return;
     const get = name => window.ytcfg?.get?.(name), request = new XMLHttpRequest();
-    request.open('POST', '/youtubei/v1/player?prettyPrint=false', false);
+    apply(open, request, ['POST', PLAYER, false]);
     request.setRequestHeader('content-type', 'application/json');
     request.setRequestHeader('x-goog-visitor-id', get('VISITOR_DATA') ?? '');
     request.send(stringify({
@@ -104,12 +105,15 @@
   /** `request` is a copy of what the page sent, which may be compressed. */
   const askAgain = async (request, first) => {
     let body = new Blob([await request.arrayBuffer()]).stream();
-    const headers = new Headers(request.headers), { url, credentials } = request;
+    const headers = new Headers(request.headers);
     if (headers.get('content-encoding') === 'gzip') body = body.pipeThrough(new DecompressionStream('gzip'));
     headers.delete('content-encoding');
-    const question = { ...await new Response(body).json(), params: again.params };
-    const second = await ask(url, { method: 'POST', headers, credentials, body: stringify(question), signal: AbortSignal.timeout(3000) });
-    join(first, await second.json());
+    const { context, playerRequest, ...own } = await new Response(body).json();
+    const question = { context, ...playerRequest ?? own, params: again.params };
+    const second = await ask(PLAYER, { method: 'POST', headers, credentials: request.credentials, body: stringify(question), signal: AbortSignal.timeout(3000) });
+    // The answer to `get_watch` is a list, with the video in one of its parts.
+    const part = [first].flat().find(part => part.playerResponse);
+    join(part?.playerResponse ?? first, await second.json());
   };
 
   if (again) try { follow(window, 'ytInitialPlayerResponse', improve); } catch {}
