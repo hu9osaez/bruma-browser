@@ -120,7 +120,7 @@ fn main() -> ExitCode {
             Some(config) => (Some(config), addresses),
             None => {
                 eprintln!(
-                    "--automation takes {{ proxy?: port, blocking?: {{ store, lists }}, memory?: {{ idle_ms }}, extensions?: folder, profile?: folder }}, and extensions need CFFIXED_USER_HOME"
+                    "--automation takes {{ proxy?: port, blocking?: {{ store, lists }}, memory?: {{ idle_ms }}, extensions?: folder, profile?: folder, keeps_data?: bool, in_sight?: bool }}, and extensions need CFFIXED_USER_HOME"
                 );
                 return ExitCode::FAILURE;
             }

@@ -117,6 +117,11 @@ test('Memory', { concurrency: 4 }, async t => {
       await open(app, '/a', '/b'); await shows(app, 'audio (A) B'); await sleep(LATER); assert.equal(await strip(app), 'audio (A) B');
       await app.send('do select-tab 0'); await app.js('f.pause(); 0'); await app.send('do select-tab 2'); await shows(app, '(audio) (A) B');
     }),
+    ...['video', 'audio'].map(kind => check(`a tab that uses the ${kind === 'video' ? 'camera' : 'microphone'} stays awake until it stops`, EAGER, '/a', async app => {
+      await app.js(`navigator.mediaDevices.getUserMedia({ ${kind}: true }).then(s => { stream = s; document.title = 'call' }, e => document.title = e.name); 0`);
+      await until('call', async () => await app.js('document.title') === 'call'); await open(app, '/b', '/c'); await shows(app, 'call (B) C'); await sleep(LATER); assert.equal(await strip(app), 'call (B) C');
+      await app.send('do select-tab 0'); await app.js('stream.getTracks().forEach(track => track.stop()); 0'); await app.send('do select-tab 2'); await shows(app, '(call) (B) C');
+    }, { in_sight: true })),
     check('a tab with sound that nobody started, or without volume, goes to sleep', EAGER, '/audio', async app => {
       await open(app, '/a', '/b'); await shows(app, '(audio) (A) B');
       await app.send('do select-tab 0'); await app.loaded(at('/audio')); await app.js('f.muted = true; f.play(); 0'); await app.send('do select-tab 2'); await shows(app, '(audio) (A) B');

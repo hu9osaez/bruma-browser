@@ -12,8 +12,8 @@ use std::time::Duration;
 use block2::RcBlock;
 use dispatch2::{DispatchQueue, MainThreadBound};
 use objc2::rc::Retained;
-use objc2::runtime::AnyObject;
-use objc2::{MainThreadMarker, MainThreadOnly, Message, msg_send};
+use objc2::runtime::{AnyObject, NSObjectProtocol};
+use objc2::{MainThreadMarker, MainThreadOnly, Message, msg_send, sel};
 use objc2_app_kit::{
     NSAccessibility, NSAlert, NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
     NSApplication, NSApplicationDelegate, NSEvent, NSEventModifierFlags, NSEventType,
@@ -22,7 +22,7 @@ use objc2_app_kit::{
 use objc2_foundation::{
     NSArray, NSError, NSNotFound, NSPoint, NSProcessInfo, NSRange, NSString, NSURL, ns_string,
 };
-use objc2_web_kit::WKContentWorld;
+use objc2_web_kit::{WKContentWorld, WKWebViewConfiguration};
 use serde_json::{Value, json};
 
 use crate::blocker::{Source, Status};
@@ -49,6 +49,9 @@ pub struct Config {
     pub profile: Option<PathBuf>,
     /// Whether the pages keep their data in the home folder, where extensions have theirs, as in a person's run.
     pub keeps_data: bool,
+    /// Whether the pages count as seen when the screen is off or something covers them. A page that nobody sees gets no
+    /// camera and no full screen.
+    pub in_sight: bool,
 }
 
 impl Config {
@@ -91,6 +94,7 @@ impl Config {
                 None => None,
             },
             keeps_data: has_own_home && config["keeps_data"] == true,
+            in_sight: config["in_sight"] == true,
         })
     }
 }
@@ -102,6 +106,22 @@ unsafe extern "C" {
         endpoint: *mut AnyObject,
         tls: *mut AnyObject,
     ) -> *mut AnyObject;
+}
+
+/// The pages of an automated run get a camera and a microphone of WebKit that do not exist, never the ones of the person.
+pub fn mock_devices(configuration: &WKWebViewConfiguration) {
+    let preferences = unsafe { configuration.preferences() };
+    let (devices, prompt) = (
+        sel!(_setMockCaptureDevicesEnabled:),
+        sel!(_setMockCaptureDevicesPromptEnabled:),
+    );
+    if preferences.respondsToSelector(devices) && preferences.respondsToSelector(prompt) {
+        // SAFETY: both take a boolean and return nothing.
+        unsafe {
+            let _: () = msg_send![&preferences, _setMockCaptureDevicesEnabled: true];
+            let _: () = msg_send![&preferences, _setMockCaptureDevicesPromptEnabled: false];
+        }
+    }
 }
 
 /// An element for `proxyConfigurations` of a data store.

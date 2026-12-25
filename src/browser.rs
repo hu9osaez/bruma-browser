@@ -163,6 +163,7 @@ pub struct Ivars {
     dock: Dock,
     /// Such a run starts behind the other windows, and other apps do not close what it opens.
     is_automated: bool,
+    in_sight: bool,
 }
 
 define_class!(
@@ -513,6 +514,7 @@ impl Browser {
     ) -> Retained<Self> {
         let mtm = app.mtm();
         let ephemeral = config.is_some();
+        let in_sight = config.as_ref().is_some_and(|config| config.in_sight);
         let configuration = new_configuration(mtm);
         let proxy = config.as_ref().and_then(|config| config.proxy);
         if let Some(config) = &config {
@@ -525,6 +527,7 @@ impl Browser {
             };
             use_proxy(&store, proxy);
             unsafe { configuration.setWebsiteDataStore(&store) };
+            automation::mock_devices(&configuration);
         }
         let web = WebWindow::new(mtm);
         let folder = match &config {
@@ -621,6 +624,7 @@ impl Browser {
             clipboard: new_clipboard(ephemeral),
             dock: Dock::default(),
             is_automated: ephemeral,
+            in_sight,
         });
         // SAFETY: the signature of NSObject's initializer.
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
@@ -1364,6 +1368,10 @@ impl Browser {
 
     fn adopt(&self, page: &WKWebView) {
         self.listen_to_edits(page);
+        if self.ivars().in_sight {
+            // SAFETY: it takes a boolean and returns nothing. Only a test gets here.
+            unsafe { msg_send![page, _setWindowOcclusionDetectionEnabled: false] }
+        }
         // SAFETY: the browser lives as long as the app, and `retire` removes the observer.
         unsafe {
             page.setNavigationDelegate(Some(ProtocolObject::from_ref(self)));
