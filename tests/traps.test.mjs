@@ -62,7 +62,8 @@ test('Traps', { concurrency: 4 }, async t => {
       // Each one goes in front of the page, which stops there.
       await app.send('do reload'); await shows(app, 'P,B'); for (const wanted of ['P,B,B', 'P,B,B,B', 'P,B,B,B,B']) { await app.send('do select-tab 0'); await app.send('do reload'); await shows(app, wanted); }
       await app.send('do select-tab 0'); await app.send('do reload'); await until('limit', async () => (await app.state()).notice); assert.equal(await titles(app), 'P,B,B,B,B');
-      for (let i = 0; i < 4; i++) { await app.send('do select-tab 1'); await app.send('do close-tab'); } await app.send('do toggle-rule opens-windows'); await app.send('do reload'); await until('blocked again', async () => (await app.state()).notice?.title === '6 ventanas bloqueadas'); assert.equal(await titles(app), 'P');
+      // With room for more it would go on with the ones that it has left, so the rule goes first.
+      await app.send('do toggle-rule opens-windows'); for (let i = 0; i < 4; i++) { await app.send('do select-tab 1'); await app.send('do close-tab'); } await app.send('do reload'); await until('blocked again', async () => (await app.state()).notice?.title === '6 ventanas bloqueadas'); assert.equal(await titles(app), 'P');
     }),
     check('a page asks for another app once for each thing that a person does', '/apps', async app => {
       const asks = async () => { await asked(app); await app.send('answer Aceptar'); await sleep(1500); assert.equal((await app.state()).dialog, null); };
