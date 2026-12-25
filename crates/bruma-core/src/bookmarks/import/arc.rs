@@ -5,24 +5,31 @@ use std::collections::HashMap;
 
 use serde_json::Value;
 
-use super::{Found, Gathering, Table, add_folder, name_or};
+use super::{Found, Gathering, Table, add_folder, json, name_or};
 use crate::bookmarks::file::Imported;
 
 pub(super) const FILE: &str = "StorableSidebar.json";
 
 /// `None` when it is not a file of Arc.
 pub(super) fn read(file: &[u8]) -> Option<Imported> {
-    let value: Value = serde_json::from_slice(file).ok()?;
+    let value = json(file)?;
     let parts = value["sidebar"]["containers"].as_array()?;
     let global = parts.iter().position(|part| part.get("global").is_some())?;
     let own = parts.get(global + 1)?;
     let mut table = table(own["items"].as_array()?);
     let mut gathering = Gathering::new();
+    // The icons on top of the sidebar, which are there in every space. Each profile has its own.
+    let mut bar = Vec::new();
+    for list in lists(&own["topAppsContainerIDs"], |_| true) {
+        bar.extend(gathering.gather(table.open(list), |id| table.open(id)));
+    }
     let mut spaces = Vec::new();
     let all = own["spaces"].as_array().into_iter().flatten();
     for space in all.filter(|space| space.is_object()) {
         let mut inside = Vec::new();
-        for list in pinned(space) {
+        // The tabs that stay. The ones that are only open are not bookmarks.
+        let is_pinned = |about: &Value| about.get("pinned").is_some();
+        for list in lists(&space["newContainerIDs"], is_pinned) {
             inside.extend(gathering.gather(table.open(list), |id| table.open(id)));
         }
         let name = space["title"].as_str().unwrap_or_default().into();
@@ -38,17 +45,17 @@ pub(super) fn read(file: &[u8]) -> Option<Imported> {
             .for_each(|(name, inside)| add_folder(&mut other, &name, inside)),
     }
     Some(Imported {
+        bar,
         other,
         ..gathering.all
     })
 }
 
-/// The lists with the tabs that stay. The ones that are only open are not bookmarks.
-fn pinned(space: &Value) -> impl Iterator<Item = &str> {
-    let lists = space["newContainerIDs"].as_array().map(Vec::as_slice);
-    let pairs = lists.unwrap_or(&[]).windows(2);
-    let pinned = pairs.filter(|pair| pair[0].get("pinned").is_some());
-    pinned.filter_map(|pair| pair[1].as_str())
+/// The lists of tabs that `all` names, each one after what it says about it.
+fn lists(all: &Value, is_wanted: fn(&Value) -> bool) -> impl Iterator<Item = &str> {
+    let pairs = all.as_array().map_or(&[][..], Vec::as_slice).windows(2);
+    let wanted = pairs.filter(move |pair| pair[0].is_object() && is_wanted(&pair[0]));
+    wanted.filter_map(|pair| pair[1].as_str())
 }
 
 fn table(items: &[Value]) -> Table<&str> {
@@ -133,6 +140,27 @@ mod tests {
         assert_eq!((both.pages, both.bar.len()), (4, 0));
         let one = read(&file(json!([space("Casa", "two")]), items)).unwrap();
         assert_eq!(drawn(&one.other), "saved d <https://d.test/>");
+    }
+
+    #[test]
+    fn the_icons_on_top_are_the_bar() {
+        let items = json!([
+            "b", tab("b", "top", Value::Null),
+            "a", tab("a", "top", Value::Null),
+            "top", { "id": "top", "childrenIds": ["a", "b"] },
+            "c", tab("c", "work", Value::Null),
+            "d", tab("d", "one", Value::Null),
+        ]);
+        let profile = json!({ "custom": { "_0": { "directoryBasename": "Profile 1" } } });
+        let own = json!({
+            "spaces": [space("Casa", "one")], "items": items,
+            "topAppsContainerIDs": [{ "default": true }, "top", profile, "work", { "default": true }, 7],
+        });
+        let file = json!({ "sidebar": { "containers": [{ "global": {} }, own] } });
+        let read = read(file.to_string().as_bytes()).unwrap();
+        let bar = "saved a <https://a.test/>, saved b <https://b.test/>, saved c <https://c.test/>";
+        assert_eq!(drawn(&read.bar), bar);
+        assert_eq!(drawn(&read.other), "saved d <https://d.test/>");
     }
 
     #[test]

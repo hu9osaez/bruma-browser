@@ -39,6 +39,13 @@ test('The bookmarks of the other browsers', { concurrency: 4 }, async t => {
       chrome(home, { 'Profile 1': { name: 'Trabajo', bar: [page('d'), page('e')] } }); await press(app, 'Chrome (Trabajo)', bring);
       assert.equal(await tree(app), all.replace('[d]', '[d, e]'));
     }),
+    check('two folders with the same name stay apart the second time, and a very deep one comes', home => chrome(home, { Default: { bar: [['f', [page('a')]], ['f', [page('b')]]] } }), async (app, { home }) => {
+      await press(app, 'Chrome', 'Chrome', bring); assert.equal(await tree(app), 'f [a], f [b] | ');
+      const deep = Array.from({ length: 100 }).reduce(all => ['d', [all]], page('z'));
+      chrome(home, { Default: { bar: [['f', [page('a')]], ['f', [page('b')]]], other: [['g', [page('c')]], ['g', [page('d')]]] } }); await press(app, 'Chrome', bring);
+      chrome(home, { Default: { other: [['g', [page('c'), page('e')]], ['g', [page('d'), page('h')]], deep] } }); const said = await press(app, 'Chrome', bring);
+      assert.match(said.texts.at(-1), /^Chrome: 3 nuevos y 2 que ya tenías\./); assert.match(await tree(app), /Importado de Chrome \[g \[c, e\], g \[d, h\], d \[d .*z\]+$/);
+    }),
     check('the only browser is chosen already, and goes straight to an empty bar, which shows up', home => chrome(home, { Default: { bar: [page('a'), ['f', [page('b')]]], other: [page('c')] } }), async (app, { open }) => {
       const window = await list(app); assert.deepEqual(names(window), ['Chrome']); assert.equal(button(window, 'Chrome').on, true); assert.equal((await app.send('bookmarks')).bar, null);
       await press(app, bring); assert.equal(await tree(app), 'a, f [b] | c'); assert.deepEqual((await app.send('bookmarks')).bar.names, ['a', 'f']);
