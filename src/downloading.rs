@@ -1,0 +1,430 @@
+//! What makes a download start, and what may stop it: the pages, the menus and the person.
+
+use std::mem;
+use std::ptr::NonNull;
+
+use block2::RcBlock;
+use objc2::rc::Retained;
+use objc2::runtime::AnyObject;
+use objc2::{AllocAnyThread, MainThreadOnly, Message};
+use objc2_app_kit::*;
+use objc2_foundation::*;
+use objc2_web_kit::*;
+
+use crate::browser::Browser;
+use crate::dialogs::{Question, site};
+use crate::downloads::{Leaving, State, is_web};
+
+/// What a page may download without asking.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Allowance {
+    /// Whether somebody opened the page or did something in it after its last download.
+    acted: bool,
+    more: More,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum More {
+    NotAsked,
+    Asking,
+    Yes,
+    No,
+}
+
+#[derive(Debug, PartialEq)]
+enum Verdict {
+    Go,
+    /// The question has to be made.
+    Ask,
+    /// It gets the answer to the question that is open.
+    Wait,
+    Refuse,
+}
+
+impl Default for Allowance {
+    fn default() -> Self {
+        Self {
+            acted: true,
+            more: More::NotAsked,
+        }
+    }
+}
+
+impl Allowance {
+    fn start(&mut self) -> Verdict {
+        if mem::take(&mut self.acted) {
+            return Verdict::Go;
+        }
+        match self.more {
+            More::NotAsked => {
+                self.more = More::Asking;
+                Verdict::Ask
+            }
+            More::Asking => Verdict::Wait,
+            More::Yes => Verdict::Go,
+            More::No => Verdict::Refuse,
+        }
+    }
+
+    /// Somebody did something in the page, so it may ask once more.
+    fn act(&mut self) {
+        self.acted = true;
+        if self.more == More::No {
+            self.more = More::NotAsked;
+        }
+    }
+
+    fn answer(&mut self, yes: bool) {
+        self.more = if yes { More::Yes } else { More::No };
+    }
+
+    /// Another document is in the page. A no stays, or a page could ask again by loading itself.
+    pub fn leave(&mut self) {
+        if self.more == More::Yes {
+            self.more = More::NotAsked;
+        }
+    }
+}
+
+impl Browser {
+    /// For what a page is about to show.
+    pub fn response_policy(&self, response: &WKNavigationResponse) -> WKNavigationResponsePolicy {
+        let (can_show, response) = unsafe { (response.canShowMIMEType(), response.response()) };
+        let http = response.downcast_ref::<NSHTTPURLResponse>();
+        let disposition =
+            http.and_then(|http| http.valueForHTTPHeaderField(ns_string!("Content-Disposition")));
+        if can_show && !disposition.is_some_and(|value| is_attachment(&value.to_string())) {
+            WKNavigationResponsePolicy::Allow
+        } else if self.downloads().are_possible() {
+            WKNavigationResponsePolicy::Download
+        } else {
+            WKNavigationResponsePolicy::Cancel
+        }
+    }
+
+    /// For a link that is a file.
+    pub fn download_policy(&self) -> WKNavigationActionPolicy {
+        if self.downloads().are_possible() {
+            WKNavigationActionPolicy::Download
+        } else {
+            WKNavigationActionPolicy::Cancel
+        }
+    }
+
+    /// One that starts in `page` with a click or on its own.
+    pub fn page_downloads(&self, page: &WKWebView, download: &WKDownload) {
+        let url = origin(page, download);
+        // A page that is not in a tab any more had its last click there.
+        let verdict = self.awake(page, |awake| awake.downloads.start());
+        match verdict.unwrap_or(Verdict::Go) {
+            Verdict::Go => self.downloads().start(download, url, false),
+            Verdict::Wait => self.downloads().start(download, url, true),
+            Verdict::Ask => {
+                self.downloads().start(download, url, true);
+                self.ask_for_more(page, download);
+            }
+            Verdict::Refuse => unsafe { download.cancel(None) },
+        }
+        self.close_if_never_used(page);
+    }
+
+    fn ask_for_more(&self, page: &WKWebView, download: &WKDownload) {
+        let frame = unsafe { download.originatingFrame() };
+        let site = site(&frame);
+        let question = Question {
+            title: format!("¿Permitir que {site} descargue más archivos?"),
+            detail: ns_string!("La página empezó otra descarga sin que hicieras nada."),
+            accept: "Permitir",
+            can_refuse: true,
+            field: None,
+        };
+        let (this, asking) = (self.retain(), page.retain());
+        self.ask(page, question, move |answer| {
+            let yes = answer.is_some();
+            this.awake(&asking, |awake| awake.downloads.answer(yes));
+            this.downloads().answer(yes);
+        });
+    }
+
+    /// A tab that opened only for a file goes away, and the one that opened it comes back.
+    fn close_if_never_used(&self, page: &WKWebView) {
+        let is_new = unsafe { page.backForwardList().currentItem() }.is_none();
+        let (tabs, front) = self.tabs();
+        let mut pages = tabs.iter().map(|tab| tab.page().map(|page| &**page));
+        let Some(index) = pages.position(|own| own == Some(page)) else {
+            return;
+        };
+        if !is_new || tabs.len() == 1 {
+            return;
+        }
+        if index == front && index > 0 {
+            self.change_tabs(|tabs| tabs.select(index - 1));
+        }
+        self.close_but_not_the_window(&tabs[index].web);
+    }
+
+    /// From a menu of the page.
+    pub fn person_downloads(&self, page: &WKWebView, download: &WKDownload) {
+        if self.downloads().are_possible() {
+            let url = origin(page, download);
+            self.downloads().start(download, url, false);
+        } else {
+            unsafe { download.cancel(None) };
+        }
+    }
+
+    /// Notices every click and key in the page in front, wherever the page is: in full screen it has another window.
+    pub fn watch_actions(&self) {
+        let this = self.retain();
+        let handler = RcBlock::new(move |event: NonNull<NSEvent>| {
+            // SAFETY: AppKit passes a valid event.
+            let window = unsafe { event.as_ref() }.window(this.mtm());
+            let page = this.front_page();
+            if window.is_some() && page.and_then(|page| page.window()) == window {
+                this.person_acted();
+            }
+            event.as_ptr()
+        });
+        let actions = NSEventMask::LeftMouseDown
+            | NSEventMask::RightMouseDown
+            | NSEventMask::OtherMouseDown
+            | NSEventMask::KeyDown;
+        // SAFETY: the handler gives back the event that it gets.
+        let monitor =
+            unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(actions, &handler) };
+        // It has to last as long as the app.
+        mem::forget(monitor);
+    }
+
+    /// Without waking it up.
+    fn front_page(&self) -> Option<Retained<WKWebView>> {
+        let (tabs, front) = self.tabs();
+        tabs[front].page().cloned()
+    }
+
+    pub fn person_acted(&self) {
+        if let Some(page) = self.front_page() {
+            self.awake(&page, |awake| awake.downloads.act());
+        }
+    }
+
+    pub fn can_save_page(&self) -> bool {
+        let page = self.page();
+        let has_document = self.awake(&page, |awake| awake.document.is_some());
+        self.downloads().are_possible() && has_document == Some(true)
+    }
+
+    /// The file that the tab shows. The answer to a form has no address, so it comes from the page itself.
+    pub fn save_page(&self) -> Result<(), &'static str> {
+        let page = self.page();
+        let url = unsafe { page.URL() }.filter(|_| self.can_save_page());
+        let url = url.ok_or("nothing to save")?;
+        let has_address = self.awake(&page, |awake| {
+            awake.document.as_ref().is_some_and(|d| d.can_return)
+        });
+        let this = self.retain();
+        if has_address == Some(true) && is_web(&url) {
+            let from = url.clone();
+            let started = RcBlock::new(move |download: NonNull<WKDownload>| {
+                // SAFETY: WebKit passes a valid object.
+                let download = unsafe { download.as_ref() };
+                this.downloads().start(download, Some(from.clone()), false);
+            });
+            let request = NSURLRequest::requestWithURL(&url);
+            unsafe { page.startDownloadUsingRequest_completionHandler(&request, &started) };
+        } else {
+            let asking = page.clone();
+            let archived = RcBlock::new(move |archive: *mut NSData, _error: *mut NSError| {
+                // SAFETY: WebKit passes a valid object or null.
+                match unsafe { archive.as_ref() }.and_then(|archive| html(archive, &url)) {
+                    Some((name, bytes)) => this.downloads().save(&name, &bytes, Some(url.clone())),
+                    None => this.say_not_saved(&asking),
+                }
+            });
+            unsafe { page.createWebArchiveDataWithCompletionHandler(&archived) };
+        }
+        Ok(())
+    }
+
+    fn say_not_saved(&self, page: &WKWebView) {
+        let question = Question {
+            title: "No se puede guardar esta página".into(),
+            detail: ns_string!(
+                "Es la respuesta a un formulario, y para descargarla habría que enviarlo otra vez. Si es un PDF, usa el botón de descargar que aparece al mover el puntero sobre él."
+            ),
+            accept: "Aceptar",
+            can_refuse: false,
+            field: None,
+        };
+        self.ask(page, question, |_| ());
+    }
+
+    /// With the app that the person has for it.
+    pub fn open_download(&self, id: usize) -> Result<(), &'static str> {
+        let url = self.finished_file(id)?;
+        let opened = NSWorkspace::sharedWorkspace().openURL(&url);
+        opened.then_some(()).ok_or("nothing can open it")
+    }
+
+    pub fn reveal_download(&self, id: usize) -> Result<(), &'static str> {
+        let files = NSArray::from_retained_slice(&[self.finished_file(id)?]);
+        NSWorkspace::sharedWorkspace().activateFileViewerSelectingURLs(&files);
+        Ok(())
+    }
+
+    fn finished_file(&self, id: usize) -> Result<Retained<NSURL>, &'static str> {
+        let one = self.downloads().find(id)?;
+        let is_done = matches!(one.state, State::Done);
+        let path = one.path.filter(|path| is_done && path.exists());
+        path.and_then(NSURL::from_file_path).ok_or("no such file")
+    }
+
+    /// The list changed, or something in it.
+    pub fn downloads_changed(&self) {
+        self.download_list().refresh();
+    }
+
+    /// For what ends Bruma with its window. It waits when somebody has to answer first.
+    pub fn close_when_allowed(&self, close: fn(&Browser)) {
+        let reply = self.ask_before_leaving(move |this, yes| {
+            if yes {
+                close(this);
+            }
+        });
+        if reply == NSApplicationTerminateReply::TerminateNow {
+            close(self);
+        }
+    }
+
+    /// For a run that nobody watches.
+    pub fn leave_without_asking(&self) {
+        self.downloads().leaving().set(Leaving::Yes);
+        NSApplication::sharedApplication(self.mtm()).terminate(None);
+    }
+
+    /// Whether Bruma can end now. When it is later, `answered` gets what the person says.
+    pub fn ask_before_leaving(
+        &self,
+        answered: impl Fn(&Browser, bool) + 'static,
+    ) -> NSApplicationTerminateReply {
+        let leaving = self.downloads().leaving();
+        let running = self.downloads().running();
+        match leaving.get() {
+            Leaving::Asking => return NSApplicationTerminateReply::TerminateCancel,
+            Leaving::No if running > 0 => leaving.set(Leaving::Asking),
+            _ => return NSApplicationTerminateReply::TerminateNow,
+        }
+        let question = Question {
+            title: match running {
+                1 => "Hay una descarga en curso. ¿Salir igual?".into(),
+                n => format!("Hay {n} descargas en curso. ¿Salir igual?"),
+            },
+            detail: ns_string!("Si sales ahora, lo que falta no se descarga."),
+            accept: "Salir",
+            can_refuse: true,
+            field: None,
+        };
+        let this = self.retain();
+        self.show_sheet(question, move |answer| {
+            let yes = answer.is_some();
+            let leaving = if yes { Leaving::Yes } else { Leaving::No };
+            this.downloads().leaving().set(leaving);
+            answered(&this, yes);
+        });
+        NSApplicationTerminateReply::TerminateLater
+    }
+}
+
+/// The page that has the link. In a new tab only the request knows it.
+fn origin(page: &WKWebView, download: &WKDownload) -> Option<Retained<NSURL>> {
+    unsafe {
+        // The address of `page` can be the one of the file at this point.
+        if let Some(item) = page.backForwardList().currentItem() {
+            return Some(item.URL());
+        }
+        let request = download.originalRequest()?;
+        NSURL::URLWithString(&*request.valueForHTTPHeaderField(ns_string!("Referer"))?)
+    }
+}
+
+fn is_attachment(disposition: &str) -> bool {
+    let kind = disposition.split(';').next().unwrap_or_default();
+    kind.trim().eq_ignore_ascii_case("attachment")
+}
+
+/// The page of a web archive, with a name for it. For anything but HTML the archive has a page that WebKit made.
+fn html(archive: &NSData, url: &NSURL) -> Option<(String, Retained<NSData>)> {
+    // SAFETY: without a pointer it does not write the format.
+    let archive = unsafe {
+        NSPropertyListSerialization::propertyListWithData_options_format_error(
+            archive,
+            NSPropertyListReadOptions::empty(),
+            std::ptr::null_mut(),
+        )
+    };
+    let get = |from: &AnyObject, key: &str| {
+        let from = from.downcast_ref::<NSDictionary>()?;
+        from.objectForKey(&NSString::from_str(key))
+    };
+    let main = get(&*archive.ok()?, "WebMainResource")?;
+    let bytes = get(&main, "WebResourceData")?.downcast::<NSData>().ok()?;
+    let kind = get(&main, "WebResourceMIMEType")?.downcast::<NSString>();
+    let kind = kind.ok().filter(|kind| kind.to_string() == "text/html")?;
+    let response = NSURLResponse::initWithURL_MIMEType_expectedContentLength_textEncodingName(
+        NSURLResponse::alloc(),
+        url,
+        Some(&kind),
+        bytes.length() as NSInteger,
+        None,
+    );
+    Some((response.suggestedFilename()?.to_string(), bytes))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_page_gets_one_download_for_each_action() {
+        let mut page = Allowance::default();
+        assert_eq!(page.start(), Verdict::Go);
+        page.act();
+        page.act();
+        assert_eq!(page.start(), Verdict::Go);
+        assert_eq!(page.start(), Verdict::Ask);
+        assert_eq!(page.start(), Verdict::Wait);
+    }
+
+    #[test]
+    fn a_yes_ends_with_the_document() {
+        let mut page = Allowance::default();
+        assert_eq!((page.start(), page.start()), (Verdict::Go, Verdict::Ask));
+        page.answer(true);
+        assert_eq!((page.start(), page.start()), (Verdict::Go, Verdict::Go));
+        page.leave();
+        assert_eq!(page.start(), Verdict::Ask);
+    }
+
+    #[test]
+    fn a_no_ends_when_somebody_does_something() {
+        let mut page = Allowance::default();
+        assert_eq!((page.start(), page.start()), (Verdict::Go, Verdict::Ask));
+        page.answer(false);
+        page.leave();
+        assert_eq!(page.start(), Verdict::Refuse);
+        page.act();
+        assert_eq!((page.start(), page.start()), (Verdict::Go, Verdict::Ask));
+    }
+
+    #[test]
+    fn only_an_attachment_is_not_for_the_page() {
+        for (disposition, expected) in [
+            ("attachment", true),
+            (" Attachment ; filename=a.pdf", true),
+            ("inline; filename=attachment.pdf", false),
+            ("", false),
+        ] {
+            assert_eq!(is_attachment(disposition), expected, "{disposition}");
+        }
+    }
+}

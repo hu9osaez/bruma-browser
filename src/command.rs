@@ -50,6 +50,17 @@ pub enum Command {
     ClearHistory(Span),
     /// By their addresses in the history.
     ForgetPages(Vec<String>),
+    /// Downloads what the tab shows.
+    SavePage,
+    /// Opens the list, or closes it.
+    ShowDownloads,
+    CancelDownload(usize),
+    /// From where it stopped, or from the start.
+    ResumeDownload(usize),
+    OpenDownload(usize),
+    RevealDownload(usize),
+    /// The ones that do not run. Their files stay.
+    ClearDownloads,
 }
 
 /// The last part of the history.
@@ -165,6 +176,7 @@ fn parse_modifier(word: Option<&str>) -> Option<bool> {
 fn parse_command(text: &str) -> Result<Command, String> {
     let (name, argument) = text.split_once(' ').unwrap_or((text, ""));
     let extension = || Id::parse(argument).ok_or(format!("{name} <identity>"));
+    let download = || argument.parse().map_err(|_| format!("{name} <id>"));
     Ok(match name {
         "new-tab" => Command::NewTab(Address::from_typed(argument)),
         "close-tab" => Command::CloseActiveTab,
@@ -197,6 +209,11 @@ fn parse_command(text: &str) -> Result<Command, String> {
             _ => return Err("clear-history <hour|today|all>".into()),
         }),
         "forget-page" if !argument.is_empty() => Command::ForgetPages(vec![argument.into()]),
+        "save-page" => Command::SavePage,
+        "show-downloads" => Command::ShowDownloads,
+        "cancel-download" => Command::CancelDownload(download()?),
+        "resume-download" => Command::ResumeDownload(download()?),
+        "clear-downloads" => Command::ClearDownloads,
         _ => return Err(format!("unknown command: {name}")),
     })
 }
@@ -261,6 +278,10 @@ mod tests {
                 },
             ),
             (
+                "do cancel-download 3",
+                Request::Do(Command::CancelDownload(3)),
+            ),
+            (
                 "click 1.5 2 command",
                 Request::Click {
                     x: 1.5,
@@ -287,6 +308,7 @@ mod tests {
             "do clear-history week",
             "do forget-page",
             "do press-extension",
+            "do resume-download",
             "do remove-extension ../..",
             "click 1",
             "click 1 2 x",

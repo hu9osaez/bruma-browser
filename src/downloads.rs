@@ -1,0 +1,684 @@
+//! What this run downloads. `Downloads` is the only owner of the list, and answers to WebKit.
+//!
+//! A file grows next to its final place, with another name, and gets its own when all of it is there. While it is
+//! stopped it waits in the temporary folder, so that the folder of the person only has files that are complete or
+//! about to be.
+
+use std::cell::{Cell, OnceCell, RefCell};
+use std::ffi::{CString, c_char, c_int, c_void};
+use std::io;
+use std::os::unix::ffi::OsStrExt;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+use std::{env, fs, mem, process};
+
+use block2::{DynBlock, RcBlock};
+use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, ProtocolObject};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
+use objc2_foundation::*;
+use objc2_web_kit::*;
+
+use crate::browser::Browser;
+use crate::file_name::{self, UNFINISHED};
+
+const NOT_THERE: &str = "no such download";
+const CANNOT_SAVE: &str = "No se pudo guardar el archivo";
+
+#[derive(Clone)]
+pub struct Download {
+    pub id: usize,
+    pub name: String,
+    /// The last thing that was asked to the server. `None` for what was already in the page.
+    request: Option<Retained<NSURLRequest>>,
+    /// The page that it comes from.
+    page: Option<Retained<NSURL>>,
+    /// Where it ends. `None` until the server answers.
+    pub path: Option<PathBuf>,
+    /// The bytes, in any state.
+    progress: Retained<NSProgress>,
+    pub state: State,
+}
+
+#[derive(Clone)]
+pub enum State {
+    /// Waits for the person to allow it, with the question of WebKit if it already came. Nobody sees it until then.
+    Asking(Retained<WKDownload>, Option<Destination>),
+    Running(Retained<WKDownload>, Start),
+    /// WebKit is about to say how it goes on, after a cancel or a continue.
+    Changing,
+    Done,
+    Stopped(Reason, Option<Retained<NSData>>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Reason {
+    Cancelled,
+    Failed(String),
+}
+
+#[derive(Clone, Copy)]
+pub struct Start {
+    at: Instant,
+    /// The bytes that were already there.
+    from: u64,
+}
+
+/// WebKit asks where to write, and has to get exactly one answer.
+#[derive(Clone)]
+pub struct Destination {
+    response: Retained<NSURLResponse>,
+    name: String,
+    answer: RcBlock<dyn Fn(*mut NSURL)>,
+}
+
+/// Whether Bruma can end, which it only asks with something running.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Leaving {
+    #[default]
+    No,
+    Asking,
+    Yes,
+}
+
+pub struct Ivars {
+    /// Without one nothing is downloaded.
+    folder: Option<PathBuf>,
+    browser: OnceCell<Retained<Browser>>,
+    /// The last one is the newest.
+    list: RefCell<Vec<Download>>,
+    next: Cell<usize>,
+    leaving: Cell<Leaving>,
+}
+
+define_class!(
+    // SAFETY: NSObject has no subclassing requirements, and `Downloads` does not implement `Drop`.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = Ivars]
+    pub struct Downloads;
+
+    unsafe impl NSObjectProtocol for Downloads {}
+
+    unsafe impl WKDownloadDelegate for Downloads {
+        #[unsafe(method(download:decideDestinationUsingResponse:suggestedFilename:completionHandler:))]
+        fn decide_destination(
+            &self,
+            download: &WKDownload,
+            response: &NSURLResponse,
+            name: &NSString,
+            answer: &DynBlock<dyn Fn(*mut NSURL)>,
+        ) {
+            let name = file_name::safe(&name.to_string());
+            self.server_answered(
+                download,
+                Destination {
+                    response: response.retain(),
+                    name,
+                    answer: answer.copy(),
+                },
+            );
+        }
+
+        #[unsafe(method(downloadDidFinish:))]
+        fn download_finished(&self, download: &WKDownload) {
+            if let Some(one) = self.of(download) {
+                self.finish(&one);
+            }
+        }
+
+        #[unsafe(method(download:didFailWithError:resumeData:))]
+        fn download_failed(&self, download: &WKDownload, error: &NSError, resume: Option<&NSData>) {
+            if let Some(one) = self.of(download) {
+                self.stop(one.id, reason(error), resume);
+            }
+        }
+    }
+);
+
+impl Downloads {
+    pub fn new(folder: Option<PathBuf>, mtm: MainThreadMarker) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(Ivars {
+            folder,
+            browser: OnceCell::new(),
+            list: RefCell::default(),
+            next: Cell::new(1),
+            leaving: Cell::default(),
+        });
+        // SAFETY: the signature of NSObject's initializer.
+        unsafe { msg_send![super(this), init] }
+    }
+
+    /// Nothing is downloaded before this.
+    pub fn connect(&self, browser: &Browser) {
+        let _ = self.ivars().browser.set(browser.retain());
+    }
+
+    pub fn leaving(&self) -> &Cell<Leaving> {
+        &self.ivars().leaving
+    }
+
+    pub fn are_possible(&self) -> bool {
+        self.ivars().folder.is_some()
+    }
+
+    /// The newest is the first.
+    pub fn all(&self) -> Vec<Download> {
+        let list = self.ivars().list.borrow();
+        let seen = |one: &&Download| !matches!(one.state, State::Asking(..));
+        list.iter().rev().filter(seen).cloned().collect()
+    }
+
+    pub fn running(&self) -> usize {
+        self.all().iter().filter(|one| one.is_running()).count()
+    }
+
+    pub fn find(&self, id: usize) -> Result<Download, &'static str> {
+        let list = self.ivars().list.borrow();
+        let one = list.iter().find(|one| one.id == id);
+        one.cloned().ok_or(NOT_THERE)
+    }
+
+    /// `None` for one that does not run any more.
+    fn of(&self, download: &WKDownload) -> Option<Download> {
+        let list = self.ivars().list.borrow();
+        let one = list.iter().find(|one| match &one.state {
+            State::Asking(own, _) | State::Running(own, _) => **own == *download,
+            _ => false,
+        });
+        one.cloned()
+    }
+
+    fn change(&self, id: usize, change: impl FnOnce(&mut Download)) {
+        // Outlives the borrow, because letting a download go calls WebKit.
+        let _old = {
+            let mut list = self.ivars().list.borrow_mut();
+            let Some(one) = list.iter_mut().find(|one| one.id == id) else {
+                return;
+            };
+            let old = one.state.clone();
+            change(one);
+            old
+        };
+        self.changed();
+    }
+
+    /// Returns what was taken out.
+    fn remove(&self, which: impl Fn(&Download) -> bool) -> Vec<Download> {
+        let mut list = self.ivars().list.borrow_mut();
+        let (out, rest) = mem::take(&mut *list).into_iter().partition(which);
+        *list = rest;
+        out
+    }
+
+    fn changed(&self) {
+        if let Some(browser) = self.ivars().browser.get() {
+            browser.downloads_changed();
+        }
+    }
+
+    fn add(&self, new: Download) {
+        self.ivars().list.borrow_mut().push(new);
+        self.changed();
+    }
+
+    fn next_id(&self) -> usize {
+        self.ivars().next.replace(self.ivars().next.get() + 1)
+    }
+
+    pub fn start(&self, download: &WKDownload, page: Option<Retained<NSURL>>, asks: bool) {
+        let request = unsafe { download.originalRequest() };
+        let url = request.as_ref().and_then(|request| request.URL());
+        let name = url.and_then(|url| url.lastPathComponent());
+        let state = if asks {
+            State::Asking(download.retain(), None)
+        } else {
+            State::Running(download.retain(), Start::now(0))
+        };
+        self.add(Download {
+            id: self.next_id(),
+            // Until the server says another.
+            name: file_name::safe(&name.unwrap_or_default().to_string()),
+            request,
+            page,
+            path: None,
+            progress: download.progress(),
+            state,
+        });
+        // SAFETY: the browser keeps `Downloads` as long as the app lives.
+        unsafe { download.setDelegate(Some(ProtocolObject::from_ref(self))) };
+    }
+
+    fn server_answered(&self, download: &WKDownload, destination: Destination) {
+        match self.of(download) {
+            Some(one) if matches!(one.state, State::Asking(..)) => {
+                let state = State::Asking(download.retain(), Some(destination));
+                self.change(one.id, |one| one.state = state);
+            }
+            Some(one) => self.place(&one, &destination),
+            None => destination.answer.call((std::ptr::null_mut(),)),
+        }
+    }
+
+    /// Answers where to write.
+    fn place(&self, one: &Download, destination: &Destination) {
+        let place = check(&destination.response).and_then(|()| {
+            let folder = self.ivars().folder.as_ref();
+            let path = self.free_path(folder.ok_or(CANNOT_SAVE)?, &destination.name, one.id);
+            let path = path.map_err(|_| CANNOT_SAVE)?;
+            let url = NSURL::from_file_path(unfinished(&path)).ok_or(CANNOT_SAVE)?;
+            Ok((path, url))
+        });
+        match place {
+            Ok((path, url)) => {
+                self.change(one.id, |one| {
+                    one.name = name_of(&path);
+                    one.path = Some(path);
+                });
+                destination
+                    .answer
+                    .call((Retained::as_ptr(&url).cast_mut(),));
+            }
+            Err(reason) => {
+                self.stop(one.id, Reason::Failed(reason), None);
+                destination.answer.call((std::ptr::null_mut(),));
+            }
+        }
+    }
+
+    /// One in `folder` that nothing has, finished or not, and no other download of this run is going to have.
+    fn free_path(&self, folder: &Path, name: &str, id: usize) -> io::Result<PathBuf> {
+        fs::create_dir_all(folder)?;
+        let taken: Vec<_> = {
+            let list = self.ivars().list.borrow();
+            let others = list.iter().filter(|one| one.id != id);
+            let paths = others.filter(|one| !matches!(one.state, State::Done));
+            paths.filter_map(|one| one.path.clone()).collect()
+        };
+        let is_free = |path: &PathBuf| {
+            let same = |other: &PathBuf| lower(other) == lower(path);
+            !is_there(path) && !is_there(&unfinished(path)) && !taken.iter().any(same)
+        };
+        let paths = (0..).map(|n| folder.join(file_name::numbered(name, n)));
+        let mut free = paths.take(10_000).filter(is_free);
+        free.next().ok_or(io::ErrorKind::AlreadyExists.into())
+    }
+
+    fn finish(&self, one: &Download) {
+        let path = one.path.clone().ok_or(CANNOT_SAVE.to_string());
+        match path.and_then(|path| self.give_name(one, path)) {
+            Ok(path) => self.change(one.id, |one| {
+                one.name = name_of(&path);
+                one.path = Some(path);
+                one.state = State::Done;
+            }),
+            Err(reason) => self.stop(one.id, Reason::Failed(reason), None),
+        }
+    }
+
+    /// Turns the file that is complete into the one that the person sees. Returns where it is.
+    fn give_name(&self, one: &Download, mut path: PathBuf) -> Result<PathBuf, String> {
+        let from = NSURL::from_file_path(unfinished(&path)).ok_or(CANNOT_SAVE)?;
+        one.mark(&unfinished(&path));
+        loop {
+            let to = NSURL::from_file_path(&path).ok_or(CANNOT_SAVE)?;
+            // It never takes the place of another file.
+            match NSFileManager::defaultManager().moveItemAtURL_toURL_error(&from, &to) {
+                Ok(()) => return Ok(path),
+                // Something else took the name in the meantime.
+                Err(_) if is_there(&path) => {
+                    let folder = self.ivars().folder.as_ref().ok_or(CANNOT_SAVE)?;
+                    let free = self.free_path(folder, &one.name, one.id);
+                    path = free.map_err(|_| CANNOT_SAVE)?;
+                }
+                Err(_) => return Err(CANNOT_SAVE.into()),
+            }
+        }
+    }
+
+    fn stop(&self, id: usize, reason: Reason, resume: Option<&NSData>) {
+        let Ok(one) = self.find(id) else { return };
+        let mut resume = resume.map(Message::retain);
+        if let Some(path) = &one.path {
+            let file = unfinished(path);
+            // In another disk it cannot be moved, and then it starts again.
+            if resume.is_none() || fs::rename(&file, set_aside(id)).is_err() {
+                resume = None;
+                let _ = fs::remove_file(file);
+            }
+        }
+        self.change(id, |one| one.state = State::Stopped(reason, resume));
+    }
+
+    pub fn cancel(&self, id: usize) -> Result<(), &'static str> {
+        let State::Running(download, _) = self.find(id)?.state else {
+            return Err("it is not running");
+        };
+        self.change(id, |one| one.state = State::Changing);
+        let this = self.retain();
+        let done = RcBlock::new(move |resume: *mut NSData| {
+            // SAFETY: WebKit passes a valid object or null.
+            this.stop(id, Reason::Cancelled, unsafe { resume.as_ref() });
+        });
+        unsafe { download.cancel(Some(&done)) };
+        Ok(())
+    }
+
+    /// From where it stopped, or from the start when the server only knows that.
+    pub fn resume(&self, id: usize, page: &WKWebView) -> Result<(), &'static str> {
+        let one = self.find(id)?;
+        if !one.can_go_on() {
+            return Err("it cannot go on");
+        }
+        let State::Stopped(_, resume) = &one.state else {
+            return Err("it is not stopped");
+        };
+        self.change(id, |one| one.state = State::Changing);
+        let file = one.path.as_deref().map(unfinished);
+        let back = file.filter(|file| {
+            // Nothing in the folder may be lost with this.
+            resume.is_some() && !is_there(file) && fs::rename(set_aside(id), file).is_ok()
+        });
+        let from = back.and_then(|file| Some(fs::metadata(file).ok()?.len()));
+        let this = self.retain();
+        let started = RcBlock::new(move |download: std::ptr::NonNull<WKDownload>| {
+            // SAFETY: WebKit passes a valid object.
+            let download = unsafe { download.as_ref() };
+            this.change(id, |one| {
+                one.progress = download.progress();
+                one.state = State::Running(download.retain(), Start::now(from.unwrap_or(0)));
+            });
+            // SAFETY: the browser keeps `Downloads` as long as the app lives.
+            unsafe { download.setDelegate(Some(ProtocolObject::from_ref(&*this))) };
+        });
+        match (resume, from, &one.request) {
+            (Some(resume), Some(_), _) => unsafe {
+                page.resumeDownloadFromResumeData_completionHandler(resume, &started);
+            },
+            (.., Some(request)) if !sends_a_form(request) => {
+                let _ = fs::remove_file(set_aside(id));
+                unsafe { page.startDownloadUsingRequest_completionHandler(request, &started) };
+            }
+            _ => self.stop(id, Reason::Failed(CANNOT_SAVE.into()), None),
+        }
+        Ok(())
+    }
+
+    /// Forgets the ones that do not run. Their files stay.
+    pub fn clear(&self) {
+        let out = self.remove(|one| matches!(one.state, State::Done | State::Stopped(..)));
+        discard(&out);
+        self.changed();
+    }
+
+    /// For the ones that a page started and that wait for an answer.
+    pub fn answer(&self, yes: bool) {
+        let is_asking = |one: &Download| matches!(one.state, State::Asking(..));
+        if !yes {
+            for one in self.remove(is_asking) {
+                let State::Asking(download, destination) = one.state else {
+                    continue;
+                };
+                match destination {
+                    Some(destination) => destination.answer.call((std::ptr::null_mut(),)),
+                    None => unsafe { download.cancel(None) },
+                }
+            }
+            return;
+        }
+        let asking: Vec<_> = {
+            let list = self.ivars().list.borrow();
+            list.iter().filter(|one| is_asking(one)).cloned().collect()
+        };
+        for one in asking {
+            let State::Asking(download, destination) = &one.state else {
+                continue;
+            };
+            let state = State::Running(download.clone(), Start::now(0));
+            self.change(one.id, |one| one.state = state);
+            if let Some(destination) = destination {
+                self.place(&one, destination);
+            }
+        }
+    }
+
+    /// Saves what a page already has.
+    pub fn save(&self, name: &str, bytes: &NSData, page: Option<Retained<NSURL>>) {
+        let size = bytes.length() as i64;
+        let progress = NSProgress::discreteProgressWithTotalUnitCount(size);
+        progress.setCompletedUnitCount(size);
+        let one = Download {
+            id: self.next_id(),
+            name: file_name::safe(name),
+            request: None,
+            page,
+            path: None,
+            progress,
+            state: State::Changing,
+        };
+        self.add(one.clone());
+        let folder = self.ivars().folder.as_ref();
+        let path = folder.and_then(|folder| self.free_path(folder, &one.name, one.id).ok());
+        let written = path
+            .as_ref()
+            .map(|path| fs::write(unfinished(path), bytes.to_vec()));
+        let one = Download { path, ..one };
+        self.change(one.id, |new| new.path = one.path.clone());
+        if let Some(Ok(())) = written {
+            self.finish(&one);
+        } else {
+            self.stop(one.id, Reason::Failed(CANNOT_SAVE.into()), None);
+        }
+    }
+
+    /// For the end of the run: nobody can continue them after it.
+    pub fn discard_unfinished(&self) {
+        discard(&self.ivars().list.borrow());
+    }
+}
+
+impl Download {
+    pub fn is_running(&self) -> bool {
+        matches!(self.state, State::Running(..))
+    }
+
+    /// Whether it is stopped and can continue, or start again.
+    pub fn can_go_on(&self) -> bool {
+        let again = |request: &Retained<NSURLRequest>| !sends_a_form(request);
+        match &self.state {
+            State::Stopped(_, resume) => {
+                resume.is_some() || self.request.as_ref().is_some_and(again)
+            }
+            _ => false,
+        }
+    }
+
+    pub fn received(&self) -> u64 {
+        self.progress.completedUnitCount().try_into().unwrap_or(0)
+    }
+
+    /// `None` when the server does not say it, or what it says makes no sense.
+    pub fn total(&self) -> Option<u64> {
+        let total = self.progress.totalUnitCount().try_into().ok()?;
+        (total > 0 && total >= self.received()).then_some(total)
+    }
+
+    /// At the speed that it had until now.
+    pub fn time_left(&self) -> Option<Duration> {
+        let State::Running(_, start) = &self.state else {
+            return None;
+        };
+        let new = self
+            .received()
+            .checked_sub(start.from)
+            .filter(|new| *new > 0)?;
+        let left = (self.total()? - self.received()) as f64;
+        Some(start.at.elapsed().mul_f64(left / new as f64))
+    }
+
+    /// The address of the file, when it has one on the web.
+    fn url(&self) -> Option<Retained<NSURL>> {
+        let url = self.request.as_ref().and_then(|request| request.URL());
+        url.filter(|url| is_web(url))
+    }
+
+    /// The site of the file, or of the page that made it.
+    pub fn site(&self) -> Option<String> {
+        crate::blocker::site(self.url().or_else(|| self.page.clone()).as_deref())
+    }
+
+    /// Makes macOS ask before it opens a program that came from the web, and the Finder say from where.
+    fn mark(&self, file: &Path) {
+        let marks = NSMutableDictionary::<NSString, AnyObject>::new();
+        // The names of LaunchServices for `kLSQuarantine...`. It does not keep the addresses that it has names for.
+        marks.insert(
+            ns_string!("LSQuarantineType"),
+            ns_string!("LSQuarantineTypeWebDownload"),
+        );
+        marks.insert(ns_string!("LSQuarantineAgentName"), ns_string!("Bruma"));
+        if let Some(url) = NSURL::from_file_path(file) {
+            // WebKit already made a mark without the name of the app. That one stays when this fails.
+            // SAFETY: the property takes a dictionary with those keys.
+            let _ = unsafe {
+                url.setResourceValue_forKey_error(Some(&marks), NSURLQuarantinePropertiesKey)
+            };
+        }
+        let page = self.page.clone().filter(|url| is_web(url));
+        let from = [self.url(), page].into_iter().flatten();
+        let from: Vec<_> = from.filter_map(|url| url.absoluteString()).collect();
+        write_origin(file, &NSArray::from_retained_slice(&from));
+    }
+}
+
+impl Start {
+    fn now(from: u64) -> Self {
+        let at = Instant::now();
+        Self { at, from }
+    }
+}
+
+unsafe extern "C" {
+    fn setxattr(
+        path: *const c_char,
+        name: *const c_char,
+        value: *const c_void,
+        size: usize,
+        position: u32,
+        options: c_int,
+    ) -> c_int;
+}
+
+/// What the Finder shows as the origin of a file. A disk that cannot keep it does without.
+fn write_origin(file: &Path, from: &NSArray<NSString>) {
+    // SAFETY: an array of strings can be in a property list.
+    let list = unsafe {
+        NSPropertyListSerialization::dataWithPropertyList_format_options_error(
+            from,
+            NSPropertyListFormat::BinaryFormat_v1_0,
+            0,
+        )
+    };
+    let path = CString::new(file.as_os_str().as_bytes());
+    if let (Ok(list), Ok(path)) = (list, path) {
+        let list = list.to_vec();
+        let name = c"com.apple.metadata:kMDItemWhereFroms";
+        // SAFETY: both strings end in null, and the size is the one of the value.
+        unsafe {
+            setxattr(
+                path.as_ptr(),
+                name.as_ptr(),
+                list.as_ptr().cast(),
+                list.len(),
+                0,
+                0,
+            )
+        };
+    }
+}
+
+fn unfinished(path: &Path) -> PathBuf {
+    let mut path = path.as_os_str().to_owned();
+    path.push(UNFINISHED);
+    path.into()
+}
+
+/// Where the file of a download waits while it is stopped. macOS empties this folder on its own.
+fn set_aside(id: usize) -> PathBuf {
+    env::temp_dir().join(format!("bruma-{}-{id}{UNFINISHED}", process::id()))
+}
+
+/// Deletes the files of the ones that did not finish.
+fn discard(list: &[Download]) {
+    for one in list {
+        let file = match (&one.state, &one.path) {
+            (State::Stopped(..), _) => set_aside(one.id),
+            (State::Running(..) | State::Changing, Some(path)) => unfinished(path),
+            _ => continue,
+        };
+        let _ = fs::remove_file(file);
+    }
+}
+
+/// Also for a link that leads nowhere, which still takes the name.
+fn is_there(path: &Path) -> bool {
+    path.symlink_metadata().is_ok()
+}
+
+fn name_of(path: &Path) -> String {
+    path.file_name()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into()
+}
+
+/// The usual disk of a Mac takes `A` and `a` for the same name.
+fn lower(path: &Path) -> String {
+    path.to_string_lossy().to_lowercase()
+}
+
+pub fn is_web(url: &NSURL) -> bool {
+    let scheme = url.scheme().unwrap_or_default().to_string();
+    scheme == "http" || scheme == "https"
+}
+
+fn sends_a_form(request: &NSURLRequest) -> bool {
+    let method = request.HTTPMethod();
+    method.is_some_and(|method| method.to_string() != "GET")
+}
+
+/// What comes with an error is a page that explains it, and not the file.
+fn check(response: &NSURLResponse) -> Result<(), String> {
+    let http = response.downcast_ref::<NSHTTPURLResponse>();
+    match http.map(NSHTTPURLResponse::statusCode) {
+        Some(404 | 410) => Err("El archivo ya no está en el servidor".into()),
+        Some(status @ 400..) => Err(format!("El servidor respondió con el error {status}")),
+        _ => Ok(()),
+    }
+}
+
+fn reason(error: &NSError) -> Reason {
+    let is_url = error.domain().to_string() == "NSURLErrorDomain";
+    let text = match error.code() {
+        code if is_url && code == NSURLErrorCancelled => return Reason::Cancelled,
+        code if is_url && code == NSURLErrorNotConnectedToInternet => "Sin conexión",
+        code if is_url && code == NSURLErrorNetworkConnectionLost => "Se cortó la conexión",
+        code if is_url
+            && [
+                NSURLErrorTimedOut,
+                NSURLErrorCannotFindHost,
+                NSURLErrorCannotConnectToHost,
+            ]
+            .contains(&code) =>
+        {
+            "No se pudo conectar con el servidor"
+        }
+        code if is_url
+            && (NSURLErrorDownloadDecodingFailedToComplete..=NSURLErrorCannotCreateFile)
+                .contains(&code) =>
+        {
+            CANNOT_SAVE
+        }
+        _ => return Reason::Failed(error.localizedDescription().to_string()),
+    };
+    Reason::Failed(text.into())
+}

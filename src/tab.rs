@@ -7,6 +7,7 @@ use objc2::runtime::AnyObject;
 use objc2_foundation::*;
 use objc2_web_kit::{WKFrameInfo, WKNavigation, WKWebView};
 
+use crate::downloading::Allowance;
 use crate::package::Id;
 use crate::session::SavedTab;
 use crate::visits::Visit;
@@ -48,6 +49,7 @@ pub struct Awake {
     /// The load of an error page that did not arrive yet.
     pub failure: Option<Retained<WKNavigation>>,
     pub visit: Visit,
+    pub downloads: Allowance,
 }
 
 /// What would be lost with the document that a page shows.
@@ -86,6 +88,7 @@ impl Awake {
             document: None,
             failure: None,
             visit: Visit::None,
+            downloads: Allowance::default(),
         }
     }
 }

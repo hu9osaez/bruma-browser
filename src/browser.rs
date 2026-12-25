@@ -25,6 +25,8 @@ use crate::automation::{self, Config};
 use crate::blocker::{self, Blocker, Source, Status};
 use crate::command::Command;
 use crate::dialogs::{Question, site};
+use crate::download_list::DownloadList;
+use crate::downloads::Downloads;
 use crate::extensions::Extensions;
 use crate::find::{Finder, Step};
 use crate::manager::Manager;
@@ -113,6 +115,8 @@ pub struct Ivars {
     printing: Printing,
     visits: Visits,
     suggestions: Suggestions,
+    downloads: Retained<Downloads>,
+    download_list: Retained<DownloadList>,
 }
 
 define_class!(
@@ -169,6 +173,20 @@ define_class!(
             self.run_from_window(Command::CloseTab(button.tag() as usize));
         }
 
+        /// "Download Image" and "Download Linked File" of the menu of a page. The name is private: without it they do nothing.
+        #[unsafe(method(_webView:contextMenuDidCreateDownload:))]
+        fn menu_downloads(&self, page: &WKWebView, download: &WKDownload) {
+            self.person_downloads(page, download);
+        }
+
+        /// The button of a PDF. The name is private: without it the button does nothing.
+        #[unsafe(method(_webView:saveDataToFile:suggestedFilename:mimeType:originatingURL:))]
+        fn save_pdf(&self, page: &WKWebView, bytes: &NSData, name: &NSString, _kind: &NSString, _url: &NSURL) {
+            if self.downloads().are_possible() {
+                self.downloads().save(&name.to_string(), bytes, unsafe { page.URL() });
+            }
+        }
+
         #[unsafe(method(observeValueForKeyPath:ofObject:change:context:))]
         fn page_changed(&self, key: Option<&NSString>, page: Option<&WKWebView>, _change: *mut AnyObject, _context: *mut c_void) {
             if let (Some(key), Some(page)) = (key, page) {
@@ -186,6 +204,17 @@ define_class!(
             // It may be minimized.
             self.window().makeKeyAndOrderFront(None);
         }
+
+        #[unsafe(method(applicationShouldTerminate:))]
+        fn should_terminate(&self, app: &NSApplication) -> NSApplicationTerminateReply {
+            let app = app.retain();
+            self.ask_before_leaving(move |_, yes| app.replyToApplicationShouldTerminate(yes))
+        }
+
+        #[unsafe(method(applicationWillTerminate:))]
+        fn will_terminate(&self, _notification: &NSNotification) {
+            self.downloads().discard_unfinished();
+        }
     }
 
     unsafe impl NSWindowDelegate for Browser {
@@ -202,6 +231,12 @@ define_class!(
         #[unsafe(method(windowDidResignKey:))]
         fn window_did_resign_key(&self, _notification: &NSNotification) {
             self.close_suggestions();
+        }
+
+        #[unsafe(method(windowShouldClose:))]
+        fn window_should_close(&self, _window: &NSWindow) -> bool {
+            self.close_when_allowed(|this| this.window().close());
+            false
         }
     }
 
@@ -266,12 +301,28 @@ define_class!(
             }
         }
 
+        #[unsafe(method(webView:decidePolicyForNavigationResponse:decisionHandler:))]
+        fn decide_response_policy(&self, _page: &WKWebView, response: &WKNavigationResponse, decide: &DynBlock<dyn Fn(WKNavigationResponsePolicy)>) {
+            decide.call((self.response_policy(response),));
+        }
+
+        #[unsafe(method(webView:navigationAction:didBecomeDownload:))]
+        fn link_became_download(&self, page: &WKWebView, _action: &WKNavigationAction, download: &WKDownload) {
+            self.page_downloads(page, download);
+        }
+
+        #[unsafe(method(webView:navigationResponse:didBecomeDownload:))]
+        fn answer_became_download(&self, page: &WKWebView, _response: &WKNavigationResponse, download: &WKDownload) {
+            self.page_downloads(page, download);
+        }
+
         #[unsafe(method(webView:didCommitNavigation:))]
         fn page_arrived(&self, page: &WKWebView, navigation: Option<&WKNavigation>) {
             let written_by_another = tab::is_written_by_another(unsafe { page.URL() }.as_deref());
             self.awake(page, |awake| {
                 awake.form_in_history |= mem::take(&mut awake.form_on_its_way);
                 let can_return = !awake.sending_form && !written_by_another;
+                awake.downloads.leave();
                 let failure = awake.failure.take();
                 let is_error = failure.is_some_and(|failure| navigation.is_some_and(|n| ptr::eq(n, &*failure)));
                 awake.document = Some(Document { can_return, is_error, edited: Vec::new() });
@@ -421,6 +472,10 @@ impl Browser {
             None => Some(support_folder()),
         };
         let policy = config.as_ref().and_then(|config| config.memory);
+        let downloads = match &config {
+            Some(_) => profile.as_ref().map(|profile| profile.join("Downloads")),
+            None => user_folder(NSSearchPathDirectory::DownloadsDirectory),
+        };
         let blocker = match config {
             Some(config) => Blocker::new(config.blocking, None, mtm),
             None => {
@@ -466,10 +521,14 @@ impl Browser {
             kept: Kept::default(),
             visits: Visits::open(profile.as_deref()),
             suggestions: Suggestions::default(),
+            downloads: Downloads::new(downloads, mtm),
+            download_list: DownloadList::new(mtm),
         });
         // SAFETY: the signature of NSObject's initializer.
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
         this.connect(app);
+        this.ivars().download_list.connect_browser(&this, ephemeral);
+        this.watch_actions();
 
         let urls = addresses
             .into_iter()
@@ -497,6 +556,8 @@ impl Browser {
     fn connect(&self, app: &NSApplication) {
         let iv = self.ivars();
         iv.web.connect(self);
+        iv.downloads.connect(self);
+        app.setDelegate(Some(ProtocolObject::from_ref(self)));
         menu::install(app, self);
         app.setDelegate(Some(ProtocolObject::from_ref(self)));
         self.show_visits_in_menu(app);
@@ -559,13 +620,31 @@ impl Browser {
         &self.ivars().address
     }
 
-    /// Of the toolbar, with the ones of the extensions before the last.
+    pub fn downloads(&self) -> &Downloads {
+        &self.ivars().downloads
+    }
+
+    pub fn download_list(&self) -> &DownloadList {
+        &self.ivars().download_list
+    }
+
+    /// Of the toolbar, with the ones of the extensions and the downloads before the last.
     fn items(&self) -> Vec<Retained<NSToolbarItem>> {
         let mut items = self.ivars().items.clone();
         let extensions = self.installed_extensions().map(Extensions::items);
         let end = items.len() - 1;
-        items.splice(end..end, extensions.unwrap_or_default());
+        let downloads = self.download_list().button();
+        items.splice(
+            end..end,
+            extensions.unwrap_or_default().into_iter().chain(downloads),
+        );
         items
+    }
+
+    /// The only one that is always the last.
+    pub fn last_button(&self) -> Retained<NSToolbarItem> {
+        let last = self.ivars().items.last();
+        last.expect("a toolbar has items").clone()
     }
 
     /// Makes the toolbar have what `items` says. AppKit asks for each new one by its name.
@@ -728,6 +807,7 @@ impl Browser {
                     page.URL().is_some()
                 }
                 Command::ReopenTab => self.can_reopen(),
+                Command::SavePage => self.can_save_page(),
                 Command::ToggleBlocking => self.ivars().blocker.can_toggle(page.URL().as_deref()),
                 _ => true,
             }
@@ -738,6 +818,7 @@ impl Browser {
         self.dismiss_sheet();
         self.close_suggestions();
         let page = self.page();
+        self.person_acted();
         let select = |index| {
             let exists = self.change_tabs(|tabs| tabs.select(index));
             exists.then_some(()).ok_or(NO_TAB)
@@ -793,6 +874,13 @@ impl Browser {
             Command::AskToClearHistory => self.ask_to_clear_history(),
             Command::ClearHistory(span) => self.clear_history(span),
             Command::ForgetPages(addresses) => self.forget_pages(&addresses),
+            Command::SavePage => self.save_page()?,
+            Command::ShowDownloads => self.download_list().toggle(),
+            Command::CancelDownload(id) => self.downloads().cancel(id)?,
+            Command::ResumeDownload(id) => self.downloads().resume(id, &page)?,
+            Command::OpenDownload(id) => self.open_download(id)?,
+            Command::RevealDownload(id) => self.reveal_download(id)?,
+            Command::ClearDownloads => self.downloads().clear(),
         }
         self.sync();
         Ok(())
@@ -818,10 +906,10 @@ impl Browser {
     fn close(&self, index: usize) -> Result<(), &'static str> {
         let closed = self.change_tabs(|tabs| tabs.close(index)).ok_or(NO_TAB)?;
         match closed {
-            Closed::Window => {
-                self.end_session();
-                self.window().close();
-            }
+            Closed::Window => self.close_when_allowed(|this| {
+                this.end_session();
+                this.window().close();
+            }),
             Closed::Page(tab) => {
                 self.keep_closed(&tab);
                 if let State::Awake(awake) = &tab.state {
@@ -982,6 +1070,9 @@ impl Browser {
         if !self.can_open(page, &url) {
             return WKNavigationActionPolicy::Cancel;
         }
+        if unsafe { action.shouldPerformDownload() } {
+            return self.download_policy();
+        }
         let (keys, button, kind) = unsafe {
             (
                 action.modifierFlags(),
@@ -990,6 +1081,12 @@ impl Browser {
             )
         };
         let new_tab = keys.contains(NSEventModifierFlags::Command) || button == MIDDLE_BUTTON;
+        if kind == WKNavigationType::LinkActivated
+            && !new_tab
+            && keys.contains(NSEventModifierFlags::Option)
+        {
+            return self.download_policy();
+        }
         if kind != WKNavigationType::LinkActivated || !new_tab {
             let frame = unsafe { action.targetFrame() };
             let method = request.HTTPMethod();
@@ -1333,17 +1430,17 @@ fn use_proxy(store: &WKWebsiteDataStore, config: Option<&Config>) {
 
 /// Where the app keeps what is not a setting.
 fn support_folder() -> PathBuf {
-    let support = NSFileManager::defaultManager()
-        .URLForDirectory_inDomain_appropriateForURL_create_error(
-            NSSearchPathDirectory::ApplicationSupportDirectory,
-            NSSearchPathDomainMask::UserDomainMask,
-            None,
-            true,
-        )
-        .ok()
-        .and_then(|url| url.to_file_path())
+    let support = user_folder(NSSearchPathDirectory::ApplicationSupportDirectory)
         .expect("a user has an Application Support folder");
     support.join("app.bruma.Bruma")
+}
+
+fn user_folder(kind: NSSearchPathDirectory) -> Option<PathBuf> {
+    let user = NSSearchPathDomainMask::UserDomainMask;
+    NSFileManager::defaultManager()
+        .URLForDirectory_inDomain_appropriateForURL_create_error(kind, user, None, true)
+        .ok()?
+        .to_file_path()
 }
 
 /// Sites serve their Safari version to a browser that looks like the Safari of this system.

@@ -27,6 +27,8 @@ use serde_json::{Value, json};
 use crate::blocker::{Source, Status};
 use crate::browser::Browser;
 use crate::command::{Key, Request};
+use crate::download_list::describe;
+use crate::downloads::{self, Download, Reason};
 use crate::extensions;
 use crate::memory::Policy;
 use crate::tab::Page;
@@ -126,9 +128,9 @@ pub fn start(browser: Retained<Browser>) {
     thread::spawn(move || {
         // An error means that nobody reads the answers any more.
         let _ = serve(&browser);
-        DispatchQueue::main().exec_async(|| {
+        DispatchQueue::main().exec_async(move || {
             let mtm = MainThreadMarker::new().expect("the main queue");
-            NSApplication::sharedApplication(mtm).terminate(None);
+            browser.get(mtm).leave_without_asking();
         });
     });
 }
@@ -231,6 +233,7 @@ fn answer_line(browser: &Browser, line: &str, reply: mpsc::Sender<Value>) {
             json!({ "ok": true })
         }
         Ok(Request::Click { x, y, command }) => {
+            browser.person_acted();
             click(browser, NSPoint::new(x, y), command);
             json!({ "ok": true })
         }
@@ -264,6 +267,10 @@ fn click(browser: &Browser, point: NSPoint, command: bool) {
         )
         .expect("a mouse event")
     };
+    // The buttons over a PDF are a view of their own, and only take a click after the pointer moved.
+    for view in page.subviews() {
+        view.mouseMoved(&event(NSEventType::MouseMoved));
+    }
     page.mouseDown(&event(NSEventType::LeftMouseDown));
     page.mouseUp(&event(NSEventType::LeftMouseUp));
 }
@@ -367,6 +374,7 @@ fn state(browser: &Browser) -> Value {
             })
         })
         .collect();
+    let downloads: Vec<Value> = browser.downloads().all().iter().map(download).collect();
     let dialog = browser.open_alert().map(|alert| {
         let buttons = alert.buttons();
         json!({
@@ -387,6 +395,7 @@ fn state(browser: &Browser) -> Value {
             Status::Off => "off",
         },
         "extensions": extensions,
+        "downloads": downloads,
         "dialog": dialog,
         "covered": browser.window().attachedSheet().is_some(),
         "finding": browser.finder().is_open(),
@@ -399,6 +408,24 @@ fn history(browser: &Browser, text: &str) -> Value {
     pages
         .map(|page| json!({ "url": page.address, "title": page.title, "visits": page.visits }))
         .collect()
+}
+
+fn download(one: &Download) -> Value {
+    json!({
+        "id": one.id,
+        "name": one.name,
+        "state": match one.state {
+            downloads::State::Asking(..) | downloads::State::Running(..) => "running",
+            downloads::State::Changing => "changing",
+            downloads::State::Done => "done",
+            downloads::State::Stopped(Reason::Cancelled, _) => "cancelled",
+            downloads::State::Stopped(Reason::Failed(_), _) => "failed",
+        },
+        "line": describe(one),
+        "received": one.received(),
+        "total": one.total(),
+        "path": one.path,
+    })
 }
 
 fn call(page: &Page, body: &str, reply: mpsc::Sender<Value>) {
