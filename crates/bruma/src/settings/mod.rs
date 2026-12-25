@@ -1,5 +1,7 @@
 //! The window with the settings, in sections. It only shows them: what its controls do are commands of the browser.
 
+mod start;
+
 use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -9,18 +11,23 @@ use objc2::{DefinedClass, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::*;
 use objc2_foundation::*;
 
+use bruma_core::address::without_password;
+use bruma_core::search::Engine;
 use bruma_core::settings::Side;
 use bruma_core::sites::Rule;
 use bruma_core::sites::quirks::{Date, QUIRKS, Quirk};
 use bruma_core::tabs::memory::CHOICES;
 
+use self::start::Controls;
 use crate::browser::Browser;
 use crate::browser::command::Command;
 use crate::extensions::manager::List;
+use crate::page::tab::text;
 use crate::sites::panel::{small_text, state};
 use crate::sites::rules::{is_on, title};
+use crate::ui::button::{HandButton, HandPopUp};
 
-const SIZE: NSSize = NSSize::new(600.0, 440.0);
+const SIZE: NSSize = NSSize::new(640.0, 560.0);
 const MARGIN: f64 = 20.0;
 /// Between two sections.
 const SECTION: f64 = 32.0;
@@ -35,15 +42,17 @@ pub struct Ivars {
     browser: Retained<Browser>,
     window: Retained<NSWindow>,
     list: Retained<List>,
+    /// With what Bruma opens and how it searches.
+    start: OnceCell<Controls>,
     /// In the order of `PLACES`.
-    places: RefCell<Vec<Retained<NSButton>>>,
+    places: RefCell<Vec<Retained<HandButton>>>,
     /// How long an unused tab waits to sleep. Its items have the seconds as their tags, and the last one has none.
-    sleep: Retained<NSPopUpButton>,
+    sleep: OnceCell<Retained<HandPopUp>>,
     rows: RefCell<Vec<Row>>,
     /// The sites that keep something on this Mac.
-    data: Retained<NSPopUpButton>,
+    data: Retained<HandPopUp>,
     /// What deletes it, from the one chosen there and from all.
-    clear: OnceCell<[Retained<NSButton>; 2]>,
+    clear: OnceCell<[Retained<HandButton>; 2]>,
 }
 
 /// A site in the list.
@@ -51,7 +60,7 @@ pub struct Ivars {
 struct Row {
     site: String,
     /// One for each one of `Rule::SWITCHES`.
-    boxes: Vec<Retained<NSButton>>,
+    boxes: Vec<Retained<HandButton>>,
     zoom: Retained<NSTextField>,
 }
 
@@ -90,6 +99,48 @@ define_class!(
             if let Some(site) = button.identifier() {
                 self.run(Command::ForgetSite(site.to_string()));
             }
+        }
+
+        #[unsafe(method(startWith:))]
+        fn start_with(&self, choices: &NSPopUpButton) {
+            if let Some(start) = Self::start_at(choices.indexOfSelectedItem()) {
+                self.run(Command::StartWith(start));
+            }
+        }
+
+        #[unsafe(method(setHome:))]
+        fn set_home(&self, field: &NSTextField) {
+            let typed = field.stringValue().to_string();
+            let now = self.ivars().browser.settings().now().home.address.clone();
+            if typed != now.unwrap_or_default() {
+                self.run(Command::SetHome(typed));
+            }
+        }
+
+        #[unsafe(method(useOpenPage:))]
+        fn use_open_page(&self, _button: &NSButton) {
+            // What was being written there would win when the field loses the keyboard.
+            self.window().makeFirstResponder(None);
+            let browser = &self.ivars().browser;
+            let url = browser.url_of(&browser.page());
+            self.run(Command::SetHome(without_password(&text(url.as_deref()).to_string())));
+        }
+
+        #[unsafe(method(toggleHomeButton:))]
+        fn toggle_home_button(&self, _button: &NSButton) {
+            self.run(Command::ToggleHomeButton);
+        }
+
+        #[unsafe(method(searchWith:))]
+        fn search_with(&self, choices: &NSPopUpButton) {
+            if let Some(engine) = Engine::ALL.get(choices.indexOfSelectedItem() as usize) {
+                self.run(Command::SearchWith(*engine));
+            }
+        }
+
+        #[unsafe(method(toggleSuggestions:))]
+        fn toggle_suggestions(&self, _button: &NSButton) {
+            self.run(Command::ToggleSuggestions);
         }
 
         #[unsafe(method(clearOne:))]
@@ -136,16 +187,16 @@ impl SettingsWindow {
             browser: browser.retain(),
             window,
             list,
+            start: OnceCell::new(),
             places: RefCell::default(),
-            sleep: NSPopUpButton::new(mtm),
+            sleep: OnceCell::new(),
             rows: RefCell::default(),
-            data: NSPopUpButton::new(mtm),
+            data: HandPopUp::empty(mtm),
             clear: OnceCell::new(),
         });
         // SAFETY: the signature of NSObject's initializer.
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
         this.fill_window();
-        this.fill_sleep();
         this
     }
 
@@ -181,20 +232,18 @@ impl SettingsWindow {
         ]));
     }
 
-    fn fill_sleep(&self) {
-        let sleep = &self.ivars().sleep;
-        for seconds in CHOICES.into_iter().chain([NEVER]) {
-            sleep.addItemWithTitle(&NSString::from_str(&wait_name(seconds)));
-            if let Some(item) = sleep.lastItem() {
+    fn sleep(&self) -> &HandPopUp {
+        self.ivars().sleep.get_or_init(|| {
+            let choices = CHOICES.into_iter().chain([NEVER]);
+            let names: Vec<_> = choices.clone().map(wait_name).collect();
+            let names = names.iter().map(String::as_str);
+            let sleep = HandPopUp::new(names, self, sel!(sleepAfter:), self.mtm());
+            for (item, seconds) in sleep.itemArray().iter().zip(choices) {
                 item.setTag(seconds as NSInteger);
             }
-        }
-        sleep.setAccessibilityLabel(Some(ns_string!("Dormir una pestaña sin uso")));
-        // SAFETY: `SettingsWindow` implements the action.
-        unsafe {
-            sleep.setTarget(Some(self));
-            sleep.setAction(Some(sel!(sleepAfter:)));
-        }
+            sleep.setAccessibilityLabel(Some(ns_string!("Dormir una pestaña sin uso")));
+            sleep
+        })
     }
 
     pub fn window(&self) -> &NSWindow {
@@ -261,7 +310,10 @@ impl SettingsWindow {
         }
         let idle = self.ivars().browser.settings().now().sleep_after;
         let seconds = idle.map_or(NEVER, |idle| idle.as_secs());
-        self.ivars().sleep.selectItemWithTag(seconds as NSInteger);
+        self.sleep().selectItemWithTag(seconds as NSInteger);
+        if let Some(start) = self.ivars().start.get() {
+            start.show(&self.ivars().browser.settings().now());
+        }
         let rows = self.ivars().rows.borrow().clone();
         for Row { site, boxes, zoom } in &rows {
             for (one, rule) in boxes.iter().zip(Rule::SWITCHES) {
@@ -280,6 +332,7 @@ impl SettingsWindow {
         for old in iv.list.arrangedSubviews() {
             old.removeFromSuperview();
         }
+        self.add_start(iv.start.get_or_init(|| Controls::new(self)));
         self.add_places();
         let mut names = self.names();
         names.extend(iv.rows.take().into_iter().map(|row| row.site));
@@ -314,32 +367,29 @@ impl SettingsWindow {
             "También puedes cambiarlas desde el menú Visualización.",
         );
         let buttons = PLACES.iter().enumerate().map(|(index, title)| {
-            // SAFETY: `SettingsWindow` implements the action.
-            let button = unsafe {
-                NSButton::radioButtonWithTitle_target_action(
-                    &NSString::from_str(title),
-                    Some(self),
-                    Some(sel!(placeTabs:)),
-                    self.mtm(),
-                )
-            };
+            let button = HandButton::radio(title, self, sel!(placeTabs:), self.mtm());
             button.setTag(index as NSInteger);
             button
         });
         let buttons: Vec<_> = buttons.collect();
-        let views: Vec<&NSView> = buttons.iter().map(|button| &***button as &NSView).collect();
-        self.add(&column(&views, self));
+        self.add(&column(&[&buttons[0], &buttons[1]], self));
         self.ivars().places.replace(buttons);
         self.end_section();
         self.add_heading("Memoria", SLEEP_DETAIL);
-        let title =
-            NSTextField::labelWithString(ns_string!("Dormir una pestaña sin uso"), self.mtm());
-        let row = NSStackView::stackViewWithViews(
-            &NSArray::from_slice(&[&*title as &NSView, &*self.ivars().sleep]),
-            self.mtm(),
-        );
-        self.add(&row);
+        self.add_named("Dormir una pestaña sin uso", &[self.sleep()]);
         self.end_section();
+    }
+
+    /// Controls with their name before them.
+    fn add_named(&self, name: &str, controls: &[&NSView]) {
+        let name = NSTextField::labelWithString(&NSString::from_str(name), self.mtm());
+        let row = NSStackView::new(self.mtm());
+        row.setAlignment(NSLayoutAttribute::FirstBaseline);
+        row.addView_inGravity(&name, NSStackViewGravity::Leading);
+        for control in controls {
+            row.addView_inGravity(control, NSStackViewGravity::Leading);
+        }
+        self.add(&row);
     }
 
     fn add_data(&self) {
@@ -349,18 +399,7 @@ impl SettingsWindow {
             "Las cookies, lo que cada sitio guarda en este Mac y las copias de sus archivos.",
         );
         let clear = iv.clear.get_or_init(|| {
-            let button = |title: &str, action| {
-                let title = NSString::from_str(title);
-                // SAFETY: `SettingsWindow` implements both actions.
-                unsafe {
-                    NSButton::buttonWithTitle_target_action(
-                        &title,
-                        Some(self),
-                        Some(action),
-                        self.mtm(),
-                    )
-                }
-            };
+            let button = |title: &str, action| HandButton::new(title, self, action, self.mtm());
             let label = ns_string!("Sitio con datos en este Mac");
             iv.data.setAccessibilityLabel(Some(label));
             iv.data
@@ -452,15 +491,7 @@ impl SettingsWindow {
         let line = NSStackView::new(mtm);
         line.setSpacing(14.0);
         let boxes = Rule::SWITCHES.iter().enumerate().map(|(index, rule)| {
-            // SAFETY: `SettingsWindow` implements the action.
-            let one = unsafe {
-                NSButton::checkboxWithTitle_target_action(
-                    &NSString::from_str(title(*rule)),
-                    Some(self),
-                    Some(sel!(toggle:)),
-                    mtm,
-                )
-            };
+            let one = HandButton::checkbox(title(*rule), self, sel!(toggle:), mtm);
             one.setControlSize(NSControlSize::Small);
             one.setFont(Some(&NSFont::systemFontOfSize(
                 NSFont::smallSystemFontSize(),
@@ -474,15 +505,7 @@ impl SettingsWindow {
         });
         let boxes = boxes.collect();
 
-        // SAFETY: as above.
-        let remove = unsafe {
-            NSButton::buttonWithTitle_target_action(
-                ns_string!("Quitar"),
-                Some(self),
-                Some(sel!(forget:)),
-                mtm,
-            )
-        };
+        let remove = HandButton::new("Quitar", self, sel!(forget:), mtm);
         remove.setIdentifier(Some(&id));
         let label = format!("Quitar {site}");
         remove.setAccessibilityLabel(Some(&NSString::from_str(&label)));

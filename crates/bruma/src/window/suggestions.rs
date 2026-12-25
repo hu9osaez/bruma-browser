@@ -1,25 +1,34 @@
-//! What the address bar offers while somebody types: the end of a site, and a panel below with bookmarks and pages of the
-//! history.
+//! What the address bar offers while somebody types: the end of a site, and a panel below with bookmarks, pages of the
+//! history and what the engine says that others look for.
 //!
 //! The panel never gets the keyboard. The field keeps it, and what its keys do comes here first.
 
 use std::cell::{Cell, OnceCell, RefCell};
 
+use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
-use objc2::{DefinedClass, MainThreadOnly, Message, define_class, msg_send, sel};
+use objc2::{
+    AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel,
+};
 use objc2_app_kit::*;
 use objc2_foundation::*;
 
 use bruma_core::address::Address;
 use bruma_core::history::{self, Completion};
+use bruma_core::search::read_suggestions;
 
+use crate::ask::Asked;
 use crate::browser::Browser;
 use crate::browser::command::Command;
 
+/// How many pages to show, and how many of them are for the history when the bookmarks have something too.
 const MOST: usize = 6;
-/// How many of them are for the history when both have something.
 const VISITED: usize = 3;
+/// How many rows to show, with what to search.
+const MOST_ROWS: usize = 9;
+/// How long to wait for the next key before asking the engine, in seconds.
+const PAUSE: f64 = 0.1;
 const ROW_HEIGHT: f64 = 30.0;
 /// Between the capsule and the panel.
 const GAP: f64 = 6.0;
@@ -29,15 +38,23 @@ const RADIUS: f64 = 14.0;
 /// What `Browser` keeps for the address bar.
 #[derive(Default)]
 pub struct Suggestions {
-    /// `None` while the panel is closed.
+    /// `None` until a person changes the address, and after the panel closes.
     typing: RefCell<Option<Typing>>,
     /// Whether the change of the text comes from here and not from a person.
     is_filling: Cell<bool>,
     panel: OnceCell<Retained<Panel>>,
 }
 
+/// A row of the panel.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Suggested {
+pub enum Suggested {
+    Page(Page),
+    /// Something to look for.
+    Search(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Page {
     pub address: String,
     pub title: String,
     /// Whether it is a bookmark.
@@ -45,6 +62,23 @@ pub struct Suggested {
 }
 
 impl Suggested {
+    /// What the field shows while it is selected.
+    fn text(&self) -> &str {
+        match self {
+            Self::Page(page) => &page.address,
+            Self::Search(text) => text,
+        }
+    }
+
+    fn goal(&self) -> Option<Address> {
+        match self {
+            Self::Page(page) => Address::from_typed(&page.address),
+            Self::Search(text) => Some(Address::Search(text.clone())),
+        }
+    }
+}
+
+impl Page {
     /// What to call it: a page can have no title.
     fn name(&self) -> &str {
         if self.title.is_empty() {
@@ -56,8 +90,8 @@ impl Suggested {
 }
 
 /// The bookmarks and then the history, each address once. The history keeps some of the place.
-fn mix(mut kept: Vec<Suggested>, visited: Vec<Suggested>) -> Vec<Suggested> {
-    let is_in = |all: &[Suggested], one: &Suggested| all.iter().any(|a| a.address == one.address);
+fn mix(mut kept: Vec<Page>, visited: Vec<Page>) -> Vec<Page> {
+    let is_in = |all: &[Page], one: &Page| all.iter().any(|a| a.address == one.address);
     let only_visited = visited.iter().filter(|one| !is_in(&kept, one)).count();
     kept.truncate(MOST - only_visited.min(VISITED));
     for one in visited {
@@ -73,36 +107,61 @@ struct Typing {
     text: String,
     /// What the field has selected after `text`.
     completion: Option<Completion>,
-    pages: Vec<Suggested>,
-    /// Position of the page that the field shows in the place of `text`.
+    /// The pages, and after them what to search.
+    rows: Vec<Suggested>,
+    /// Position of the row that the field shows in the place of `text`.
     selected: Option<usize>,
+    /// The question to the engine, which ends with this.
+    asked: Option<Asked>,
 }
 
 impl Typing {
     /// What the field has while nothing else changes it.
     fn shown(&self) -> String {
         match (self.selected, &self.completion) {
-            (Some(row), _) => self.pages[row].address.clone(),
+            (Some(row), _) => self.rows[row].text().into(),
             (None, Some(completion)) => format!("{}{}", self.text, completion.rest),
             (None, None) => self.text.clone(),
         }
     }
 
     /// Where Return goes, when it is not where the text of the field says.
-    fn goal(&self) -> Option<String> {
+    fn goal(&self) -> Option<Address> {
         match self.selected {
-            Some(row) => Some(self.pages[row].address.clone()),
-            None => Some(self.completion.as_ref()?.address.clone()),
+            Some(row) => self.rows[row].goal(),
+            None => Address::from_typed(&self.completion.as_ref()?.address),
         }
     }
 
-    /// Past each end of the pages is what the person typed.
+    /// Return already searches the text itself.
+    fn set_searches(&mut self, searches: impl IntoIterator<Item = String>) {
+        let typed = self.text.trim().to_lowercase();
+        let is_new = |text: &String| text.to_lowercase() != typed;
+        self.rows.retain(|row| matches!(row, Suggested::Page(_)));
+        let searches = searches.into_iter().filter(is_new).map(Suggested::Search);
+        self.rows.extend(searches);
+        self.rows.truncate(MOST_ROWS);
+    }
+
+    /// Those that are still good after more letters, so that the panel does not blink while the engine answers.
+    fn searches_like(&self, text: &str) -> Vec<String> {
+        let text = text.trim_start().to_lowercase();
+        let rows = self.rows.iter().filter_map(|row| match row {
+            Suggested::Search(search) => Some(search),
+            Suggested::Page(_) => None,
+        });
+        rows.filter(|search| search.to_lowercase().starts_with(&text))
+            .cloned()
+            .collect()
+    }
+
+    /// Past each end of the rows is what the person typed.
     fn next(&self, is_down: bool) -> Option<usize> {
         if is_down {
             let next = self.selected.map_or(0, |row| row + 1);
-            (next < self.pages.len()).then_some(next)
+            (next < self.rows.len()).then_some(next)
         } else {
-            self.selected.unwrap_or(self.pages.len()).checked_sub(1)
+            self.selected.unwrap_or(self.rows.len()).checked_sub(1)
         }
     }
 }
@@ -124,10 +183,11 @@ impl Browser {
         let end = text.length();
         let text = text.to_string();
         let (history, now) = (&self.visits().history, history::now());
-        let pages = self.pages_like(&text, now);
-        if pages.is_empty() {
-            return self.close_suggestions();
-        }
+        let pages = self.pages_like(&text, now).into_iter();
+        let question = self.question(&text);
+        // An answer may only bring rows for what somebody is still writing.
+        let old = self.typing(|typing| typing.searches_like(&text));
+        let searches = old.filter(|_| question.is_some()).unwrap_or_default();
         // Somebody who deletes the end does not want it back, and a whole name may be a site that is new.
         let can_complete =
             is_at_the_end && self.address_field().has_grown() && !Address::is_host(&text);
@@ -137,24 +197,70 @@ impl Browser {
             let rest = NSString::from_str(&completion.rest).length();
             editor.setSelectedRange(NSRange::new(end, rest));
         }
-        suggestions.typing.replace(Some(Typing {
-            text,
+        let mut typing = Typing {
+            text: text.clone(),
             completion,
-            pages,
+            rows: pages.map(Suggested::Page).collect(),
             selected: None,
-        }));
-        self.suggestions_panel().show();
+            asked: None,
+        };
+        typing.set_searches(searches);
+        suggestions.typing.replace(Some(typing));
+        self.show_suggestions();
+        if let Some(question) = question {
+            self.ask_soon(question, text);
+        }
     }
 
-    fn pages_like(&self, text: &str, now: i64) -> Vec<Suggested> {
+    /// Where to ask what others look for. A private tab tells nobody what is written in it.
+    fn question(&self, text: &str) -> Option<String> {
+        let search = self.settings().now().search;
+        let (tabs, front) = self.tabs();
+        let can_ask = search.suggests && !tabs[front].is_private();
+        can_ask.then(|| search.engine.suggestions(text))?
+    }
+
+    /// Asks when nobody writes more for a moment.
+    fn ask_soon(&self, question: String, text: String) {
+        let this = self.retain();
+        let ask = RcBlock::new(move |_| {
+            let is_same = this.typing(|typing| typing.text == text);
+            if is_same != Some(true) {
+                return;
+            }
+            let (browser, text) = (this.clone(), text.clone());
+            let asked = this.asker().get(&question, move |answer| {
+                browser.show_searches(&text, &answer.unwrap_or_default());
+            });
+            this.typing(|typing| typing.asked = Some(asked));
+        });
+        // SAFETY: the main thread schedules the timer and runs it.
+        unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(PAUSE, false, &ask) };
+    }
+
+    /// Nothing moves under somebody who is already choosing.
+    fn show_searches(&self, text: &str, answer: &[u8]) {
+        let changes = self.typing(|typing| {
+            let is_wanted = typing.text == text && typing.selected.is_none();
+            if is_wanted {
+                typing.set_searches(read_suggestions(answer));
+            }
+            is_wanted
+        });
+        if changes == Some(true) {
+            self.show_suggestions();
+        }
+    }
+
+    fn pages_like(&self, text: &str, now: i64) -> Vec<Page> {
         let tree = self.bookmarks().kept.now();
-        let kept = tree.suggest(text, MOST).into_iter().map(|node| Suggested {
+        let kept = tree.suggest(text, MOST).into_iter().map(|node| Page {
             address: node.address().unwrap_or_default().into(),
             title: node.name.clone(),
             is_kept: true,
         });
         let visited = self.visits().history.suggest(text, MOST, now).into_iter();
-        let visited = visited.map(|page| Suggested {
+        let visited = visited.map(|page| Page {
             is_kept: tree.of_address(&page.address).is_some(),
             address: page.address,
             title: page.title,
@@ -174,7 +280,6 @@ impl Browser {
         }
         if action == sel!(insertNewline:) {
             let goal = self.typing(|typing| typing.goal()).flatten();
-            let goal = goal.as_deref().and_then(Address::from_typed);
             let is_something = goal.is_some();
             if let Some(address) = goal {
                 self.run_from_window(Command::Go(address));
@@ -183,7 +288,8 @@ impl Browser {
         }
         let is_escape = action == sel!(cancelOperation:);
         let is_down = action == sel!(moveDown:);
-        if !is_escape && !is_down && action != sel!(moveUp:) {
+        let has_rows = self.typing(|typing| !typing.rows.is_empty());
+        if has_rows != Some(true) || !is_escape && !is_down && action != sel!(moveUp:) {
             return false;
         }
         let shown = self.typing(|typing| {
@@ -208,20 +314,28 @@ impl Browser {
         true
     }
 
-    /// `None` while the panel is closed.
+    /// `None` until a person changes the address, and after the panel closes.
     fn typing<T>(&self, look: impl FnOnce(&mut Typing) -> T) -> Option<T> {
         self.suggestions().typing.borrow_mut().as_mut().map(look)
     }
 
     pub fn close_suggestions(&self) {
-        if self.suggestions().typing.take().is_some() {
-            self.suggestions_panel().close();
+        self.suggestions().typing.take();
+        self.show_suggestions();
+    }
+
+    /// The panel is there only while it has something, and nobody pays for it before.
+    fn show_suggestions(&self) {
+        if !self.suggested().0.is_empty() {
+            self.suggestions_panel().show();
+        } else if let Some(panel) = self.suggestions().panel.get() {
+            panel.close();
         }
     }
 
-    /// The pages in the panel, and which one is selected.
-    pub fn suggested_pages(&self) -> (Vec<Suggested>, Option<usize>) {
-        self.typing(|typing| (typing.pages.clone(), typing.selected))
+    /// The rows of the panel, and which one is selected.
+    pub fn suggested(&self) -> (Vec<Suggested>, Option<usize>) {
+        self.typing(|typing| (typing.rows.clone(), typing.selected))
             .unwrap_or_default()
     }
 
@@ -263,8 +377,37 @@ define_class!(
         fn accepts_first_mouse(&self, _event: Option<&NSEvent>) -> bool {
             true
         }
+
+        /// The panel is never the window in use, and only that one has the usual cursors.
+        #[unsafe(method(cursorUpdate:))]
+        fn cursor(&self, _event: &NSEvent) {
+            NSCursor::pointingHandCursor().set();
+        }
     }
 );
+
+impl List {
+    pub fn new(mtm: MainThreadMarker) -> Retained<Self> {
+        // SAFETY: the signature of NSView's designated initializer.
+        let this: Retained<Self> =
+            unsafe { msg_send![Self::alloc(mtm), initWithFrame: NSRect::ZERO] };
+        let options = NSTrackingAreaOptions::CursorUpdate
+            | NSTrackingAreaOptions::ActiveAlways
+            | NSTrackingAreaOptions::InVisibleRect;
+        // SAFETY: the table has the area, which does not own it, and there is no other information.
+        let area = unsafe {
+            NSTrackingArea::initWithRect_options_owner_userInfo(
+                NSTrackingArea::alloc(),
+                NSRect::ZERO,
+                options,
+                Some(&this),
+                None,
+            )
+        };
+        this.addTrackingArea(&area);
+        this
+    }
+}
 
 define_class!(
     /// AppKit would draw the selection square, and in gray because the field is what has the keyboard.
@@ -302,15 +445,15 @@ define_class!(
     unsafe impl NSTableViewDataSource for Panel {
         #[unsafe(method(numberOfRowsInTableView:))]
         fn number_of_rows(&self, _table: &NSTableView) -> NSInteger {
-            self.ivars().browser.suggested_pages().0.len() as NSInteger
+            self.ivars().browser.suggested().0.len() as NSInteger
         }
     }
 
     unsafe impl NSTableViewDelegate for Panel {
         #[unsafe(method_id(tableView:viewForTableColumn:row:))]
         fn view(&self, _table: &NSTableView, _column: Option<&NSTableColumn>, row: NSInteger) -> Option<Retained<NSView>> {
-            let pages = self.ivars().browser.suggested_pages().0;
-            pages.get(row as usize).map(|page| self.cell(page))
+            let rows = self.ivars().browser.suggested().0;
+            rows.get(row as usize).map(|row| self.cell(row))
         }
 
         #[unsafe(method_id(tableView:rowViewForRow:))]
@@ -325,9 +468,10 @@ define_class!(
         #[unsafe(method(clicked:))]
         fn clicked(&self, table: &NSTableView) {
             let browser = &self.ivars().browser;
-            let page = browser.suggested_pages().0.into_iter().nth(table.clickedRow() as usize);
-            if let Some(page) = page {
-                browser.open_visited(&page.address, false);
+            match browser.suggested().0.into_iter().nth(table.clickedRow() as usize) {
+                Some(Suggested::Page(page)) => browser.open_visited(&page.address, false),
+                Some(Suggested::Search(text)) => browser.run_from_window(Command::Go(Address::Search(text))),
+                None => {}
             }
         }
     }
@@ -359,9 +503,7 @@ impl Panel {
         back.setMaskImage(Some(&rounded_mask()));
         window.setContentView(Some(&back));
 
-        // SAFETY: the signature of NSView's designated initializer.
-        let table: Retained<List> =
-            unsafe { msg_send![List::alloc(mtm), initWithFrame: NSRect::ZERO] };
+        let table = List::new(mtm);
         let column =
             NSTableColumn::initWithIdentifier(NSTableColumn::alloc(mtm), ns_string!("page"));
         table.addTableColumn(&column);
@@ -400,7 +542,7 @@ impl Panel {
             table,
         } = self.ivars();
         let bar = browser.address_field().capsule_on_screen();
-        let rows = browser.suggested_pages().0.len() as f64;
+        let rows = browser.suggested().0.len() as f64;
         let size = NSSize::new(bar.size.width, rows * ROW_HEIGHT + 2.0 * MARGIN);
         let corner = NSPoint::new(bar.origin.x, bar.origin.y - GAP - size.height);
         window.setFrame_display(NSRect::new(corner, size), false);
@@ -426,13 +568,17 @@ impl Panel {
 
     fn show_selected(&self) {
         let Ivars { browser, table, .. } = self.ivars();
-        let (pages, selected) = browser.suggested_pages();
-        let rows = selected.map_or_else(NSIndexSet::new, NSIndexSet::indexSetWithIndex);
-        table.selectRowIndexes_byExtendingSelection(&rows, false);
+        let (rows, selected) = browser.suggested();
+        let places = selected.map_or_else(NSIndexSet::new, NSIndexSet::indexSetWithIndex);
+        table.selectRowIndexes_byExtendingSelection(&places, false);
         if let Some(row) = selected {
-            let page = &pages[row];
-            let kept = if page.is_kept { ", marcador" } else { "" };
-            let text = format!("{}, {}{kept}", page.name(), short(&page.address));
+            let text = match &rows[row] {
+                Suggested::Page(page) => {
+                    let kept = if page.is_kept { ", marcador" } else { "" };
+                    format!("{}, {}{kept}", page.name(), short(&page.address))
+                }
+                Suggested::Search(text) => format!("{text}, buscar"),
+            };
             say(&text, browser.window());
         }
     }
@@ -441,38 +587,47 @@ impl Panel {
         let Ivars {
             browser, window, ..
         } = self.ivars();
-        browser.window().removeChildWindow(window);
-        window.orderOut(None);
+        if window.parentWindow().is_some() {
+            browser.window().removeChildWindow(window);
+            window.orderOut(None);
+        }
     }
 
-    /// The title, and after it the address, which is what gives way. A bookmark has a star at the end.
-    fn cell(&self, page: &Suggested) -> Retained<NSView> {
+    /// What it is, its title, and after it the address, which is what gives way.
+    fn cell(&self, row: &Suggested) -> Retained<NSView> {
         let mtm = self.mtm();
+        let (symbol, kind, title, address) = match row {
+            Suggested::Page(page) => {
+                let (symbol, kind) = match page.is_kept {
+                    true => ("star.fill", "Marcador"),
+                    false => ("clock", "Historial"),
+                };
+                let has_title = !page.title.is_empty();
+                let address = has_title.then(|| short(&page.address));
+                (symbol, kind, page.name(), address)
+            }
+            Suggested::Search(text) => ("magnifyingglass", "Buscar", text.as_str(), None),
+        };
         let label = |text: &str| {
             let label = NSTextField::labelWithString(&NSString::from_str(text), mtm);
             label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
             label.setTranslatesAutoresizingMaskIntoConstraints(false);
             label
         };
-        let (title, address) = (label(page.name()), label(short(&page.address)));
+        let (title, address) = (label(title), label(address.unwrap_or_default()));
         address.setTextColor(Some(&NSColor::secondaryLabelColor()));
-        address.setHidden(page.title.is_empty());
         let across = NSLayoutConstraintOrientation::Horizontal;
         title.setContentCompressionResistancePriority_forOrientation(400.0, across);
         address.setContentCompressionResistancePriority_forOrientation(300.0, across);
         title.setContentHuggingPriority_forOrientation(400.0, across);
         let cell = NSTableCellView::new(mtm);
-        let mut end = -10.0;
-        if page.is_kept {
-            add_star(&cell);
-            end = -32.0;
-        }
+        add_symbol(&cell, symbol, kind);
         cell.addSubview(&title);
         cell.addSubview(&address);
         NSLayoutConstraint::activateConstraints(&NSArray::from_retained_slice(&[
             title
                 .leadingAnchor()
-                .constraintEqualToAnchor_constant(&cell.leadingAnchor(), 10.0),
+                .constraintEqualToAnchor_constant(&cell.leadingAnchor(), 34.0),
             title
                 .centerYAnchor()
                 .constraintEqualToAnchor(&cell.centerYAnchor()),
@@ -487,29 +642,32 @@ impl Panel {
                 .constraintEqualToAnchor(&title.firstBaselineAnchor()),
             address
                 .trailingAnchor()
-                .constraintLessThanOrEqualToAnchor_constant(&cell.trailingAnchor(), end),
+                .constraintLessThanOrEqualToAnchor_constant(&cell.trailingAnchor(), -10.0),
         ]));
         Retained::into_super(cell)
     }
 }
 
-fn add_star(cell: &NSTableCellView) {
-    let (symbol, label) = (ns_string!("star.fill"), ns_string!("Marcador"));
+/// At the start of a row, in the middle of its own column.
+fn add_symbol(cell: &NSTableCellView, symbol: &str, label: &str) {
+    let (symbol, label) = (NSString::from_str(symbol), NSString::from_str(label));
     let Some(image) =
-        NSImage::imageWithSystemSymbolName_accessibilityDescription(symbol, Some(label))
+        NSImage::imageWithSystemSymbolName_accessibilityDescription(&symbol, Some(&label))
     else {
         return;
     };
-    let star = NSImageView::imageViewWithImage(&image, cell.mtm());
-    star.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
-    star.setTranslatesAutoresizingMaskIntoConstraints(false);
-    cell.addSubview(&star);
+    let symbol = NSImageView::imageViewWithImage(&image, cell.mtm());
+    symbol.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
+    symbol.setTranslatesAutoresizingMaskIntoConstraints(false);
+    cell.addSubview(&symbol);
     NSLayoutConstraint::activateConstraints(&NSArray::from_retained_slice(&[
-        star.trailingAnchor()
-            .constraintEqualToAnchor_constant(&cell.trailingAnchor(), -10.0),
-        star.centerYAnchor()
+        symbol
+            .centerXAnchor()
+            .constraintEqualToAnchor_constant(&cell.leadingAnchor(), 18.0),
+        symbol
+            .centerYAnchor()
             .constraintEqualToAnchor(&cell.centerYAnchor()),
-        star.widthAnchor().constraintEqualToConstant(14.0),
+        symbol.widthAnchor().constraintEqualToConstant(14.0),
     ]));
 }
 
@@ -538,7 +696,7 @@ pub fn say(text: &str, window: &NSWindow) {
 pub fn rounded_mask() -> Retained<NSImage> {
     let side = 2.0 * RADIUS + 1.0;
     let size = NSSize::new(side, side);
-    let draw = block2::RcBlock::new(|rect: NSRect| {
+    let draw = RcBlock::new(|rect: NSRect| {
         NSColor::blackColor().set();
         NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect, RADIUS, RADIUS).fill();
         true.into()
@@ -559,8 +717,8 @@ mod tests {
 
     #[test]
     fn bookmarks_go_first_and_leave_room_for_the_history() {
-        let all = |names: &str, is_kept| -> Vec<Suggested> {
-            let one = |name: char| Suggested {
+        let all = |names: &str, is_kept| -> Vec<Page> {
+            let one = |name: char| Page {
                 address: name.into(),
                 title: String::new(),
                 is_kept,

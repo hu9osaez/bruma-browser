@@ -14,6 +14,7 @@ use bruma_core::bookmarks::Mark;
 use crate::bookmarks::Action;
 use crate::browser::Browser;
 use crate::browser::command::Command;
+use crate::ui::button::{HandButton, HandPopUp};
 use crate::window::bar::{closes_with, open_at};
 
 const EDGE: f64 = 16.0;
@@ -27,7 +28,7 @@ pub struct Ivars {
     browser: Retained<Browser>,
     popover: Retained<NSPopover>,
     name: Retained<NSTextField>,
-    choice: Retained<NSPopUpButton>,
+    choice: Retained<HandPopUp>,
     title: Retained<NSTextField>,
     /// In the order of `choice`.
     folders: RefCell<Vec<Mark>>,
@@ -122,7 +123,7 @@ impl Editor {
             browser: browser.retain(),
             popover: NSPopover::new(mtm),
             name: NSTextField::new(mtm),
-            choice: NSPopUpButton::new(mtm),
+            choice: HandPopUp::empty(mtm),
             title: NSTextField::labelWithString(title, mtm),
             folders: RefCell::default(),
             id,
@@ -173,15 +174,11 @@ impl Editor {
             iv.popover.setDelegate(Some(ProtocolObject::from_ref(self)));
             iv.choice.setTarget(Some(self));
             iv.choice.setAction(Some(sel!(folderChosen:)));
-            let button = |title, action| {
-                NSButton::buttonWithTitle_target_action(title, Some(self), Some(action), mtm)
-            };
             (
-                button(ns_string!("Quitar"), sel!(remove:)),
-                button(ns_string!("Listo"), sel!(done:)),
+                HandButton::new("Quitar", self, sel!(remove:), mtm),
+                HandButton::main("Listo", self, sel!(done:), mtm),
             )
         };
-        done.setKeyEquivalent(ns_string!("\r"));
         put(&remove, EDGE, EDGE, 84.0);
         put(&done, WIDTH - EDGE - 84.0, EDGE, 84.0);
 

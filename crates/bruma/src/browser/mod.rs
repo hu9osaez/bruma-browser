@@ -89,10 +89,11 @@ const OBSERVED: [&str; 6] = [
 ];
 
 /// Symbol, label and command of the buttons next to the address, in their order. The tag of a button is its position here.
-const BUTTONS: [(&str, &str, Command); 7] = [
+const BUTTONS: [(&str, &str, Command); 8] = [
     ("chevron.left", "Atrás", Command::Back),
     ("chevron.right", "Adelante", Command::Forward),
     ("arrow.clockwise", "Recargar", Command::Reload),
+    ("house", "Página de inicio", Command::GoHome),
     (
         "shield.lefthalf.filled",
         "Bloqueo de anuncios activado",
@@ -112,10 +113,11 @@ const BUTTONS: [(&str, &str, Command); 7] = [
     ),
 ];
 const RELOAD: usize = 2;
-const SHIELD: usize = 3;
-const STOP: usize = 4;
-const SHIELD_OFF: usize = 5;
-const SHIELD_PREPARING: usize = 6;
+const HOME: usize = 3;
+const SHIELD: usize = 4;
+const STOP: usize = 5;
+const SHIELD_OFF: usize = 6;
+const SHIELD_PREPARING: usize = 7;
 
 const PROGRESS_HEIGHT: f64 = 2.0;
 /// `WKNavigationAction.buttonNumber` for the middle button.
@@ -174,7 +176,6 @@ pub struct Ivars {
     downloads: Retained<Downloads>,
     download_list: OnceCell<Retained<DownloadList>>,
     clipboard: Retained<NSPasteboard>,
-    #[allow(dead_code)] // Until every page is in.
     asker: Asker,
     dock: Dock,
     /// Such a run starts behind the other windows, and other apps do not close what it opens.
@@ -322,6 +323,8 @@ define_class!(
                 }
                 true
             } else if action == sel!(cancelOperation:) {
+                // Nobody says that the editing ended, and an answer may still be on its way.
+                self.close_suggestions();
                 self.ivars().address.abortEditing();
                 self.show_address();
                 self.focus_page();
@@ -376,6 +379,8 @@ define_class!(
         fn navigation_started(&self, page: &WKWebView, navigation: Option<&WKNavigation>) {
             self.awake(page, |awake| {
                 awake.started = true;
+                let is_error = navigation.is_some_and(|new| awake.is_failure(new));
+                awake.asked.take_if(|_| !is_error);
                 let is_own = |going: &mut Retained<WKNavigation>| navigation.is_some_and(|new| ptr::eq(new, &**going));
                 awake.going.take_if(|going| !is_own(going))
             });
@@ -390,14 +395,14 @@ define_class!(
             let url = unsafe { page.URL() };
             let written_by_another = tab::is_written_by_another(url.as_deref());
             let has_password = tab::has_password(url.as_deref());
-            self.awake(page, |awake| {
+            let forgotten = self.awake(page, |awake| {
                 awake.secret_in_history |= mem::take(&mut awake.form_on_its_way) || has_password;
                 let can_return = !awake.sending_form && !written_by_another;
                 awake.downloads.leave();
                 awake.gesture.leave();
                 awake.restarts = 0;
-                let failure = awake.failure.take();
-                let is_error = failure.is_some_and(|failure| navigation.is_some_and(|n| ptr::eq(n, &*failure)));
+                let is_error = navigation.is_some_and(|new| awake.is_failure(new));
+                awake.failure = None;
                 if !is_error {
                     awake.refused = None;
                 }
@@ -406,11 +411,16 @@ define_class!(
                 }
                 awake.document = Some(Document { can_return, is_error, edited: Vec::new(), blocked: Blocked::default(), icon: 0 });
                 awake.probe = Probe::default();
+                awake.asked.take().filter(|_| is_error)
             });
             self.leave_inner(page);
             self.zoom_as_its_site(page);
             self.leave_reader(page);
             self.count_visit(page);
+            // WebKit forgets what was asked while the page of an error was on its way.
+            if let Some(request) = forgotten.flatten() {
+                self.go(page, unsafe { page.loadRequest(&request) });
+            }
         }
 
         /// The usual answer to a login sends the browser somewhere else, and then the form is not in the history.
@@ -866,7 +876,6 @@ impl Browser {
         &self.ivars().dock
     }
 
-    #[allow(dead_code)] // Until every page is in.
     pub fn asker(&self) -> &Asker {
         &self.ivars().asker
     }

@@ -5,6 +5,8 @@ use std::time::Duration;
 
 use bruma_core::address::Address;
 use bruma_core::article::{Change, Look};
+use bruma_core::search::Engine;
+use bruma_core::settings::Start;
 use bruma_core::sites::Rule;
 use bruma_core::tabs::{Color, GroupId, Place};
 use bruma_extensions::package::Id;
@@ -58,6 +60,16 @@ pub enum Command {
     Share,
     Back,
     Forward,
+    GoHome,
+    /// What the person wrote. Nothing is the new tab.
+    SetHome(String),
+    /// Its button in the bar.
+    ToggleHomeButton,
+    /// What Bruma opens with from the next time.
+    StartWith(Start),
+    SearchWith(Engine),
+    /// Whether the engine gets what somebody types in the address, to say what others look for.
+    ToggleSuggestions,
     Reload,
     /// Asks the server for everything again.
     ReloadWithoutCache,
@@ -435,11 +447,24 @@ fn parse_command(text: &str) -> Result<Command, String> {
         "ungroup" => Command::Ungroup(group(0)?),
         "close-group" => Command::CloseGroup(group(0)?),
         "go" => Command::Go(Address::from_typed(argument).ok_or("go <address>")?),
+        "edit-address" => Command::EditAddress,
         "copy-address" => Command::CopyAddress,
         "paste-and-go" => Command::PasteAndGo,
         "share" => Command::Share,
         "back" => Command::Back,
         "forward" => Command::Forward,
+        "go-home" => Command::GoHome,
+        "set-home" => Command::SetHome(argument.into()),
+        "toggle-home-button" => Command::ToggleHomeButton,
+        "start-with" => Command::StartWith(match argument {
+            "home" => Start::Home,
+            "last-tabs" => Start::LastTabs,
+            _ => return Err("start-with <home|last-tabs>".into()),
+        }),
+        "search-with" => {
+            Command::SearchWith(Engine::named(argument).ok_or("search-with <engine>")?)
+        }
+        "toggle-suggestions" => Command::ToggleSuggestions,
         "reload" => Command::Reload,
         "reload-without-cache" => Command::ReloadWithoutCache,
         "stop" => Command::Stop,

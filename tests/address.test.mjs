@@ -1,13 +1,14 @@
 // The address always belongs to the page on the screen. Needs bench/setup.sh and bundle.sh. Run: node --test 'tests/*.test.mjs'
 import { test, before, after } from 'node:test'; import assert from 'node:assert/strict';
-import { launch, sleep, until } from '../bench/app.mjs'; import { listen } from '../bench/server.mjs';
+import { launch, sleep, until } from '../bench/app.mjs'; import { listen, proxy } from '../bench/server.mjs';
 
-let server, silent, waiting = 0;
+let server, silent, web, waiting = 0;
 before(async () => {
   server = await listen((q, s) => q.url === '/none' ? s.writeHead(204).end() : s.writeHead(200, { 'content-type': 'text/html' }).end(`<title>${q.url}</title>page`));
   silent = await listen(() => { waiting++; });
+  web = await proxy((q, s) => s.writeHead(200, { 'content-type': 'text/html' }).end(`<title>${q.headers.host}</title>page`));
 });
-after(() => { server.close(); silent.close(); });
+after(() => { server.close(); silent.close(); web.close(); });
 const evil = p => `http://evil.localhost:${server.port}${p}`, bank = () => `http://bank.localhost:${silent.port}/`;
 const address = async app => (await app.state()).address;
 const reaches = (app, wanted) => until(wanted, async () => await address(app) === wanted).catch(async () => assert.equal(await address(app), wanted));
@@ -23,6 +24,18 @@ test('Address', { concurrency: 4 }, async t => {
       await app.send('do toggle-rule opens-windows'); await app.loaded(evil('/a')); const before = waiting;
       await app.js(`w = open(${JSON.stringify(bank())}); setTimeout(() => { try { w.document.write('Tu clave:') } catch {} }, 300); 0`);
       await until('request', () => waiting > before); await until('its tab', async () => (await app.state()).tabs.length === 2); await sleep(800); assert.doesNotMatch(await address(app), /bank/);
+    }),
+    t.test('an address that somebody asks for while the one before fails is not lost', async () => {
+      // The page of the error is on its way for a few milliseconds, which are not always the same.
+      await Promise.all([0, 0.5].map(async late => {
+        const app = await launch({ proxy: web.port });
+        try {
+          for (let i = 0; i < 70; i++) {
+            const wanted = `http://wanted${i}.test/`; await app.send(`do go https://fails${i}.test/`); await sleep(i + late); await app.send(`do go ${wanted}`);
+            await until('page', async () => (await app.state()).tabs[0].title === `wanted${i}.test`, 3000).catch(async () => assert.equal(await address(app), wanted)); assert.equal(await address(app), wanted);
+          }
+        } finally { await app.kill(); }
+      }));
     }),
     check('where the person goes shows at once, and what is on the screen comes back when it stops', '/a', async app => {
       await app.send(`do go ${bank()}`); assert.equal(await address(app), bank());

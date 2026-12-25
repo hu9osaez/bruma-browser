@@ -37,6 +37,7 @@ use crate::extensions;
 use crate::page::find::Finder;
 use crate::page::tab::Page;
 use crate::sites::blocker::{Source, Status};
+use crate::window::suggestions::Suggested;
 
 /// What `--automation` takes.
 pub struct Config {
@@ -464,14 +465,17 @@ fn typing(browser: &Browser) -> Value {
     let selected = editor.map_or_else(NSString::new, |editor| {
         editor.string().substringWithRange(editor.selectedRange())
     });
-    let (pages, row) = browser.suggested_pages();
-    let pages = pages.into_iter();
-    let pages =
-        pages.map(|page| json!({ "url": page.address, "title": page.title, "kept": page.is_kept }));
+    let (rows, row) = browser.suggested();
+    let rows = rows.into_iter().map(|row| match row {
+        Suggested::Page(page) => {
+            json!({ "url": page.address, "title": page.title, "kept": page.is_kept })
+        }
+        Suggested::Search(text) => json!({ "search": text }),
+    });
     json!({
         "address": browser.address_text(),
         "selected": selected.to_string(),
-        "suggestions": pages.collect::<Value>(),
+        "suggestions": rows.collect::<Value>(),
         "row": row,
     })
 }
@@ -558,6 +562,7 @@ fn state(browser: &Browser) -> Value {
         "strip": strip::state(browser.strip()),
         "article": browser.has_article(),
         "reading": browser.is_reading(),
+        "bar": browser.bar_labels(),
         "canGoBack": browser.can_run(&Command::Back),
         "canGoForward": browser.can_run(&Command::Forward),
         "address": browser.address_text(),

@@ -309,8 +309,10 @@ impl Browser {
         let (new, extension) = self.make_page(url.as_deref(), self.privacy_of(page));
         self.adopt(&new);
         let mut awake = Box::new(Awake::new(new.clone(), extension));
-        let beginning = self.awake(page, |awake| awake.beginning.as_ref().map(|it| it.inner));
-        awake.beginning = beginning.flatten().map(Beginning::behind);
+        let beginning = self.awake(page, |awake| {
+            awake.beginning.as_ref().map(Beginning::at_rest)
+        });
+        awake.beginning = beginning.flatten();
         if self.replace(page, State::Awake(awake)) {
             self.retire(page);
             unsafe { new.loadRequest(request) };

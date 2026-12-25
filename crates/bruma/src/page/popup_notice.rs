@@ -8,13 +8,14 @@ use objc2_foundation::*;
 use crate::browser::Browser;
 use crate::browser::command::Command;
 use crate::page::popups::Blocked;
+use crate::ui::button::HandButton;
 
 /// How much of an address the menu shows.
 const LONGEST: usize = 60;
 
 pub struct Ivars {
     browser: Retained<Browser>,
-    button: Retained<NSButton>,
+    button: Retained<HandButton>,
 }
 
 define_class!(
@@ -48,7 +49,7 @@ define_class!(
 impl Notice {
     fn new(browser: &Browser) -> Retained<Self> {
         let mtm = browser.mtm();
-        let button = NSButton::new(mtm);
+        let button = HandButton::empty(mtm);
         let this = Self::alloc(mtm).set_ivars(Ivars {
             browser: browser.retain(),
             button: button.clone(),
@@ -132,8 +133,8 @@ impl Browser {
 
     pub fn notice_button(&self) -> Option<Retained<NSView>> {
         let notice = self.notice().borrow();
-        let button = notice.as_ref()?.ivars().button.clone();
-        Some(Retained::into_super(Retained::into_super(button)))
+        let button: &NSView = &notice.as_ref()?.ivars().button;
+        Some(button.retain())
     }
 
     /// What the notice says and offers.

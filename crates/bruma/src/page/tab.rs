@@ -82,6 +82,8 @@ pub struct Awake {
     pub refused: Option<Box<Refused>>,
     /// Where the person is going, until something arrives. A page that goes somewhere on its own is not there yet.
     pub going: Option<Retained<WKNavigation>>,
+    /// What the person asked for and WebKit has not begun to load.
+    pub asked: Option<Retained<NSURLRequest>>,
     /// Whether the page that opened this one can write in it before anything arrives.
     pub is_written_by_opener: bool,
     /// Whether a navigation of the main frame is waiting for its answer, maybe after some redirects.
@@ -124,8 +126,8 @@ pub struct Asleep {
     pub secret_in_history: bool,
     /// Whether something was already seen in the tab. Then what comes back in it is not a visit.
     pub was_visited: bool,
-    /// The page of Bruma that goes before `url`.
-    pub beginning: Option<Inner>,
+    /// The page of Bruma that goes before `url`, or that is there.
+    pub beginning: Option<Beginning>,
 }
 
 impl Awake {
@@ -148,6 +150,7 @@ impl Awake {
             dialogs: Row::default(),
             refused: None,
             going: None,
+            asked: None,
             is_written_by_opener: false,
             started: false,
             restarts: 0,
@@ -170,6 +173,12 @@ impl Awake {
             return address_of(inner);
         }
         url_on_screen(&self.page).or_else(|| next().filter(|_| !self.is_written_by_opener))
+    }
+
+    /// Whether `navigation` brings the page of an error.
+    pub fn is_failure(&self, navigation: &WKNavigation) -> bool {
+        let failure = self.failure.as_deref();
+        failure.is_some_and(|failure| std::ptr::eq(failure, navigation))
     }
 
     /// The page of Bruma that it shows, while nothing is on its way.
@@ -313,9 +322,11 @@ impl Tab {
 impl Asleep {
     pub fn new(awake: &Awake) -> Self {
         let page = &awake.page;
+        let beginning = awake.beginning.as_ref().map(Beginning::at_rest);
         if let Some(inner) = awake.inner_at_rest() {
             return Self {
                 title: title_of(inner),
+                beginning,
                 ..Self::at(address_of(inner))
             };
         }
@@ -327,7 +338,7 @@ impl Asleep {
                 state: page.interactionState(),
                 secret_in_history: awake.secret_in_history || awake.form_on_its_way,
                 was_visited: awake.document.is_some(),
-                beginning: awake.beginning.as_ref().map(|beginning| beginning.inner),
+                beginning,
             }
         }
     }
@@ -383,11 +394,18 @@ impl Asleep {
 
     /// Where the tab begins once it is awake.
     pub fn to_beginning(&self) -> Option<Beginning> {
-        let Some(url) = &self.url else {
-            return Some(Beginning::in_front(Inner::NewTab));
+        let inner = match &self.url {
+            None => Some(Inner::NewTab),
+            Some(url) => inner_at(Some(url)),
         };
-        let own = inner_at(Some(url)).map(Beginning::in_front);
-        own.or_else(|| self.beginning.map(Beginning::behind))
+        let own = self.beginning.clone();
+        let Some(inner) = inner else {
+            return own;
+        };
+        Some(Beginning {
+            before: own.and_then(|own| own.before),
+            ..Beginning::in_front(inner)
+        })
     }
 
     /// Brings everything back in a new page.

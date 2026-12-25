@@ -17,7 +17,7 @@ use super::{Browser, CLICK, MIDDLE_BUTTON};
 use crate::page::certificate::{self};
 use crate::page::dialogs::Question;
 use crate::page::error_page;
-use crate::page::tab::{EXTENSION_SCHEME, Page, extension_of};
+use crate::page::tab::{EXTENSION_SCHEME, Page, extension_of, url_on_screen};
 
 impl Browser {
     /// What loads `address`, with the engine of the person for what they look for.
@@ -214,14 +214,12 @@ impl Browser {
         if is("NSURLErrorDomain", NSURLErrorCancelled) || is("WebKitErrorDomain", 102) {
             return;
         }
-        // The failure can arrive after the next load began. Its error page would replace that load.
-        if unsafe { page.isLoading() } {
-            return;
-        }
         let url = error
             .userInfo()
             .objectForKey(unsafe { NSURLErrorFailingURLErrorKey });
-        if let Some(url) = url.and_then(|url| url.downcast::<NSURL>().ok()) {
+        if let Some(url) = url.and_then(|url| url.downcast::<NSURL>().ok())
+            && !goes_on(page, &url)
+        {
             let reason = error.localizedDescription().to_string();
             let Some(refused) = self.refused_certificate(error, &url) else {
                 self.awake(page, |awake| awake.refused = None);
@@ -231,7 +229,7 @@ impl Browser {
             self.is_strict(page, refused.host.clone(), move |is_strict| {
                 let refused = (!is_strict).then(|| Box::new(refused.clone()));
                 let is_there = this.awake(&own, |awake| awake.refused = refused).is_some();
-                if is_there && !unsafe { own.isLoading() } {
+                if is_there && !goes_on(&own, &url) {
                     this.show_error(&own, &url, &reason);
                 }
             });
@@ -262,4 +260,11 @@ pub(super) fn is_written_by_opener(action: &WKNavigationAction) -> bool {
 fn is_inner(url: &NSURL) -> bool {
     let scheme = url.scheme().unwrap_or_default().to_string();
     scheme.eq_ignore_ascii_case(inner::SCHEME)
+}
+
+/// Whether `page` is already on its way to another place than `failed`, whose error page would take the place of that one.
+/// What is on the screen can be loading too, such as the page of the error before this one.
+fn goes_on(page: &WKWebView, failed: &NSURL) -> bool {
+    let (next, is_loading) = unsafe { (page.URL(), page.isLoading()) };
+    is_loading && next.as_deref() != Some(failed) && next != url_on_screen(page)
 }

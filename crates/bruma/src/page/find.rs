@@ -14,6 +14,7 @@ use objc2_web_kit::{WKFindConfiguration, WKFindResult, WKWebView};
 
 use crate::page::sleep;
 use crate::page::tab::Page;
+use crate::ui::button::HandButton;
 
 const HEIGHT: f64 = 36.0;
 const SCRIPT: &str = include_str!("find.js");
@@ -125,27 +126,13 @@ impl Finder {
                 Some(&label),
             );
             let image = image.expect("a symbol of the system");
-            // SAFETY: `Finder` implements every action.
-            let button = unsafe {
-                NSButton::buttonWithImage_target_action(
-                    &image,
-                    Some(self),
-                    Some(action),
-                    self.mtm(),
-                )
-            };
+            let button = HandButton::new("", self, action, self.mtm());
+            button.setImage(Some(&image));
+            button.setImagePosition(NSCellImagePosition::ImageOnly);
             button.setToolTip(Some(&label));
             button
         };
-        // SAFETY: `Finder` implements the action.
-        let done = unsafe {
-            NSButton::buttonWithTitle_target_action(
-                ns_string!("Listo"),
-                Some(self),
-                Some(sel!(done:)),
-                self.mtm(),
-            )
-        };
+        let done = HandButton::new("Listo", self, sel!(done:), self.mtm());
         let row = NSStackView::new(self.mtm());
         row.setSpacing(8.0);
         let views: [&NSView; 5] = [

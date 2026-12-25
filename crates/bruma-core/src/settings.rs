@@ -6,6 +6,8 @@ use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
+use crate::address::Address;
+use crate::address::inner::Inner;
 use crate::article::{Look, Style};
 use crate::disk;
 use crate::lasting::Lasting;
@@ -56,13 +58,41 @@ impl Default for Search {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Home {
     /// Whether its button is in the bar.
     pub has_button: bool,
-    /// What the person wrote. `None` is the new tab.
+    /// `None` is the new tab.
     pub address: Option<String>,
     pub start: Start,
+}
+
+impl Default for Home {
+    fn default() -> Self {
+        Self {
+            has_button: true,
+            address: None,
+            start: Start::default(),
+        }
+    }
+}
+
+impl Home {
+    pub fn goal(&self) -> Address {
+        let own = self.address.as_deref().and_then(Address::from_typed);
+        own.unwrap_or(Address::Inner(Inner::NewTab))
+    }
+
+    /// Takes what a person wrote, where nothing is the new tab. Returns false when it is not an address.
+    pub fn go_to(&mut self, typed: &str) -> bool {
+        self.address = match Address::from_typed(typed) {
+            None | Some(Address::Inner(Inner::NewTab)) => None,
+            Some(Address::Inner(inner)) => Some(inner.address()),
+            Some(Address::Web(url)) => Some(url),
+            Some(Address::Search(_)) => return false,
+        };
+        true
+    }
 }
 
 /// What Bruma opens with.
@@ -157,7 +187,7 @@ impl Kept {
     }
 }
 
-/// `{"tabs": {"side": "top", "width": 220.0, "sleep_after": 300}, "sites": {"news.test": ["shows-ads"]}, "zoom": {"news.test": 1.21}, "bookmark_bar": false, "reader": {"look": "sepia", "size": 19, "serif": true}, "search": {"engine": "google", "suggests": true}, "home": {"button": false, "address": null, "start": "last-tabs"}, "city": {"name": "Santiago", "latitude": -33.4, "longitude": -70.7}, "welcomed": true, "pinned": null}`
+/// `{"tabs": {"side": "top", "width": 220.0, "sleep_after": 300}, "sites": {"news.test": ["shows-ads"]}, "zoom": {"news.test": 1.21}, "bookmark_bar": false, "reader": {"look": "sepia", "size": 19, "serif": true}, "search": {"engine": "google", "suggests": true}, "home": {"button": true, "address": null, "start": "last-tabs"}, "city": {"name": "Santiago", "latitude": -33.4, "longitude": -70.7}, "welcomed": true, "pinned": null}`
 fn to_json(settings: &Settings) -> Value {
     let mut sites = Map::new();
     for (site, rule) in settings.sites.pairs() {
@@ -253,7 +283,7 @@ fn search(value: &Value) -> Search {
 
 fn home(value: &Value) -> Home {
     Home {
-        has_button: value["button"].as_bool().unwrap_or(false),
+        has_button: value["button"].as_bool().unwrap_or(true),
         address: value["address"].as_str().map(Into::into),
         start: match value["start"].as_str() {
             Some("home") => Start::Home,
@@ -314,7 +344,7 @@ mod tests {
                 suggests: false,
             };
             now.home = Home {
-                has_button: true,
+                has_button: false,
                 address: Some("a.test".into()),
                 start: Start::Home,
             };
@@ -394,5 +424,22 @@ mod tests {
         fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
         assert_eq!(fs::read(&file).unwrap(), whole);
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_home_is_an_address_or_the_new_tab() {
+        let mut home = Home::default();
+        assert_eq!(home.goal(), Address::Inner(Inner::NewTab));
+        for (typed, wanted) in [
+            ("news.test", Some("https://news.test")),
+            ("bruma://history", Some("bruma://history")),
+            (" ", None),
+        ] {
+            assert!(home.go_to(typed));
+            assert_eq!(home.address.as_deref(), wanted, "{typed}");
+        }
+        home.go_to("news.test");
+        assert!(!home.go_to("the news"));
+        assert_eq!(home.goal(), Address::Web("https://news.test".into()));
     }
 }

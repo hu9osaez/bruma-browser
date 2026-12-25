@@ -204,9 +204,7 @@ impl Switcher {
             window.setReleasedWhenClosed(false);
             window
         };
-        // SAFETY: the signature of NSView's designated initializer.
-        let table: Retained<List> =
-            unsafe { msg_send![List::alloc(mtm), initWithFrame: NSRect::ZERO] };
+        let table = List::new(mtm);
         let this = Self::alloc(mtm).set_ivars(Ivars {
             browser: browser.retain(),
             window,

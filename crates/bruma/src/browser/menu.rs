@@ -167,6 +167,7 @@ static MENUS: &[(&str, &[Entry])] = &[
         &[
             Run("Atrás", CMD, "[", Command::Back),
             Run("Adelante", CMD, "]", Command::Forward),
+            Run("Página de inicio", CMD_SHIFT, "H", Command::GoHome),
             Separator,
             Run("Mostrar todo el historial", CMD, "y", Command::ShowHistory),
             Run("Borrar historial…", NONE, "", Command::AskToClearHistory),

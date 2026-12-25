@@ -14,6 +14,7 @@ use crate::browser::Browser;
 use crate::browser::command::Command;
 use crate::sites::blocker::Status;
 use crate::sites::rules::{is_on, title};
+use crate::ui::button::{HandButton, HandSwitch};
 use crate::window::bar::{closes_with, open_under};
 
 const WIDTH: f64 = 320.0;
@@ -34,7 +35,7 @@ pub struct Ivars {
 
 struct Line {
     detail: Retained<NSTextField>,
-    switch: Retained<NSSwitch>,
+    switch: Retained<HandSwitch>,
 }
 
 define_class!(
@@ -64,7 +65,7 @@ impl SitePanel {
         let mtm = browser.mtm();
         let line = |_| Line {
             detail: small_text(WIDTH - 2.0 * MARGIN - SWITCH, mtm),
-            switch: NSSwitch::new(mtm),
+            switch: HandSwitch::empty(mtm),
         };
         let this = Self::alloc(mtm).set_ivars(Ivars {
             browser: browser.retain(),
@@ -125,17 +126,7 @@ impl SitePanel {
         let separator = NSBox::new(mtm);
         separator.setBoxType(NSBoxType::Separator);
         self.add(&separator);
-        // SAFETY: as above.
-        let all = unsafe {
-            NSButton::buttonWithTitle_target_action(
-                ns_string!("Todos los sitios…"),
-                Some(self),
-                Some(sel!(showAll:)),
-                mtm,
-            )
-        };
-        all.setBordered(false);
-        all.setContentTintColor(Some(&NSColor::linkColor()));
+        let all = HandButton::link("Todos los sitios…", self, sel!(showAll:), mtm);
         iv.content.addArrangedSubview(&all);
 
         // The popover lets through what is behind it, and over a white page nobody could read white text.

@@ -10,11 +10,15 @@ use objc2::rc::Retained;
 use objc2_app_kit::NSApplicationWillTerminateNotification;
 use objc2_foundation::*;
 
+use bruma_core::address::Address;
+use bruma_core::address::inner::Inner;
 use bruma_core::lasting::{Lasting, Privacy};
 use bruma_core::session::{Saved, SavedTab, Session};
+use bruma_core::settings::{Home, Start};
 use bruma_core::tabs::{Group, Placement};
 
 use crate::browser::Browser;
+use crate::browser::command::Command;
 use crate::page::tab::{Asleep, State, Tab, inner_at};
 
 /// Seconds that a change waits for others, so that all of them go to the disk at once.
@@ -89,6 +93,11 @@ impl Browser {
         if let Some(session) = session {
             self.keep_session(session);
         }
+        let home = self.settings().now().home.clone();
+        if home.start == Start::Home {
+            self.start_at_home(saved, &urls, &home, failed);
+            return self.open_from_outside(urls);
+        }
         let own = |tab: &Lasting<SavedTab>| Some((Asleep::from_saved(tab)?, tab.group));
         let before = saved.tabs.iter().take(saved.active).filter_map(own).count();
         let mut tabs: Vec<_> = saved.tabs.iter().filter_map(own).collect();
@@ -122,6 +131,22 @@ impl Browser {
             self.wake(index);
         }
         self.sync();
+    }
+
+    /// The tabs of the last time can come back as the ones that were just closed, out of their groups.
+    fn start_at_home(&self, saved: Saved, urls: &[Retained<NSURL>], home: &Home, failed: bool) {
+        for tab in saved.tabs {
+            if let Some(asleep) = Asleep::from_saved(&tab) {
+                let tab = self.new_tab(State::Asleep(asleep), Privacy::Normal);
+                self.keep_closed(&tab, None);
+            }
+        }
+        let is_free = self.url_of(&self.page()).is_none() && self.address_editor().is_none();
+        let goal = home.goal();
+        if urls.is_empty() && !failed && is_free && goal != Address::Inner(Inner::NewTab) {
+            // An address that nobody can load leaves the new tab.
+            let _ = self.run(Command::Go(goal));
+        }
     }
 
     /// Saves the tabs in `session` from now on.

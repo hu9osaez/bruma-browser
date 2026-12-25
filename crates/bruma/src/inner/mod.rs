@@ -11,10 +11,13 @@ use objc2_app_kit::{NSResponder, NSView};
 use objc2_web_kit::WKWebView;
 use serde_json::Value;
 
+use bruma_core::address::Address;
 use bruma_core::address::inner::Inner;
+use bruma_core::lasting::Privacy;
 use bruma_core::tabs::Placement;
 
 use crate::browser::Browser;
+use crate::browser::command::Command;
 use crate::page::tab::{Asleep, Awake, Page, State, Tab};
 
 /// What draws one of them. It lives as long as its tab shows it.
@@ -46,6 +49,8 @@ pub trait InnerPage {
 pub struct Beginning {
     pub inner: Inner,
     pub place: Place,
+    /// What was in the tab until somebody went home. It comes back with "Back".
+    pub before: Option<Rc<Asleep>>,
 }
 
 #[derive(Clone)]
@@ -54,7 +59,7 @@ pub enum Place {
         /// `None` until somebody sees the tab.
         drawn: Option<Rc<dyn InnerPage>>,
         /// What comes back with "Forward", after somebody came back here.
-        next: Option<Box<Asleep>>,
+        next: Option<Rc<Asleep>>,
     },
     /// The web is in front.
     Behind,
@@ -68,6 +73,7 @@ impl Beginning {
                 drawn: None,
                 next: None,
             },
+            before: None,
         }
     }
 
@@ -75,6 +81,15 @@ impl Beginning {
         Self {
             inner,
             place: Place::Behind,
+            before: None,
+        }
+    }
+
+    /// The same with the web in front.
+    pub fn at_rest(&self) -> Self {
+        Self {
+            before: self.before.clone(),
+            ..Self::behind(self.inner)
         }
     }
 }
@@ -168,8 +183,8 @@ impl Browser {
             let beginning = awake.beginning.as_mut()?;
             let place = mem::replace(&mut beginning.place, Place::Behind);
             Some(Beginning {
-                inner: beginning.inner,
                 place,
+                ..Beginning::behind(beginning.inner)
             })
         });
         erase(left.flatten());
@@ -199,20 +214,76 @@ impl Browser {
         else {
             return false;
         };
-        let Some(inner) = next.beginning else {
+        let Some(beginning) = next.beginning.clone() else {
             return false;
         };
+        let place = Place::Front {
+            drawn: None,
+            next: Some(Rc::new(next)),
+        };
+        self.start_again(page, Beginning { place, ..beginning });
+        true
+    }
+
+    /// In a new page, because the old one would go on below.
+    fn start_again(&self, page: &Page, beginning: Beginning) {
         let (new, extension) = self.make_page(None, self.privacy_of(page));
         self.adopt(&new);
         let mut awake = Awake::new(new, extension);
-        awake.beginning = Some(Beginning {
-            inner,
-            place: Place::Front {
-                drawn: None,
-                next: Some(Box::new(next)),
-            },
-        });
+        awake.beginning = Some(beginning);
         self.replace(page, State::Awake(Box::new(awake)));
+        self.retire(page);
+    }
+
+    /// Goes to the home of the person in the tab of `page`.
+    pub fn go_home(&self, page: &Page) -> Result<(), &'static str> {
+        let home = self.settings().now().home.goal();
+        if home != Address::Inner(Inner::NewTab) {
+            return self.run(Command::Go(home));
+        }
+        let is_there = self.url_of(page).is_none();
+        if is_there {
+            self.run(Command::EditAddress)
+        } else if self.privacy_of(page) == Privacy::Private {
+            self.run(Command::NewPrivateTab(None))
+        } else {
+            let tab = self.tabs();
+            let before = Some(Rc::new(tab.0[tab.1].asleep()));
+            let beginning = Beginning::in_front(Inner::NewTab);
+            self.start_again(
+                page,
+                Beginning {
+                    before,
+                    ..beginning
+                },
+            );
+            Ok(())
+        }
+    }
+
+    /// Whether "Back" goes to what was in the tab before its page of Bruma.
+    pub fn can_go_before_inner(&self, page: &WKWebView) -> bool {
+        let has_before = |awake: &mut Awake| {
+            let beginning = awake.beginning.as_ref().filter(|_| awake.inner().is_some());
+            beginning.is_some_and(|beginning| beginning.before.is_some())
+        };
+        self.awake(page, has_before) == Some(true)
+    }
+
+    pub fn go_before_inner(&self, page: &Page) -> bool {
+        if !self.can_go_before_inner(page) {
+            return false;
+        }
+        let before = self.awake(page, |awake| awake.beginning.as_mut()?.before.take());
+        self.put_back(page, before.flatten())
+    }
+
+    /// Wakes `asleep` in the tab of `page`. Returns false without one.
+    fn put_back(&self, page: &Page, asleep: Option<Rc<Asleep>>) -> bool {
+        let Some(asleep) = asleep else {
+            return false;
+        };
+        self.replace(page, State::Asleep(Rc::unwrap_or_clone(asleep)));
         self.retire(page);
         true
     }
@@ -230,12 +301,7 @@ impl Browser {
             Place::Front { next, .. } => next.take(),
             Place::Behind => None,
         });
-        let Some(next) = next.flatten() else {
-            return false;
-        };
-        self.replace(page, State::Asleep(*next));
-        self.retire(page);
-        true
+        self.put_back(page, next.flatten())
     }
 
     /// Every tab with that page of Bruma shows what there is now.

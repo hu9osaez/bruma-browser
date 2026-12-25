@@ -13,6 +13,7 @@ use bruma_core::article::{Change, Look};
 
 use crate::browser::Browser;
 use crate::browser::command::Command;
+use crate::ui::button::HandSegments;
 use crate::window::bar::{BarButton, closes_with, open_under};
 
 const MARGIN: f64 = 16.0;
@@ -31,8 +32,8 @@ struct Buttons {
 #[derive(Clone)]
 struct Panel {
     popover: Retained<NSPopover>,
-    look: Retained<NSSegmentedControl>,
-    letter: Retained<NSSegmentedControl>,
+    look: Retained<HandSegments>,
+    letter: Retained<HandSegments>,
     size: Retained<NSTextField>,
 }
 
@@ -191,20 +192,7 @@ impl ReaderPanel {
     fn new_panel(&self) -> Panel {
         let mtm = self.mtm();
         let choices = |labels: &[&str], action, name: &str| {
-            let labels: Vec<_> = labels
-                .iter()
-                .map(|label| NSString::from_str(label))
-                .collect();
-            // SAFETY: `ReaderPanel` implements the actions, and lives as long as the app.
-            let control = unsafe {
-                NSSegmentedControl::segmentedControlWithLabels_trackingMode_target_action(
-                    &NSArray::from_retained_slice(&labels),
-                    NSSegmentSwitchTracking::SelectOne,
-                    Some(self),
-                    Some(action),
-                    mtm,
-                )
-            };
+            let control = HandSegments::new(labels, self, action, mtm);
             control.setAccessibilityLabel(Some(&NSString::from_str(name)));
             control
         };

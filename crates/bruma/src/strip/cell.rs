@@ -16,6 +16,7 @@ use bruma_core::tabs::Color;
 use bruma_core::tabs::palette::{self, Rgb};
 
 use crate::strip::picture::{CHIP_FONT, CHIP_PADDING};
+use crate::ui::button::show_hand;
 
 const RADIUS: f64 = 8.0;
 const CLOSE: f64 = 18.0;
@@ -40,6 +41,11 @@ define_class!(
     unsafe impl NSObjectProtocol for Cell {}
 
     impl Cell {
+        #[unsafe(method(resetCursorRects))]
+        fn hand(&self) {
+            show_hand(self);
+        }
+
         /// Without a picture of its own, AppKit keeps no memory for it.
         #[unsafe(method(wantsUpdateLayer))]
         fn wants_update_layer(&self) -> bool {
@@ -191,6 +197,11 @@ define_class!(
     unsafe impl NSObjectProtocol for Quiet {}
 
     impl Quiet {
+        #[unsafe(method(resetCursorRects))]
+        fn hand(&self) {
+            show_hand(self);
+        }
+
         #[unsafe(method(wantsUpdateLayer))]
         fn wants_update_layer(&self) -> bool {
             true

@@ -6,16 +6,17 @@ use objc2_app_kit::*;
 use objc2_foundation::{NSPoint, NSRect, NSSize, ns_string};
 
 use crate::bookmarks::menu::Menus;
+use crate::ui::button::HandButton;
 use crate::window::address_field::{AddressField, END};
 
 const SIDE: f64 = 24.0;
 
-pub struct Star(Retained<NSButton>);
+pub struct Star(Retained<HandButton>);
 
 impl Star {
     /// Puts it in the capsule of the address.
     pub fn new(address: &AddressField, menus: &Menus) -> Self {
-        let button = NSButton::new(address.mtm());
+        let button = HandButton::empty(address.mtm());
         button.setBordered(false);
         button.setImagePosition(NSCellImagePosition::ImageOnly);
         // SAFETY: `Menus` implements the action, and lives as long as the app.

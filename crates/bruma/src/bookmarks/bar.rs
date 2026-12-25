@@ -14,6 +14,7 @@ use crate::bookmarks::menu::folder_image;
 use crate::bookmarks::{Action, Behind};
 use crate::browser::Browser;
 use crate::history::visits::command_is_down;
+use crate::ui::button::show_hand;
 
 const HEIGHT: f64 = 28.0;
 const BUTTON: f64 = 22.0;
@@ -51,6 +52,11 @@ define_class!(
     struct MarkButton;
 
     impl MarkButton {
+        #[unsafe(method(resetCursorRects))]
+        fn hand(&self) {
+            show_hand(self);
+        }
+
         #[unsafe(method(acceptsFirstMouse:))]
         fn accepts_first_mouse(&self, _event: Option<&NSEvent>) -> bool {
             true

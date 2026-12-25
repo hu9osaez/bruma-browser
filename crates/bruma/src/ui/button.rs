@@ -36,7 +36,8 @@ macro_rules! with_hand {
         );
 
         impl $name {
-            fn empty(mtm: MainThreadMarker) -> Retained<Self> {
+            /// Without anything in it, and with nobody to tell.
+            pub fn empty(mtm: MainThreadMarker) -> Retained<Self> {
                 let new: Allocated<Self> = Self::alloc(mtm);
                 // SAFETY: the signature of NSView's designated initializer.
                 unsafe { msg_send![new, initWithFrame: NSRect::ZERO] }
@@ -48,6 +49,7 @@ macro_rules! with_hand {
 with_hand!(HandButton: NSButton);
 with_hand!(HandSwitch: NSSwitch);
 with_hand!(HandPopUp: NSPopUpButton);
+with_hand!(HandSegments: NSSegmentedControl);
 
 /// For the `resetCursorRects` of whatever can be pressed.
 pub fn show_hand(view: &NSView) {
@@ -125,14 +127,35 @@ impl HandButton {
         action: Sel,
         mtm: MainThreadMarker,
     ) -> Retained<Self> {
+        Self::choice(NSButtonType::Switch, title, target, action, mtm)
+    }
+
+    /// One of those with the same action in the same view.
+    pub fn radio(
+        title: &str,
+        target: &AnyObject,
+        action: Sel,
+        mtm: MainThreadMarker,
+    ) -> Retained<Self> {
+        Self::choice(NSButtonType::Radio, title, target, action, mtm)
+    }
+
+    fn choice(
+        kind: NSButtonType,
+        title: &str,
+        target: &AnyObject,
+        action: Sel,
+        mtm: MainThreadMarker,
+    ) -> Retained<Self> {
         let button = Self::empty(mtm);
-        button.setButtonType(NSButtonType::Switch);
+        button.setButtonType(kind);
         button.setTitle(&NSString::from_str(title));
         button.aim(target, action);
         button
     }
 
-    fn aim(&self, target: &AnyObject, action: Sel) {
+    /// `target` has to implement `action`.
+    pub fn aim(&self, target: &AnyObject, action: Sel) {
         // SAFETY: who makes the button says that `target` implements `action`.
         unsafe {
             self.setTarget(Some(target));
@@ -164,6 +187,29 @@ impl HandSwitch {
             switch.setAction(Some(action));
         }
         switch
+    }
+}
+
+impl HandSegments {
+    /// One of them is on.
+    pub fn new(
+        labels: &[&str],
+        target: &AnyObject,
+        action: Sel,
+        mtm: MainThreadMarker,
+    ) -> Retained<Self> {
+        let control = Self::empty(mtm);
+        control.setSegmentCount(labels.len() as NSInteger);
+        for (index, label) in labels.iter().enumerate() {
+            control.setLabel_forSegment(&NSString::from_str(label), index as NSInteger);
+        }
+        control.setTrackingMode(NSSegmentSwitchTracking::SelectOne);
+        // SAFETY: as in `HandButton`.
+        unsafe {
+            control.setTarget(Some(target));
+            control.setAction(Some(action));
+        }
+        control
     }
 }
 

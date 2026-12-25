@@ -19,6 +19,7 @@ use crate::browser::{Browser, NO_TAB};
 use crate::page::sleep::Stays;
 use crate::page::tab::Tab;
 use crate::page::web_tab::WebTab;
+use crate::ui::button::HandButton;
 use crate::usage::{self, Column, Engine, Line, Meter, Order, Pid, Share, Use};
 
 const SIZE: NSSize = NSSize::new(620.0, 460.0);
@@ -93,7 +94,7 @@ pub struct Ivars {
     missing: Retained<NSTextField>,
     table: Retained<UsageTable>,
     message: Retained<NSTextField>,
-    sleep: Retained<NSButton>,
+    sleep: Retained<HandButton>,
     lines: RefCell<Vec<Line<Who>>>,
     order: Cell<Order>,
     chosen: RefCell<Option<Who>>,
@@ -251,7 +252,7 @@ impl UsageWindow {
             missing: label(),
             table,
             message: label(),
-            sleep: NSButton::new(mtm),
+            sleep: HandButton::empty(mtm),
             lines: RefCell::default(),
             order: Cell::new(Order {
                 by: Column::Memory,

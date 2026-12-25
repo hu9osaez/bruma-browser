@@ -12,7 +12,7 @@ use bruma_core::address::inner::Inner;
 
 use super::setup::dress;
 use super::{
-    BUTTONS, Browser, PROGRESS_HEIGHT, RELOAD, SHIELD, SHIELD_OFF, SHIELD_PREPARING, STOP,
+    BUTTONS, Browser, HOME, PROGRESS_HEIGHT, RELOAD, SHIELD, SHIELD_OFF, SHIELD_PREPARING, STOP,
 };
 use crate::extensions::Extensions;
 use crate::extensions::manager::Manager;
@@ -30,7 +30,12 @@ impl Browser {
         let view = |button: Retained<BarButton>| {
             Retained::into_super(Retained::into_super(Retained::into_super(button)))
         };
-        let mut views: Vec<_> = iv.buttons.iter().cloned().map(view).collect();
+        let has_home = self.settings().now().home.has_button;
+        let mut buttons = iv.buttons.clone();
+        if !has_home {
+            buttons.remove(HOME);
+        }
+        let mut views: Vec<_> = buttons.into_iter().map(view).collect();
         views.push(iv.capsule.clone());
         views.extend(self.notice_button());
         let extensions = self.installed_extensions().map(Extensions::buttons);
@@ -38,6 +43,12 @@ impl Browser {
         let downloads = iv.download_list.get().and_then(|list| list.button());
         views.extend(extensions.chain(downloads).map(view));
         views
+    }
+
+    /// What each button of that row is called, and nothing for the address.
+    pub fn bar_labels(&self) -> Vec<Option<String>> {
+        let label = |view: &Retained<NSView>| view.accessibilityLabel().map(|it| it.to_string());
+        self.bar_views().iter().map(label).collect()
     }
 
     /// What is at the end of the row with the address.

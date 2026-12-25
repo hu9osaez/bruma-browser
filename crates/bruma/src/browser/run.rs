@@ -8,6 +8,7 @@ use objc2_web_kit::*;
 use bruma_core::address::Address;
 use bruma_core::article::Change;
 use bruma_core::lasting::Privacy;
+use bruma_core::settings::Settings;
 use bruma_core::sites::Rule;
 use bruma_core::sites::zooms::step;
 use bruma_core::tabs::{Placement, Tabs};
@@ -69,6 +70,7 @@ impl Browser {
                     page.canGoBack()
                         || self.can_step_in_article(&page, true)
                         || self.can_return_to_inner(&page)
+                        || self.can_go_before_inner(&page)
                 }
                 Command::Forward => {
                     page.canGoForward()
@@ -179,18 +181,33 @@ impl Browser {
                 let request = self.request(&address)?;
                 let going = unsafe { page.loadRequest(&request) };
                 self.go(&page, going);
+                self.awake(&page, |awake| awake.asked = Some(request));
                 self.focus_page();
             }
             Command::EditAddress => self.ivars().address.edit(),
             Command::Back if self.step_in_article(true) => (),
             Command::Forward if self.step_in_article(false) => (),
-            Command::Back if self.return_to_inner(&page) => (),
+            Command::Back if self.return_to_inner(&page) || self.go_before_inner(&page) => (),
             Command::Forward if self.go_on_from_inner(&page) => (),
             Command::CopyAddress => self.copy_address()?,
             Command::PasteAndGo => self.paste_and_go()?,
             Command::Share => self.share()?,
             Command::Back => self.go(&page, unsafe { page.goBack() }),
             Command::Forward => self.go(&page, unsafe { page.goForward() }),
+            Command::GoHome => return self.go_home(&page).map(|()| self.sync()),
+            Command::SetHome(address) => {
+                let is_good = self.change_settings(|now| now.home.go_to(&address));
+                is_good.then_some(()).ok_or("not an address")?
+            }
+            Command::ToggleHomeButton => {
+                self.change_settings(|now| now.home.has_button = !now.home.has_button);
+                self.place_buttons();
+            }
+            Command::StartWith(start) => self.change_settings(|now| now.home.start = start),
+            Command::SearchWith(engine) => self.change_settings(|now| now.search.engine = engine),
+            Command::ToggleSuggestions => {
+                self.change_settings(|now| now.search.suggests = !now.search.suggests)
+            }
             Command::Reload => drop(unsafe { page.reload() }),
             Command::ReloadWithoutCache => drop(unsafe { page.reloadFromOrigin() }),
             Command::Stop => {
@@ -260,6 +277,16 @@ impl Browser {
         }
         self.sync();
         Ok(())
+    }
+
+    /// Changes the settings, and what their window shows.
+    fn change_settings<T>(&self, change: impl FnOnce(&mut Settings) -> T) -> T {
+        let mut result = None;
+        self.settings().change(|now| result = Some(change(now)));
+        if let Some(window) = self.settings_window() {
+            window.refresh();
+        }
+        result.expect("the change ran")
     }
 
     pub(super) fn open_finder(&self) -> Result<(), &'static str> {

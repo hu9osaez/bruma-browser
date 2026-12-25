@@ -17,6 +17,7 @@ use crate::bookmarks::{Action, Behind};
 use crate::browser::Browser;
 use crate::browser::command::Command;
 use crate::history::visits::command_is_down;
+use crate::ui::button::HandButton;
 
 const SIZE: NSSize = NSSize::new(720.0, 520.0);
 const MARGIN: f64 = 16.0;
@@ -35,7 +36,7 @@ pub struct Ivars {
     search: Retained<NSSearchField>,
     outline: Retained<Outline>,
     scroll: Retained<NSScrollView>,
-    remove: Retained<NSButton>,
+    remove: Retained<HandButton>,
     /// Takes the place of an empty list.
     nothing: Retained<NSTextField>,
     /// What the outline has for each bookmark. It does not keep them, and compares them by their place in memory.
@@ -340,7 +341,7 @@ impl BookmarkWindow {
             search: NSSearchField::new(mtm),
             outline,
             scroll: NSScrollView::new(mtm),
-            remove: NSButton::new(mtm),
+            remove: HandButton::empty(mtm),
             nothing,
             items: RefCell::default(),
             found: RefCell::default(),
@@ -407,19 +408,10 @@ impl BookmarkWindow {
         let hint = ns_string!("Buscar por nombre o dirección");
         iv.search.setPlaceholderString(Some(hint));
         iv.search.setAccessibilityLabel(Some(hint));
-        let new = NSButton::new(self.mtm());
-        for (button, title, action) in [
-            (&iv.remove, "Quitar", sel!(removeSelected:)),
-            (&new, "Nueva carpeta", sel!(newFolder:)),
-        ] {
-            button.setTitle(&NSString::from_str(title));
-            button.setBezelStyle(NSBezelStyle::Push);
-            // SAFETY: `BookmarkWindow` implements both actions.
-            unsafe {
-                button.setTarget(Some(self));
-                button.setAction(Some(action));
-            }
-        }
+        let new = HandButton::new("Nueva carpeta", self, sel!(newFolder:), self.mtm());
+        iv.remove.setTitle(ns_string!("Quitar"));
+        iv.remove.setBezelStyle(NSBezelStyle::Push);
+        iv.remove.aim(self, sel!(removeSelected:));
         iv.remove.setEnabled(false);
         let line = NSBox::new(self.mtm());
         line.setBoxType(NSBoxType::Separator);
