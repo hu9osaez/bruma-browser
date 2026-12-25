@@ -93,6 +93,8 @@ El artículo se muestra sin JavaScript y sin nada que la página pueda ejecutar.
 
 Bruma baja EasyList, EasyPrivacy y EasyList Spanish la primera vez que se abre y las renueva cada 4 días. Hasta que termina esa primera descarga los anuncios se ven. Tarda unos 10 segundos, y hasta un minuto con el equipo ocupado. El escudo que está junto a la dirección lo apaga en el sitio que estás viendo.
 
+Los anuncios de YouTube vienen dentro de la respuesta que dice cómo ver el video, así que ninguna regla por dirección los detiene. Bruma los saca de esa respuesta en la propia página (`src/scriptlets.js`), desde la primera visita y sin esperar a las listas. Si un video venía con anuncios, lo pide otra vez como una vista previa: sin eso YouTube deja la pantalla en espera varios segundos. Las reglas propias están en `src/scriptlets.txt`, y las listas de uBlock Origin agregan las más nuevas. Una lista solo elige entre lo que Bruma ya sabe hacer y solo para YouTube; nunca trae código.
+
 La conversión de las listas ocurre en un proceso aparte (`bruma --update-lists`) porque deja unos 170 MB ocupados en el proceso que la hace.
 
 ## Pestañas dormidas
@@ -173,6 +175,7 @@ Para entrar al código:
 - **`tabs.rs` y `tab.rs`** son las pestañas. `memory.rs` decide cuáles duermen y `sleep.rs` las duerme. `session.rs` las guarda y `reopen.rs` las devuelve.
 - **`strip.rs`** es la tira de pestañas. `strip_picture.rs` la dibuja con [GPUI](https://github.com/zed-industries/gpui), `pixels.rs` pone los píxeles sin usar la GPU y `gpui_port.rs` conecta GPUI con la ventana de macOS. `strip_cell.rs` es lo que encuentran el teclado y VoiceOver.
 - **`blocker.rs`** aplica las reglas de bloqueo y `update.rs` las prepara en otro proceso.
+- **`scriptlets.rs`** saca los anuncios que un sitio mezcla con su contenido, como YouTube.
 - **`lasting.rs`** es la puerta por la que pasa todo lo que se escribe en el disco sobre una pestaña. Una privada no la cruza.
 - **`extensions.rs`** instala y ejecuta las extensiones, y `package.rs` lee sus paquetes.
 
@@ -186,5 +189,6 @@ Las pruebas usan `bruma --automation`, que recibe una orden por línea y respond
 | [GPUI](https://github.com/zed-industries/gpui) 0.3, de Zed | Apache-2.0 | Biblioteca de Rust |
 | [adblock-rust](https://github.com/brave/adblock-rust), de Brave | MPL-2.0 | Biblioteca de Rust |
 | [EasyList, EasyPrivacy y EasyList Spanish](https://easylist.to/pages/licence.html) | GPLv3 o CC BY-SA | Cada persona las baja al abrir Bruma. No vienen en la app |
+| [Filtros de uBlock Origin](https://github.com/uBlockOrigin/uAssets) | GPLv3 | Cada persona los baja al abrir Bruma, y solo se usan sus reglas de YouTube. No vienen en la app |
 
 Varias ideas vienen de [Emblem](https://github.com/KJ-AIML/emblem), un browser hecho con GPUI. No se copió código. La sección 8 del informe dice cuáles y por qué.
