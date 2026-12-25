@@ -1,0 +1,21 @@
+! What YouTube needs today: its ads come inside the answer that says how to play the video.
+! The same syntax as the filter lists, which can add to these and undo them with `#@#`.
+
+! The answer that comes in the page.
+www.youtube.com,m.youtube.com,music.youtube.com,tv.youtube.com,youtubekids.com,youtube-nocookie.com##+js(set, ytInitialPlayerResponse.adPlacements, undefined)
+www.youtube.com,m.youtube.com,music.youtube.com,tv.youtube.com,youtubekids.com,youtube-nocookie.com##+js(set, ytInitialPlayerResponse.adSlots, undefined)
+www.youtube.com,m.youtube.com,music.youtube.com,tv.youtube.com,youtubekids.com,youtube-nocookie.com##+js(set, ytInitialPlayerResponse.playerAds, undefined)
+
+! The ones that the page asks for later.
+www.youtube.com,m.youtube.com,music.youtube.com,tv.youtube.com,youtubekids.com,youtube-nocookie.com##+js(trusted-replace-fetch-response, '"adPlacements"', '"none"', /\/(?:player|get_watch)(?:\?|$)|\/(?:playlist|watch)\?/)
+www.youtube.com,m.youtube.com,music.youtube.com,tv.youtube.com,youtubekids.com,youtube-nocookie.com##+js(trusted-replace-fetch-response, '"adSlots"', '"none"', /\/(?:player|get_watch)(?:\?|$)|\/(?:playlist|watch)\?/)
+www.youtube.com,m.youtube.com,music.youtube.com,tv.youtube.com,youtubekids.com,youtube-nocookie.com##+js(trusted-replace-fetch-response, '"playerAds"', '"none"', /\/(?:player|get_watch)(?:\?|$)|\/(?:playlist|watch)\?/)
+www.youtube.com,m.youtube.com,music.youtube.com,tv.youtube.com,youtubekids.com,youtube-nocookie.com##+js(trusted-replace-xhr-response, '"adPlacements"', '"none"', /\/(?:player|get_watch)(?:\?|$)|\/(?:playlist|watch)\?/)
+www.youtube.com,m.youtube.com,music.youtube.com,tv.youtube.com,youtubekids.com,youtube-nocookie.com##+js(trusted-replace-xhr-response, '"adSlots"', '"none"', /\/(?:player|get_watch)(?:\?|$)|\/(?:playlist|watch)\?/)
+www.youtube.com,m.youtube.com,music.youtube.com,tv.youtube.com,youtubekids.com,youtube-nocookie.com##+js(trusted-replace-xhr-response, '"playerAds"', '"none"', /\/(?:player|get_watch)(?:\?|$)|\/(?:playlist|watch)\?/)
+
+! The next Shorts.
+www.youtube.com,m.youtube.com##+js(json-prune-fetch-response, entries.[-].command.reelWatchEndpoint.adClientParams.isAd reelWatchSequenceResponse.entries.[-].command.reelWatchEndpoint.adClientParams.isAd, , propsToMatch, /reel_watch_sequence)
+
+! Asks again for a video that came with ads. Only Bruma has this one.
+www.youtube.com,m.youtube.com,music.youtube.com,youtubekids.com,youtube-nocookie.com##+js(bruma-ask-again, adSlots, eAFgAQ, /\/youtubei\/v1\/(?:player|get_watch)\?/)

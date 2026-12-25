@@ -12,6 +12,8 @@ const LIST = `[Adblock Plus 2.0]
 `;
 const page = '<title>News</title><p id=text>text</p><p class=banner>banner</p>'
   + ['/ad.js', '/x/allowed/ok.js'].map(p => `<script src="http://ads.test${p}"></script>`).join('') + '<script src="http://cdn.test/site.js"></script>';
+/** The icon of a page comes when the rest is there, so it may be late for any check. */
+const withoutIcon = asked => asked.filter(a => !a.endsWith('/favicon.ico')).sort();
 const hidden = app => app.js('getComputedStyle(document.querySelector(".banner")).display').then(d => d === 'none');
 
 let lists;
@@ -24,8 +26,8 @@ test('Blocking', { concurrency: 4 }, async t => {
     const asked = [], store = temporary('test'), apps = [];
     const web = await proxy((q, s) => { asked.push(q.headers.host + q.url); s.writeHead(200, { 'content-type': q.url.endsWith('.js') ? 'text/javascript' : 'text/html', 'cache-control': 'no-store' }).end(q.url.endsWith('.js') ? '' : page); });
     const open = async (names, ...urls) => { const app = await launch({ proxy: web.port, blocking: { store, lists: from(...names) } }, ...urls); apps.push(app); return app; };
-    /** What a visit to `url` asked for, page included. Its icon comes when the rest is there, so it may be late for this. */
-    const visit = async (app, url) => { asked.length = 0; await app.send(`do go ${url}`); await app.loaded(url); await sleep(200); return asked.filter(a => !a.endsWith('/favicon.ico')).sort(); };
+    /** What a visit to `url` asked for, page included. */
+    const visit = async (app, url) => { asked.length = 0; await app.send(`do go ${url}`); await app.loaded(url); await sleep(200); return withoutIcon(asked); };
     try { await body({ open, visit, asked, store }); } finally { for (const app of apps) await app.kill(); web.close(); fs.rmSync(store, { recursive: true, force: true }); }
   });
   await Promise.all([
@@ -37,7 +39,7 @@ test('Blocking', { concurrency: 4 }, async t => {
     check('stops only what a rule names, not what starts like it', async ({ open, visit, asked }) => {
       const app = await open(['good.txt']); await app.blocking('on'); await visit(app, 'http://shop.test/'); asked.length = 0;
       await app.js('for (const a of ["/log", "/log?a", "/log/a", "/logos/a.gif", "/login.gif"]) new Image().src = a; new Image().src = "http://ads.te/a.gif"; new Image().src = "http://ads.tel/a.gif"; 0');
-      await until('the images', () => asked.length >= 3); await sleep(300); assert.deepEqual(asked.sort(), ['ads.tel/a.gif', 'shop.test/login.gif', 'shop.test/logos/a.gif']);
+      await until('the images', () => withoutIcon(asked).length >= 3); await sleep(300); assert.deepEqual(withoutIcon(asked), ['ads.tel/a.gif', 'shop.test/login.gif', 'shop.test/logos/a.gif']);
     }),
     check('can be turned off for one site, its subdomains included, and on again', async ({ open, visit, asked }) => {
       const app = await open(['good.txt'], 'http://www.news.test/'); await app.blocking('on'); await app.loaded('http://www.news.test/');

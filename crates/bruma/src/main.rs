@@ -30,7 +30,7 @@ use bruma_blocking::update;
 use bruma_core::address::Address;
 use bruma_core::session;
 
-const USAGE: &str = "bruma [--automation <json>] [address...], bruma --update-lists <folder> <url>... or bruma --version";
+const USAGE: &str = "bruma [--automation <json>] [address...], bruma --update-lists <folder> <url>... [--scriptlets <url>...] or bruma --version";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -50,7 +50,7 @@ fn main() -> ExitCode {
             Some(config) => (Some(config), addresses),
             None => {
                 eprintln!(
-                    "--automation takes {{ proxy?: port, blocking?: {{ store, lists }}, memory?: {{ idle_ms }}, extensions?: folder, profile?: folder, keeps_data?: bool, in_sight?: bool, answers?: port }}, and extensions need CFFIXED_USER_HOME"
+                    "--automation takes {{ proxy?: port, blocking?: {{ store, lists, scriptlets? }}, memory?: {{ idle_ms }}, extensions?: folder, profile?: folder, keeps_data?: bool, in_sight?: bool, answers?: port }}, and extensions need CFFIXED_USER_HOME"
                 );
                 return ExitCode::FAILURE;
             }

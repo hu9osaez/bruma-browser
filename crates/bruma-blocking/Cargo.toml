@@ -1,6 +1,6 @@
 [package]
 name = "bruma-blocking"
-description = "From filter lists to the rules that WebKit applies."
+description = "From filter lists to what WebKit blocks and to what a page never gets to see."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
@@ -8,6 +8,7 @@ publish.workspace = true
 [dependencies]
 adblock.workspace = true
 block2.workspace = true
+bruma-core.workspace = true
 objc2-foundation.workspace = true
 objc2-web-kit.workspace = true
 objc2.workspace = true

@@ -1,4 +1,4 @@
-//! `bruma --update-lists <folder> <url>...`: downloads the filter lists and compiles them for WebKit.
+//! `bruma --update-lists <folder> <url>... [--scriptlets <url>...]`: downloads the filter lists and compiles them for WebKit.
 //!
 //! A process of its own, because converting and compiling leave over 150 MB behind in the one that does it.
 //! The manifest names the set in use. It changes in one step, so a failure at any point leaves the previous set.
@@ -19,10 +19,12 @@ use objc2_foundation::*;
 use objc2_web_kit::{WKContentRuleList, WKContentRuleListStore};
 use serde_json::{Value, json};
 
-use crate::filters;
+use crate::{filters, scriptlets};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
+/// What comes before the URLs of the lists that are only read for their scriptlets.
+pub const SCRIPTLETS: &str = "--scriptlets";
 const MANIFEST: &str = "manifest.json";
 /// In seconds. Without a limit, a server that never finishes would block every later update.
 const DOWNLOAD_LIMIT: f64 = 300.0;
@@ -32,6 +34,8 @@ pub struct Manifest {
     time: Duration,
     /// Identifiers in the store.
     pub lists: Vec<String>,
+    /// Lines of the filter lists that `scriptlets` follows.
+    pub scriptlets: Vec<String>,
     /// Where the filter lists came from.
     urls: Vec<String>,
     /// The `filters::VERSION` that converted them.
@@ -52,7 +56,8 @@ impl Manifest {
         (!lists.is_empty()).then(|| Self {
             time,
             lists,
-            // The first manifests did not have these two, so their set is due.
+            // The first manifests did not have these, so their set is due.
+            scriptlets: texts(&manifest["scriptlets"]).unwrap_or_default(),
             urls: texts(&manifest["urls"]).unwrap_or_default(),
             version: manifest["version"].as_u64().unwrap_or_default(),
         })
@@ -75,6 +80,7 @@ impl Manifest {
             json!({
                 "time": self.time.as_secs(),
                 "lists": self.lists,
+                "scriptlets": self.scriptlets,
                 "urls": self.urls,
                 "version": self.version,
             })
@@ -91,7 +97,19 @@ pub fn run(folder: &Path, urls: &[&str], mtm: MainThreadMarker) -> Result<()> {
     lock.try_lock()?;
     exclude_from_backups(folder);
 
-    let texts = download(urls)?;
+    let (block, page) = match urls.iter().position(|url| *url == SCRIPTLETS) {
+        Some(at) => (&urls[..at], &urls[at + 1..]),
+        None => (urls, &[][..]),
+    };
+    let texts = download(block)?;
+    // Without the new ones the last ones still work, and the rest does not have to wait.
+    let scriptlets = download(page).map_or_else(
+        |error| {
+            eprintln!("{error}");
+            Manifest::read(folder).map_or_else(Vec::new, |manifest| manifest.scriptlets)
+        },
+        |texts| scriptlets::choose(&texts),
+    );
     let store = store(folder, mtm);
     remove_unused(&store, folder);
     let time = now();
@@ -107,6 +125,7 @@ pub fn run(folder: &Path, urls: &[&str], mtm: MainThreadMarker) -> Result<()> {
     Manifest {
         time,
         lists,
+        scriptlets,
         urls: urls.iter().map(|&url| url.into()).collect(),
         version: filters::VERSION,
     }
@@ -169,7 +188,7 @@ fn download(urls: &[&str]) -> Result<Vec<String>> {
 fn filter_list(data: Option<&NSData>, response: Option<&NSURLResponse>) -> Option<String> {
     let status = response?.downcast_ref::<NSHTTPURLResponse>()?.statusCode();
     let text = String::from_utf8(data?.to_vec()).ok()?;
-    (status == 200 && text.starts_with("[Adblock")).then_some(text)
+    (status == 200 && text.starts_with(['[', '!'])).then_some(text)
 }
 
 fn compile(store: &WKContentRuleListStore, name: &str, rules: &str) -> Result<()> {

@@ -63,14 +63,12 @@ impl Config {
     pub fn parse(json: &str) -> Option<Self> {
         let config: Value = serde_json::from_str(json).ok()?;
         let text = |value: &Value| value.as_str().map(String::from);
+        let texts = |value: &Value| value.as_array()?.iter().map(text).collect::<Option<_>>();
         let source = |blocking: &Value| {
             Some(Source {
                 folder: blocking["store"].as_str()?.into(),
-                urls: blocking["lists"]
-                    .as_array()?
-                    .iter()
-                    .map(text)
-                    .collect::<Option<_>>()?,
+                urls: texts(&blocking["lists"])?,
+                scriptlets: texts(&blocking["scriptlets"]).unwrap_or_default(),
             })
         };
         // Nobody runs this on the real home folder.
