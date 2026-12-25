@@ -44,6 +44,7 @@ use crate::strip::{Strip, Title};
 use crate::suggestions::Suggestions;
 use crate::tab::{self, Asleep, Awake, Document, EXTENSION_SCHEME, Page, State, Tab, extension_of};
 use crate::tabs::{Closed, Group, GroupId, Placement, Tabs};
+use crate::usage_window::UsageWindow;
 use crate::visits::{Visit, Visits};
 use crate::web_tab::{WebTab, WebWindow};
 use crate::{error_page, extensions, menu, quirks, settings, sign_in, sleep};
@@ -94,7 +95,7 @@ const PROGRESS_HEIGHT: f64 = 2.0;
 /// `WKNavigationAction.buttonNumber` for the middle button.
 const MIDDLE_BUTTON: NSInteger = 4;
 const CRASH_LOOP: Duration = Duration::from_secs(10);
-const NO_TAB: &str = "no such tab";
+pub const NO_TAB: &str = "no such tab";
 const NO_GROUP: &str = "no such group";
 
 pub struct Ivars {
@@ -119,6 +120,7 @@ pub struct Ivars {
     manager: RefCell<Option<Retained<Manager>>>,
     site_panel: Retained<SitePanel>,
     settings_window: RefCell<Option<Retained<SettingsWindow>>>,
+    usage: RefCell<Option<Retained<UsageWindow>>>,
     /// The questions that wait for an answer.
     alerts: RefCell<Vec<Retained<NSAlert>>>,
     /// The last question of a page.
@@ -145,7 +147,7 @@ define_class!(
         #[unsafe(method(runMenuItem:))]
         fn run_menu_item(&self, item: &NSMenuItem) {
             let Some(command) = menu::command(item.tag()) else { return };
-            // The keys that close a tab close the window with the extensions, the settings or the history when it is the one in use.
+            // The keys that close a tab close any other window of Bruma when it is the one in use.
             match self.other_window_in_use() {
                 Some(window) if *command == Command::CloseActiveTab => window.close(),
                 _ => self.run_from_window(command.clone()),
@@ -540,6 +542,7 @@ impl Browser {
             manager: RefCell::default(),
             site_panel: SitePanel::new(mtm),
             settings_window: RefCell::default(),
+            usage: RefCell::default(),
             alerts: RefCell::default(),
             page_sheet: RefCell::default(),
             printing: Printing::default(),
@@ -951,6 +954,8 @@ impl Browser {
             Command::OpenDownload(id) => self.open_download(id)?,
             Command::RevealDownload(id) => self.reveal_download(id)?,
             Command::ClearDownloads => self.downloads().clear(),
+            Command::ShowUsage => self.show_usage(),
+            Command::SleepTab(index) => self.ask_to_sleep(index)?,
         }
         self.sync();
         Ok(())
@@ -1367,13 +1372,20 @@ impl Browser {
         self.ivars().manager.borrow().clone()
     }
 
-    /// The window with the extensions, the settings or the history, when a person is using it.
+    pub fn usage_window(&self) -> &RefCell<Option<Retained<UsageWindow>>> {
+        &self.ivars().usage
+    }
+
+    /// Any window of Bruma but the one with the tabs, when a person is using it.
     pub fn other_window_in_use(&self) -> Option<Retained<NSWindow>> {
         let manager = self.manager().map(|manager| manager.window().retain());
         let settings = self.settings_window();
         let settings = settings.map(|settings| settings.window().retain());
-        let others = manager.into_iter().chain(settings);
-        let mut others = others.chain(self.history_window());
+        let usage = self.usage_window().borrow().clone();
+        let usage = usage.map(|usage| usage.window().retain());
+        let mut others = [manager, settings, usage, self.history_window()]
+            .into_iter()
+            .flatten();
         others.find(|window| window.isKeyWindow())
     }
 

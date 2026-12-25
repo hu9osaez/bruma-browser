@@ -39,6 +39,8 @@ mod suggestions;
 mod tab;
 mod tabs;
 mod update;
+mod usage;
+mod usage_window;
 mod user_agent;
 mod visits;
 mod web_tab;

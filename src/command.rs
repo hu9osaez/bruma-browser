@@ -86,6 +86,10 @@ pub enum Command {
     RevealDownload(usize),
     /// The ones that do not run. Their files stay.
     ClearDownloads,
+    /// Opens the window with what each tab uses.
+    ShowUsage,
+    /// Unless something would be lost, which that window says.
+    SleepTab(usize),
 }
 
 /// The last part of the history.
@@ -101,6 +105,9 @@ pub enum Span {
 pub enum Request {
     Do(Command),
     State,
+    /// What the window with the consumption shows.
+    Usage,
+    CloseUsage,
     /// The pages of the history with these words.
     History(String),
     /// The same as the signal of the system, which cannot be provoked without root.
@@ -127,7 +134,7 @@ pub enum Request {
     },
     /// Each letter in the address bar, where the cursor is or in the place of the address.
     Type(String),
-    /// A key pressed in the window with the history, or in the one of the browser when that one is closed.
+    /// A key pressed in the window with the history or the consumption, or in the one of the browser when they are closed.
     Key {
         key: Key,
         command: bool,
@@ -149,6 +156,8 @@ impl Request {
         match verb {
             "do" => parse_command(rest).map(Self::Do),
             "state" => Ok(Self::State),
+            "usage" => Ok(Self::Usage),
+            "close-usage" => Ok(Self::CloseUsage),
             "history" => Ok(Self::History(rest.into())),
             "pressure" => Ok(Self::Pressure),
             "js" => Ok(Self::Js(rest.into())),
@@ -282,6 +291,8 @@ fn parse_command(text: &str) -> Result<Command, String> {
         "cancel-download" => Command::CancelDownload(download()?),
         "resume-download" => Command::ResumeDownload(download()?),
         "clear-downloads" => Command::ClearDownloads,
+        "show-usage" => Command::ShowUsage,
+        "sleep-tab" => Command::SleepTab(tab()?),
         _ => return Err(format!("unknown command: {name}")),
     })
 }
@@ -325,6 +336,9 @@ mod tests {
             (&remove, Request::Do(Command::RemoveExtension(extension()))),
             (&press, Request::Do(Command::PressExtension(extension()))),
             ("do reopen-tab", Request::Do(Command::ReopenTab)),
+            ("usage", Request::Usage),
+            ("do show-usage", Request::Do(Command::ShowUsage)),
+            ("do sleep-tab 1", Request::Do(Command::SleepTab(1))),
             ("type a b ", Request::Type("a b ".into())),
             ("history", Request::History(String::new())),
             ("history a b", Request::History("a b".into())),
@@ -396,6 +410,7 @@ mod tests {
             "do",
             "do fly",
             "do select-tab x",
+            "do sleep-tab",
             "do move-tab 1",
             "do move-tab 1 2 x",
             "do join-group 1",

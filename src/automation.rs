@@ -161,6 +161,14 @@ fn answer_line(browser: &Browser, line: &str, reply: mpsc::Sender<Value>) {
             Err(error) => json!({ "error": error }),
         },
         Ok(Request::State) => state(browser),
+        Ok(Request::Usage) => usage(browser),
+        Ok(Request::CloseUsage) => {
+            let window = browser.usage_window().borrow().clone();
+            if let Some(window) = window {
+                window.window().performClose(None);
+            }
+            json!({ "ok": true })
+        }
         Ok(Request::History(text)) => history(browser, &text),
         Ok(Request::Pressure) => {
             browser.memory_is_low();
@@ -285,7 +293,11 @@ fn press(browser: &Browser, key: Key, command: bool) {
         Key::Delete => (51, ns_string!("\u{7f}")),
     };
     let history = browser.history_window().filter(|window| window.isVisible());
-    let window = history.unwrap_or_else(|| browser.window().retain());
+    let usage = browser.usage_window().borrow().clone();
+    let usage = usage.map(|usage| usage.window().retain());
+    let usage = usage.filter(|window| window.isVisible());
+    let window = history.or(usage);
+    let window = window.unwrap_or_else(|| browser.window().retain());
     let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
         NSEventType::KeyDown,
         NSPoint::ZERO,
@@ -415,6 +427,34 @@ fn state(browser: &Browser) -> Value {
         "covered": browser.window().attachedSheet().is_some(),
         "finding": browser.finder().is_open(),
         "foundNothing": browser.finder().found_nothing(),
+    })
+}
+
+fn usage(browser: &Browser) -> Value {
+    let window = browser.usage_window().borrow().clone();
+    let Some(window) = window.filter(|window| window.window().isVisible()) else {
+        return json!({ "open": false });
+    };
+    let shown = window.shown();
+    let rows = shown.rows.into_iter().map(|row| {
+        let [name, detail, memory, cpu] = row.texts;
+        json!({
+            "name": name,
+            "detail": detail,
+            "memory": memory,
+            "cpu": cpu,
+            "chosen": row.is_chosen,
+        })
+    });
+    json!({
+        "open": true,
+        "reading": shown.is_reading,
+        "total": shown.total,
+        "summary": shown.summary,
+        "missing": shown.missing,
+        "message": shown.message,
+        "canSleep": shown.can_sleep,
+        "rows": rows.collect::<Value>(),
     })
 }
 

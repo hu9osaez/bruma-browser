@@ -1,7 +1,6 @@
 //! Chrome extensions: what is installed, the WebKit controller that runs it, and what a person can do with it.
 
 use std::cell::{Cell, RefCell};
-use std::ffi::c_int;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::thread;
@@ -22,6 +21,7 @@ use crate::library::{Library, Record};
 use crate::package::{self, Id, Package};
 use crate::tab::EXTENSION_SCHEME;
 use crate::tabs::Placement;
+use crate::usage::{self, Pid};
 use crate::web_tab::{WebTab, WebWindow};
 
 /// WebKit keeps the data of the extensions under this name. Another one would lose the data of everybody.
@@ -979,7 +979,10 @@ impl Browser {
                 )
             });
             Summary {
-                memory_mb: context.as_ref().and_then(|context| memory_mb(context)),
+                memory_mb: context
+                    .as_ref()
+                    .and_then(|context| usage::read(process_of(context)?))
+                    .map(|reading| reading.memory_mb()),
                 has_options: context
                     .as_ref()
                     .is_some_and(|context| unsafe { context.optionsPageURL() }.is_some()),
@@ -992,6 +995,20 @@ impl Browser {
             }
         };
         extensions.all().into_iter().map(summary).collect()
+    }
+
+    /// The extensions that run, with their names and processes.
+    pub fn running_extensions(&self) -> Vec<(Id, String, Pid)> {
+        let all = self.installed_extensions().map(Extensions::all);
+        let running = |one: Installed| {
+            let State::On(context, _) = one.state else {
+                return None;
+            };
+            let package = one.record.package;
+            Some((package.id, package.name, process_of(&context)?))
+        };
+        let all = all.unwrap_or_default().into_iter();
+        all.filter_map(running).collect()
     }
 }
 
@@ -1008,34 +1025,12 @@ fn add_missing(to: &mut Vec<String>, from: &[String]) {
     }
 }
 
-/// The memory of the process of an extension. WebKit does not say which process that is, so this is the one place that
-/// uses names that are not public. `None` without them, and while the process is not running.
-fn memory_mb(context: &WKWebExtensionContext) -> Option<f64> {
-    #[repr(C)]
-    #[derive(Default)]
-    struct Usage {
-        uuid: [u8; 16],
-        before: [u64; 7],
-        footprint: u64,
-        after: [u64; 2],
+/// The process of an extension. `None` while it is not running. The name is private: without it nothing is known.
+fn process_of(context: &WKWebExtensionContext) -> Option<Pid> {
+    if !context.respondsToSelector(sel!(_backgroundWebView)) {
+        return None;
     }
-    unsafe extern "C" {
-        fn proc_pid_rusage(pid: c_int, version: c_int, usage: *mut Usage) -> c_int;
-    }
-    let (page, process) = (sel!(_backgroundWebView), sel!(_webProcessIdentifier));
-    // SAFETY: both take nothing and return a page and a process number. `Usage` is version 0 of what the system fills in.
-    unsafe {
-        if !context.respondsToSelector(page) {
-            return None;
-        }
-        let page: Option<Retained<AnyObject>> = msg_send![context, _backgroundWebView];
-        let page = page?.downcast::<WKWebView>().ok()?;
-        if !page.respondsToSelector(process) {
-            return None;
-        }
-        let process: c_int = msg_send![&page, _webProcessIdentifier];
-        let mut usage = Usage::default();
-        let found = process > 0 && proc_pid_rusage(process, 0, &mut usage) == 0;
-        found.then_some(usage.footprint as f64 / 1e6)
-    }
+    // SAFETY: it takes nothing and returns a page.
+    let page: Option<Retained<AnyObject>> = unsafe { msg_send![context, _backgroundWebView] };
+    usage::process_of(&*page?.downcast::<WKWebView>().ok()?)
 }

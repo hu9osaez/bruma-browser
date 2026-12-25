@@ -1,5 +1,7 @@
 //! What happens in the browser when the person decides something for a site.
 
+use std::rc::Rc;
+
 use objc2_web_kit::WKWebView;
 
 use crate::blocker::{self, Status};
@@ -75,7 +77,7 @@ impl Browser {
             if index == active {
                 unsafe { page.reload() };
             } else if !self.site_has(page, Rule::StaysAwake) {
-                self.sleep_if_nothing_is_lost(page, awake.used);
+                self.sleep_if_safe(page.clone(), awake.used, Rc::new(|_| ()));
             }
         }
         self.sites_changed();

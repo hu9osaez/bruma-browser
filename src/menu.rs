@@ -164,6 +164,7 @@ static MENUS: &[(&str, &[Entry])] = &[
                 Command::PreviousTab,
             ),
             Run("Descargas", CMD_OPTION, "l", Command::ShowDownloads),
+            Run("Consumo", CMD_CTRL, "u", Command::ShowUsage),
             Hidden(CMD, "1", Command::SelectTab(0)),
             Hidden(CMD, "2", Command::SelectTab(1)),
             Hidden(CMD, "3", Command::SelectTab(2)),

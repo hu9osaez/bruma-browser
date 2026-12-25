@@ -3,6 +3,7 @@
 
 use std::mem;
 use std::ptr;
+use std::rc::Rc;
 use std::time::Instant;
 
 use block2::RcBlock;
@@ -16,13 +17,43 @@ use objc2::{MainThreadMarker, MainThreadOnly, Message, msg_send, sel};
 use objc2_foundation::*;
 use objc2_web_kit::*;
 
-use crate::browser::Browser;
+use crate::browser::{Browser, NO_TAB};
 use crate::memory::{Behind, Policy};
 use crate::sites::Rule;
 use crate::tab::{Asleep, Awake, Page, State};
 
 /// Name of the handler that `unsent.js` calls.
 const EDITED: &str = "edited";
+
+/// Why a tab does not go to sleep now.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Stays {
+    InUse,
+    Loading,
+    CannotReturn,
+    Call,
+    FullScreen,
+    Sound,
+    Unsent,
+}
+
+impl Stays {
+    /// The end of a sentence about the tab.
+    pub fn text(self) -> &'static str {
+        match self {
+            Self::InUse => "la estás usando",
+            Self::Loading => "todavía está cargando",
+            Self::CannotReturn => "su página no se puede volver a cargar igual",
+            Self::Call => "usa la cámara o el micrófono",
+            Self::FullScreen => "está en pantalla completa",
+            Self::Sound => "está sonando",
+            Self::Unsent => "tiene texto que se perdería",
+        }
+    }
+}
+
+/// Learns whether the tab sleeps. A page that does not answer never calls it.
+type Done = Rc<dyn Fn(Result<(), Stays>)>;
 
 impl Browser {
     pub fn save_memory(&self, policy: Policy) {
@@ -79,41 +110,59 @@ impl Browser {
                 _ => None,
             });
         for (page, used) in policy.unused(behind.collect(), Instant::now()) {
-            if is_busy(&page) {
+            if busy(&page).is_some() {
                 self.keep(&page);
             } else {
-                self.sleep_if_nothing_is_lost(&page, used);
+                self.sleep_if_safe(page, used, Rc::new(|_| ()));
             }
         }
     }
 
-    /// For a page that nobody used after `used`.
-    pub fn sleep_if_nothing_is_lost(&self, page: &Page, used: Instant) {
-        if self.may_sleep(page, used) {
-            let edited = self.awake(page, |awake| {
-                awake.document.as_ref().map(|d| d.edited.clone())
-            });
-            let edited = edited.flatten().unwrap_or_default();
-            self.sleep_unless_unsent(page.clone(), used, edited);
+    /// For a person who asks for it, so it does not matter how long ago the tab was used, or that its site stays awake.
+    pub fn sleep_tab(&self, index: usize, done: Done) -> Result<(), &'static str> {
+        let tab = self.tabs().0.into_iter().nth(index);
+        match tab.ok_or(NO_TAB)?.state {
+            State::Awake(awake) => self.sleep_if_safe(awake.page, awake.used, done),
+            State::Asleep(_) => done(Ok(())),
         }
+        Ok(())
     }
 
-    /// Whether nobody used the page after `used` and it can come back the same.
-    fn may_sleep(&self, page: &WKWebView, used: Instant) -> bool {
+    /// For a page that nobody used after `used`.
+    pub fn sleep_if_safe(&self, page: Page, used: Instant, done: Done) {
+        if let Some(why) = self.stays(&page, used) {
+            return done(Err(why));
+        }
+        let edited = self.awake(&page, |awake| {
+            awake.document.as_ref().map(|d| d.edited.clone())
+        });
+        let edited = edited.flatten().unwrap_or_default();
+        self.sleep_unless_unsent(page, used, edited, done);
+    }
+
+    /// `None` when nobody used the page after `used` and it can come back the same.
+    fn stays(&self, page: &WKWebView, used: Instant) -> Option<Stays> {
         let (tabs, active) = self.tabs();
-        let unused = tabs
+        let mut awake = tabs
             .iter()
             .enumerate()
-            .any(|(index, tab)| match &tab.state {
-                State::Awake(awake) => {
-                    ptr::eq(&*awake.page, page)
-                        && index != active
-                        && awake.used == used
-                        && awake.document.as_ref().is_some_and(|d| d.can_return)
-                }
-                State::Asleep(_) => false,
+            .filter_map(|(index, tab)| match &tab.state {
+                State::Awake(awake) => Some((index, awake)),
+                State::Asleep(_) => None,
             });
-        unused && !unsafe { page.isLoading() } && !is_busy(page)
+        let unused = awake.find(|(index, awake)| {
+            ptr::eq(&*awake.page, page) && *index != active && awake.used == used
+        });
+        let Some((_, awake)) = unused else {
+            return Some(Stays::InUse);
+        };
+        if unsafe { page.isLoading() } {
+            Some(Stays::Loading)
+        } else if !awake.document.as_ref().is_some_and(|d| d.can_return) {
+            Some(Stays::CannotReturn)
+        } else {
+            busy(page)
+        }
     }
 
     /// Asks the `edited` frames one after the other.
@@ -122,16 +171,18 @@ impl Browser {
         page: Page,
         used: Instant,
         mut edited: Vec<Retained<WKFrameInfo>>,
+        done: Done,
     ) {
         let Some(frame) = edited.pop() else {
-            if self.may_sleep(&page, used) {
+            let stays = self.stays(&page, used);
+            if stays.is_none() {
                 self.put_to_sleep(&page);
             }
-            return;
+            return done(stays.map_or(Ok(()), Err));
         };
         let this = self.retain();
         let asked = page.clone();
-        let done = RcBlock::new(move |unsent: *mut AnyObject, error: *mut NSError| {
+        let answered = RcBlock::new(move |unsent: *mut AnyObject, error: *mut NSError| {
             // SAFETY: WebKit passes valid objects or null.
             let (unsent, error) = unsafe { (unsent.as_ref(), error.as_ref()) };
             let nothing = match error {
@@ -141,7 +192,9 @@ impl Browser {
                     .is_some_and(|unsent| !unsent.as_bool()),
             };
             if nothing {
-                this.sleep_unless_unsent(page.clone(), used, edited.clone());
+                this.sleep_unless_unsent(page.clone(), used, edited.clone(), Rc::clone(&done));
+            } else {
+                done(Err(Stays::Unsent));
             }
         });
         unsafe {
@@ -149,7 +202,7 @@ impl Browser {
                 ns_string!("brumaUnsent()"),
                 Some(&frame),
                 &world(self.mtm()),
-                Some(&done),
+                Some(&answered),
             );
         }
     }
@@ -202,12 +255,22 @@ pub fn world(mtm: MainThreadMarker) -> Retained<WKContentWorld> {
     unsafe { WKContentWorld::worldWithName(ns_string!("bruma"), mtm) }
 }
 
-fn is_busy(page: &WKWebView) -> bool {
-    unsafe {
-        page.cameraCaptureState() != WKMediaCaptureState::None
-            || page.microphoneCaptureState() != WKMediaCaptureState::None
-            || page.fullscreenState() != WKFullscreenState::NotInFullscreen
-            || plays_sound(page)
+/// What somebody would notice that ends.
+fn busy(page: &WKWebView) -> Option<Stays> {
+    let none = WKMediaCaptureState::None;
+    let (camera, microphone, full_screen) = unsafe {
+        (
+            page.cameraCaptureState(),
+            page.microphoneCaptureState(),
+            page.fullscreenState(),
+        )
+    };
+    if camera != none || microphone != none {
+        Some(Stays::Call)
+    } else if full_screen != WKFullscreenState::NotInFullscreen {
+        Some(Stays::FullScreen)
+    } else {
+        plays_sound(page).then_some(Stays::Sound)
     }
 }
 
