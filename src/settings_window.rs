@@ -1,6 +1,6 @@
 //! The window with the settings, in sections. It only shows them: what its controls do are commands of the browser.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeSet;
 
 use objc2::rc::Retained;
@@ -32,6 +32,10 @@ pub struct Ivars {
     /// In the order of `PLACES`.
     places: RefCell<Vec<Retained<NSButton>>>,
     rows: RefCell<Vec<Row>>,
+    /// The sites that keep something on this Mac.
+    data: Retained<NSPopUpButton>,
+    /// What deletes it, from the one chosen there and from all.
+    clear: OnceCell<[Retained<NSButton>; 2]>,
 }
 
 /// A site in the list.
@@ -72,6 +76,18 @@ define_class!(
                 self.run(Command::ForgetSite(site.to_string()));
             }
         }
+
+        #[unsafe(method(clearOne:))]
+        fn clear_one(&self, _button: &NSButton) {
+            if let Some(site) = self.ivars().data.titleOfSelectedItem() {
+                self.run(Command::AskToClearData(Some(site.to_string())));
+            }
+        }
+
+        #[unsafe(method(clearAll:))]
+        fn clear_all(&self, _button: &NSButton) {
+            self.run(Command::AskToClearData(None));
+        }
     }
 );
 
@@ -107,6 +123,8 @@ impl SettingsWindow {
             list,
             places: RefCell::default(),
             rows: RefCell::default(),
+            data: NSPopUpButton::new(mtm),
+            clear: OnceCell::new(),
         });
         // SAFETY: the signature of NSObject's initializer.
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
@@ -151,11 +169,15 @@ impl SettingsWindow {
     }
 
     pub fn show(&self) {
-        if !self.window().isVisible() {
+        let was_closed = !self.window().isVisible();
+        if was_closed {
             self.ivars().rows.take();
             self.rebuild();
         }
         self.window().makeKeyAndOrderFront(None);
+        if was_closed {
+            self.find_data();
+        }
     }
 
     /// Shows the rules as they are now. A closed window does it when it opens.
@@ -237,6 +259,8 @@ impl SettingsWindow {
         let rows = rows.collect();
         iv.rows.replace(rows);
         self.show_choices();
+        self.end_section();
+        self.add_data();
         if !QUIRKS.is_empty() {
             self.end_section();
             self.add_heading(
@@ -271,6 +295,80 @@ impl SettingsWindow {
         self.add(&column(&views, self));
         self.ivars().places.replace(buttons);
         self.end_section();
+    }
+
+    fn add_data(&self) {
+        let iv = self.ivars();
+        self.add_heading(
+            "Datos de los sitios",
+            "Las cookies, lo que cada sitio guarda en este Mac y las copias de sus archivos.",
+        );
+        let clear = iv.clear.get_or_init(|| {
+            let button = |title: &str, action| {
+                let title = NSString::from_str(title);
+                // SAFETY: `SettingsWindow` implements both actions.
+                unsafe {
+                    NSButton::buttonWithTitle_target_action(
+                        &title,
+                        Some(self),
+                        Some(action),
+                        self.mtm(),
+                    )
+                }
+            };
+            let label = ns_string!("Sitio con datos en este Mac");
+            iv.data.setAccessibilityLabel(Some(label));
+            iv.data
+                .widthAnchor()
+                .constraintEqualToConstant(230.0)
+                .setActive(true);
+            [
+                button("Borrar sus datos…", sel!(clearOne:)),
+                button("Borrar los de todos…", sel!(clearAll:)),
+            ]
+        });
+        let row = NSStackView::new(self.mtm());
+        row.addView_inGravity(&iv.data, NSStackViewGravity::Leading);
+        row.addView_inGravity(&clear[0], NSStackViewGravity::Leading);
+        row.addView_inGravity(&clear[1], NSStackViewGravity::Trailing);
+        self.add(&row);
+    }
+
+    /// Asks WebKit, which answers later. A closed window does it when it opens.
+    pub fn find_data(&self) {
+        if self.window().isVisible() {
+            let this = self.retain();
+            let browser = &self.ivars().browser;
+            browser.find_data_sites(move |sites| this.show_data(&sites));
+        }
+    }
+
+    /// The sites that a person can choose there.
+    pub fn data_sites(&self) -> Vec<String> {
+        let titles = self.ivars().data.itemTitles();
+        titles.iter().map(|title| title.to_string()).collect()
+    }
+
+    fn show_data(&self, sites: &[String]) {
+        let data = &self.ivars().data;
+        let chosen = data.titleOfSelectedItem();
+        data.removeAllItems();
+        for site in sites {
+            data.addItemWithTitle(&NSString::from_str(site));
+        }
+        if let Some(chosen) = chosen
+            && data.indexOfItemWithTitle(&chosen) >= 0
+        {
+            data.selectItemWithTitle(&chosen);
+        }
+        let has_any = !sites.is_empty();
+        if !has_any {
+            data.addItemWithTitle(ns_string!("Ningún sitio tiene datos"));
+        }
+        data.setEnabled(has_any);
+        for button in self.ivars().clear.get().into_iter().flatten() {
+            button.setEnabled(has_any);
+        }
     }
 
     fn end_section(&self) {

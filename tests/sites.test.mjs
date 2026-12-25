@@ -99,6 +99,14 @@ test('Rules of a site', { concurrency: 4 }, async t => {
       const app = await at.start(`${NEWS}/`); assert.equal(await size(app), 1.1); await app.send('do zoom-out'); assert.equal(await size(app), 1); assert.deepEqual(at.settings().zoom, {});
       await app.send('do zoom-out'); assert.equal(await size(app), 0.909); await app.send('do forget-site news.test'); assert.equal(await size(app), 1); assert.deepEqual(at.settings().zoom, {});
     }),
+    check('the data of a site goes away only after a yes, and the ones of the others stay', async at => {
+      const app = await at.start(`${NEWS}/`), sites = async () => (await app.send('site-data')).sites, save = 'document.cookie = "who=me; max-age=999"; localStorage.setItem("who", "me"); 0', saved = () => app.js('document.cookie + " " + localStorage.getItem("who")');
+      await app.js(save); await at.go(app, `${CHAT}/`); await app.js(save); await until('both', async () => (await sites()).join() === 'chat.test,news.test'); await app.send('do show-settings'); const choices = async () => (await app.state()).settings.dataSites.join(); await until('both to choose', async () => await choices() === 'chat.test,news.test');
+      await app.send('do ask-to-clear-data news.test'); const { dialog } = await app.state(); assert.equal(dialog.title, '¿Borrar los datos de news.test?'); assert.deepEqual(dialog.buttons, ['Borrar', 'Cancelar']); await app.send('answer Cancelar'); await sleep(200); assert.equal((await sites()).length, 2);
+      await app.send('do ask-to-clear-data news.test'); await app.send('answer Borrar'); await until('only one', async () => (await sites()).join() === 'chat.test'); await until('one to choose', async () => await choices() === 'chat.test'); await at.go(app, `${CHAT}/`); assert.equal(await saved(), 'who=me me'); await at.go(app, `${NEWS}/`); assert.equal(await saved(), ' null');
+      await app.js(save); await app.send('do ask-to-clear-data'); assert.equal((await app.state()).dialog.title, '¿Borrar los datos de todos los sitios?'); await app.send('answer Borrar'); await until('none', async () => !(await sites()).length); await at.go(app, `${CHAT}/`); assert.equal(await saved(), ' null');
+      assert.ok((await app.send('history')).length >= 2);
+    }),
     check('there is nothing to decide where there is no site', async at => {
       const app = await at.start(); for (const rule of ['stays-awake', 'sees-chrome', 'shows-ads']) await assert.rejects(app.send(`do toggle-rule ${rule}`), /no site/);
       await app.send('do go https://closed.test/'); await until('error page', async () => (await app.js('document.body?.innerText ?? ""')).includes('closed.test')); await assert.rejects(app.send('do toggle-rule sees-chrome'), /no site/);

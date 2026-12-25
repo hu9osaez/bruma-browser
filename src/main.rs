@@ -38,6 +38,7 @@ mod session;
 mod settings;
 mod settings_window;
 mod sign_in;
+mod site_data;
 mod site_panel;
 mod site_rules;
 mod sites;

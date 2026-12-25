@@ -685,6 +685,11 @@ impl Browser {
         &self.ivars().download_list
     }
 
+    /// Where the pages keep their data. In a person's run the extensions have theirs there too.
+    pub fn store(&self) -> Retained<WKWebsiteDataStore> {
+        unsafe { self.ivars().configuration.websiteDataStore() }
+    }
+
     pub fn clipboard(&self) -> &NSPasteboard {
         &self.ivars().clipboard
     }
@@ -980,6 +985,8 @@ impl Browser {
                     window.drop_site(&site);
                 }
             }
+            Command::AskToClearData(site) => self.ask_to_clear_data(site),
+            Command::ClearData(site) => self.clear_data(site),
             Command::ShowSite => self
                 .ivars()
                 .site_panel
@@ -1473,7 +1480,7 @@ impl Browser {
         manager.show();
     }
 
-    fn settings_window(&self) -> Option<Retained<SettingsWindow>> {
+    pub fn settings_window(&self) -> Option<Retained<SettingsWindow>> {
         self.ivars().settings_window.borrow().clone()
     }
 
@@ -1491,6 +1498,12 @@ impl Browser {
     pub fn settings_changed(&self) {
         if let Some(window) = self.settings_window() {
             window.refresh();
+        }
+    }
+
+    pub fn site_data_changed(&self) {
+        if let Some(window) = self.settings_window() {
+            window.find_data();
         }
     }
 
@@ -1581,9 +1594,13 @@ fn new_configuration(
 ) -> Retained<WKWebViewConfiguration> {
     unsafe {
         let configuration = WKWebViewConfiguration::new(mtm);
-        if config.is_some() {
-            let store = WKWebsiteDataStore::nonPersistentDataStore(mtm);
-            use_proxy(&store, config);
+        if let Some(config) = config {
+            let store = if config.keeps_data {
+                WKWebsiteDataStore::defaultDataStore(mtm)
+            } else {
+                WKWebsiteDataStore::nonPersistentDataStore(mtm)
+            };
+            use_proxy(&store, Some(config));
             configuration.setWebsiteDataStore(&store);
         }
         let agent = format!("Version/{} Safari/605.1.15", safari_version());

@@ -151,6 +151,12 @@ static MENUS: &[(&str, &[Entry])] = &[
             Separator,
             Run("Mostrar todo el historial", CMD, "y", Command::ShowHistory),
             Run("Borrar historial…", NONE, "", Command::AskToClearHistory),
+            Run(
+                "Borrar datos de los sitios…",
+                NONE,
+                "",
+                Command::AskToClearData(None),
+            ),
         ],
     ),
     (

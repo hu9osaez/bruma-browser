@@ -62,6 +62,9 @@ pub enum Command {
     ToggleRuleOf(String, Rule),
     /// Takes away all the rules of a site.
     ForgetSite(String),
+    /// What it keeps on this Mac. `None` is every site. Asks first.
+    AskToClearData(Option<String>),
+    ClearData(Option<String>),
     /// Opens the panel with the rules of the site in front, or closes it.
     ShowSite,
     ShowSettings,
@@ -131,6 +134,8 @@ pub enum Request {
     CloseUsage,
     /// The pages of the history with these words.
     History(String),
+    /// The sites that keep something on this Mac.
+    SiteData,
     /// The text that was copied. With one here, copies it first. The person's clipboard is another.
     Clipboard(String),
     /// The menu of the address while somebody edits it, or what one of its items does.
@@ -215,6 +220,7 @@ impl Request {
             "usage" => Ok(Self::Usage),
             "close-usage" => Ok(Self::CloseUsage),
             "history" => Ok(Self::History(rest.into())),
+            "site-data" => Ok(Self::SiteData),
             "clipboard" => Ok(Self::Clipboard(rest.into())),
             "address-menu" => Ok(Self::AddressMenu((!rest.is_empty()).then(|| rest.into()))),
             "pressure" => Ok(Self::Pressure),
@@ -303,6 +309,7 @@ fn parse_command(text: &str) -> Result<Command, String> {
         "" => Ok(None),
         _ => tab().map(Some),
     };
+    let site_or_all = || (!argument.is_empty()).then(|| argument.into());
     let group = |index| {
         let id = words().nth(index).and_then(|word| word.parse().ok());
         id.ok_or(format!("{name} needs the number of a group"))
@@ -364,6 +371,8 @@ fn parse_command(text: &str) -> Result<Command, String> {
             }
         }
         "forget-site" if !argument.is_empty() => Command::ForgetSite(argument.into()),
+        "ask-to-clear-data" => Command::AskToClearData(site_or_all()),
+        "clear-data" => Command::ClearData(site_or_all()),
         "show-site" => Command::ShowSite,
         "show-settings" => Command::ShowSettings,
         "toggle-column" => Command::ToggleColumn,
@@ -442,6 +451,12 @@ mod tests {
             ("do reopen-tab", Request::Do(Command::ReopenTab)),
             ("do duplicate-tab", Request::Do(Command::DuplicateTab(None))),
             ("do stop-sound 2", Request::Do(Command::StopSound(Some(2)))),
+            ("site-data", Request::SiteData),
+            (
+                "do clear-data a.test",
+                Request::Do(Command::ClearData(Some("a.test".into()))),
+            ),
+            ("do clear-data", Request::Do(Command::ClearData(None))),
             ("clipboard a b", Request::Clipboard("a b".into())),
             ("address-menu", Request::AddressMenu(None)),
             ("usage", Request::Usage),

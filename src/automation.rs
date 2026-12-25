@@ -46,6 +46,8 @@ pub struct Config {
     pub extensions: Option<PathBuf>,
     /// Folder for what the run keeps for the next one. Without one it keeps nothing.
     pub profile: Option<PathBuf>,
+    /// Whether the pages keep their data in the home folder, where extensions have theirs, as in a person's run.
+    pub keeps_data: bool,
 }
 
 impl Config {
@@ -68,6 +70,8 @@ impl Config {
                 idle: Duration::from_millis(memory["idle_ms"].as_u64()?),
             })
         };
+        // Nobody runs this on the real home folder.
+        let has_own_home = env::var_os("CFFIXED_USER_HOME").is_some();
         Some(Self {
             proxy: match config.get("proxy") {
                 Some(port) => Some(port.as_u64()?.try_into().ok()?),
@@ -82,10 +86,8 @@ impl Config {
                 None => None,
             },
             extensions: match config.get("extensions") {
-                // WebKit keeps their data in the home folder, and nobody runs this on the real one.
-                Some(folder) if env::var_os("CFFIXED_USER_HOME").is_some() => {
-                    Some(folder.as_str()?.into())
-                }
+                // WebKit keeps their data in the home folder.
+                Some(folder) if has_own_home => Some(folder.as_str()?.into()),
                 Some(_) => return None,
                 None => None,
             },
@@ -93,6 +95,7 @@ impl Config {
                 Some(folder) => Some(folder.as_str()?.into()),
                 None => None,
             },
+            keeps_data: has_own_home && config["keeps_data"] == true,
         })
     }
 }
@@ -172,6 +175,11 @@ fn answer_line(browser: &Browser, line: &str, reply: mpsc::Sender<Value>) {
             json!({ "ok": true })
         }
         Ok(Request::History(text)) => history(browser, &text),
+        Ok(Request::SiteData) => {
+            return browser.find_data_sites(move |sites| {
+                let _ = reply.send(json!({ "sites": sites }));
+            });
+        }
         Ok(Request::Clipboard(text)) => {
             if !text.is_empty() {
                 browser.copy(&NSString::from_str(&text));
@@ -502,6 +510,7 @@ fn state(browser: &Browser) -> Value {
         "fullScreen": browser.window().styleMask().contains(NSWindowStyleMask::FullScreen),
         "switcher": switcher(browser),
         "zoom": unsafe { page.pageZoom() },
+        "settings": browser.settings_window().filter(|window| window.window().isVisible()).map(|window| json!({ "dataSites": window.data_sites() })),
         "covered": browser.window().attachedSheet().is_some(),
         "finding": browser.finder().is_open(),
         "foundNothing": browser.finder().found_nothing(),
