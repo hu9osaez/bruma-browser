@@ -66,7 +66,6 @@ impl Browser {
         self.show(page);
         self.ask_held();
         self.show_blocked();
-        self.show_private_notice(page);
         self.show_inner(page);
 
         let (tabs, active) = self.tabs();

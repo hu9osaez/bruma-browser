@@ -53,6 +53,16 @@ La primera vez, Bruma saluda en una pestaña con tres pasos: dónde van las pest
 
 **Borrar lo que guardan los sitios:** el menú Historial y la ventana Configuración borran las cookies y los datos de un sitio o de todos. Lo que guardan las extensiones se queda. Una página abierta conserva lo suyo hasta que la recargas.
 
+## Pestaña nueva
+
+**Muestra un buscador, la hora y tus sitios**, hasta diez: primero los que fijas, después los que más visitas. Con el clic derecho o el botón «…» de cada uno lo fijas, lo cambias o lo quitas. Los iconos son los que Bruma ya vio al visitar el sitio. No los pide a la red.
+
+**El clima está apagado hasta que eliges «Agregar el clima».** Escribes una ciudad o usas tu ubicación. Bruma le pide el dato a [Open-Meteo](https://open-meteo.com) (CC BY 4.0) con coordenadas de un solo decimal, unos 11 km, y solo cuando ves una pestaña nueva y el dato tiene más de 30 minutos.
+
+**El fondo puede ser liso, un degradado suave o una imagen tuya.** Bruma guarda una copia de la imagen al tamaño de tu pantalla. Una imagen ocupa unos 9 MB de memoria mientras hay una pestaña nueva abierta.
+
+Lo que eliges y la cuenta de anuncios bloqueados quedan en `newtab.json`. La ciudad queda en los ajustes.
+
 ## Marcadores
 
 **⌘D o la estrella de la dirección guardan la página.** ⇧⌘B muestra la barra y ⌥⌘B abre la ventana con todos, donde puedes buscar, ordenar, cambiar nombres y deshacer lo que quitaste.
@@ -72,6 +82,7 @@ La primera vez, Bruma saluda en una pestaña con tres pasos: dónde van las pest
 - **Las extensiones no actúan en ellas.** El bloqueo de anuncios sí.
 - **Los sitios reciben audio, dibujos y pantalla con ruido**, el mismo que Safari pone en sus ventanas privadas, para que les cueste reconocer este equipo.
 - No entran en grupos ni se pueden recuperar.
+- Al abrir una hay un buscador, sin tus sitios ni el clima.
 
 ## Modo lectura
 
@@ -191,6 +202,7 @@ Dentro de [`crates/bruma/src`](crates/bruma/src) hay una carpeta por tema, y la 
 - **`browser/`** es dueño de la ventana. `command.rs` nombra cada orden y `run.rs` la ejecuta, venga del menú, de un botón o de una prueba.
 - **`window/`** es lo que rodea a la página: la dirección, las sugerencias y sus botones. **`strip/`** es la tira de pestañas.
 - **`welcome/`** es la bienvenida: sus tres pasos, sus dibujos y el navegador predeterminado.
+- **`start/`** es la pestaña nueva: el buscador, los sitios, el clima y el fondo.
 - **`page/`** es una pestaña y todo lo que su página le pide a la persona. `sleep.rs` la duerme y `reopen.rs` la devuelve.
 - **`bookmarks/`, `history/`, `downloads/`, `extensions/`, `reader/`, `private/`, `sites/`, `settings/` y `usage/`** tienen cada función completa, con sus ventanas.
 - **`automation/`** es la puerta de las pruebas.

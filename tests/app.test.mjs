@@ -100,7 +100,8 @@ test('Bruma', { concurrency: 4 }, async t => {
       await press('find niebla', false); await sleep(300); await press('do find-next', true); await press('do find-next', false); await press('do find-previous', true); await app.send('find otra'); await until('otra', async () => await app.js('String(getSelection())') === 'otra');
       await app.send('find ausente'); await until('nothing', async () => (await app.state()).foundNothing); await app.send('find niebla'); await until('something', async () => !(await app.state()).foundNothing);
       await app.send(`do new-tab ${at('/b')}`); await app.loaded(at('/b')); assert.equal(await finding(), false); 
-      await app.send('do close-tab'); await until('all the room', async () => +await app.js('innerHeight') >= height); await app.send('do new-tab'); await assert.rejects(app.send('do find'), /no page/);
+      await app.send('do close-tab'); await until('all the room', async () => +await app.js('innerHeight') >= height); await app.send('do new-tab'); await assert.rejects(app.send('do find-next'), /no page/);
+      for (const page of ['newtab', 'settings', 'downloads']) { await app.send(`do go bruma://${page}`); await app.send('do find').catch(() => {}); assert.equal(await finding(), false, `no bar over ${page}`); }
     }),
     check('a site that asks for a password gets the one that a person writes', '/a', async app => {
       const asked = detail => until(`a question ${detail}`, async () => { const { dialog } = await app.state(); return dialog && detail.test(dialog.detail) && dialog; });

@@ -1,12 +1,9 @@
 //! The pages of Bruma in a tab. They are native views over the page of the web, which stays empty below: no process, and
 //! no bridge that a site could reach.
 
-mod plain;
-
 use std::mem;
 use std::rc::Rc;
 
-use objc2::MainThreadOnly;
 use objc2_app_kit::{NSResponder, NSView};
 use objc2_web_kit::WKWebView;
 use serde_json::Value;
@@ -22,6 +19,8 @@ use crate::downloads::page::DownloadsPage;
 use crate::extensions::page::ExtensionsPage;
 use crate::history::page::HistoryPage;
 use crate::page::tab::{Asleep, Awake, Page, State, Tab};
+use crate::private::notice::PrivatePage;
+use crate::start::page::NewTab;
 use crate::welcome;
 
 /// What draws one of them. It lives as long as its tab shows it.
@@ -112,13 +111,14 @@ impl Awake {
     }
 }
 
-fn draw(inner: Inner, browser: &Browser) -> Rc<dyn InnerPage> {
+fn draw(inner: Inner, privacy: Privacy, browser: &Browser) -> Rc<dyn InnerPage> {
     match inner {
         Inner::Extensions => Rc::new(ExtensionsPage::new(browser)),
         Inner::History => Rc::new(HistoryPage::new(browser)),
         Inner::Downloads => Rc::new(DownloadsPage::new(browser)),
         Inner::Welcome => Rc::new(welcome::Page::new(browser)),
-        Inner::NewTab => Rc::new(plain::Plain::new(inner, browser.mtm())),
+        Inner::NewTab if privacy == Privacy::Private => Rc::new(PrivatePage::new(browser)),
+        Inner::NewTab => Rc::new(NewTab::new(browser)),
     }
 }
 
@@ -142,8 +142,9 @@ impl Browser {
             return;
         }
         let page = self.page();
-        let is_free =
-            self.inner_of(&page) == Some(Inner::NewTab) && unsafe { page.URL() }.is_none();
+        let is_free = self.inner_of(&page) == Some(Inner::NewTab)
+            && self.privacy_of(&page) == Privacy::Normal
+            && unsafe { page.URL() }.is_none();
         if !is_free {
             self.open_url(None, Placement::Last);
         }
@@ -153,7 +154,7 @@ impl Browser {
     pub fn begin(&self, page: &WKWebView, beginning: Beginning) {
         // Outlives the borrow, because a view that goes away can call the browser.
         let old = self.awake(page, |awake| awake.beginning.replace(beginning));
-        erase(old.flatten());
+        erase(old.flatten(), page);
     }
 
     /// Draws the page of Bruma of the tab in front, if it is the turn of one. Safe to call at any time.
@@ -161,13 +162,13 @@ impl Browser {
         let Some(inner) = self.inner_of(page) else {
             return;
         };
-        if self.awake(page, |awake| awake.drawn().is_some()) == Some(true) {
+        if let Some(drawn) = self.awake(page, |awake| awake.drawn()).flatten() {
+            // Another tab may have had it meanwhile.
+            put(drawn.view(), page);
             return;
         }
-        let new = draw(inner, self);
-        let view = new.view();
-        view.setFrame(page.bounds());
-        page.addSubview(view);
+        let new = draw(inner, self.privacy_of(page), self);
+        put(new.view(), page);
         self.awake(page, |awake| {
             if let Some(Beginning {
                 place: Place::Front { drawn, .. },
@@ -193,7 +194,7 @@ impl Browser {
             })
         });
         let had_keys = self.front_inner_has_keys(left.as_ref().and_then(Option::as_ref));
-        erase(left.flatten());
+        erase(left.flatten(), page);
         if had_keys {
             self.focus_page();
         }
@@ -337,13 +338,27 @@ impl Browser {
     }
 }
 
-fn erase(beginning: Option<Beginning>) {
+fn is_in(view: &NSView, page: &WKWebView) -> bool {
+    // SAFETY: a view that has another one lives.
+    unsafe { view.superview() }.is_some_and(|place| *place == **page)
+}
+
+fn put(view: &NSView, page: &WKWebView) {
+    if !is_in(view, page) {
+        view.setFrame(page.bounds());
+        page.addSubview(view);
+    }
+}
+
+/// Takes it from `page`. It may be already in another tab.
+fn erase(beginning: Option<Beginning>, page: &WKWebView) {
     if let Some(Beginning {
         place: Place::Front {
             drawn: Some(drawn), ..
         },
         ..
     }) = beginning
+        && is_in(drawn.view(), page)
     {
         drawn.view().removeFromSuperview();
     }

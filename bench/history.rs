@@ -47,6 +47,7 @@ fn main() {
             (history.complete(text, now), history.suggest(text, 6, now))
         });
     }
+    measure("sites of the new tab", || history.most_used(10, now));
     measure("visit", || {
         history.visit(&Lasting::was_kept("https://new.test/".into()), "New", now)
     });

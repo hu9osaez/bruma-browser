@@ -11,6 +11,7 @@ mod private;
 mod reader;
 mod settings;
 mod sites;
+mod start;
 mod strip;
 mod ui;
 mod usage;

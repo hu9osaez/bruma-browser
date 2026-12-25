@@ -51,6 +51,8 @@
 	<string>Los sitios a los que des permiso podrán usar la cámara.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Los sitios a los que des permiso podrán usar el micrófono.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Bruma usa tu ubicación aproximada para mostrar el clima en la nueva pestaña.</string>
 	<key>NSDownloadsFolderUsageDescription</key>
 	<string>Bruma guarda en esta carpeta los archivos que descargas.</string>
 	<key>NSLocalNetworkUsageDescription</key>

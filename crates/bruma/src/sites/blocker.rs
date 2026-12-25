@@ -121,6 +121,13 @@ impl Blocker {
         }
     }
 
+    /// Whether the list with that name is one of Bruma, and not of an extension.
+    pub fn has(&self, name: &NSString) -> bool {
+        let lists = self.lists.borrow();
+        let mut names = lists.iter().map(|list| unsafe { list.identifier() });
+        names.any(|own| *own == *name)
+    }
+
     /// Makes `page` block what the status of its address says.
     pub fn apply(&self, page: &WKWebView, status: Status) {
         // Those of the extensions are in the same place, and they have to stay.

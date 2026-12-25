@@ -182,7 +182,7 @@ impl Kept {
             && *now != before
         {
             // When it fails the change lasts for this run.
-            let _ = disk::replace(file, &to_json(&now).to_string());
+            let _ = disk::replace(file, to_json(&now).to_string());
         }
     }
 }

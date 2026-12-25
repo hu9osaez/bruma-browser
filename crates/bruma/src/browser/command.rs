@@ -13,6 +13,7 @@ use bruma_extensions::package::Id;
 
 use crate::bookmarks::{self, Action};
 use crate::extensions::notices::Press;
+use crate::start;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
@@ -153,6 +154,8 @@ pub enum Command {
     /// How long an unused tab waits to do it. `None` leaves it to the lack of memory.
     SleepAfter(Option<Duration>),
     Bookmarks(Action),
+    /// In the new tab.
+    Start(start::Action),
 }
 
 /// The last part of the history.
@@ -173,6 +176,8 @@ pub enum Request {
     CloseUsage,
     /// The pages of the history with these words.
     History(String),
+    /// Of what the window has, in points.
+    Size(f64, f64),
     /// What the page of Bruma in front shows, after doing something in it.
     Inner(Act),
     /// What the bar and the panel have of the extensions, after pressing something in the panel.
@@ -252,10 +257,12 @@ pub enum Act {
     Look,
     /// By the name of the button.
     Press(String),
-    /// In the first field.
+    /// In the field in use, or the first one.
     Write(String),
     /// Return, in that field.
     Accept,
+    /// In the menu of a right click, by the name of the button and the title of the item.
+    Choose(String, String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -289,7 +296,8 @@ impl Request {
             "usage" => Ok(Self::Usage),
             "close-usage" => Ok(Self::CloseUsage),
             "history" => Ok(Self::History(rest.into())),
-            "inner" => parse_act(rest).ok_or("inner [press <name>|write <text>|accept]".into()),
+            "inner" => parse_act(rest)
+                .ok_or("inner [press <name>|write <text>|accept|choose <name> | <item>]".into()),
             "extensions-menu" => Ok(Self::ExtensionsMenu(
                 (!rest.is_empty()).then(|| rest.into()),
             )),
@@ -315,6 +323,12 @@ impl Request {
             "look" if rest == "light" => Ok(Self::Look { dark: false }),
             "look" if rest == "dark" => Ok(Self::Look { dark: true }),
             "full-screen" => Ok(Self::FullScreen),
+            "size" => {
+                let size = rest.split_once(' ').and_then(|(width, height)| {
+                    Some(Self::Size(width.parse().ok()?, height.parse().ok()?))
+                });
+                size.ok_or("size <width> <height>".into())
+            }
             "type" => Ok(Self::Type(rest.into())),
             "key" => parse_key(rest).ok_or("key <down|up|return|escape|delete> [command]".into()),
             _ => Err(format!("unknown request: {verb}")),
@@ -329,6 +343,10 @@ fn parse_act(text: &str) -> Option<Request> {
         "press" => Act::Press(rest.into()),
         "write" => Act::Write(rest.into()),
         "accept" => Act::Accept,
+        "choose" => {
+            let (name, item) = rest.split_once(" | ")?;
+            Act::Choose(name.into(), item.into())
+        }
         _ => return None,
     }))
 }
@@ -550,10 +568,12 @@ fn parse_command(text: &str) -> Result<Command, String> {
                 Some(Duration::from_secs(seconds))
             }
         }),
-        _ => match bookmarks::parse(name, argument) {
-            Some(action) => Command::Bookmarks(action),
-            None => return Err(format!("unknown command: {name}")),
-        },
+        _ => {
+            let bookmarks = || bookmarks::parse(name, argument).map(Command::Bookmarks);
+            let start = || start::parse(name, argument).map(Command::Start);
+            let command = bookmarks().or_else(start);
+            command.ok_or(format!("unknown command: {name}"))?
+        }
     })
 }
 

@@ -34,7 +34,7 @@ pub fn read(folder: &Path) -> io::Result<Vec<Finished>> {
 pub fn write(folder: &Path, files: &[Lasting<Finished>]) -> io::Result<()> {
     let files = files.iter().take(MOST).map(|one| to_json(one));
     let files = json!({ "files": files.collect::<Vec<_>>() });
-    disk::replace(&folder.join(FILE), &files.to_string())
+    disk::replace(&folder.join(FILE), files.to_string())
 }
 
 /// `{"path": "/Users/ana/Downloads/a.zip", "from": "https://a.test/a.zip", "size": 5, "at": 1800000000000}`

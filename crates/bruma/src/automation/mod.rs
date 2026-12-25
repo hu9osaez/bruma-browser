@@ -24,10 +24,13 @@ use objc2_app_kit::{
     NSModalResponseCancel, NSTextField, NSTextInputClient, NSWindowStyleMask,
 };
 use objc2_foundation::{
-    NSArray, NSError, NSNotFound, NSPoint, NSProcessInfo, NSRange, NSString, NSURL, ns_string,
+    NSArray, NSError, NSNotFound, NSPoint, NSProcessInfo, NSRange, NSSize, NSString, NSURL,
+    ns_string,
 };
 use objc2_web_kit::{WKContentWorld, WKWebViewConfiguration};
 use serde_json::{Value, json};
+
+use bruma_core::lasting::Privacy;
 
 use crate::browser::Browser;
 use crate::browser::command::{Act, Command, Key, Request};
@@ -62,6 +65,8 @@ pub struct Config {
     pub answers: Option<u16>,
     /// Whether somebody new sees the welcome, as in a person's run.
     pub welcome: bool,
+    /// Where this Mac says that it is: how far north and how far east. Without one it does not say.
+    pub place: Option<(f64, f64)>,
 }
 
 impl Config {
@@ -108,6 +113,10 @@ impl Config {
             keeps_data: has_own_home && config["keeps_data"] == true,
             in_sight: config["in_sight"] == true,
             welcome: config["welcome"] == true,
+            place: match config.get("place") {
+                Some(place) => Some((place[0].as_f64()?, place[1].as_f64()?)),
+                None => None,
+            },
             answers: match config.get("answers") {
                 Some(port) => Some(port.as_u64()?.try_into().ok()?),
                 None => None,
@@ -139,6 +148,11 @@ pub fn mock_devices(configuration: &WKWebViewConfiguration) {
             let _: () = msg_send![&preferences, _setMockCaptureDevicesPromptEnabled: false];
         }
     }
+}
+
+/// Whether a person sees what private means.
+fn is_private_and_empty(browser: &Browser) -> bool {
+    browser.front_inner().is_some() && browser.privacy_of(&browser.page()) == Privacy::Private
 }
 
 /// An element for `proxyConfigurations` of a data store.
@@ -213,6 +227,7 @@ fn answer_line(browser: &Browser, line: &str, reply: mpsc::Sender<Value>) {
                 Act::Press(name) => inner::press(browser, &name),
                 Act::Write(text) => inner::write(browser, &text),
                 Act::Accept => inner::accept(browser),
+                Act::Choose(name, item) => inner::choose(browser, &name, &item),
             };
             match done {
                 Ok(()) => inner::shown(browser),
@@ -274,6 +289,15 @@ fn answer_line(browser: &Browser, line: &str, reply: mpsc::Sender<Value>) {
                     json!({ "ok": true })
                 },
             )
+        }
+        Ok(Request::Size(width, height)) => {
+            let window = browser.window();
+            let least = window.contentMinSize();
+            let size = NSSize::new(width.max(least.width), height.max(least.height));
+            window.setContentSize(size);
+            window.layoutIfNeeded();
+            let size = window.contentLayoutRect().size;
+            json!({ "width": size.width })
         }
         Ok(Request::ClosePopup) => {
             browser.close_popup();
@@ -578,7 +602,7 @@ fn state(browser: &Browser) -> Value {
         "canGoForward": browser.can_run(&Command::Forward),
         "address": browser.address_text(),
         "addressLabel": browser.address_field().accessibilityLabel().map(|label| label.to_string()),
-        "privateNotice": browser.private().is_noticed(),
+        "privateNotice": is_private_and_empty(browser),
         "blocking": match browser.blocking(&page) {
             Status::Preparing => "preparing",
             Status::On => "on",

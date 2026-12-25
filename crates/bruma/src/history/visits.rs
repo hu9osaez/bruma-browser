@@ -123,6 +123,7 @@ impl Browser {
         if let Some(address) = new.flatten().and_then(|new| privacy.lasting(new)) {
             let history = &self.visits().history;
             history.visit(&address, &title.to_string(), history::now());
+            self.visit_counted();
         }
     }
 
@@ -158,13 +159,13 @@ impl Browser {
             }
             Span::All => i64::MIN,
         };
-        let is_deleted = self.visits().history.forget_since(start);
+        let is_deleted = self.forget_visits(|history| history.forget_since(start));
         self.forget_closed(|_| true);
         self.history_deleted(is_deleted);
     }
 
     pub fn forget_pages(&self, addresses: &[String]) {
-        let is_deleted = self.visits().history.forget_pages(addresses);
+        let is_deleted = self.forget_visits(|history| history.forget_pages(addresses));
         self.forget_closed(|tab| {
             let address = tab.url.as_deref().and_then(address_of);
             address.is_some_and(|address| addresses.contains(&address))
