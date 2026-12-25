@@ -1,0 +1,147 @@
+//! Brings tabs back: the ones of the last time, and the ones that were just closed.
+
+use std::cell::{Cell, RefCell};
+use std::path::Path;
+use std::ptr::NonNull;
+
+use block2::RcBlock;
+use objc2::Message;
+use objc2::rc::Retained;
+use objc2_app_kit::NSApplicationWillTerminateNotification;
+use objc2_foundation::*;
+
+use crate::browser::Browser;
+use crate::session::{Saved, Session};
+use crate::tab::{Asleep, State, Tab};
+use crate::tabs::Placement;
+
+/// Seconds that a change waits for others, so that all of them go to the disk at once.
+const DELAY: f64 = 5.0;
+/// How many closed tabs can come back.
+const CLOSED: usize = 10;
+
+/// What `Browser` keeps for the tabs that may come back.
+#[derive(Default)]
+pub struct Kept {
+    /// `None` when nothing goes to the disk.
+    session: RefCell<Option<Session>>,
+    /// Whether a timer is going to save the tabs.
+    saving: Cell<bool>,
+    /// The last one closed is the last.
+    closed: RefCell<Vec<Asleep>>,
+}
+
+impl Browser {
+    /// Opens the tabs of the last time, asleep, and after them one per address. `profile` is where they are kept.
+    /// Nothing is saved before, or a quit in the middle of the start would lose them.
+    pub fn open_first_tabs(&self, profile: Option<&Path>, urls: &[Retained<NSURL>]) {
+        let session = profile.map(Session::new);
+        let saved = session.as_ref().map(Session::read).unwrap_or_default();
+        // The page in front may be what ended the last run. It waits asleep until somebody asks for it.
+        let failed = session.as_ref().is_some_and(Session::start);
+        if let Some(session) = session {
+            self.keep_session(session);
+        }
+        let mut tabs: Vec<_> = saved.tabs.iter().filter_map(Asleep::from_saved).collect();
+        let addresses = tabs.len()..tabs.len() + urls.len();
+        tabs.extend(urls.iter().map(|url| Asleep::at(Some(url.clone()))));
+        if !tabs.is_empty() {
+            let active = if urls.is_empty() {
+                saved.active
+            } else {
+                addresses.start
+            };
+            let tabs = tabs.into_iter().map(|tab| self.new_tab(State::Asleep(tab)));
+            let tabs: Vec<_> = tabs.collect();
+            let first = self.front_tab();
+            self.change_tabs(|all| all.put_before(tabs));
+            // Somebody may have used the empty tab while the extensions started.
+            let is_empty = |tab: Tab| tab.url().is_empty();
+            let has_front = !failed || !urls.is_empty();
+            if has_front && self.tab(&first).is_some_and(is_empty) {
+                self.change_tabs(|all| all.select(active));
+                self.close_but_not_the_window(&first);
+            }
+        }
+        for index in addresses {
+            self.wake(index);
+        }
+        self.sync();
+    }
+
+    /// Saves the tabs in `session` from now on.
+    fn keep_session(&self, session: Session) {
+        self.kept().session.replace(Some(session));
+        let this = self.retain();
+        let quit = RcBlock::new(move |_: NonNull<NSNotification>| this.save_tabs());
+        // SAFETY: the notification comes on the main thread, where the browser lives.
+        unsafe {
+            NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+                Some(NSApplicationWillTerminateNotification),
+                None,
+                None,
+                &quit,
+            );
+        }
+    }
+
+    /// For whatever may have changed the tabs. Without changes there is no timer.
+    pub fn save_soon(&self) {
+        let kept = self.kept();
+        if kept.session.borrow().is_none() || kept.saving.replace(true) {
+            return;
+        }
+        let this = self.retain();
+        let save = RcBlock::new(move |_| {
+            this.kept().saving.set(false);
+            this.save_tabs();
+        });
+        // SAFETY: the main thread schedules the timer and runs it.
+        let timer =
+            unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(DELAY, false, &save) };
+        timer.setTolerance(DELAY / 5.0);
+    }
+
+    fn save_tabs(&self) {
+        let session = self.kept().session.borrow();
+        let Some(session) = &*session else {
+            return;
+        };
+        let (tabs, front) = self.tabs();
+        let tabs: Vec<_> = tabs.iter().map(|tab| tab.asleep().to_saved()).collect();
+        let before = tabs[..front].iter().flatten().count();
+        let tabs: Vec<_> = tabs.into_iter().flatten().collect();
+        let active = before.min(tabs.len().saturating_sub(1));
+        // The file stays as it was when this fails, and the next change tries again.
+        let _ = session.write(&Saved { tabs, active });
+    }
+
+    /// For somebody who closes the tabs one by one until none is left. Nothing is saved after this.
+    pub fn end_session(&self) {
+        if let Some(session) = self.kept().session.take() {
+            let _ = session.write(&Saved::default());
+        }
+    }
+
+    pub fn keep_closed(&self, tab: &Tab) {
+        let tab = tab.asleep();
+        if tab.has_address() {
+            let mut closed = self.kept().closed.borrow_mut();
+            closed.push(tab);
+            if closed.len() > CLOSED {
+                closed.remove(0);
+            }
+        }
+    }
+
+    pub fn can_reopen(&self) -> bool {
+        !self.kept().closed.borrow().is_empty()
+    }
+
+    pub fn reopen_tab(&self) -> Result<(), &'static str> {
+        let closed = self.kept().closed.borrow_mut().pop();
+        let tab = self.new_tab(State::Asleep(closed.ok_or("no closed tab")?));
+        self.change_tabs(|tabs| tabs.open(tab, Placement::Front));
+        Ok(())
+    }
+}

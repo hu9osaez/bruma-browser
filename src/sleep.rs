@@ -150,10 +150,12 @@ impl Browser {
 
     /// Without any check. Does nothing to a page that is not in a tab any more.
     pub fn put_to_sleep(&self, page: &WKWebView) {
-        if self.replace(page, State::Asleep(Asleep::new(page))) {
-            self.retire(page);
-            self.sync();
-        }
+        let Some(awake) = self.awake(page, |awake| awake.clone()) else {
+            return;
+        };
+        self.replace(page, State::Asleep(Asleep::new(&awake)));
+        self.retire(page);
+        self.sync();
     }
 
     /// A page that is doing something counts as used now.

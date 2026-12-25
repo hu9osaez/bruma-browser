@@ -29,8 +29,9 @@ use crate::extensions::Extensions;
 use crate::manager::Manager;
 use crate::memory::Policy;
 use crate::package::Id;
+use crate::reopen::Kept;
 use crate::strip::{Strip, Title};
-use crate::tab::{self, Awake, Document, EXTENSION_SCHEME, Page, State, Tab, extension_of};
+use crate::tab::{self, Asleep, Awake, Document, EXTENSION_SCHEME, Page, State, Tab, extension_of};
 use crate::tabs::{Closed, Placement, Tabs};
 use crate::web_tab::{WebTab, WebWindow};
 use crate::{error_page, extensions, menu, sleep};
@@ -103,6 +104,7 @@ pub struct Ivars {
     /// The last question of a page.
     page_sheet: RefCell<Weak<NSWindow>>,
     last_crash: Cell<Option<(*const WKWebView, Instant)>>,
+    kept: Kept,
 }
 
 define_class!(
@@ -227,11 +229,18 @@ define_class!(
 
         #[unsafe(method(webView:didCommitNavigation:))]
         fn page_arrived(&self, page: &WKWebView, _navigation: Option<&WKNavigation>) {
-            let written_by_another = tab::is_written_by_another(page);
+            let written_by_another = tab::is_written_by_another(unsafe { page.URL() }.as_deref());
             self.awake(page, |awake| {
+                awake.form_in_history |= mem::take(&mut awake.form_on_its_way);
                 let can_return = !awake.sending_form && !written_by_another;
                 awake.document = Some(Document { can_return, edited: Vec::new() });
             });
+        }
+
+        /// The usual answer to a login sends the browser somewhere else, and then the form is not in the history.
+        #[unsafe(method(webView:didReceiveServerRedirectForProvisionalNavigation:))]
+        fn page_redirected(&self, page: &WKWebView, _navigation: Option<&WKNavigation>) {
+            self.awake(page, |awake| awake.form_on_its_way &= awake.sending_form);
         }
 
         #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
@@ -326,7 +335,8 @@ define_class!(
 );
 
 impl Browser {
-    /// Opens the window with a tab per address, or an empty one. With a `config` it leaves nothing on disk and never sees what other runs left.
+    /// Opens the window with the tabs of the last time and one per address, or with an empty one.
+    /// With a `config` it only sees and leaves what is in the folders that it says.
     pub fn open(
         app: &NSApplication,
         addresses: impl IntoIterator<Item = Address>,
@@ -346,6 +356,10 @@ impl Browser {
             use_proxy(&store, config.as_ref());
             Extensions::new(folder, &web, &configuration, &store, ephemeral)
         });
+        let profile = match &config {
+            Some(config) => config.profile.clone(),
+            None => Some(support_folder()),
+        };
         let policy = config.as_ref().and_then(|config| config.memory);
         let blocker = match config {
             Some(config) => Blocker::new(config.blocking, None, mtm),
@@ -366,7 +380,6 @@ impl Browser {
         let strip_holder = NSTitlebarAccessoryViewController::new(mtm);
         strip_holder.setView(&strip);
         strip_holder.setLayoutAttribute(NSLayoutAttribute::Bottom);
-        let first = new_page(&configuration, None, content.bounds(), mtm);
 
         let this = Self::alloc(mtm).set_ivars(Ivars {
             items: toolbar_items(&address.capsule(), mtm),
@@ -379,7 +392,7 @@ impl Browser {
             blocker,
             tabs: RefCell::new(Tabs::new(Tab {
                 web: WebTab::new(&web),
-                state: State::Awake(Awake::new(first.clone(), None)),
+                state: State::Asleep(Asleep::at(None)),
             })),
             web,
             extensions,
@@ -387,25 +400,18 @@ impl Browser {
             alerts: RefCell::default(),
             page_sheet: RefCell::default(),
             last_crash: Cell::new(None),
+            kept: Kept::default(),
         });
         // SAFETY: the signature of NSObject's initializer.
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
         this.connect(app);
-        this.adopt(&first);
 
-        let requests = addresses.into_iter().filter_map(|a| request(&a).ok());
-        let (browser, requests) = (this.clone(), requests.collect::<Vec<_>>());
-        // The window does not wait for the extensions, but the first page does, or they could not act on it.
-        this.start_extensions(move || {
-            if let Some(request) = requests.first() {
-                unsafe { first.loadRequest(request) };
-            }
-            // Each one goes right after the first, so the last has to go in first.
-            for request in requests.iter().skip(1).rev() {
-                browser.load_in_new_page(request, Placement::Behind);
-            }
-            browser.sync();
-        });
+        let urls = addresses
+            .into_iter()
+            .filter_map(|a| request(&a).ok()?.URL());
+        let (browser, urls) = (this.clone(), urls.collect::<Vec<_>>());
+        // The window does not wait for the extensions, but the first pages do, or they could not act on them.
+        this.start_extensions(move || browser.open_first_tabs(profile.as_deref(), &urls));
         if !ephemeral {
             let name = ns_string!("Bruma");
             this.window().setFrameUsingName(name);
@@ -459,6 +465,10 @@ impl Browser {
 
     pub fn page_sheet(&self) -> &RefCell<Weak<NSWindow>> {
         &self.ivars().page_sheet
+    }
+
+    pub fn kept(&self) -> &Kept {
+        &self.ivars().kept
     }
 
     /// Of the toolbar, with the ones of the extensions before the last.
@@ -526,8 +536,9 @@ impl Browser {
         // Nobody may see it half restored, so it comes before `adopt`.
         asleep.restore(&page);
         self.adopt(&page);
-        let awake = State::Awake(Awake::new(page.clone(), extension));
-        self.change_tabs(|tabs| tabs.pages_mut()[index].state = awake);
+        let mut awake = Awake::new(page.clone(), extension);
+        awake.form_in_history = asleep.form_in_history;
+        self.change_tabs(|tabs| tabs.pages_mut()[index].state = State::Awake(awake));
         page
     }
 
@@ -551,7 +562,7 @@ impl Browser {
     }
 
     /// Every change of order or of the tab in front goes through here: the one in front was in use until now.
-    fn change_tabs<T>(&self, change: impl FnOnce(&mut Tabs<Tab>) -> T) -> T {
+    pub fn change_tabs<T>(&self, change: impl FnOnce(&mut Tabs<Tab>) -> T) -> T {
         let mut tabs = self.ivars().tabs.borrow_mut();
         if let State::Awake(awake) = &mut tabs.active_mut().state {
             awake.used = Instant::now();
@@ -624,6 +635,7 @@ impl Browser {
                 Command::Forward => page.canGoForward(),
                 Command::Reload => page.URL().is_some(),
                 Command::Stop => page.isLoading(),
+                Command::ReopenTab => self.can_reopen(),
                 Command::ToggleBlocking => self.ivars().blocker.can_toggle(page.URL().as_deref()),
                 _ => true,
             }
@@ -645,6 +657,7 @@ impl Browser {
             }
             Command::CloseTab(index) => self.close(index)?,
             Command::CloseActiveTab => self.close(self.tabs().1)?,
+            Command::ReopenTab => self.reopen_tab()?,
             Command::SelectTab(index) => select(index)?,
             Command::SelectLastTab => select(self.tabs().0.len() - 1)?,
             Command::NextTab => self.change_tabs(Tabs::select_next),
@@ -687,8 +700,12 @@ impl Browser {
     fn close(&self, index: usize) -> Result<(), &'static str> {
         let closed = self.change_tabs(|tabs| tabs.close(index)).ok_or(NO_TAB)?;
         match closed {
-            Closed::Window => self.window().close(),
+            Closed::Window => {
+                self.end_session();
+                self.window().close();
+            }
             Closed::Page(tab) => {
+                self.keep_closed(&tab);
                 if let State::Awake(awake) = &tab.state {
                     self.retire(&awake.page);
                 }
@@ -767,13 +784,16 @@ impl Browser {
         placement: Placement,
     ) -> Retained<WebTab> {
         self.adopt(page);
-        let web = WebTab::new(&self.ivars().web);
-        let tab = Tab {
-            web: web.clone(),
-            state: State::Awake(Awake::new(page.clone(), extension)),
-        };
+        let tab = self.new_tab(State::Awake(Awake::new(page.clone(), extension)));
+        let web = tab.web.clone();
         self.change_tabs(|tabs| tabs.open(tab, placement));
         web
+    }
+
+    /// Not in the window yet.
+    pub fn new_tab(&self, state: State) -> Tab {
+        let web = WebTab::new(&self.ivars().web);
+        Tab { web, state }
     }
 
     /// In the tab of `page`, which gets another page when this one cannot show it.
@@ -854,16 +874,23 @@ impl Browser {
         let new_tab = keys.contains(NSEventModifierFlags::Command) || button == MIDDLE_BUTTON;
         if kind != WKNavigationType::LinkActivated || !new_tab {
             let frame = unsafe { action.targetFrame() };
-            if frame.is_some_and(|frame| unsafe { frame.isMainFrame() }) {
+            let method = request.HTTPMethod();
+            let sending_form = method.is_some_and(|method| method.to_string() != "GET");
+            // Without a frame a new tab opens, which asks here on its own.
+            let in_main_frame = frame.map(|frame| unsafe { frame.isMainFrame() });
+            if in_main_frame == Some(true) {
                 if self.needs_another_page(page, Some(&url)) {
                     self.load_in(page, &request);
                     self.sync();
                     return WKNavigationActionPolicy::Cancel;
                 }
                 self.ivars().blocker.apply(page, Some(&url));
-                let method = request.HTTPMethod();
-                let sending_form = method.is_some_and(|method| method.to_string() != "GET");
-                self.awake(page, |awake| awake.sending_form = sending_form);
+                self.awake(page, |awake| {
+                    awake.sending_form = sending_form;
+                    awake.form_on_its_way |= sending_form;
+                });
+            } else if in_main_frame == Some(false) && sending_form {
+                self.awake(page, |awake| awake.form_in_history = true);
             }
             return WKNavigationActionPolicy::Allow;
         }
@@ -977,6 +1004,7 @@ impl Browser {
         if iv.extensions.as_ref().is_some_and(Extensions::has_any) {
             self.tell_extensions();
         }
+        self.save_soon();
     }
 
     /// Only the page in front is in the window: the others would keep their graphics memory.

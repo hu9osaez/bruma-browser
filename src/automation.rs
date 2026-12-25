@@ -1,4 +1,4 @@
-//! Drives the browser from standard input, one answer per line. Such a run leaves nothing behind.
+//! Drives the browser from standard input, one answer per line. Such a run leaves nothing behind, except in the folders that it gets.
 
 use std::env;
 use std::ffi::{CString, c_char};
@@ -35,6 +35,8 @@ pub struct Config {
     pub memory: Option<Policy>,
     /// Folder of the installed extensions. Without one there are none.
     pub extensions: Option<PathBuf>,
+    /// Folder for what the run keeps for the next one. Without one it keeps nothing.
+    pub profile: Option<PathBuf>,
 }
 
 impl Config {
@@ -76,6 +78,10 @@ impl Config {
                     Some(folder.as_str()?.into())
                 }
                 Some(_) => return None,
+                None => None,
+            },
+            profile: match config.get("profile") {
+                Some(folder) => Some(folder.as_str()?.into()),
                 None => None,
             },
         })

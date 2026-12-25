@@ -8,6 +8,7 @@ use objc2_foundation::*;
 use objc2_web_kit::{WKFrameInfo, WKWebView};
 
 use crate::package::Id;
+use crate::session::SavedTab;
 use crate::web_tab::WebTab;
 
 /// The scheme that WebKit has for the pages of extensions.
@@ -37,6 +38,10 @@ pub struct Awake {
     pub used: Instant,
     /// Whether the last navigation of the main frame sends a form.
     pub sending_form: bool,
+    /// Whether a form is being sent and its answer did not arrive yet.
+    pub form_on_its_way: bool,
+    /// Whether the history may have what somebody sent in a form, like a password.
+    pub form_in_history: bool,
     /// `None` until the first one loads, and after a crash.
     pub document: Option<Document>,
 }
@@ -57,6 +62,8 @@ pub struct Asleep {
     zoom: f64,
     /// History, scroll and simple fields, as WebKit keeps them.
     state: Option<Retained<AnyObject>>,
+    /// The same as in `Awake`.
+    pub form_in_history: bool,
 }
 
 impl Awake {
@@ -66,6 +73,8 @@ impl Awake {
             extension,
             used: Instant::now(),
             sending_form: false,
+            form_on_its_way: false,
+            form_in_history: false,
             document: None,
         }
     }
@@ -81,6 +90,14 @@ impl Tab {
 
     pub fn is_loading(&self) -> bool {
         self.page().is_some_and(|page| unsafe { page.isLoading() })
+    }
+
+    /// What the tab holds, or would hold, asleep.
+    pub fn asleep(&self) -> Asleep {
+        match &self.state {
+            State::Awake(awake) => Asleep::new(awake),
+            State::Asleep(asleep) => asleep.clone(),
+        }
     }
 
     /// The one that the page in the tab belongs to.
@@ -123,23 +140,66 @@ impl Tab {
 }
 
 impl Asleep {
-    pub fn new(page: &WKWebView) -> Self {
+    pub fn new(awake: &Awake) -> Self {
+        let page = &awake.page;
         unsafe {
             Self {
                 url: page.URL(),
                 title: title(page),
                 zoom: page.pageZoom(),
                 state: page.interactionState(),
+                form_in_history: awake.form_in_history || awake.form_on_its_way,
             }
         }
     }
 
+    /// Loads `url` when it wakes up. An empty tab without one.
+    pub fn at(url: Option<Retained<NSURL>>) -> Self {
+        Self {
+            url,
+            title: Retained::default(),
+            zoom: 1.0,
+            state: None,
+            form_in_history: false,
+        }
+    }
+
+    pub fn from_saved(saved: &SavedTab) -> Option<Self> {
+        let state = saved.state.as_ref().map(|state| NSData::with_bytes(state));
+        Some(Self {
+            title: NSString::from_str(&saved.title),
+            zoom: saved.zoom,
+            state: state.map(Into::into),
+            ..Self::at(Some(NSURL::URLWithString(&NSString::from_str(&saved.url))?))
+        })
+    }
+
+    /// `None` for a tab that no address brings back.
+    pub fn to_saved(&self) -> Option<SavedTab> {
+        // A sent form is in the history in clear text.
+        let state = self.state.as_ref().filter(|_| !self.form_in_history);
+        self.has_address().then(|| SavedTab {
+            url: text(self.url.as_deref()).to_string(),
+            title: self.title.to_string(),
+            zoom: self.zoom,
+            state: state
+                .and_then(|state| state.downcast_ref::<NSData>())
+                .map(NSData::to_vec),
+        })
+    }
+
+    pub fn has_address(&self) -> bool {
+        self.url.is_some() && !is_written_by_another(self.url.as_deref())
+    }
+
     /// Brings everything back in a new page.
     pub fn restore(&self, page: &WKWebView) {
-        // SAFETY: the state comes from another page.
+        // SAFETY: the state comes from another page, maybe of another run.
         unsafe {
             page.setPageZoom(self.zoom);
-            page.setInteractionState(self.state.as_deref());
+            if let Some(state) = &self.state {
+                page.setInteractionState(Some(state));
+            }
             // A page that died before its first answer is not in the history.
             if let Some(url) = &self.url
                 && page.URL().as_ref() != Some(url)
@@ -164,9 +224,8 @@ pub fn extension_of(url: Option<&NSURL>) -> Option<Id> {
 }
 
 /// Another page fills in what `about:` and `blob:` show. A pop-up like that takes the address of its opener later on.
-pub fn is_written_by_another(page: &WKWebView) -> bool {
-    unsafe { page.URL() }
-        .and_then(|url| url.scheme())
+pub fn is_written_by_another(url: Option<&NSURL>) -> bool {
+    url.and_then(|url| url.scheme())
         .is_some_and(|scheme| ["about", "blob"].contains(&scheme.to_string().as_str()))
 }
 

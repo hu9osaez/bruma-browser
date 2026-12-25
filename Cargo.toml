@@ -6,6 +6,7 @@ publish = false
 
 [dependencies]
 adblock = { version = "0.14", features = ["content-blocking"] }
+base64 = "0.23"
 block2 = "0.6"
 dispatch2 = "0.3"
 objc2 = "0.6"

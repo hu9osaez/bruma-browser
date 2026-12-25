@@ -54,6 +54,12 @@ impl<P> Tabs<P> {
         }
     }
 
+    /// The one in front stays in front.
+    pub fn put_before(&mut self, pages: Vec<P>) {
+        self.active += pages.len();
+        self.pages.splice(..0, pages);
+    }
+
     /// Returns false when there is no such tab.
     pub fn select(&mut self, index: usize) -> bool {
         let exists = index < self.pages.len();
@@ -111,6 +117,13 @@ mod tests {
         t.select(0);
         t.open('c', Behind);
         assert_eq!(shape(&t), ("acb".into(), 'a'));
+    }
+
+    #[test]
+    fn what_goes_before_leaves_the_same_tab_in_front() {
+        let mut t = tabs("ab", 1);
+        t.put_before(vec!['c', 'd']);
+        assert_eq!(shape(&t), ("cdab".into(), 'b'));
     }
 
     #[test]

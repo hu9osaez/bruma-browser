@@ -1,0 +1,195 @@
+//! The file with the tabs of the last time that Bruma was open.
+
+use std::cell::RefCell;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
+use std::os::unix::fs::OpenOptionsExt;
+use std::path::{Path, PathBuf};
+
+use base64::prelude::{BASE64_STANDARD, Engine};
+use serde_json::{Value, json};
+
+const FILE: &str = "session.json";
+/// It is there from the start of a run until its first write.
+const STARTING: &str = "session.starting";
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Saved {
+    pub tabs: Vec<SavedTab>,
+    /// Position of the one in front. Nothing without tabs.
+    pub active: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct SavedTab {
+    pub url: String,
+    pub title: String,
+    pub zoom: f64,
+    /// History and scroll, as WebKit keeps them. `None` when they are not for the disk.
+    pub state: Option<Vec<u8>>,
+}
+
+pub struct Session {
+    folder: PathBuf,
+    /// What the file holds, once this run wrote it.
+    written: RefCell<String>,
+}
+
+impl Session {
+    pub fn new(folder: &Path) -> Self {
+        Self {
+            folder: folder.into(),
+            written: RefCell::default(),
+        }
+    }
+
+    /// Returns whether the last run ended before it wrote anything. A page that takes Bruma down with it does that every time.
+    pub fn start(&self) -> bool {
+        let mark = self.folder.join(STARTING);
+        let failed = mark.exists();
+        let _ = fs::create_dir_all(&self.folder).and_then(|()| fs::write(mark, ""));
+        failed
+    }
+
+    /// No tabs when there is no file or it makes no sense.
+    pub fn read(&self) -> Saved {
+        let file = fs::read(self.folder.join(FILE)).ok();
+        file.and_then(|file| from_json(&serde_json::from_slice(&file).ok()?))
+            .unwrap_or_default()
+    }
+
+    /// Changes the file in one step, and only when it would say something else.
+    pub fn write(&self, saved: &Saved) -> io::Result<()> {
+        let text = to_json(saved).to_string();
+        if *self.written.borrow() == text {
+            return Ok(());
+        }
+        let new = self.folder.join("session.new");
+        fs::create_dir_all(&self.folder)?;
+        // Where somebody has been is nobody else's business.
+        let mut options = OpenOptions::new();
+        options.write(true).create(true).truncate(true).mode(0o600);
+        options.open(&new)?.write_all(text.as_bytes())?;
+        fs::rename(new, self.folder.join(FILE))?;
+        self.written.replace(text);
+        let _ = fs::remove_file(self.folder.join(STARTING));
+        Ok(())
+    }
+}
+
+fn to_json(saved: &Saved) -> Value {
+    let tab = |tab: &SavedTab| {
+        json!({
+            "url": tab.url,
+            "title": tab.title,
+            "zoom": tab.zoom,
+            "state": tab.state.as_ref().map(|state| BASE64_STANDARD.encode(state)),
+        })
+    };
+    let tabs: Vec<_> = saved.tabs.iter().map(tab).collect();
+    json!({ "tabs": tabs, "active": saved.active })
+}
+
+fn from_json(value: &Value) -> Option<Saved> {
+    let tab = |tab: &Value| {
+        Some(SavedTab {
+            url: tab["url"].as_str()?.into(),
+            title: tab["title"].as_str()?.into(),
+            zoom: tab["zoom"].as_f64()?,
+            state: match &tab["state"] {
+                Value::Null => None,
+                state => Some(BASE64_STANDARD.decode(state.as_str()?).ok()?),
+            },
+        })
+    };
+    let tabs = value["tabs"].as_array()?.iter();
+    let tabs: Vec<_> = tabs.map(tab).collect::<Option<_>>()?;
+    let active = value["active"].as_u64()?.try_into().ok()?;
+    (active < tabs.len()).then_some(Saved { tabs, active })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::os::unix::fs::PermissionsExt;
+
+    use super::*;
+
+    fn folder(name: &str) -> PathBuf {
+        let name = format!("bruma-session-{name}-{}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        let _ = fs::remove_dir_all(&folder);
+        folder
+    }
+
+    fn saved() -> Saved {
+        let tab = |url: &str, state| SavedTab {
+            url: url.into(),
+            title: "«Ñ» \"1\"".into(),
+            zoom: 1.1,
+            state,
+        };
+        Saved {
+            tabs: vec![
+                tab("https://a.test/?q=1#x", Some(vec![0, 255, 7])),
+                tab("https://b.test/", None),
+            ],
+            active: 1,
+        }
+    }
+
+    #[test]
+    fn gives_back_what_was_written_and_only_to_its_owner() {
+        let folder = folder("round");
+        let session = Session::new(&folder);
+        assert_eq!(session.read(), Saved::default());
+        session.write(&saved()).unwrap();
+        assert_eq!(Session::new(&folder).read(), saved());
+        let file = folder.join(FILE);
+        let mode = fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+
+        fs::remove_file(&file).unwrap();
+        session.write(&saved()).unwrap();
+        assert!(!file.exists(), "nothing new to write");
+        session.write(&Saved::default()).unwrap();
+        assert_eq!(session.read(), Saved::default());
+        assert!(file.exists());
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn knows_when_the_last_run_ended_before_it_wrote() {
+        let folder = folder("start");
+        assert!(!Session::new(&folder).start());
+        assert!(Session::new(&folder).start());
+        Session::new(&folder).write(&saved()).unwrap();
+        assert!(!Session::new(&folder).start());
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_file_that_makes_no_sense_is_no_session() {
+        let folder = folder("strange");
+        let session = Session::new(&folder);
+        session.write(&saved()).unwrap();
+        let file = folder.join(FILE);
+        let whole = fs::read_to_string(&file).unwrap();
+        let strange = [
+            whole[..whole.len() / 2].into(),
+            String::new(),
+            "[]".into(),
+            r#"{"tabs":1,"active":0}"#.into(),
+            whole.replace("\"active\":1", "\"active\":2"),
+            whole.replace("\"active\":1", "\"active\":-1"),
+            whole.replace("AP8H", "AP8"),
+            whole.replace("\"zoom\":1.1", "\"zoom\":\"big\""),
+        ];
+        for text in strange {
+            assert_ne!(text, whole);
+            fs::write(&file, &text).unwrap();
+            assert_eq!(session.read(), Saved::default(), "{text}");
+        }
+        fs::remove_dir_all(folder).unwrap();
+    }
+}

@@ -79,6 +79,7 @@ name = "bruma"
 version = "0.1.0"
 dependencies = [
  "adblock",
+ "base64",
  "block2",
  "dispatch2",
  "objc2",

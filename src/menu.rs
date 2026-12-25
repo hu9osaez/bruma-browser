@@ -56,6 +56,12 @@ static MENUS: &[(&str, &[Entry])] = &[
             Run("Abrir dirección…", CMD, "l", Command::EditAddress),
             Separator,
             Run("Cerrar pestaña", CMD, "w", Command::CloseActiveTab),
+            Run(
+                "Reabrir pestaña cerrada",
+                CMD_SHIFT,
+                "T",
+                Command::ReopenTab,
+            ),
             Send("Cerrar ventana", CMD_SHIFT, "W", c"performClose:"),
         ],
     ),

@@ -10,6 +10,8 @@ pub enum Command {
     NewTab(Option<Address>),
     CloseTab(usize),
     CloseActiveTab,
+    /// The last one that was closed.
+    ReopenTab,
     SelectTab(usize),
     SelectLastTab,
     NextTab,
@@ -95,6 +97,7 @@ fn parse_command(text: &str) -> Result<Command, String> {
     Ok(match name {
         "new-tab" => Command::NewTab(Address::from_typed(argument)),
         "close-tab" => Command::CloseActiveTab,
+        "reopen-tab" => Command::ReopenTab,
         "select-tab" => Command::SelectTab(argument.parse().map_err(|_| "select-tab <index>")?),
         "next-tab" => Command::NextTab,
         "previous-tab" => Command::PreviousTab,
@@ -152,6 +155,7 @@ mod tests {
             (&toggle, Request::Do(Command::ToggleExtension(extension()))),
             (&remove, Request::Do(Command::RemoveExtension(extension()))),
             (&press, Request::Do(Command::PressExtension(extension()))),
+            ("do reopen-tab", Request::Do(Command::ReopenTab)),
             ("do select-tab 2", Request::Do(Command::SelectTab(2))),
             (
                 "click 1.5 2 command",
