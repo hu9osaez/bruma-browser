@@ -318,3 +318,111 @@ fn address(text: &str) -> Option<&str> {
     };
     (!text.is_empty() && !text.split_whitespace().any(asks_more)).then_some(text)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The rules of Bruma do not matter for a test about a list.
+    fn added(list: &str) -> Vec<Value> {
+        let (shipped, chosen) = (rules(&[]), choose(&[list.into()]));
+        let new = |rule: &Value| !shipped.contains(rule);
+        rules(&chosen).into_iter().filter(new).collect()
+    }
+
+    #[test]
+    fn a_list_chooses_a_scriptlet_with_its_arguments() {
+        assert_eq!(
+            added("m.youtube.com,~kids.youtube.com##+js(json-prune, a.[-].b c, d)"),
+            [json!({
+                "do": "prune", "paths": [["a", "[-]", "b"], ["c"]], "needs": [["d"]],
+                "on": ["m.youtube.com"], "off": ["kids.youtube.com"],
+            })]
+        );
+        assert_eq!(
+            added(r#"www.youtube.com##+js(trusted-rpfr, '"ads"', '"no_ads"', player?)"#),
+            [json!({
+                "do": "key", "by": "fetch", "key": "ads", "url": "player?",
+                "on": ["www.youtube.com"], "off": [],
+            })]
+        );
+        assert_eq!(
+            added(
+                r#"www.youtube.com##+js(trusted-replace-xhr-response, /"ads".{2\,4}\]/, , /\/player(?:\?.+)?$/)"#
+            ),
+            [json!({
+                "do": "pattern", "by": "xhr", "pattern": r#""ads".{2,4}\]"#, "flags": "", "keep": "",
+                "url": r"/\/player(?:\?.+)?$/", "on": ["www.youtube.com"], "off": [],
+            })]
+        );
+    }
+
+    #[test]
+    fn a_list_cannot_bring_code_or_text_or_ask_the_site_for_something() {
+        for scriptlet in [
+            "trusted-rpfr, '\"ads\"', '\"x\";alert(1)//', player?",
+            "trusted-rpfr, /ads/, alert(1), player?",
+            "trusted-rpfr, /ads/g, $1alert(1), player?",
+            "set, a.b, alert(1)",
+            "set, a.b, noopFunc",
+            "rpnt, script, /a/, alert(1)",
+            "trusted-replace-node-text, script, a, b",
+            "json-prune, a, , stack",
+            "json-prune-fetch-response, a, , , propsToMatch, method:POST",
+            "bruma-ask-again, ads, x, player?",
+        ] {
+            assert_eq!(
+                added(&format!("www.youtube.com##+js({scriptlet})")),
+                [] as [Value; 0],
+                "{scriptlet}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_list_cannot_add_a_site() {
+        assert_eq!(
+            choose(&["bank.test##+js(set, a, true)".into()]),
+            [] as [&str; 0]
+        );
+        assert_eq!(
+            choose(&["notyoutube.com##+js(set, a, true)".into()]),
+            [] as [&str; 0]
+        );
+        let mixed = added("bank.test,www.youtube.com##+js(set, a, true)");
+        assert_eq!(mixed[0]["on"], json!(["www.youtube.com"]));
+    }
+
+    #[test]
+    fn a_list_can_undo_a_rule_of_bruma_or_all_of_them() {
+        let ads = |lines: &[&str]| {
+            let lines: Vec<String> = lines.iter().map(|line| line.to_string()).collect();
+            let rules = rules(&choose(&[lines.join("\n")]));
+            let find =
+                |rule: &&Value| rule["chain"] == json!(["ytInitialPlayerResponse", "adSlots"]);
+            let off = rules.iter().find(find).unwrap()["off"].clone();
+            (
+                off,
+                rules.iter().filter(|rule| rule["off"] == json!([])).count(),
+            )
+        };
+        let (off, others) =
+            ads(&["www.youtube.com#@#+js(set, ytInitialPlayerResponse.adSlots, undefined)"]);
+        assert_eq!(off, json!(["www.youtube.com"]));
+        assert!(others > 0);
+        assert_eq!(ads(&["youtube.com#@#+js()"]).1, 0);
+    }
+
+    #[test]
+    fn takes_the_parts_of_a_list_that_are_for_webkit() {
+        let list = "a\n!#if env_firefox\nb\n!#if env_safari\nc\n!#endif\n!#else\nd\n!#endif\n!#if !cap_html_filtering\ne\n!#endif\n! f";
+        assert_eq!(lines_for_webkit(list), ["a", "d", "e"]);
+    }
+
+    #[test]
+    fn bruma_can_follow_every_rule_that_it_ships() {
+        let lines = lines_for_webkit(SHIPPED);
+        let lines = lines.iter().filter(|line| !line.is_empty());
+        assert_eq!(rules(&[]).len(), lines.count());
+    }
+}

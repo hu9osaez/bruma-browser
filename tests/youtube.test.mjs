@@ -1,0 +1,113 @@
+// The ads that come inside the answers of YouTube. A local proxy answers as YouTube did in December 2026, so nothing reaches the network.
+// It lives in youtube-nocookie.com, because WebKit only opens the others with https. Needs bench/setup.sh and bundle.sh. Run: node --test 'tests/*.test.mjs'
+import { test, before, after } from 'node:test'; import assert from 'node:assert/strict'; import { gunzipSync } from 'node:zlib';
+import { launch, sleep, temporary, until } from '../bench/app.mjs'; import { listen, proxy } from '../bench/server.mjs';
+
+const SITE = 'http://www.youtube-nocookie.com', PREVIEW = 'eAFgAQ';
+const NEWER = `! Title: a list with scriptlets
+||cdn.test^
+www.youtube-nocookie.com##+js(set, newAds.list, undefined)
+www.youtube-nocookie.com##+js(json-prune-fetch-response, entries.[-].command.isAd, , , propsToMatch, url:/reel_watch_sequence?)
+www.youtube-nocookie.com##+js(json-prune, parsedAds)
+www.youtube-nocookie.com##+js(rpnt, script, /a/, window.broken = 1)
+news.test##+js(set, newAds.list, undefined)
+`;
+/** What says how to play a video. The server makes who gets the ads wait, unless it was asked as for a preview. */
+const player = (id, ads) => ({
+  playabilityStatus: { status: 'OK' }, videoDetails: { videoId: id, title: 'say "adSlots" and "adPlacements"' }, playbackTracking: ads ? 'of the person' : 'of nobody',
+  streamingData: { url: ads ? 'slow' : 'fast' }, playerConfig: { from: ads ? 'slow' : 'fast', ...ads && { playbackStartConfig: { startSeconds: 7 } } },
+  ...ads && { adPlacements: [{ a: 1 }], adSlots: [{ a: 1 }, { a: 2 }], playerAds: [{ a: 1 }] },
+});
+const watch = id => `<title>Video</title><script>window.ytcfg = { get: name => ({ INNERTUBE_CONTEXT: { client: { clientName: 'WEB' } }, STS: 1, VISITOR_DATA: 'v' })[name] }; var newAds = { list: [1] };</script>
+<script>var ytInitialPlayerResponse = ${JSON.stringify(player(id, true))};</script><script>var first = JSON.stringify(ytInitialPlayerResponse), later = ytInitialPlayerResponse;</script>`;
+/** What the page got, for a person who only looks at the ads and at the video. */
+const plain = answer => ({ ads: ['adPlacements', 'adSlots', 'playerAds'].filter(key => answer[key] !== undefined), video: answer.streamingData.url });
+const CLEAN = { ads: [], video: 'fast' }, WITH_ADS = { ads: ['adPlacements', 'adSlots', 'playerAds'], video: 'slow' };
+
+let lists;
+before(async () => { lists = await listen((q, s) => q.url === '/blocking.txt' ? s.end('[Adblock Plus 2.0]\n||ads.test^\n') : q.url === '/newer.txt' ? s.end(NEWER) : q.url === '/undo.txt' ? s.end('! Title: undo\nyoutube-nocookie.com#@#+js()\n') : q.url === '/never.txt' ? undefined : s.writeHead(404).end()); });
+after(() => lists.close());
+const from = names => names.map(name => `http://localhost:${lists.port}/${name}`);
+
+test('YouTube', { concurrency: 4 }, async t => {
+  const check = (name, body) => t.test(name, async () => {
+    const asked = [], apps = []; let second = 'good';
+    const web = await proxy(async (q, s) => {
+      const url = new URL(q.url, 'http://x'), parts = []; for await (const part of q) parts.push(part);
+      const sent = q.method === 'POST' && JSON.parse(q.headers['content-encoding'] === 'gzip' ? gunzipSync(Buffer.concat(parts)) : Buffer.concat(parts));
+      if (sent) asked.push({ path: url.pathname, sent, authorization: q.headers.authorization });
+      const json = value => s.setHeader('content-type', 'application/json').end(JSON.stringify(value));
+      const again = sent?.params === PREVIEW;
+      if (url.pathname === '/youtubei/v1/player') return again && second === 'broken' ? s.writeHead(500).end('no') : again && second === 'refused' ? json({ playabilityStatus: { status: 'UNPLAYABLE' } }) : json(player(sent.videoId, !again));
+      if (url.pathname === '/youtubei/v1/get_watch') return json([{ playerResponse: player(sent.playerRequest.videoId, true) }, { watchNextResponse: { contents: 'more' } }]);
+      if (url.pathname === '/youtubei/v1/reel_watch_sequence') return json({ entries: [{ command: { id: 1 } }, { command: { id: 2, isAd: true } }, { command: { id: 3 } }] });
+      if (url.pathname === '/youtubei/v1/other') return json({ adSlots: [1] });
+      s.setHeader('content-type', 'text/html').end(q.headers.host.includes('youtube') ? watch(url.searchParams.get('v') ?? 'one') : q.url === '/embed' ? `<iframe src="${SITE}/embed/one"></iframe>` : watch('other'));
+    });
+    const open = async ({ scriptlets = [], blocking = ['blocking.txt'], ready = 'on' }, url) => {
+      const app = await launch({ proxy: web.port, blocking: { store: temporary('youtube'), lists: from(blocking), scriptlets: from(scriptlets) } });
+      apps.push(app); await app.blocking(ready); await app.send(`do go ${url}`); await app.loaded(url);
+      /** What `code`, a promise, gives in the page. */
+      const run = async code => { await app.js(`window.out = ''; (async () => { try { out = JSON.stringify(await (${code})); } catch (e) { out = JSON.stringify(String(e)); } })(); 0`); return JSON.parse(await until(code, () => app.js('window.out'))); };
+      const first = async () => plain(JSON.parse(await app.js('first')));
+      return Object.assign(app, { run, first });
+    };
+    try { await body({ open, asked, second: how => { second = how; } }); } finally { for (const app of apps) await app.kill(); web.close(); }
+  });
+  const post = (path, sent, more = '') => `fetch('/youtubei/v1/${path}?key=1', { method: 'POST', headers: { authorization: 'me' }, body: JSON.stringify(${JSON.stringify(sent)}) }).then(answer => answer${more})`;
+
+  await Promise.all([
+    check('takes the ads out of the answer in the page, and does not wait for them', async ({ open }) => {
+      const app = await open({}, `${SITE}/watch?v=one`), got = JSON.parse(await app.js('first'));
+      assert.deepEqual(plain(got), CLEAN); assert.equal(got.videoDetails.title, 'say "adSlots" and "adPlacements"');
+      assert.equal(got.playbackTracking, 'of the person'); assert.deepEqual(got.playerConfig, { from: 'fast', playbackStartConfig: { startSeconds: 7 } });
+      assert.equal(await app.js('String(later.adSlots) + String(later.playerAds)'), 'undefinedundefined');
+    }),
+    check('takes them out of what the page asks for later, however it asks', async ({ open, asked }) => {
+      const app = await open({}, `${SITE}/watch?v=one`), sent = { context: { a: 1 }, videoId: 'two' }; asked.length = 0;
+      assert.deepEqual(plain(await app.run(post('player', sent, '.json()'))), CLEAN);
+      assert.deepEqual(asked.map(a => [a.sent, a.authorization]), [[sent, 'me'], [{ ...sent, params: PREVIEW }, 'me']]);
+      assert.deepEqual(plain(JSON.parse(await app.run(post('player', sent, '.text()')))), CLEAN);
+      const zipped = `(async () => { const body = await new Response(new Blob([${JSON.stringify(JSON.stringify(sent))}]).stream().pipeThrough(new CompressionStream('gzip'))).arrayBuffer(); const answer = await fetch(new Request('/youtubei/v1/player?key=1', { method: 'POST', headers: { 'content-encoding': 'gzip' }, body })); return [answer.url, answer.status, await answer.json()]; })()`;
+      const [url, status, answer] = await app.run(zipped); assert.deepEqual([url, status, plain(answer)], [`${SITE}/youtubei/v1/player?key=1`, 200, CLEAN]);
+      const parts = await app.run(post('get_watch', { context: { a: 1 }, playerRequest: { videoId: 'three' }, watchNextRequest: {} }, '.json()'));
+      assert.deepEqual([plain(parts[0].playerResponse), parts[1].watchNextResponse], [CLEAN, { contents: 'more' }]);
+      assert.deepEqual(asked.at(-1), { path: '/youtubei/v1/player', sent: { context: { a: 1 }, videoId: 'three', params: PREVIEW }, authorization: 'me' });
+      for (const [type, read] of [['', 'JSON.parse(r.responseText)'], ['json', 'r.response']]) {
+        const answer = await app.run(`new Promise(ok => { const r = new XMLHttpRequest(); r.open('POST', '/youtubei/v1/player?key=1'); r.responseType = '${type}'; r.onload = () => ok(${read}); r.send('${JSON.stringify(sent)}'); })`);
+        assert.deepEqual(plain(answer).ads, [], type);
+      }
+    }),
+    check('keeps the first video when the second one is no good', async ({ open, second }) => {
+      for (const how of ['broken', 'refused']) {
+        second(how); const app = await open({}, `${SITE}/watch?v=one`);
+        assert.deepEqual(await app.first(), { ads: [], video: 'slow' }, how);
+        assert.deepEqual(plain(await app.run(post('player', { videoId: 'two' }, '.json()'))), { ads: [], video: 'slow' }, how);
+      }
+    }),
+    check('works before the lists arrive, and in a frame of another site', async ({ open, asked }) => {
+      const app = await open({ blocking: ['never.txt'], ready: 'preparing' }, `${SITE}/watch?v=one`); assert.deepEqual(await app.first(), CLEAN);
+      asked.length = 0; await app.send('do go http://blog.test/embed'); await app.loaded('http://blog.test/embed'); await until('the frame', () => asked.length);
+      assert.deepEqual(asked[0].sent.params, PREVIEW);
+    }),
+    check('leaves the page as it was where the person wants the ads, and in every other site', async ({ open }) => {
+      const native = `[fetch, JSON.parse, XMLHttpRequest.prototype.open].every(f => /\\[native code\\]/.test(Function.prototype.toString.call(f))) + ' ' + Object.getOwnPropertyNames(window).includes('bruma') + ' ' + !!Object.getOwnPropertyDescriptor(window, 'ytInitialPlayerResponse').get`;
+      const app = await open({ scriptlets: ['newer.txt'] }, `${SITE}/watch?v=one`); assert.equal(await app.js(native), 'true false true');
+      const other = await app.run(post('other', {}, '.json()')); assert.deepEqual(other, { adSlots: [1] });
+      await app.send('do go http://news.test/'); await app.loaded('http://news.test/'); assert.deepEqual(await app.first(), WITH_ADS); assert.equal(await app.js(native), 'true false false'); assert.equal(await app.js('newAds.list.length'), '1');
+      await app.send(`do go ${SITE}/watch?v=two`); await app.loaded(`${SITE}/watch?v=two`); assert.deepEqual(await app.first(), CLEAN);
+      await app.send('do toggle-rule shows-ads'); await until('the ads', async () => (await app.first().catch(() => CLEAN)).video === 'slow'); assert.deepEqual(await app.first(), WITH_ADS);
+      await app.loaded(); await app.send('do toggle-rule shows-ads'); await until('no ads', async () => (await app.first().catch(() => WITH_ADS)).video === 'fast'); assert.deepEqual(await app.first(), CLEAN);
+    }),
+    check('follows the newer rules of a list, without its code and without what it blocks', async ({ open }) => {
+      const app = await open({ scriptlets: ['newer.txt'] }, `${SITE}/watch?v=one`);
+      assert.equal(await app.js('String(newAds.list) + " " + String(window.broken)'), 'undefined undefined'); assert.deepEqual(await app.first(), CLEAN);
+      assert.deepEqual((await app.run(post('reel_watch_sequence', {}, '.json()'))).entries.map(e => e.command.id), [1, 3]);
+      assert.equal(await app.js(`JSON.stringify(JSON.parse('{"parsedAds":[1],"a":2}'))`), '{"a":2}');
+      const undone = await open({ scriptlets: ['undo.txt'] }, `${SITE}/watch?v=one`); assert.deepEqual(await undone.first(), WITH_ADS);
+    }),
+    check('blocks as always when the list with scriptlets is not there', async ({ open }) => {
+      const app = await open({ scriptlets: ['gone.txt'] }, `${SITE}/watch?v=one`); await sleep(100); assert.equal((await app.state()).blocking, 'on'); assert.deepEqual(await app.first(), CLEAN);
+    }),
+  ]);
+});
