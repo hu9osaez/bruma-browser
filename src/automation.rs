@@ -15,9 +15,9 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{MainThreadMarker, MainThreadOnly, Message, msg_send};
 use objc2_app_kit::{
-    NSAlert, NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication,
-    NSApplicationDelegate, NSEvent, NSEventModifierFlags, NSEventType, NSModalResponseCancel,
-    NSTextField, NSTextInputClient, NSWindowStyleMask,
+    NSAccessibility, NSAlert, NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
+    NSApplication, NSApplicationDelegate, NSEvent, NSEventModifierFlags, NSEventType,
+    NSModalResponseCancel, NSTextField, NSTextInputClient, NSWindowStyleMask,
 };
 use objc2_foundation::{
     NSArray, NSError, NSNotFound, NSPoint, NSProcessInfo, NSRange, NSString, NSURL, ns_string,
@@ -401,6 +401,7 @@ fn state(browser: &Browser) -> Value {
                 "loading": tab.is_loading(),
                 "asleep": tab.page().is_none(),
                 "asks": tab.page().is_some_and(|page| browser.is_asking(page)),
+                "private": tab.is_private(),
             })
         })
         .collect();
@@ -450,6 +451,8 @@ fn state(browser: &Browser) -> Value {
         "canGoBack": unsafe { page.canGoBack() },
         "canGoForward": unsafe { page.canGoForward() },
         "address": browser.address_text(),
+        "addressLabel": browser.address_field().accessibilityLabel().map(|label| label.to_string()),
+        "privateNotice": browser.private().is_noticed(),
         "blocking": match browser.blocking(&page) {
             Status::Preparing => "preparing",
             Status::On => "on",

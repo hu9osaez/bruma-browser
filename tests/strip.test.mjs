@@ -87,7 +87,7 @@ test('The strip', { concurrency: 4 }, async t => {
     }),
     check('the menus do what they say, and a new group asks for its name', async app => {
       await open(app, 'b', 'c'); const menu = async (name, title = '') => app.send(`menu ${(await find(app, name)).middle} 18 ${title}`.trim());
-      assert.deepEqual((await menu('b')).menu, ['Agregar a un grupo nuevo', 'Cerrar pestaña']); await menu('b', 'Agregar a un grupo nuevo'); await until('the name', async () => (await app.state()).strip.editing === '');
+      assert.deepEqual((await menu('b')).menu, ['Nueva pestaña privada', 'Agregar a un grupo nuevo', 'Cerrar pestaña']); await menu('b', 'Agregar a un grupo nuevo'); await until('the name', async () => (await app.state()).strip.editing === '');
       const { id } = (await app.state()).groups[0]; await app.send(`do name-group ${id} x`); await menu('a', 'x'); await shows(app, 'x(b a) c*');
       await menu('a', 'Quitar del grupo'); await shows(app, 'x(b) a c*'); await menu('x', 'Ocultar pestañas'); await shows(app, 'x[b] a c*'); await menu('x · 1', 'Desagrupar'); await shows(app, 'b a c*');
       await group(app, 'y', 0, 1); await menu('y', 'Cerrar grupo'); await shows(app, 'c*'); await assert.rejects(menu('c', 'Desagrupar'), /no such item/);
@@ -107,7 +107,7 @@ test('The strip', { concurrency: 4 }, async t => {
       const b = await place('b'); await click(app, b.x, b.y); await shows(app, 'x(a b*) c'); await go('c', 'b', 4); await shows(app, 'x(a c* b)'); await go('c', 'b', 3); await shows(app, 'x(a b c*)'); await go('c', 'c', 15); await shows(app, 'x(a b) c*');
       await go('x', 'c', 10); await shows(app, 'c* x(a b)'); const chip = await place('x'); await click(app, chip.x, chip.y); await shows(app, 'c* x[a b]');
       const { plus } = (await app.state()).strip; await click(app, plus.x + plus.width / 2, plus.y + 5); await until('a new tab', async () => (await app.state()).tabs.length === 4);
-      assert.deepEqual((await app.send('menu 50 700')).menu, ['Nueva pestaña', 'Pestañas al costado']); await app.send('menu 50 700 Pestañas al costado'); assert.equal((await app.state()).side, 'top');
+      assert.deepEqual((await app.send('menu 50 700')).menu, ['Nueva pestaña', 'Nueva pestaña privada', 'Pestañas al costado']); await app.send('menu 50 700 Pestañas al costado'); assert.equal((await app.state()).side, 'top');
     }),
     check('the page has the size that is left in both ways, and never loads again', async app => {
       const size = async () => (await app.js('innerWidth + " " + innerHeight')).split(' ').map(Number), is = (what, check) => until(what, async () => check(await size()), 10_000).catch(async () => assert.fail(`${what}: ${await size()}`));

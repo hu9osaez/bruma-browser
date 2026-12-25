@@ -11,6 +11,7 @@ use crate::tabs::{Color, GroupId, Place};
 #[derive(Clone, Debug, PartialEq)]
 pub enum Command {
     NewTab(Option<Address>),
+    NewPrivateTab(Option<Address>),
     CloseTab(usize),
     CloseActiveTab,
     /// The last one that was closed.
@@ -305,6 +306,7 @@ fn parse_command(text: &str) -> Result<Command, String> {
     let download = || argument.parse().map_err(|_| format!("{name} <id>"));
     Ok(match name {
         "new-tab" => Command::NewTab(Address::from_typed(argument)),
+        "new-private-tab" => Command::NewPrivateTab(Address::from_typed(argument)),
         "close-tab" => Command::CloseActiveTab,
         "reopen-tab" => Command::ReopenTab,
         "select-tab" => Command::SelectTab(tab()?),
@@ -411,6 +413,10 @@ mod tests {
             ("pressure", Request::Pressure),
             ("js 1 + 1", Request::Js("1 + 1".into())),
             ("do new-tab", Request::Do(Command::NewTab(None))),
+            (
+                "do new-private-tab",
+                Request::Do(Command::NewPrivateTab(None)),
+            ),
             (
                 "do new-tab a.com/x y",
                 Request::Do(Command::NewTab(address.clone())),

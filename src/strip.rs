@@ -70,6 +70,7 @@ pub struct Title {
     pub asleep: bool,
     /// Its page waits for an answer.
     pub asks: bool,
+    pub private: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -629,6 +630,7 @@ impl Strip {
                 active: index == shown.active,
                 asleep: shown.tabs[index].asleep,
                 asks: shown.tabs[index].asks,
+                private: shown.tabs[index].private,
                 hovered: hovered == Some(item) && lifted.is_none(),
                 lifted: is_lifted,
                 divided: !self.is_column()
@@ -672,7 +674,9 @@ impl Strip {
         let chips: Vec<_> = chips.collect();
         let size = self.bounds().size;
         let room = self.along_point(NSPoint::new(size.width, size.height));
-        let layout = Layout::new(&shown.own, &chips, room, self.measures());
+        let private = |(index, title): (usize, &Title)| title.private.then_some(index);
+        let mut layout = Layout::new(&shown.own, &chips, room, self.measures());
+        layout.loners = shown.tabs.iter().enumerate().filter_map(private).collect();
         iv.layout.replace(layout);
     }
 
@@ -876,6 +880,7 @@ fn colors(look: &NSAppearance) -> Colors {
             third: read(NSColor::tertiaryLabelColor()),
             window: read(NSColor::windowBackgroundColor()),
             orange: read(NSColor::systemOrangeColor()),
+            indigo: read(NSColor::systemIndigoColor()),
         });
     });
     look.performAsCurrentDrawingAppearance(&read);
@@ -968,6 +973,9 @@ impl Shown {
             Some(Item::Tab(index)) => {
                 let title = &self.tabs[index];
                 let mut help = title.text.clone();
+                if title.private {
+                    help += " (privada)";
+                }
                 if title.asleep {
                     help += " (dormida para ahorrar memoria)";
                 }

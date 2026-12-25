@@ -118,7 +118,8 @@ impl Browser {
             let last = mem::replace(&mut awake.visit, visit);
             address.filter(|address| !matches!(last, Visit::Returning(before) if before == *address))
         });
-        if let Some(address) = new.flatten() {
+        let privacy = self.privacy_of(page);
+        if let Some(address) = new.flatten().and_then(|new| privacy.lasting(new)) {
             let history = &self.visits().history;
             history.visit(&address, &title.to_string(), history::now());
         }
@@ -138,7 +139,9 @@ impl Browser {
             _ => None,
         });
         // A page that puts another one in its place takes its title with it.
-        if let Some(address) = counted.flatten().filter(|then| path(then) == path(&now)) {
+        let counted = counted.flatten().filter(|then| path(then) == path(&now));
+        let privacy = self.privacy_of(page);
+        if let Some(address) = counted.and_then(|then| privacy.lasting(then)) {
             self.visits().history.name(&address, &title.to_string());
         }
     }

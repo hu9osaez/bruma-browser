@@ -55,6 +55,8 @@ pub struct Layout {
     /// The groups whose tabs are hidden, and the first tab of each group.
     collapsed: Vec<GroupId>,
     first: Vec<(GroupId, usize)>,
+    /// The tabs that no group takes.
+    pub loners: Vec<usize>,
 }
 
 /// What a drag would do if it ended now.
@@ -125,6 +127,7 @@ impl Layout {
             tabs: own.len(),
             collapsed: chips.iter().filter(|c| c.collapsed).map(|c| c.id).collect(),
             first,
+            loners: Vec::new(),
         }
     }
 
@@ -170,6 +173,8 @@ impl Layout {
     /// the group while it still covers the last of its tabs. It has to do so by a quarter of its length to come in, and
     /// to be away by a quarter to leave, or the least movement would change its group.
     ///
+    /// A tab that no group takes lands like a group.
+    ///
     /// `None` for an item that is not here.
     pub fn drag(&self, item: Item, at: f64) -> Option<Drag> {
         let own = self.find(item)?.group;
@@ -179,7 +184,7 @@ impl Layout {
         };
         let (mut moved, mut rest): (Vec<Placed>, Vec<Placed>) =
             self.placed.iter().partition(|one| is_moved(one));
-        let is_tab = matches!(item, Item::Tab(_));
+        let is_tab = matches!(item, Item::Tab(index) if !self.loners.contains(&index));
         let len = moved.last()?.end() - moved[0].start;
         let end = line_up(&mut rest, self.margin, self.gap);
 
@@ -432,6 +437,19 @@ mod tests {
         assert_eq!(second.2, layout.find(Item::Tab(3)).unwrap().end());
         let alone = lines(&layout.placed, false)[0];
         assert_eq!(alone.1, layout.find(Item::Tab(1)).unwrap().start);
+    }
+
+    #[test]
+    fn a_tab_that_no_group_takes_lands_around_the_groups() {
+        // 0 (1 2) 3
+        let layout = Layout {
+            loners: vec![3],
+            ..lay(&some(4, &[(1, 2, false)]), 1200.0)
+        };
+        for at in (-100..1400).step_by(7) {
+            let Place { before, group } = layout.drag(Item::Tab(3), at.into()).unwrap().place;
+            assert_eq!((group, before == 2), (None, false), "{at}");
+        }
     }
 
     /// Whatever a person does, the tabs take the place, and it is the one that they saw.

@@ -279,8 +279,8 @@ impl Extensions {
             context.setUniqueIdentifier(&NSString::from_str(id));
             context.setBaseURL(&base);
             context.setInspectable(true);
-            // The pages of automated runs count as private.
-            context.setHasAccessToPrivateData(true);
+            // The pages of automated runs count as private. Those of the private tabs have no extensions in any run.
+            context.setHasAccessToPrivateData(self.automated);
             // With one that WebKit does not know, an extension would believe that it has what is missing.
             let known = [
                 extension.requestedPermissions(),
@@ -699,7 +699,7 @@ impl Browser {
         let extensions = self.extensions()?;
         match extensions.find(id).ok_or(NOT_INSTALLED)?.state {
             State::On(context, _) => {
-                let front = self.front_tab();
+                let front = self.front_known_tab().ok_or(NOT_READY)?;
                 let action = unsafe { context.actionForTab(Some(front.any())) };
                 if !action.is_some_and(|action| unsafe { action.isEnabled() }) {
                     return Err(NOT_READY);
@@ -848,14 +848,23 @@ impl Browser {
         (tabs.collect(), known.front.clone())
     }
 
-    /// Tells WebKit what changed in the tabs since the last time. Safe to call at any time.
+    /// The one in front, when extensions may know that it is there.
+    fn front_known_tab(&self) -> Option<Retained<WebTab>> {
+        let (mut tabs, front) = self.tabs();
+        let front = tabs.swap_remove(front);
+        (!front.is_private()).then_some(front.web)
+    }
+
+    /// Tells WebKit what changed in the tabs since the last time, but the private ones, which are not there for any extension.
+    /// Safe to call at any time.
     pub fn tell_extensions(&self) {
         let Ok(extensions) = self.extensions() else {
             return;
         };
-        let (tabs, front) = self.tabs();
+        let tabs = self.tabs().0;
         let before = extensions.known.borrow().clone();
-        let seen = tabs.iter().map(|tab| Seen {
+        let tabs = tabs.iter().filter(|tab| !tab.is_private());
+        let seen = tabs.map(|tab| Seen {
             web: tab.web.clone(),
             url: tab.url(),
             title: tab.title(),
@@ -863,7 +872,7 @@ impl Browser {
         });
         let after = Known {
             tabs: seen.collect(),
-            front: Some(tabs[front].web.clone()),
+            front: self.front_known_tab(),
         };
         let is_known = |web: &WebTab| after.find(web).is_some();
         // WebKit asks for the tabs when it hears about one, and it has to find the new ones.
@@ -934,12 +943,13 @@ impl Browser {
         let Some(extensions) = self.installed_extensions() else {
             return;
         };
-        let front = self.front_tab();
+        let front = self.front_known_tab();
+        let front = front.as_ref().map(|front| front.any());
         for one in extensions.all() {
             let State::On(context, item) = one.state else {
                 continue;
             };
-            let Some(action) = (unsafe { context.actionForTab(Some(front.any())) }) else {
+            let Some(action) = (unsafe { context.actionForTab(front) }) else {
                 continue;
             };
             let (label, badge, icon) = unsafe {
@@ -950,7 +960,7 @@ impl Browser {
             let label = if label.is_empty() { name } else { label };
             item.dress(icon.or_else(default_icon).as_deref(), &label);
             item.set_badge(&badge.to_string());
-            item.setEnabled(unsafe { action.isEnabled() });
+            item.setEnabled(front.is_some() && unsafe { action.isEnabled() });
         }
     }
 
@@ -958,7 +968,8 @@ impl Browser {
         let Some(extensions) = self.installed_extensions() else {
             return Vec::new();
         };
-        let front = self.front_tab();
+        let front = self.front_known_tab();
+        let front = front.as_ref().map(|front| front.any());
         let summary = |one: Installed| {
             let package = one.record.package;
             let (status, context) = match one.state {
@@ -969,7 +980,7 @@ impl Browser {
             };
             let action = context
                 .as_ref()
-                .and_then(|context| unsafe { context.actionForTab(Some(front.any())) });
+                .and_then(|context| unsafe { context.actionForTab(front) });
             // Not from WebKit, which only reads the packages of the ones that are on.
             let icon = package.icon.as_ref().and_then(|icon| {
                 let file = extensions.library.path(&one.record.folder).join(icon);

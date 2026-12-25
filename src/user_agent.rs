@@ -29,7 +29,7 @@ const MAX_RESTARTS: u8 = 20;
 impl Browser {
     /// Makes `page` say what it has to while it shows `url`.
     pub fn present(&self, page: &WKWebView, url: Option<&NSURL>) {
-        let chrome = self.sees_chrome(url);
+        let chrome = self.sees_chrome(page, url);
         if chrome {
             self.awake(page, |awake| awake.was_chrome = true);
         }
@@ -44,7 +44,7 @@ impl Browser {
         if self.awake(page, |awake| awake.was_chrome) == Some(true)
             && !is_written_by_another(url.as_deref())
         {
-            let chrome = self.sees_chrome(url.as_deref());
+            let chrome = self.sees_chrome(page, url.as_deref());
             // WebKit does nothing with the value that it already has.
             set(page, !chrome);
             set(page, chrome);
@@ -57,7 +57,7 @@ impl Browser {
         let header = NSString::from_str(HEADER);
         let says = request.valueForHTTPHeaderField(&header);
         let is_right = says.is_none_or(|says| {
-            (says.to_string() == CHROME) == self.sees_chrome(request.URL().as_deref())
+            (says.to_string() == CHROME) == self.sees_chrome(page, request.URL().as_deref())
         });
         let is_get = request.HTTPMethod().is_none_or(|m| m.to_string() == "GET");
         // From the history it would become a new entry.
@@ -78,11 +78,14 @@ impl Browser {
         true
     }
 
-    fn sees_chrome(&self, url: Option<&NSURL>) -> bool {
-        let site = blocker::site(url);
-        site.is_some_and(|site| {
-            quirks::applies(&self.settings().now().sites, &site, Rule::SeesChrome)
-        })
+    fn sees_chrome(&self, page: &WKWebView, url: Option<&NSURL>) -> bool {
+        let applies = |site: String| {
+            let privacy = self.privacy_of(page);
+            self.with_sites(privacy, |sites| {
+                quirks::applies(sites, &site, Rule::SeesChrome)
+            })
+        };
+        blocker::site(url).is_some_and(applies)
     }
 }
 

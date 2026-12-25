@@ -4,6 +4,14 @@ use std::fmt;
 use std::ops::Range;
 use std::str::FromStr;
 
+/// What goes in the strip.
+pub trait Member {
+    /// Whether it can be in a group.
+    fn joins_groups(&self) -> bool {
+        true
+    }
+}
+
 /// The pages of a group are next to each other, every group has one, and the one in front is never in a collapsed group.
 pub struct Tabs<P> {
     slots: Vec<Slot<P>>,
@@ -52,7 +60,7 @@ pub enum Color {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Placement {
-    /// Next to the tab in front and in its group. It takes its place.
+    /// Next to the tab in front and in its group, if it can be there. It takes its place.
     Front,
     /// Next to the tab in front and in its group.
     Behind,
@@ -114,7 +122,7 @@ impl FromStr for GroupId {
     }
 }
 
-impl<P> Tabs<P> {
+impl<P: Member> Tabs<P> {
     pub fn new(page: P) -> Self {
         Self {
             slots: vec![Slot { page, group: None }],
@@ -183,7 +191,14 @@ impl<P> Tabs<P> {
 
     pub fn open(&mut self, page: P, placement: Placement) {
         let (index, group) = match placement {
-            Placement::Front | Placement::Behind => (self.active + 1, self.group_of(self.active)),
+            Placement::Front | Placement::Behind => {
+                let group = self.group_of(self.active);
+                match group.and_then(|id| self.range(id)) {
+                    // The next place is in the group.
+                    Some(range) if !page.joins_groups() => (range.end, None),
+                    _ => (self.active + 1, group),
+                }
+            }
             Placement::Last => (self.len(), None),
         };
         self.insert(index, Slot { page, group });
@@ -273,9 +288,13 @@ impl<P> Tabs<P> {
         Some(Closed::Page(page))
     }
 
-    /// Returns false for a place that would break a group in two, and for a tab or a group that is not there.
+    /// Returns false for a place that would break a group in two, for one in a group that the tab cannot join, and for a
+    /// tab or a group that is not there.
     pub fn move_tab(&mut self, index: usize, to: Place) -> bool {
         if index >= self.len() || to.before > self.len() {
+            return false;
+        }
+        if to.group.is_some() && !self.slots[index].page.joins_groups() {
             return false;
         }
         let group_at = |index: usize| self.group_of(index);
@@ -319,9 +338,10 @@ impl<P> Tabs<P> {
         })
     }
 
-    /// A group with only this tab, which leaves the one where it was. `None` when there is no such tab.
+    /// A group with only this tab, which leaves the one where it was. `None` when there is no such tab, or it cannot be in one.
     pub fn new_group(&mut self, index: usize) -> Option<GroupId> {
-        if index >= self.len() {
+        let page = &self.slots.get(index)?.page;
+        if !page.joins_groups() {
             return None;
         }
         let own = self.group_of(index).and_then(|id| self.range(id));
@@ -455,6 +475,15 @@ mod tests {
     use super::*;
 
     /// A letter for each tab, in capitals the one in front. `(ab)` is a group and `[ab]` is a collapsed one.
+    /// `#` stays out of the groups.
+    impl Member for char {
+        fn joins_groups(&self) -> bool {
+            *self != '#'
+        }
+    }
+    impl Member for usize {}
+    impl Member for i32 {}
+
     fn tabs(text: &str) -> Tabs<char> {
         let (mut pages, mut looks) = (Vec::new(), Vec::new());
         let (mut group, mut front) = (None, 0);
@@ -511,6 +540,27 @@ mod tests {
 
     fn group(tabs: &Tabs<char>, index: usize) -> GroupId {
         tabs.group_of(index).unwrap()
+    }
+
+    #[test]
+    fn a_tab_that_no_group_takes_goes_after_the_group_and_never_joins_one() {
+        for placement in [Front, Behind] {
+            let mut t = tabs("(Ab)c");
+            t.open('#', placement);
+            assert_eq!(t.pages().collect::<String>(), "ab#c");
+            assert_eq!(t.group_of(2), None);
+            assert_eq!(t.active_index(), if placement == Front { 2 } else { 0 });
+
+            let id = group(&t, 0);
+            let inside = Place {
+                before: 1,
+                group: Some(id),
+            };
+            assert!(!t.join(2, id) && !t.move_tab(2, inside));
+            assert_eq!(t.new_group(2), None);
+            assert_eq!(t.pages().collect::<String>(), "ab#c");
+            assert_eq!((t.group_of(2), t.groups().len()), (None, 1));
+        }
     }
 
     #[test]

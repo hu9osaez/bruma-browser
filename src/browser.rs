@@ -33,11 +33,13 @@ use crate::downloads::Downloads;
 use crate::extensions::Extensions;
 use crate::find::{Finder, Step};
 use crate::held::Held;
+use crate::lasting::{Lasting, Privacy};
 use crate::manager::Manager;
 use crate::package::Id;
 use crate::popup_notice::Notice;
 use crate::popups::{Blocked, Popups};
 use crate::print::Printing;
+use crate::private::Private;
 use crate::reopen::Kept;
 use crate::rows::Rows;
 use crate::settings::Settings;
@@ -115,8 +117,9 @@ pub struct Ivars {
     progress: Retained<NSBox>,
     finder: Retained<Finder>,
     strip: Retained<Strip>,
-    /// Every page of the web starts from it. WebKit makes its own copy.
+    /// Every page of the web starts from it, but the private ones. WebKit makes its own copy.
     configuration: Retained<WKWebViewConfiguration>,
+    private: Private,
     settings: Rc<settings::Kept>,
     blocker: Rc<Blocker>,
     tabs: RefCell<Tabs<Tab>>,
@@ -204,7 +207,7 @@ define_class!(
         #[unsafe(method(_webView:saveDataToFile:suggestedFilename:mimeType:originatingURL:))]
         fn save_pdf(&self, page: &WKWebView, bytes: &NSData, name: &NSString, _kind: &NSString, _url: &NSURL) {
             if self.downloads().are_possible() {
-                self.downloads().save(&name.to_string(), bytes, unsafe { page.URL() });
+                self.downloads().save(&name.to_string(), bytes, unsafe { page.URL() }, self.privacy_of(page));
             }
         }
 
@@ -477,7 +480,13 @@ impl Browser {
     ) -> Retained<Self> {
         let mtm = app.mtm();
         let ephemeral = config.is_some();
-        let configuration = new_configuration(config.as_ref(), mtm);
+        let configuration = new_configuration(mtm);
+        let proxy = config.as_ref().and_then(|config| config.proxy);
+        if ephemeral {
+            let store = unsafe { WKWebsiteDataStore::nonPersistentDataStore(mtm) };
+            use_proxy(&store, proxy);
+            unsafe { configuration.setWebsiteDataStore(&store) };
+        }
         let web = WebWindow::new(mtm);
         let folder = match &config {
             Some(config) => config.extensions.clone(),
@@ -486,7 +495,7 @@ impl Browser {
         let extensions = folder.map(|folder| {
             // Unlike the pages of an automated run, extensions keep their data. Such a run has a home of its own.
             let store = unsafe { WKWebsiteDataStore::defaultDataStore(mtm) };
-            use_proxy(&store, config.as_ref());
+            use_proxy(&store, proxy);
             Extensions::new(folder, &web, &configuration, &store, ephemeral)
         });
         let profile = profile(config.as_ref());
@@ -503,7 +512,7 @@ impl Browser {
                 old_sites()
             };
             let first = Settings {
-                sites: old,
+                sites: Lasting::was_kept(old),
                 ..Settings::default()
             };
             settings::Kept::new(profile.as_deref(), first)
@@ -513,7 +522,7 @@ impl Browser {
             Some(config) => config.blocking,
             None => Some(Source::standard(&support_folder())),
         };
-        let blocker = Blocker::new(source, Rc::clone(&settings), mtm);
+        let blocker = Blocker::new(source, mtm);
         let window = new_window(mtm);
         let column = Column::new(&window);
         let progress = new_progress(column.page_area(), mtm);
@@ -539,10 +548,12 @@ impl Browser {
             finder,
             strip,
             configuration,
+            private: Private::new(proxy),
             settings,
             blocker,
             tabs: RefCell::new(Tabs::new(Tab {
                 web: WebTab::new(&web),
+                privacy: Privacy::Normal,
                 state: State::Asleep(Asleep::at(None)),
             })),
             web,
@@ -621,6 +632,14 @@ impl Browser {
         &self.ivars().window
     }
 
+    pub fn web_configuration(&self) -> &WKWebViewConfiguration {
+        &self.ivars().configuration
+    }
+
+    pub fn private(&self) -> &Private {
+        &self.ivars().private
+    }
+
     pub fn settings(&self) -> &settings::Kept {
         &self.ivars().settings
     }
@@ -628,7 +647,10 @@ impl Browser {
     /// Whether the site of `page` has `rule`.
     pub fn site_has(&self, page: &WKWebView, rule: Rule) -> bool {
         let site = blocker::site(unsafe { page.URL() }.as_deref());
-        site.is_some_and(|site| quirks::applies(&self.settings().now().sites, &site, rule))
+        site.is_some_and(|site| {
+            let applies = |sites: &Sites| quirks::applies(sites, &site, rule);
+            self.with_sites(self.privacy_of(page), applies)
+        })
     }
 
     pub fn installed_extensions(&self) -> Option<&Extensions> {
@@ -776,11 +798,12 @@ impl Browser {
     /// The page of a tab that exists.
     pub fn wake(&self, index: usize) -> Page {
         let tab = self.ivars().tabs.borrow().pages().nth(index).cloned();
-        let asleep = match tab.expect("the tab exists").state {
+        let tab = tab.expect("the tab exists");
+        let asleep = match tab.state {
             State::Awake(awake) => return awake.page,
             State::Asleep(asleep) => asleep,
         };
-        let (page, extension) = self.make_page(asleep.url.as_deref());
+        let (page, extension) = self.make_page(asleep.url.as_deref(), tab.privacy);
         // Nobody may see it half restored, so it comes before `adopt`.
         asleep.restore(&page);
         self.adopt(&page);
@@ -791,14 +814,16 @@ impl Browser {
         page
     }
 
-    /// A page that can load `url`: the ones of an extension only work with its own configuration.
-    fn make_page(&self, url: Option<&NSURL>) -> (Page, Option<Id>) {
-        let own = extension_of(url).and_then(|id| {
+    /// A page that can load `url`: the ones of an extension only work with its own configuration, which no private tab has.
+    pub fn make_page(&self, url: Option<&NSURL>, privacy: Privacy) -> (Page, Option<Id>) {
+        let extension = extension_of(url).filter(|_| privacy == Privacy::Normal);
+        let own = extension.and_then(|id| {
             let configuration = self.installed_extensions()?.configuration(&id)?;
             Some((configuration, id))
         });
         let (configuration, extension) = match own {
             Some((configuration, id)) => (configuration, Some(id)),
+            None if privacy == Privacy::Private => (self.private_configuration(), None),
             None => (self.ivars().configuration.clone(), None),
         };
         let bounds = self.content().bounds();
@@ -850,17 +875,24 @@ impl Browser {
     }
 
     pub fn blocking(&self, page: &WKWebView) -> Status {
-        self.ivars()
-            .blocker
-            .status(unsafe { page.URL() }.as_deref())
+        self.blocking_at(page, unsafe { page.URL() }.as_deref())
+    }
+
+    fn blocking_at(&self, page: &WKWebView, url: Option<&NSURL>) -> Status {
+        let blocker = &self.ivars().blocker;
+        self.with_sites(self.privacy_of(page), |sites| blocker.status(url, sites))
+    }
+
+    /// Makes `page` block what it has to while it shows `url`.
+    fn block(&self, page: &WKWebView, url: Option<&NSURL>) {
+        let status = self.blocking_at(page, url);
+        self.ivars().blocker.apply(page, status);
     }
 
     /// Pages keep what they already loaded. The ones asleep get their rules when they load again.
     fn blocking_changed(&self) {
         for page in self.tabs().0.iter().filter_map(Tab::page) {
-            self.ivars()
-                .blocker
-                .apply(page, unsafe { page.URL() }.as_deref());
+            self.block(page, unsafe { page.URL() }.as_deref());
         }
         self.sync();
     }
@@ -868,7 +900,7 @@ impl Browser {
     /// Makes `page` load the next time with the rules of the site that it shows.
     pub fn treat(&self, page: &WKWebView) {
         let url = unsafe { page.URL() };
-        self.ivars().blocker.apply(page, url.as_deref());
+        self.block(page, url.as_deref());
         self.present(page, url.as_deref());
     }
 
@@ -920,7 +952,11 @@ impl Browser {
             Command::NewTab(None) => drop(self.open_url(None, Placement::Last)),
             Command::NewTab(Some(address)) => {
                 let request = request(&address)?;
-                self.load_in_new_page(&request, Placement::Last)
+                self.load_in_new_page(&request, Placement::Last, Privacy::Normal)
+            }
+            Command::NewPrivateTab(address) => {
+                let request = address.as_ref().map(request).transpose()?;
+                self.open_private(request.as_deref())
             }
             Command::CloseTab(index) => self.close(index)?,
             Command::CloseActiveTab => self.close(self.tabs().1)?,
@@ -976,9 +1012,9 @@ impl Browser {
                 if !self.can_run(&command) {
                     return Err("no site, or no lists to block with yet");
                 }
-                self.toggle_rule(&self.site_of(&page)?, rule);
+                self.toggle_rule(self.privacy_of(&page), &self.site_of(&page)?, rule);
             }
-            Command::ToggleRuleOf(site, rule) => self.toggle_rule(&site, rule),
+            Command::ToggleRuleOf(site, rule) => self.toggle_rule(Privacy::Normal, &site, rule),
             Command::ForgetSite(site) => {
                 self.forget_site(&site);
                 if let Some(window) = self.settings_window() {
@@ -1015,7 +1051,7 @@ impl Browser {
             Command::SavePage => self.save_page()?,
             Command::ShowDownloads => self.download_list().toggle(),
             Command::CancelDownload(id) => self.downloads().cancel(id)?,
-            Command::ResumeDownload(id) => self.downloads().resume(id, &page)?,
+            Command::ResumeDownload(id) => self.resume_download(id)?,
             Command::OpenDownload(id) => self.open_download(id)?,
             Command::RevealDownload(id) => self.reveal_download(id)?,
             Command::ClearDownloads => self.downloads().clear(),
@@ -1123,9 +1159,9 @@ impl Browser {
         page.removeFromSuperview();
     }
 
-    /// An empty tab without a `url`.
+    /// An empty tab without a `url`. It is never private.
     pub fn open_url(&self, url: Option<&NSURL>, placement: Placement) -> Retained<WebTab> {
-        let (page, extension) = self.make_page(url);
+        let (page, extension) = self.make_page(url, Privacy::Normal);
         let web = self.open_tab(&page, extension, placement);
         if let Some(url) = url {
             unsafe { page.loadRequest(&NSURLRequest::requestWithURL(url)) };
@@ -1133,8 +1169,8 @@ impl Browser {
         web
     }
 
-    pub fn load_in_new_page(&self, request: &NSURLRequest, placement: Placement) {
-        let (page, extension) = self.make_page(request.URL().as_deref());
+    pub fn load_in_new_page(&self, request: &NSURLRequest, placement: Placement, privacy: Privacy) {
+        let (page, extension) = self.make_page(request.URL().as_deref(), privacy);
         self.open_tab(&page, extension, placement);
         unsafe { page.loadRequest(request) };
     }
@@ -1151,23 +1187,29 @@ impl Browser {
         page
     }
 
-    fn open_tab(
+    /// The tab is as private as `page`.
+    pub fn open_tab(
         &self,
         page: &Page,
         extension: Option<Id>,
         placement: Placement,
     ) -> Retained<WebTab> {
         self.adopt(page);
-        let tab = self.new_tab(State::Awake(Awake::new(page.clone(), extension)));
+        let state = State::Awake(Awake::new(page.clone(), extension));
+        let tab = self.new_tab(state, self.privacy_of(page));
         let web = tab.web.clone();
         self.change_tabs(|tabs| tabs.open(tab, placement));
         web
     }
 
     /// Not in the window yet.
-    pub fn new_tab(&self, state: State) -> Tab {
+    pub fn new_tab(&self, state: State, privacy: Privacy) -> Tab {
         let web = WebTab::new(&self.ivars().web);
-        Tab { web, state }
+        Tab {
+            web,
+            privacy,
+            state,
+        }
     }
 
     /// In the tab of `page`, which gets another page when this one cannot show it.
@@ -1177,7 +1219,7 @@ impl Browser {
             unsafe { page.loadRequest(request) };
             return;
         }
-        let (new, extension) = self.make_page(url.as_deref());
+        let (new, extension) = self.make_page(url.as_deref(), self.privacy_of(page));
         self.adopt(&new);
         if self.replace(page, State::Awake(Awake::new(new.clone(), extension))) {
             self.retire(page);
@@ -1214,10 +1256,14 @@ impl Browser {
     }
 
     /// The pages of an extension can do whatever it can, so the web and the other extensions only open what it offers.
+    /// A private tab opens none.
     fn can_open(&self, page: &WKWebView, url: &NSURL) -> bool {
         let Some(id) = extension_of(Some(url)) else {
             return true;
         };
+        if self.privacy_of(page) == Privacy::Private {
+            return false;
+        }
         let path = url.path().unwrap_or_default().to_string();
         let extensions = self.installed_extensions();
         self.extension_of_page(page).as_ref() == Some(&id)
@@ -1244,9 +1290,7 @@ impl Browser {
         })?;
         self.awake(&page, |awake| awake.opener = Weak::new(opener));
         // A pop-up that its opener fills in never navigates.
-        self.ivars()
-            .blocker
-            .apply(&page, unsafe { opener.URL() }.as_deref());
+        self.block(&page, unsafe { opener.URL() }.as_deref());
         self.present(&page, unsafe { opener.URL() }.as_deref());
         self.sync();
         self.focus_page();
@@ -1309,7 +1353,7 @@ impl Browser {
                     self.sync();
                     return WKNavigationActionPolicy::Cancel;
                 }
-                self.ivars().blocker.apply(page, Some(&url));
+                self.block(page, Some(&url));
                 if self.redirect_again(page, action) {
                     return WKNavigationActionPolicy::Cancel;
                 }
@@ -1336,6 +1380,7 @@ impl Browser {
             } else {
                 Placement::Behind
             },
+            self.privacy_of(page),
         );
         self.sync();
         WKNavigationActionPolicy::Cancel
@@ -1397,10 +1442,12 @@ impl Browser {
     /// Makes the window show what the pages say. Safe to call at any time.
     pub fn sync(&self) {
         let iv = self.ivars();
+        self.end_private();
         let page = &self.page();
         self.show(page);
         self.ask_held();
         self.show_blocked();
+        self.show_private_notice(page);
 
         let (tabs, active) = self.tabs();
         let titles: Vec<_> = tabs
@@ -1411,10 +1458,12 @@ impl Browser {
                 text: tab.label().to_string(),
                 asleep: tab.page().is_none(),
                 asks: index != active && tab.page().is_some_and(|page| self.is_asking(page)),
+                private: tab.is_private(),
             })
             .collect();
         iv.window
             .setTitle(&NSString::from_str(&titles[active].text));
+        iv.address.set_private(titles[active].private);
         let (groups, own) = self.groups();
         iv.strip.show(Shown {
             tabs: titles,
@@ -1638,17 +1687,9 @@ fn dress(button: &BarButton, index: usize, site: Option<&str>) {
     button.setTag(index as NSInteger);
 }
 
-fn new_configuration(
-    config: Option<&Config>,
-    mtm: MainThreadMarker,
-) -> Retained<WKWebViewConfiguration> {
+pub fn new_configuration(mtm: MainThreadMarker) -> Retained<WKWebViewConfiguration> {
     unsafe {
         let configuration = WKWebViewConfiguration::new(mtm);
-        if config.is_some() {
-            let store = WKWebsiteDataStore::nonPersistentDataStore(mtm);
-            use_proxy(&store, config);
-            configuration.setWebsiteDataStore(&store);
-        }
         let agent = format!("Version/{} Safari/605.1.15", safari_version());
         configuration.setApplicationNameForUserAgent(Some(&NSString::from_str(&agent)));
         let preferences = configuration.preferences();
@@ -1659,8 +1700,8 @@ fn new_configuration(
     }
 }
 
-fn use_proxy(store: &WKWebsiteDataStore, config: Option<&Config>) {
-    if let Some(port) = config.and_then(|config| config.proxy) {
+pub fn use_proxy(store: &WKWebsiteDataStore, port: Option<u16>) {
+    if let Some(port) = port {
         let proxies = NSArray::from_retained_slice(&[automation::proxy(port)]);
         // SAFETY: the property takes an array of proxy configurations.
         let _: () = unsafe { msg_send![store, setProxyConfigurations: &*proxies] };

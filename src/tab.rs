@@ -12,9 +12,11 @@ use crate::certificate::Refused;
 use crate::downloading::Allowance;
 use crate::gesture::Gesture;
 use crate::held::Row;
+use crate::lasting::{Lasting, Privacy};
 use crate::package::Id;
 use crate::popups::Blocked;
 use crate::session::SavedTab;
+use crate::tabs::Member;
 use crate::visits::Visit;
 use crate::web_tab::WebTab;
 
@@ -27,6 +29,8 @@ pub type Page = Retained<WKWebView>;
 pub struct Tab {
     /// Who the tab is for extensions, whatever it holds.
     pub web: Retained<WebTab>,
+    /// The one of its page, that it keeps while it sleeps.
+    pub privacy: Privacy,
     pub state: State,
 }
 
@@ -118,7 +122,18 @@ impl Awake {
     }
 }
 
+/// A group comes back the next time, and its name would tell what was in it.
+impl Member for Tab {
+    fn joins_groups(&self) -> bool {
+        !self.is_private()
+    }
+}
+
 impl Tab {
+    pub fn is_private(&self) -> bool {
+        self.privacy == Privacy::Private
+    }
+
     pub fn page(&self) -> Option<&Page> {
         match &self.state {
             State::Awake(awake) => Some(&awake.page),
@@ -143,6 +158,11 @@ impl Tab {
             State::Awake(awake) => Asleep::new(awake),
             State::Asleep(asleep) => asleep.clone(),
         }
+    }
+
+    /// `None` for a tab that no address brings back, and for a private one.
+    pub fn to_saved(&self) -> Option<Lasting<SavedTab>> {
+        self.privacy.lasting(self.asleep().to_saved()?)
     }
 
     /// The one that the page in the tab belongs to.
@@ -176,7 +196,9 @@ impl Tab {
             return title;
         }
         let url = self.url();
-        if url.is_empty() {
+        if url.is_empty() && self.is_private() {
+            ns_string!("Nueva pestaña privada").into()
+        } else if url.is_empty() {
             ns_string!("Nueva pestaña").into()
         } else {
             url
@@ -223,7 +245,7 @@ impl Asleep {
     }
 
     /// `None` for a tab that no address brings back.
-    pub fn to_saved(&self) -> Option<SavedTab> {
+    fn to_saved(&self) -> Option<SavedTab> {
         // All of it is there in clear text.
         let state = self.state.as_ref().filter(|_| !self.secret_in_history);
         self.has_address().then(|| SavedTab {

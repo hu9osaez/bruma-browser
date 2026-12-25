@@ -87,6 +87,13 @@ test('Extensions', { concurrency: 3 }, async t => {
       assert.ok((await only(app)).memory_mb > 1); assert.doesNotMatch(await app.js('navigator.userAgent'), /Chrome/, 'only extensions say Chrome');
       await app.send('close-popup'); await assert.rejects(popup(app, 'return 1')); await press(app, id);
     }),
+    check('it neither runs in a private tab nor knows that there is one', async app => {
+      const { id } = await install(app, zip('1.0')); await visit(app, 'b.test'); await until('it runs', async () => await mark(app) === '1.0');
+      await app.send('do new-private-tab http://hidden.test/'); await app.loaded('http://hidden.test/'); await sleep(500); assert.equal(await app.js('document.documentElement.dataset.control ?? "nothing"'), 'nothing');
+      await assert.rejects(app.send(`do press-extension ${id}`), /cannot be pressed now/); await app.send('do select-tab 1'); await press(app, id);
+      const all = JSON.parse(await popup(app, 'return JSON.stringify((await chrome.tabs.query({})).map(t => [t.url, t.index, t.active]))'));
+      assert.deepEqual(all, [['http://a.test/', 0, false], ['http://b.test/', 1, true]]);
+    }),
     check('a permission that WebKit does not know is one that it does not have', async app => {
       const { id } = await install(app, zip('1.0')); await press(app, id); const has = name => popup(app, `const wanted = { permissions: ["${name}"] }; return [await chrome.permissions.contains(wanted), await new Promise(answer => chrome.permissions.contains(wanted, answer))].join()`);
       assert.equal(await has('privacy'), 'false,false'); assert.equal(await has('tabs'), 'true,true');

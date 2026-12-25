@@ -621,6 +621,17 @@ impl Browser {
         window.show();
     }
 
+    /// The private tabs ended, and the window can still have their names.
+    pub fn forget_usage(&self) {
+        let window = self.usage_window().borrow().clone();
+        if let Some(window) = window {
+            window.write("");
+            window.ivars().lines.take();
+            window.ivars().table.reloadData();
+            window.refresh();
+        }
+    }
+
     /// The window with the consumption says how it went.
     pub fn ask_to_sleep(&self, index: usize) -> Result<(), &'static str> {
         let window = self.usage_window().borrow().clone();
@@ -659,6 +670,9 @@ impl Browser {
             let url = tab.url().to_string();
             if names.iter().filter(|other| **other == name).count() > 1 && !url.is_empty() {
                 details.push(site(&url).into());
+            }
+            if tab.is_private() {
+                details.push("Privada".into());
             }
             if index == front {
                 details.push("Al frente".into());

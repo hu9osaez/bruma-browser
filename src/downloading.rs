@@ -118,17 +118,17 @@ impl Browser {
 
     /// One that starts in `page` with a click or on its own.
     pub fn page_downloads(&self, page: &WKWebView, download: &WKDownload) {
-        let url = origin(page, download);
+        let (url, privacy) = (origin(page, download), self.privacy_of(page));
         // A page that is not in a tab any more had its last click there.
         let verdict = self.awake(page, |awake| {
             awake.restarts = 0;
             awake.downloads.start()
         });
         match verdict.unwrap_or(Verdict::Go) {
-            Verdict::Go => self.downloads().start(download, url, false),
-            Verdict::Wait => self.downloads().start(download, url, true),
+            Verdict::Go => self.downloads().start(download, url, privacy, false),
+            Verdict::Wait => self.downloads().start(download, url, privacy, true),
             Verdict::Ask => {
-                self.downloads().start(download, url, true);
+                self.downloads().start(download, url, privacy, true);
                 self.ask_for_more(page, download);
             }
             Verdict::Refuse => unsafe { download.cancel(None) },
@@ -187,8 +187,8 @@ impl Browser {
     /// From a menu of the page.
     pub fn person_downloads(&self, page: &WKWebView, download: &WKDownload) {
         if self.downloads().are_possible() {
-            let url = origin(page, download);
-            self.downloads().start(download, url, false);
+            let (url, privacy) = (origin(page, download), self.privacy_of(page));
+            self.downloads().start(download, url, privacy, false);
         } else {
             unsafe { download.cancel(None) };
         }
@@ -299,13 +299,14 @@ impl Browser {
         let has_address = self.awake(&page, |awake| {
             awake.document.as_ref().is_some_and(|d| d.can_return)
         });
-        let this = self.retain();
+        let (this, privacy) = (self.retain(), self.privacy_of(&page));
         if has_address == Some(true) && is_web(&url) {
             let from = url.clone();
             let started = RcBlock::new(move |download: NonNull<WKDownload>| {
                 // SAFETY: WebKit passes a valid object.
                 let download = unsafe { download.as_ref() };
-                this.downloads().start(download, Some(from.clone()), false);
+                let from = Some(from.clone());
+                this.downloads().start(download, from, privacy, false);
             });
             let request = NSURLRequest::requestWithURL(&url);
             unsafe { page.startDownloadUsingRequest_completionHandler(&request, &started) };
@@ -314,7 +315,10 @@ impl Browser {
             let archived = RcBlock::new(move |archive: *mut NSData, _error: *mut NSError| {
                 // SAFETY: WebKit passes a valid object or null.
                 match unsafe { archive.as_ref() }.and_then(|archive| html(archive, &url)) {
-                    Some((name, bytes)) => this.downloads().save(&name, &bytes, Some(url.clone())),
+                    Some((name, bytes)) => {
+                        let from = Some(url.clone());
+                        this.downloads().save(&name, &bytes, from, privacy);
+                    }
                     None => this.say_not_saved(&asking),
                 }
             });
@@ -334,6 +338,14 @@ impl Browser {
             field: None,
         };
         self.ask(page, question, |_| ());
+    }
+
+    /// With a page that has the cookies of the tab where it started, and no others.
+    pub fn resume_download(&self, id: usize) -> Result<(), &'static str> {
+        let privacy = self.downloads().find(id)?.privacy;
+        let front = Some(self.page()).filter(|page| self.privacy_of(page) == privacy);
+        let page = front.unwrap_or_else(|| self.make_page(None, privacy).0);
+        self.downloads().resume(id, &page)
     }
 
     /// With the app that the person has for it.
@@ -358,6 +370,9 @@ impl Browser {
 
     /// The list changed, or something in it.
     pub fn downloads_changed(&self) {
+        if !self.has_private_tabs() {
+            self.downloads().forget_private();
+        }
         self.download_list().refresh();
     }
 

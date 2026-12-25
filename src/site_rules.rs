@@ -9,6 +9,7 @@ use objc2_web_kit::WKWebView;
 use crate::blocker::{self, Status};
 use crate::browser::Browser;
 use crate::dialogs::Question;
+use crate::lasting::Privacy;
 use crate::quirks;
 use crate::sites::{Rule, Sites};
 use crate::tab::{Page, State, extension_of};
@@ -47,17 +48,18 @@ impl Browser {
         }
     }
 
-    pub fn toggle_rule(&self, site: &str, rule: Rule) {
-        self.change_sites(|sites| quirks::toggle(sites, site, rule));
+    /// For the tabs like the one where the person decides it.
+    pub fn toggle_rule(&self, privacy: Privacy, site: &str, rule: Rule) {
+        self.change_sites(privacy, site, &|sites| quirks::toggle(sites, site, rule));
     }
 
     pub fn forget_site(&self, site: &str) {
-        self.change_sites(|sites| sites.forget(site));
+        self.change_sites(Privacy::Normal, site, &|sites| sites.forget(site));
     }
 
     /// The page in front loads again when the change is about it. One behind goes to sleep when it loses nothing with that,
     /// and wakes up with the change. The others have it the next time that they load.
-    fn change_sites(&self, change: impl FnOnce(&mut Sites)) {
+    fn change_sites(&self, privacy: Privacy, site: &str, change: &dyn Fn(&mut Sites)) {
         let (tabs, active) = self.tabs();
         let awake = |state| match state {
             State::Awake(awake) => Some(awake),
@@ -71,7 +73,7 @@ impl Browser {
                 (index, awake, now)
             })
             .collect();
-        self.settings().change(|now| change(&mut now.sites));
+        self.decide(privacy, site, change);
         for (index, awake, before) in pages {
             let page = &awake.page;
             if self.treatment(page) == before {

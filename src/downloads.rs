@@ -22,6 +22,7 @@ use objc2_web_kit::*;
 use crate::address::without_password;
 use crate::browser::Browser;
 use crate::file_name::{self, UNFINISHED};
+use crate::lasting::{Lasting, Privacy};
 
 const NOT_THERE: &str = "no such download";
 const NOT_ASKED_FOR: &str = "La página la empezó sin que hicieras nada";
@@ -35,6 +36,8 @@ pub struct Download {
     request: Option<Retained<NSURLRequest>>,
     /// The page that it comes from.
     page: Option<Retained<NSURL>>,
+    /// The one of the tab where it started.
+    pub privacy: Privacy,
     /// Where it ends. `None` until the server answers.
     pub path: Option<PathBuf>,
     /// The bytes, in any state.
@@ -244,7 +247,13 @@ impl Downloads {
         self.ivars().next.replace(self.ivars().next.get() + 1)
     }
 
-    pub fn start(&self, download: &WKDownload, page: Option<Retained<NSURL>>, asks: bool) {
+    pub fn start(
+        &self,
+        download: &WKDownload,
+        page: Option<Retained<NSURL>>,
+        privacy: Privacy,
+        asks: bool,
+    ) {
         let request = unsafe { download.originalRequest() };
         let url = request.as_ref().and_then(|request| request.URL());
         let name = url.and_then(|url| url.lastPathComponent());
@@ -259,6 +268,7 @@ impl Downloads {
             name: file_name::safe(&name.unwrap_or_default().to_string()),
             request,
             page,
+            privacy,
             path: None,
             progress: download.progress(),
             state,
@@ -359,6 +369,8 @@ impl Downloads {
         if let State::Asking(_, Some(destination)) = &one.state {
             destination.answer.call((std::ptr::null_mut(),));
         }
+        // What waits is in the temporary folder, where it would outlive a crash.
+        let resume = resume.filter(|_| one.privacy == Privacy::Normal);
         let mut resume = resume.map(Message::retain);
         if let Some(path) = &one.path {
             let file = unfinished(path);
@@ -401,8 +413,10 @@ impl Downloads {
             resume.is_some() && !is_there(file) && fs::rename(set_aside(id), file).is_ok()
         });
         let from = back.and_then(|file| Some(fs::metadata(file).ok()?.len()));
-        let this = self.retain();
+        // The page may be in no tab, and has to last until WebKit answers.
+        let (this, _page) = (self.retain(), page.retain());
         let started = RcBlock::new(move |download: std::ptr::NonNull<WKDownload>| {
+            let _ = &_page;
             // SAFETY: WebKit passes a valid object.
             let download = unsafe { download.as_ref() };
             this.change(id, |one| {
@@ -423,6 +437,16 @@ impl Downloads {
             _ => self.stop(id, Reason::Failed(CANNOT_SAVE.into()), None),
         }
         Ok(())
+    }
+
+    /// For when there are no private tabs any more. The ones that run go on, and leave when they end.
+    pub fn forget_private(&self) {
+        let is_over = |one: &Download| matches!(one.state, State::Done | State::Stopped(..));
+        let out = self.remove(|one| one.privacy == Privacy::Private && is_over(one));
+        if !out.is_empty() {
+            discard(&out);
+            self.changed();
+        }
     }
 
     /// Forgets the ones that do not run. Their files stay.
@@ -481,7 +505,13 @@ impl Downloads {
     }
 
     /// Saves what a page already has.
-    pub fn save(&self, name: &str, bytes: &NSData, page: Option<Retained<NSURL>>) {
+    pub fn save(
+        &self,
+        name: &str,
+        bytes: &NSData,
+        page: Option<Retained<NSURL>>,
+        privacy: Privacy,
+    ) {
         let size = bytes.length() as i64;
         let progress = NSProgress::discreteProgressWithTotalUnitCount(size);
         progress.setCompletedUnitCount(size);
@@ -490,6 +520,7 @@ impl Downloads {
             name: file_name::safe(name),
             request: None,
             page,
+            privacy,
             path: None,
             progress,
             state: State::Changing,
@@ -588,7 +619,10 @@ impl Download {
         let from: Vec<_> = from
             .map(|url| NSString::from_str(&without_password(&url.to_string())))
             .collect();
-        write_origin(file, &NSArray::from_retained_slice(&from));
+        let from = self.privacy.lasting(NSArray::from_retained_slice(&from));
+        if let Some(from) = from {
+            write_origin(file, &from);
+        }
     }
 }
 
@@ -611,7 +645,7 @@ unsafe extern "C" {
 }
 
 /// What the Finder shows as the origin of a file. A disk that cannot keep it does without.
-fn write_origin(file: &Path, from: &NSArray<NSString>) {
+fn write_origin(file: &Path, from: &Lasting<Retained<NSArray<NSString>>>) {
     // SAFETY: an array of strings can be in a property list.
     let list = unsafe {
         NSPropertyListSerialization::dataWithPropertyList_format_options_error(

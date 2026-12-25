@@ -57,6 +57,12 @@ static MENUS: &[(&str, &[Entry])] = &[
         "Archivo",
         &[
             Run("Nueva pestaña", CMD, "t", Command::NewTab(None)),
+            Run(
+                "Nueva pestaña privada",
+                CMD_SHIFT,
+                "N",
+                Command::NewPrivateTab(None),
+            ),
             Run("Abrir dirección…", CMD, "l", Command::EditAddress),
             Separator,
             Run("Cerrar pestaña", CMD, "w", Command::CloseActiveTab),

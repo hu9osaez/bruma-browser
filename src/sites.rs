@@ -101,6 +101,15 @@ impl Sites {
         self.0.retain(|(own, _)| own != site);
     }
 
+    /// Whether both say the same about `site`.
+    pub fn agree(&self, other: &Self, site: &str) -> bool {
+        let about = |sites: &Self| -> Vec<_> {
+            let own = sites.0.iter().filter(|(own, _)| covers(own, site));
+            own.cloned().collect()
+        };
+        about(self) == about(other)
+    }
+
     /// The sites with rules, in alphabetical order.
     pub fn names(&self) -> BTreeSet<String> {
         self.0.iter().map(|(site, _)| site.clone()).collect()

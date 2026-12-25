@@ -12,6 +12,7 @@ use crate::bar::open_under;
 use crate::blocker::Status;
 use crate::browser::Browser;
 use crate::command::Command;
+use crate::lasting::Privacy;
 use crate::quirks;
 use crate::site_rules::{is_on, title};
 use crate::sites::Rule;
@@ -26,7 +27,7 @@ pub struct Ivars {
     popover: Retained<NSPopover>,
     content: Retained<NSStackView>,
     site: Retained<NSTextField>,
-    /// Why there is no site.
+    /// Why there is no site, or how long the changes last.
     reason: Retained<NSTextField>,
     /// In the order of `Rule::SWITCHES`, which is also the tag of each switch.
     lines: Vec<Line>,
@@ -216,12 +217,20 @@ impl SitePanel {
         let is_preparing = browser.blocking(&page) == Status::Preparing;
         let name = site.as_deref().unwrap_or("Sin sitio");
         iv.site.setStringValue(&NSString::from_str(name));
-        show(&iv.reason, site.as_ref().err().copied().unwrap_or_default());
+        let privacy = browser.privacy_of(&page);
+        let reason = match &site {
+            Err(reason) => reason,
+            Ok(_) if privacy == Privacy::Private => {
+                "Lo que cambies aquí dura hasta que cierres la última pestaña privada."
+            }
+            Ok(_) => "",
+        };
+        show(&iv.reason, reason);
         for (line, rule) in iv.lines.iter().zip(Rule::SWITCHES) {
             let waits = rule == Rule::ShowsAds && is_preparing;
-            let on = site
-                .as_ref()
-                .is_ok_and(|site| !waits && is_on(&browser.settings().now().sites, site, rule));
+            let on = site.as_ref().is_ok_and(|site| {
+                !waits && browser.with_sites(privacy, |sites| is_on(sites, site, rule))
+            });
             line.switch.setState(state(on));
             line.switch.setEnabled(site.is_ok() && !waits);
             let quirk = site.as_deref().ok().and_then(quirks::of);

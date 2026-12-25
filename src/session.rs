@@ -9,6 +9,7 @@ use base64::prelude::{BASE64_STANDARD, Engine};
 use serde_json::{Value, json};
 
 use crate::disk;
+use crate::lasting::Lasting;
 use crate::tabs::{Color, Look};
 
 const FILE: &str = "session.json";
@@ -40,7 +41,7 @@ pub struct Claim(#[expect(dead_code, reason = "open, it holds the lock")] Option
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Saved {
-    pub tabs: Vec<SavedTab>,
+    pub tabs: Vec<Lasting<SavedTab>>,
     pub groups: Vec<Look>,
     /// Position of the one in front. Nothing without tabs.
     pub active: usize,
@@ -99,7 +100,7 @@ impl Session {
 }
 
 fn to_json(saved: &Saved) -> Value {
-    let tab = |tab: &SavedTab| {
+    let tab = |tab: &Lasting<SavedTab>| {
         json!({
             "url": tab.url,
             "title": tab.title,
@@ -124,13 +125,13 @@ fn to_json(saved: &Saved) -> Value {
 fn from_json(value: &Value) -> Option<Saved> {
     let tab = |tab: &Value| {
         let state = tab["state"].as_str();
-        Some(SavedTab {
+        Some(Lasting::was_kept(SavedTab {
             url: tab["url"].as_str()?.into(),
             title: tab["title"].as_str().unwrap_or_default().into(),
             zoom: tab["zoom"].as_f64().unwrap_or(1.0),
             state: state.and_then(|state| BASE64_STANDARD.decode(state).ok()),
             group: tab["group"].as_u64().map(|group| group as usize),
-        })
+        }))
     };
     let group = |look: &Value| Look {
         name: look["name"].as_str().unwrap_or_default().into(),
@@ -173,12 +174,14 @@ mod tests {
     }
 
     fn saved() -> Saved {
-        let tab = |url: &str, state, group| SavedTab {
-            url: url.into(),
-            title: "«Ñ» \"1\"".into(),
-            zoom: 1.1,
-            state,
-            group,
+        let tab = |url: &str, state, group| {
+            Lasting::was_kept(SavedTab {
+                url: url.into(),
+                title: "«Ñ» \"1\"".into(),
+                zoom: 1.1,
+                state,
+                group,
+            })
         };
         Saved {
             tabs: vec![

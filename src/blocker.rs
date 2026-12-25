@@ -15,8 +15,7 @@ use objc2::rc::Retained;
 use objc2_foundation::*;
 use objc2_web_kit::{WKContentRuleList, WKWebView};
 
-use crate::settings::Kept;
-use crate::sites::{self, Rule};
+use crate::sites::{self, Rule, Sites};
 use crate::tab::extension_of;
 use crate::update::{self, Manifest};
 
@@ -62,13 +61,12 @@ pub struct Blocker {
     lists: RefCell<Vec<Retained<WKContentRuleList>>>,
     /// The previous ones, until no page has them.
     old_lists: RefCell<Vec<Retained<WKContentRuleList>>>,
-    settings: Rc<Kept>,
     updating: Cell<bool>,
 }
 
 impl Blocker {
     /// Waits for the lists of the last run, so that the first page is protected. Call it before the app runs.
-    pub fn new(source: Option<Source>, settings: Rc<Kept>, mtm: MainThreadMarker) -> Rc<Self> {
+    pub fn new(source: Option<Source>, mtm: MainThreadMarker) -> Rc<Self> {
         let lists = source.as_ref().map_or_else(Vec::new, |source| {
             update::wait(|done| look_up(source, mtm, done))
         });
@@ -76,16 +74,16 @@ impl Blocker {
             source,
             lists: RefCell::new(lists),
             old_lists: RefCell::default(),
-            settings,
             updating: Cell::new(false),
         })
     }
 
-    pub fn status(&self, url: Option<&NSURL>) -> Status {
+    /// `sites` is what the person decided for the tab with `url`.
+    pub fn status(&self, url: Option<&NSURL>, sites: &Sites) -> Status {
         if self.lists.borrow().is_empty() {
             Status::Preparing
         } else if extension_of(url).is_some()
-            || host(url).is_some_and(|host| self.settings.now().sites.has(&host, Rule::ShowsAds))
+            || host(url).is_some_and(|host| sites.has(&host, Rule::ShowsAds))
         {
             Status::Off
         } else {
@@ -93,8 +91,8 @@ impl Blocker {
         }
     }
 
-    /// Makes `page` block what it has to while it shows `url`.
-    pub fn apply(&self, page: &WKWebView, url: Option<&NSURL>) {
+    /// Makes `page` block what the status of its address says.
+    pub fn apply(&self, page: &WKWebView, status: Status) {
         // Those of the extensions are in the same place, and they have to stay.
         let lists = self.lists.borrow().clone();
         let old = self.old_lists.borrow().clone();
@@ -103,7 +101,7 @@ impl Blocker {
             for list in old.iter().chain(&lists) {
                 controller.removeContentRuleList(list);
             }
-            if self.status(url) == Status::On {
+            if status == Status::On {
                 for list in &lists {
                     controller.addContentRuleList(list);
                 }

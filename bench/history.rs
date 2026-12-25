@@ -7,11 +7,14 @@
 mod address;
 #[path = "../src/history.rs"]
 mod history;
+#[path = "../src/lasting.rs"]
+mod lasting;
 
 use std::path::Path;
 use std::time::Instant;
 
 use history::History;
+use lasting::Lasting;
 
 const TIMES: usize = 21;
 const SITES: usize = 2_000;
@@ -53,7 +56,9 @@ fn main() {
             (history.complete(text, now), history.suggest(text, 6, now))
         });
     }
-    measure("visit", || history.visit("https://new.test/", "New", now));
+    measure("visit", || {
+        history.visit(&Lasting::was_kept("https://new.test/".into()), "New", now)
+    });
     history.forget_pages(&["https://new.test/".into()]);
     drop(history);
 
@@ -91,7 +96,7 @@ fn fill(folder: &Path, pages: usize, now: i64) {
             random(usize::MAX)
         );
         let before = random(300 * 24 * 3_600_000) as i64;
-        history.visit(&address, &words.join(" "), now - before);
+        history.visit(&Lasting::was_kept(address), &words.join(" "), now - before);
     }
 }
 

@@ -152,7 +152,8 @@ impl Browser {
     pub fn open_blocked(&self, index: usize) -> Result<(), &'static str> {
         let request = self.change_blocked(|blocked| blocked.take(index)).flatten();
         let request = request.ok_or("no such window")?;
-        self.load_in_new_page(&request, Placement::Front);
+        let privacy = self.privacy_of(&self.page());
+        self.load_in_new_page(&request, Placement::Front, privacy);
         Ok(())
     }
 
@@ -161,7 +162,7 @@ impl Browser {
         let page = self.page();
         let site = self.site_of(&page)?;
         if !self.site_has(&page, Rule::OpensWindows) {
-            self.toggle_rule(&site, Rule::OpensWindows);
+            self.toggle_rule(self.privacy_of(&page), &site, Rule::OpensWindows);
         }
         let last = self.change_blocked(|blocked| {
             std::mem::take(blocked)
@@ -170,7 +171,7 @@ impl Browser {
                 .map(|(_, request)| request)
         });
         if let Some(request) = last.flatten() {
-            self.load_in_new_page(&request, Placement::Front);
+            self.load_in_new_page(&request, Placement::Front, self.privacy_of(&page));
         }
         Ok(())
     }

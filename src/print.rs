@@ -8,7 +8,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol};
 use objc2::{msg_send, sel};
 use objc2_app_kit::{NSPrintInfo, NSPrintOperation};
-use objc2_foundation::NSString;
+use objc2_foundation::{NSString, ns_string};
 use objc2_web_kit::WKWebView;
 
 use crate::browser::Browser;
@@ -53,7 +53,9 @@ impl Browser {
         }
         // SAFETY: a plain getter.
         let title = unsafe { page.title() }.unwrap_or_else(NSString::new);
-        operation.setJobTitle(Some(&title));
+        // The system keeps a list of what it printed.
+        let title = self.privacy_of(page).lasting(title);
+        operation.setJobTitle(Some(title.as_deref().map_or(ns_string!("Bruma"), |t| &**t)));
         // SAFETY: `Browser` implements the selector and lives as long as the app.
         unsafe {
             operation.runOperationModalForWindow_delegate_didRunSelector_contextInfo(

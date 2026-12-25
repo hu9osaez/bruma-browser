@@ -1,23 +1,33 @@
 //! The text field with the address, inside a capsule.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use objc2::rc::Retained;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::*;
 use objc2_foundation::{NSPoint, NSRange, NSRect, NSSize, NSString, ns_string};
 
+use crate::private_notice::symbol;
+
 const HEIGHT: f64 = 32.0;
 const TEXT_HEIGHT: f64 = 18.0;
 const TEXT_INSET: f64 = 14.0;
 /// The tag of the label of `warn`.
 const WARNING: isize = 1;
+const MARK_SPACE: f64 = 8.0;
+
+#[derive(Default)]
+pub struct Ivars {
+    has_grown: Cell<bool>,
+    /// Before the text, only while a private tab is in front.
+    mark: RefCell<Option<Retained<NSView>>>,
+}
 
 define_class!(
     // SAFETY: NSTextField has no subclassing requirements, and `AddressField` does not implement `Drop`.
     #[unsafe(super(NSTextField))]
     #[thread_kind = MainThreadOnly]
-    #[ivars = Cell<bool>]
+    #[ivars = Ivars]
     pub struct AddressField;
 
     impl AddressField {
@@ -35,7 +45,7 @@ define_class!(
         /// AppKit asks before every change, whatever makes it: a key, a menu or a drop.
         #[unsafe(method(textView:shouldChangeTextInRange:replacementString:))]
         fn should_change(&self, editor: &NSTextView, range: NSRange, text: Option<&NSString>) -> bool {
-            self.ivars().set(text.is_some_and(|text| !text.is_empty()));
+            self.ivars().has_grown.set(text.is_some_and(|text| !text.is_empty()));
             unsafe { msg_send![super(self), textView: editor, shouldChangeTextInRange: range, replacementString: text] }
         }
 
@@ -55,7 +65,7 @@ define_class!(
 impl AddressField {
     pub fn new(mtm: MainThreadMarker) -> Retained<Self> {
         // SAFETY: the signature of NSView's designated initializer.
-        let field = Self::alloc(mtm).set_ivars(Cell::new(false));
+        let field = Self::alloc(mtm).set_ivars(Ivars::default());
         let field: Retained<Self> = unsafe { msg_send![super(field), initWithFrame: NSRect::ZERO] };
         field.setPlaceholderString(Some(ns_string!("Busca o escribe una dirección")));
         field.setAccessibilityLabel(Some(ns_string!("Dirección")));
@@ -69,7 +79,39 @@ impl AddressField {
 
     /// Whether the last change put something in, and not only took something away.
     pub fn has_grown(&self) -> bool {
-        self.ivars().get()
+        self.ivars().has_grown.get()
+    }
+
+    /// Says before the address that the tab in front is private.
+    pub fn set_private(&self, private: bool) {
+        let mark = &self.ivars().mark;
+        let has_mark = mark.borrow().is_some();
+        let Some(capsule) = (unsafe { self.superview() }).filter(|_| has_mark != private) else {
+            return;
+        };
+        let start = if private {
+            let new = private_mark(self.mtm());
+            let size = new.fittingSize();
+            let top = ((HEIGHT - size.height) / 2.0).round();
+            new.setFrame(NSRect::new(NSPoint::new(TEXT_INSET, top), size));
+            capsule.addSubview(&new);
+            mark.replace(Some(new));
+            TEXT_INSET + size.width.ceil() + MARK_SPACE
+        } else {
+            let old = mark.take();
+            old.inspect(|old| old.removeFromSuperview());
+            TEXT_INSET
+        };
+        let mut frame = self.frame();
+        frame.size.width += frame.origin.x - start;
+        frame.origin.x = start;
+        self.setFrame(frame);
+        self.setAccessibilityLabel(Some(if private {
+            ns_string!("Dirección, pestaña privada")
+        } else {
+            ns_string!("Dirección")
+        }));
+        self.noteFocusRingMaskChanged();
     }
 
     /// Says before the address that what the page shows can be from somebody else.
@@ -157,4 +199,22 @@ impl AddressField {
         let capsule = unsafe { self.superview() }.expect("the address is in its capsule");
         self.convertRect_fromView(capsule.bounds(), Some(&capsule))
     }
+}
+
+fn private_mark(mtm: MainThreadMarker) -> Retained<NSView> {
+    let text = NSTextField::labelWithString(ns_string!("Privada"), mtm);
+    text.setFont(Some(&NSFont::boldSystemFontOfSize(
+        NSFont::smallSystemFontSize(),
+    )));
+    // The label of the field already says it.
+    text.setAccessibilityElement(false);
+    let mark = NSStackView::new(mtm);
+    mark.setSpacing(4.0);
+    if let Some(image) = symbol(12.0) {
+        let image = NSImageView::imageViewWithImage(&image, mtm);
+        image.setAccessibilityElement(false);
+        mark.addArrangedSubview(&image);
+    }
+    mark.addArrangedSubview(&text);
+    Retained::into_super(mark)
 }

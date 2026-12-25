@@ -11,6 +11,7 @@ use objc2_app_kit::NSApplicationWillTerminateNotification;
 use objc2_foundation::*;
 
 use crate::browser::Browser;
+use crate::lasting::{Lasting, Privacy};
 use crate::session::{Saved, SavedTab, Session};
 use crate::tab::{Asleep, State, Tab};
 use crate::tabs::{Group, Placement};
@@ -29,7 +30,7 @@ pub struct Kept {
     /// Addresses that wait for the first tabs. `None` once those are open.
     waiting: RefCell<Option<Vec<Retained<NSURL>>>>,
     /// The last one closed is the last.
-    closed: RefCell<Vec<(Asleep, Option<Group>)>>,
+    closed: RefCell<Vec<(Lasting<Asleep>, Option<Group>)>>,
 }
 
 impl Default for Kept {
@@ -44,15 +45,17 @@ impl Default for Kept {
 }
 
 impl Browser {
-    /// A tab for each address, the first one in front. An empty tab in front takes one.
+    /// A tab for each address, the first one in front. An empty tab in front takes one, unless it is private.
     /// During the start they wait for the tabs of the last time.
     pub fn open_from_outside(&self, urls: Vec<Retained<NSURL>>) {
         if let Some(waiting) = &mut *self.kept().waiting.borrow_mut() {
             return waiting.extend(urls);
         }
         let mut urls = urls.as_slice();
+        let (tabs, front) = self.tabs();
         if let [first, rest @ ..] = urls
-            && self.tabs().0[self.tabs().1].url().is_empty()
+            && tabs[front].url().is_empty()
+            && !tabs[front].is_private()
         {
             self.load_in(&self.page(), &NSURLRequest::requestWithURL(first));
             urls = rest;
@@ -83,7 +86,7 @@ impl Browser {
         if let Some(session) = session {
             self.keep_session(session);
         }
-        let own = |tab: &SavedTab| Some((Asleep::from_saved(tab)?, tab.group));
+        let own = |tab: &Lasting<SavedTab>| Some((Asleep::from_saved(tab)?, tab.group));
         let before = saved.tabs.iter().take(saved.active).filter_map(own).count();
         let mut tabs: Vec<_> = saved.tabs.iter().filter_map(own).collect();
         let addresses = tabs.len()..tabs.len() + urls.len();
@@ -94,7 +97,7 @@ impl Browser {
             } else {
                 addresses.start
             };
-            let tab = |(tab, group)| (self.new_tab(State::Asleep(tab)), group);
+            let tab = |(tab, group)| (self.new_tab(State::Asleep(tab), Privacy::Normal), group);
             let tabs = tabs.into_iter().map(tab);
             let tabs: Vec<_> = tabs.collect();
             let first = self.front_tab();
@@ -103,7 +106,7 @@ impl Browser {
             let is_typing = self
                 .address_editor()
                 .is_some_and(|editor| editor.string().length() > 0);
-            let is_empty = |tab: Tab| tab.url().is_empty() && !is_typing;
+            let is_empty = |tab: Tab| tab.url().is_empty() && !tab.is_private() && !is_typing;
             // An empty tab was in front, next to a hidden group. Coming back does not show it.
             let is_hidden = self.is_hidden(active);
             let has_front = !is_hidden && (!failed || !urls.is_empty());
@@ -161,8 +164,7 @@ impl Browser {
         let place = |id| groups.iter().position(|group| Some(group.id) == id);
         let saved = |(tab, group): (&Tab, _)| {
             let group = place(group);
-            let tab = tab.asleep().to_saved()?;
-            Some(SavedTab { group, ..tab })
+            Some(tab.to_saved()?.map(|tab| SavedTab { group, ..tab }))
         };
         let tabs: Vec<_> = tabs.iter().zip(own).map(saved).collect();
         let before = tabs[..front].iter().flatten().count();
@@ -183,10 +185,11 @@ impl Browser {
         }
     }
 
-    /// `group` is the one where it was.
+    /// `group` is the one where it was. A private tab does not come back.
     pub fn keep_closed(&self, tab: &Tab, group: Option<Group>) {
-        let tab = tab.asleep();
-        if tab.has_address() {
+        if let Some(tab) = tab.privacy.lasting(tab.asleep())
+            && tab.has_address()
+        {
             let mut closed = self.kept().closed.borrow_mut();
             closed.push((tab, group));
             if closed.len() > CLOSED {
@@ -208,7 +211,7 @@ impl Browser {
     pub fn reopen_tab(&self) -> Result<(), &'static str> {
         let closed = self.kept().closed.borrow_mut().pop();
         let (tab, group) = closed.ok_or("no closed tab")?;
-        let tab = self.new_tab(State::Asleep(tab));
+        let tab = self.new_tab(State::Asleep(tab.into_inner()), Privacy::Normal);
         self.change_tabs(|tabs| tabs.reopen(tab, group));
         Ok(())
     }

@@ -18,6 +18,7 @@ pub fn state(strip: &Strip) -> Value {
         match item {
             Item::Tab(index) => {
                 one["tab"] = index.into();
+                one["private"] = shown.tabs[index].private.into();
                 one["close"] = close.map_or(Value::Null, rect);
             }
             Item::Chip(id) => {

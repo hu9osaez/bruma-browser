@@ -13,6 +13,7 @@ use objc2_foundation::{NSString, NSStringCompareOptions};
 use rusqlite::{Connection, ErrorCode, Row, ToSql, params, params_from_iter};
 
 use crate::address::without_password;
+use crate::lasting::Lasting;
 
 const FILE: &str = "history.db";
 /// Where a file that cannot be read goes, in case somebody can save something of it.
@@ -124,19 +125,20 @@ impl History {
     }
 
     /// `address` comes from `address_to_keep`. An empty title leaves the one that the page had the last time.
-    pub fn visit(&self, address: &str, title: &str, now: i64) {
+    pub fn visit(&self, address: &Lasting<String>, title: &str, now: i64) {
+        let own = address.as_str();
         self.with(|db| {
             db.execute(
                 "INSERT INTO page (address, title, folded, site, visits, last) VALUES (?1, '', ?2, ?3, 1, ?4)
                  ON CONFLICT (address) DO UPDATE SET visits = visits + 1, last = excluded.last",
-                params![address, searchable(address, ""), site(address), now],
+                params![own, searchable(own, ""), site(own), now],
             )
         });
         self.name(address, title);
     }
 
     /// Changes the title of a page that is there.
-    pub fn name(&self, address: &str, title: &str) {
+    pub fn name(&self, address: &Lasting<String>, title: &str) {
         if title.is_empty() {
             return;
         }
@@ -144,7 +146,7 @@ impl History {
         self.with(|db| {
             db.execute(
                 "UPDATE page SET title = ?2, folded = ?3 WHERE address = ?1 AND title <> ?2",
-                params![address, title, searchable(address, &title)],
+                params![address.as_str(), title, searchable(address, &title)],
             )
         });
     }
@@ -374,6 +376,10 @@ fn fold(text: &str) -> String {
 mod tests {
     use super::*;
 
+    fn kept(address: &str) -> Lasting<String> {
+        Lasting::was_kept(address.into())
+    }
+
     const NOW: i64 = 1_800_000_000_000;
 
     fn folder(name: &str) -> PathBuf {
@@ -405,9 +411,9 @@ mod tests {
     #[test]
     fn a_page_is_one_row_with_its_visits_its_last_title_and_its_last_time() {
         let history = History::open(None, NOW);
-        history.visit("https://a.test/", "One", NOW);
-        history.visit("https://b.test/", "", NOW + 1);
-        history.visit("https://a.test/", "", NOW + 2);
+        history.visit(&kept("https://a.test/"), "One", NOW);
+        history.visit(&kept("https://b.test/"), "", NOW + 1);
+        history.visit(&kept("https://a.test/"), "", NOW + 2);
         let pages = history.find("", None, 100);
         let [a, b] = &pages[..] else {
             panic!("{pages:?}")
@@ -418,8 +424,8 @@ mod tests {
             ("https://b.test/", 1, NOW + 1)
         );
 
-        history.name("https://a.test/", "Two");
-        history.name("https://c.test/", "Never visited");
+        history.name(&kept("https://a.test/"), "Two");
+        history.name(&kept("https://c.test/"), "Never visited");
         assert_eq!(found(&history, "two"), ["https://a.test/"]);
         assert!(found(&history, "one").is_empty());
         assert_eq!(found(&history, "").len(), 2);
@@ -428,8 +434,12 @@ mod tests {
     #[test]
     fn finds_words_in_any_order_without_their_accents() {
         let history = History::open(None, NOW);
-        history.visit("https://www.musica.test/x", "La bruma — Canción", NOW);
-        history.visit("https://es.test/wiki/Ping%C3%BCino", "", NOW);
+        history.visit(
+            &kept("https://www.musica.test/x"),
+            "La bruma — Canción",
+            NOW,
+        );
+        history.visit(&kept("https://es.test/wiki/Ping%C3%BCino"), "", NOW);
         for text in [
             "cancion bruma",
             "CANCIÓN",
@@ -452,7 +462,7 @@ mod tests {
         let history = History::open(None, NOW);
         let visit = |address: &str, title: &str, times: usize, days: i64| {
             for _ in 0..times {
-                history.visit(address, title, NOW - days * 24 * HOUR);
+                history.visit(&kept(address), title, NOW - days * 24 * HOUR);
             }
         };
         visit("https://www.youtube.com/", "YouTube", 3, 0);
@@ -488,7 +498,7 @@ mod tests {
             ("http://router.test:8080/x", 1),
         ] {
             for _ in 0..times {
-                history.visit(address, "", NOW);
+                history.visit(&kept(address), "", NOW);
             }
         }
         for (text, rest, address) in [
@@ -521,7 +531,11 @@ mod tests {
         let history = History::open(None, NOW);
         // Several at the same time, to stop in the middle of them.
         for index in 0..25 {
-            history.visit(&format!("https://a.test/{index}"), "page", NOW + index / 4);
+            history.visit(
+                &kept(&format!("https://a.test/{index}")),
+                "page",
+                NOW + index / 4,
+            );
         }
         for text in ["", "page"] {
             let mut all: Vec<Visited> = Vec::new();
@@ -542,7 +556,7 @@ mod tests {
     fn comes_back_and_only_for_its_owner() {
         let folder = folder("round");
         let history = History::open(Some(&folder), NOW);
-        history.visit("https://a.test/", "A", NOW);
+        history.visit(&kept("https://a.test/"), "A", NOW);
         for file in fs::read_dir(&folder).unwrap() {
             let file = file.unwrap();
             let mode = file.metadata().unwrap().permissions().mode();
@@ -562,9 +576,9 @@ mod tests {
         let fill = || {
             for index in 0..500 {
                 let address = format!("https://old.test/{index}");
-                history.visit(&address, "an-old-title", NOW - 3 * HOUR);
+                history.visit(&kept(&address), "an-old-title", NOW - 3 * HOUR);
             }
-            history.visit("https://new.test/", "a-new-title", NOW);
+            history.visit(&kept("https://new.test/"), "a-new-title", NOW);
         };
         fs::write(folder.join(BROKEN), "https://old.test/").unwrap();
         fill();
@@ -592,8 +606,8 @@ mod tests {
     fn a_year_is_enough() {
         let folder = folder("year");
         let history = History::open(Some(&folder), NOW);
-        history.visit("https://old.test/", "", NOW - YEAR - 1);
-        history.visit("https://new.test/", "", NOW - YEAR + 1);
+        history.visit(&kept("https://old.test/"), "", NOW - YEAR - 1);
+        history.visit(&kept("https://new.test/"), "", NOW - YEAR + 1);
         drop(history);
         let history = History::open(Some(&folder), NOW);
         assert_eq!(found(&history, ""), ["https://new.test/"]);
@@ -607,7 +621,7 @@ mod tests {
         let file = folder.join(FILE);
         let history = History::open(Some(&folder), NOW);
         for index in 0..500 {
-            history.visit(&format!("https://old.test/{index}"), "", NOW);
+            history.visit(&kept(&format!("https://old.test/{index}")), "", NOW);
         }
         drop(history);
         let whole = fs::read(&file).unwrap();
@@ -618,7 +632,7 @@ mod tests {
             fs::write(&file, &broken).unwrap();
             let history = History::open(Some(&folder), NOW);
             history.find("old", None, 10);
-            history.visit("https://new.test/", "", NOW);
+            history.visit(&kept("https://new.test/"), "", NOW);
             drop(history);
             assert_eq!(fs::read(folder.join(BROKEN)).unwrap(), broken);
             let history = History::open(Some(&folder), NOW);
@@ -630,7 +644,7 @@ mod tests {
     #[test]
     fn works_where_nothing_can_be_written() {
         let history = History::open(Some(Path::new("/dev/null/folder")), NOW);
-        history.visit("https://a.test/", "", NOW);
+        history.visit(&kept("https://a.test/"), "", NOW);
         assert_eq!(found(&history, ""), ["https://a.test/"]);
     }
 

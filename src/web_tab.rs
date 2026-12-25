@@ -215,7 +215,8 @@ define_class!(
 
         #[unsafe(method(indexInWindowForWebExtensionContext:))]
         fn index_in_window(&self, _context: &WKWebExtensionContext) -> usize {
-            self.browser().index_of(self).unwrap_or(NSNotFound as usize)
+            let known = self.browser().known_tabs().0;
+            known.iter().position(|tab| **tab == *self).unwrap_or(NSNotFound as usize)
         }
 
         /// None while the tab is asleep.

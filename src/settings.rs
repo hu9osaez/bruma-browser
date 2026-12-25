@@ -7,6 +7,7 @@ use std::time::Duration;
 use serde_json::{Map, Value, json};
 
 use crate::disk;
+use crate::lasting::Lasting;
 use crate::memory;
 use crate::sites::{Rule, Sites};
 
@@ -20,7 +21,7 @@ pub struct Settings {
     pub width: f64,
     /// How long a tab stays awake after its last use. `None` when only the lack of memory puts it to sleep.
     pub sleep_after: Option<Duration>,
-    pub sites: Sites,
+    pub sites: Lasting<Sites>,
 }
 
 impl Default for Settings {
@@ -29,7 +30,7 @@ impl Default for Settings {
             side: Side::default(),
             width: WIDTH,
             sleep_after: Some(memory::IDLE),
-            sites: Sites::default(),
+            sites: Lasting::default(),
         }
     }
 }
@@ -141,7 +142,7 @@ fn from_json(value: &Value) -> Option<Settings> {
             None => Some(memory::IDLE),
             Some(idle) => idle.as_u64().map(Duration::from_secs),
         },
-        sites: Sites::new(pairs),
+        sites: Lasting::was_kept(Sites::new(pairs)),
     })
 }
 
@@ -160,9 +161,11 @@ mod tests {
         let kept = Kept::new(Some(&folder), Settings::default());
         kept.change(|now| {
             (now.side, now.width, now.sleep_after) = (Side::Left, 230.0, None);
-            now.sites.toggle("a.test", Rule::ShowsAds);
-            now.sites.toggle("b.test", Rule::StaysAwake);
-            now.sites.toggle("a.test", Rule::StaysAwake);
+            let mut sites = Sites::default();
+            sites.toggle("a.test", Rule::ShowsAds);
+            sites.toggle("b.test", Rule::StaysAwake);
+            sites.toggle("a.test", Rule::StaysAwake);
+            now.sites = Lasting::was_kept(sites);
         });
         let again = Kept::read(&folder).unwrap();
         assert_eq!((again.now().side, again.now().width), (Side::Left, 230.0));
@@ -202,7 +205,11 @@ mod tests {
         let folder = std::env::temp_dir().join(name);
         let _ = fs::remove_dir_all(&folder);
         let toggle = |kept: Kept, host| {
-            kept.change(|now| now.sites.toggle(host, Rule::ShowsAds));
+            kept.change(|now| {
+                let mut sites = now.sites.clone().into_inner();
+                sites.toggle(host, Rule::ShowsAds);
+                now.sites = Lasting::was_kept(sites);
+            });
             assert!(kept.now().sites.has(host, Rule::ShowsAds));
         };
         toggle(Kept::new(Some(&folder), Settings::default()), "a.test");

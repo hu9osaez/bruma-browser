@@ -27,6 +27,7 @@ const MARK: f32 = 7.0;
 const MOVEMENT: Duration = Duration::from_millis(150);
 const CROSS: &str = "cross";
 const PLUS: &str = "plus";
+const GLASSES: &str = "glasses";
 
 /// In points, from the left top corner of what has it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -80,6 +81,8 @@ pub struct Face {
     pub asleep: bool,
     /// With a mark, because its page waits for an answer.
     pub asks: bool,
+    /// With a pair of glasses.
+    pub private: bool,
     pub hovered: bool,
     /// It follows the pointer over the others.
     pub lifted: bool,
@@ -122,6 +125,7 @@ pub struct Colors {
     pub third: Hsla,
     pub window: Hsla,
     pub orange: Hsla,
+    pub indigo: Hsla,
 }
 
 /// All that there is to paint.
@@ -330,6 +334,10 @@ fn paint_tab(face: &Face, place: Place, colors: &Colors) -> Div {
             let mark = div().size(px(MARK)).mr(px(6.0)).flex_none();
             tab.child(mark.rounded_full().bg(colors.orange))
         })
+        .when(face.private, |tab| {
+            let glasses = symbol(GLASSES, 13.0, colors).mr(px(5.0));
+            tab.child(glasses.text_color(colors.indigo))
+        })
         .child(title(face))
         .when_some(face.close, |tab, (close, hovered)| {
             tab.child(
@@ -440,13 +448,16 @@ impl AssetSource for Symbols {
             PLUS => Some(
                 br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 12 12"><path d="M6 .9V11.1M.9 6H11.1" stroke="black" stroke-width="1.6" stroke-linecap="round"/></svg>"#,
             ),
+            GLASSES => Some(
+                br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 26 26"><g fill="none" stroke="black" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="6.6" cy="16" r="4.6"/><circle cx="19.4" cy="16" r="4.6"/><path d="M11.2 15.2C12 14 14 14 14.8 15.2M2.2 14.5 4.4 6.5H6.5M23.8 14.5 21.6 6.5H19.5"/></g></svg>"#,
+            ),
             _ => None,
         };
         Ok(drawing.map(Cow::Borrowed))
     }
 
     fn list(&self, _: &str) -> Result<Vec<SharedString>> {
-        Ok(vec![CROSS.into(), PLUS.into()])
+        Ok(vec![CROSS.into(), PLUS.into(), GLASSES.into()])
     }
 }
 

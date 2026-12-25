@@ -10,7 +10,7 @@ use objc2_foundation::{NSArray, NSInteger, NSString, ns_string};
 
 use crate::command::Command;
 use crate::layout::Item;
-use crate::strip::Strip;
+use crate::strip::{Shown, Strip};
 use crate::strip_cell::chip_color;
 use crate::tabs::{Group, GroupId};
 
@@ -28,6 +28,7 @@ impl Strip {
         self.ivars().offered.take();
         let menu = NSMenu::new(self.mtm());
         self.offer(&menu, "Nueva pestaña", Command::NewTab(None));
+        self.offer(&menu, "Nueva pestaña privada", Command::NewPrivateTab(None));
         menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
         let side = self.offer(&menu, "Pestañas al costado", Command::ToggleColumn);
         side.setState(if self.is_column() {
@@ -48,9 +49,21 @@ impl Strip {
                 "Nueva pestaña en el grupo",
                 Command::NewTabInGroup(id),
             );
+        }
+        self.offer(&menu, "Nueva pestaña privada", Command::NewPrivateTab(None));
+        menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
+        if !shown.tabs[index].private {
+            self.offer_groups(&menu, index, &shown);
             menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
         }
-        self.offer(&menu, "Agregar a un grupo nuevo", Command::GroupTab(index));
+        self.offer(&menu, "Cerrar pestaña", Command::CloseTab(index));
+        menu
+    }
+
+    /// What a private tab does not have.
+    fn offer_groups(&self, menu: &NSMenu, index: usize, shown: &Shown) {
+        let own = shown.own[index];
+        self.offer(menu, "Agregar a un grupo nuevo", Command::GroupTab(index));
         let others: Vec<_> = shown.groups.iter().filter(|g| Some(g.id) != own).collect();
         if !others.is_empty() {
             let list = NSMenu::new(self.mtm());
@@ -68,11 +81,8 @@ impl Strip {
             menu.addItem(&holder);
         }
         if own.is_some() {
-            self.offer(&menu, "Quitar del grupo", Command::LeaveGroup(index));
+            self.offer(menu, "Quitar del grupo", Command::LeaveGroup(index));
         }
-        menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
-        self.offer(&menu, "Cerrar pestaña", Command::CloseTab(index));
-        menu
     }
 
     fn group_menu(&self, group: &Group) -> Retained<NSMenu> {

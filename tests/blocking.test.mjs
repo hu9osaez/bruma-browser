@@ -42,6 +42,14 @@ test('Blocking', { concurrency: 4 }, async t => {
       await visit(app, 'http://news.test/'); await app.send('do toggle-rule shows-ads'); await app.blocking('on'); await app.loaded();
       assert.ok(!(await visit(app, 'http://www.news.test/')).includes('ads.test/ad.js'));
     }),
+    check('a private tab blocks too, and what it decides for a site is only for the private ones', async ({ open, visit, asked }) => {
+      const app = await open(['good.txt'], 'http://news.test/'); await app.blocking('on'); await app.loaded('http://news.test/'); await sleep(200); await app.send('do new-private-tab');
+      assert.deepEqual(await visit(app, 'http://news.test/'), ['ads.test/x/allowed/ok.js', 'cdn.test/site.js', 'news.test/']); assert.equal(await hidden(app), true);
+      asked.length = 0; await app.send('do toggle-rule shows-ads'); await until('reload with ads', () => asked.includes('ads.test/ad.js')); await app.loaded(); assert.equal((await app.state()).blocking, 'off');
+      await app.send('do select-tab 0'); assert.equal((await app.state()).blocking, 'on'); assert.ok(!(await visit(app, 'http://news.test/')).includes('ads.test/ad.js'));
+      await app.send('do select-tab 1'); await app.send('do close-tab'); await app.send('do new-private-tab'); assert.ok(!(await visit(app, 'http://news.test/')).includes('ads.test/ad.js'), 'it ended with the last private tab');
+      await app.send('do select-tab 0'); await app.send('do toggle-rule shows-ads'); await app.blocking('off'); await app.send('do select-tab 1'); await app.blocking('off');
+    }),
     check('turning it off in one tab does not change a tab it opened', async ({ open, asked }) => {
       const app = await open(['good.txt'], 'http://news.test/'); await app.blocking('on'); await app.loaded('http://news.test/');
       await app.js(`document.body.insertAdjacentHTML('afterbegin', '<button id=open onclick="window.open(\\'http://other.test/\\')">open</button>'); 0`); await app.click('#open'); await app.loaded('http://other.test/');
