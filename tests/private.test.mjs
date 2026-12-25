@@ -66,7 +66,7 @@ test('Private tabs', { concurrency: 4 }, async t => {
   const leaves = end => check(`nothing of them is on the disk after a ${end}`, async (start, profile) => {
     let app = await start(at('/plain')); await app.loaded(at('/plain')); await keep(app);
     await app.send(`do go ${hidden(`/file/${file}`)}`); await until('a file', async () => (await app.state()).downloads[0]?.state === 'done');
-    await openPrivate(app, hidden(`/other/${address}`)); await app.send('do toggle-rule stays-awake'); await app.loaded(); await app.send('do toggle-rule stays-awake'); await app.send('do toggle-rule sees-chrome'); await app.loaded();
+    await openPrivate(app, hidden(`/other/${address}`)); await app.send('do toggle-rule stays-awake'); await app.loaded(); await app.send('do toggle-rule stays-awake'); await app.send('do toggle-rule sees-chrome'); await app.loaded(); await app.send('do zoom-in'); assert.equal((await app.state()).zoom, 1.1); await app.send('do duplicate-tab'); await app.loaded(); assert.deepEqual([(await front(app)).private, (await app.state()).zoom], [true, 1.1]); await app.send('do close-tab');
     await openPrivate(app, hidden(`/other/${address}`)); await app.send('do select-tab 0'); await app.send('do sleep-tab 3'); await until('asleep', async () => (await app.state()).tabs[3].asleep, 5000);
     await openPrivate(app, hidden(`/closed/${address}`)); await app.send('do close-tab'); await app.send('do show-usage'); await app.send('usage'); await app.send('do select-tab 2'); await app.send('do toggle-inspector'); await sleep(7500);
     assert.deepEqual(traces(profile, home), [], 'while it runs'); assert.notDeepEqual(holding(profile, '/plain'), [], 'the normal tab is there, so this looks in the right place');
@@ -126,7 +126,7 @@ test('Private tabs', { concurrency: 4 }, async t => {
     }),
     check('no group takes one, so that no group names what was private', async start => {
       const app = await start(at('/plain')); await app.loaded(at('/plain')); await app.send('do group-tab 0'); await openPrivate(app, at('/a')); const own = (await app.state()).strip.items.find(one => one.private);
-      const { menu } = await app.send(`menu ${own.x + own.width / 2} ${own.y + own.height / 2}`); assert.deepEqual(menu, ['Nueva pestaña privada', 'Cerrar pestaña']);
+      const { menu } = await app.send(`menu ${own.x + own.width / 2} ${own.y + own.height / 2}`); assert.deepEqual(menu, ['Nueva pestaña privada', 'Duplicar pestaña', 'Detener sonido y video', 'Cerrar pestaña']);
       await app.send('do group-tab 1').catch(() => {}); const s = await app.state(); assert.equal(s.tabs[1].group, null); assert.equal(s.groups.length, 1);
     }),
   ]);

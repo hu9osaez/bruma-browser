@@ -12,7 +12,8 @@ use crate::dialogs::Question;
 use crate::lasting::Privacy;
 use crate::quirks;
 use crate::sites::{Rule, Sites};
-use crate::tab::{Page, State, extension_of};
+use crate::tab::{Page, State, Tab, extension_of};
+use crate::zooms::Zooms;
 
 /// What the switch of `rule` says next to it.
 pub fn title(rule: Rule) -> &'static str {
@@ -54,7 +55,35 @@ impl Browser {
     }
 
     pub fn forget_site(&self, site: &str) {
+        self.change_zooms(Privacy::Normal, &|zooms| zooms.forget(site));
         self.change_sites(Privacy::Normal, site, &|sites| sites.forget(site));
+    }
+
+    /// For the whole site, and for the next times. A page without one only has it until it leaves.
+    pub fn set_zoom(&self, page: &WKWebView, zoom: f64) {
+        match self.site_of(page) {
+            Ok(site) => {
+                self.change_zooms(self.privacy_of(page), &|zooms| zooms.set(&site, zoom));
+            }
+            Err(_) => unsafe { page.setPageZoom(zoom) },
+        }
+    }
+
+    /// For the tabs like the one where the person decides it.
+    fn change_zooms(&self, privacy: Privacy, change: &dyn Fn(&mut Zooms)) {
+        self.decide_zoom(privacy, change);
+        for page in self.tabs().0.iter().filter_map(Tab::page) {
+            self.zoom_as_its_site(page);
+        }
+        self.settings_changed();
+    }
+
+    /// For a page that just arrived too. One without a site stays as it is.
+    pub fn zoom_as_its_site(&self, page: &WKWebView) {
+        if let Ok(site) = self.site_of(page) {
+            let zoom = self.zoom_of(self.privacy_of(page), &site);
+            unsafe { page.setPageZoom(zoom) };
+        }
     }
 
     /// The page in front loads again when the change is about it. One behind goes to sleep when it loses nothing with that,

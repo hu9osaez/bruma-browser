@@ -258,7 +258,8 @@ define_class!(
 
         #[unsafe(method(setZoomFactor:forWebExtensionContext:completionHandler:))]
         fn set_zoom(&self, factor: f64, _context: &WKWebExtensionContext, done: &Done) {
-            self.with_page(done, |page| unsafe { page.setPageZoom(factor) });
+            let browser = self.browser();
+            self.with_page(done, |page| browser.set_zoom(page, factor));
         }
 
         #[unsafe(method(loadURL:forWebExtensionContext:completionHandler:))]

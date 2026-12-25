@@ -67,11 +67,13 @@ test('Memory', { concurrency: 4 }, async t => {
       await app.send('do sleep-after 1'); await shows(app, '(A) B');
     }),
     check('a window and the page that opened it stay awake while they can talk', EAGER, '/a', async app => {
+      await app.send('do toggle-rule opens-windows'); await app.loaded(at('/a'));
       await app.js(`void open(${JSON.stringify(at('/b'))})`); await app.loaded(at('/b')); assert.equal(await app.js('String(opener !== null)'), 'true');
       await open(app, '/c', '/d'); await shows(app, 'A B (C) D'); await sleep(LATER); assert.equal(await strip(app), 'A B (C) D');
       await app.send('do select-tab 1'); await app.js('void (opener = null)'); await app.send('do select-tab 3'); await shows(app, '(A) (B) (C) D');
     }),
     check('a window that cannot talk to the page that opened it sleeps', EAGER, '/a', async app => {
+      await app.send('do toggle-rule opens-windows'); await app.loaded(at('/a'));
       await app.js(`void open(${JSON.stringify(at('/b'))}, '_blank', 'noopener')`); await app.loaded(at('/b')); await open(app, '/c'); await shows(app, '(A) (B) C');
     }),
     check('a tab wakes with its address, title, scroll, zoom and history', EAGER, '/a', async app => {

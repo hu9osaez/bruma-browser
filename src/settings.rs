@@ -10,6 +10,7 @@ use crate::disk;
 use crate::lasting::Lasting;
 use crate::memory;
 use crate::sites::{Rule, Sites};
+use crate::zooms::Zooms;
 
 const FILE: &str = "settings.json";
 const WIDTH: f64 = 220.0;
@@ -22,6 +23,7 @@ pub struct Settings {
     /// How long a tab stays awake after its last use. `None` when only the lack of memory puts it to sleep.
     pub sleep_after: Option<Duration>,
     pub sites: Lasting<Sites>,
+    pub zooms: Lasting<Zooms>,
     /// Whether the bar with the bookmarks is in the window.
     pub shows_bookmarks: bool,
 }
@@ -33,6 +35,7 @@ impl Default for Settings {
             width: WIDTH,
             sleep_after: Some(memory::IDLE),
             sites: Lasting::default(),
+            zooms: Lasting::default(),
             shows_bookmarks: false,
         }
     }
@@ -95,7 +98,7 @@ impl Kept {
     }
 }
 
-/// `{"tabs": {"side": "top", "width": 220.0, "sleep_after": 300}, "sites": {"news.test": ["shows-ads"]}, "bookmark_bar": false}`
+/// `{"tabs": {"side": "top", "width": 220.0, "sleep_after": 300}, "sites": {"news.test": ["shows-ads"]}, "zoom": {"news.test": 1.21}, "bookmark_bar": false}`
 fn to_json(settings: &Settings) -> Value {
     let mut sites = Map::new();
     for (site, rule) in settings.sites.pairs() {
@@ -114,6 +117,7 @@ fn to_json(settings: &Settings) -> Value {
             "sleep_after": settings.sleep_after.map(|idle| idle.as_secs()),
         },
         "sites": sites,
+        "zoom": settings.zooms.pairs(),
         "bookmark_bar": settings.shows_bookmarks,
     })
 }
@@ -138,6 +142,9 @@ fn from_json(value: &Value) -> Option<Settings> {
                 .map(|rule| (site.clone(), rule)),
         );
     }
+    // The first versions had none.
+    let zooms = value["zoom"].as_object().into_iter().flatten();
+    let zooms = zooms.filter_map(|(site, zoom)| Some((site.clone(), zoom.as_f64()?)));
     Some(Settings {
         side,
         width: tabs["width"].as_f64().unwrap_or(WIDTH),
@@ -147,6 +154,7 @@ fn from_json(value: &Value) -> Option<Settings> {
             Some(idle) => idle.as_u64().map(Duration::from_secs),
         },
         sites: Lasting::was_kept(Sites::new(pairs)),
+        zooms: Lasting::was_kept(Zooms::new(zooms)),
         shows_bookmarks: value["bookmark_bar"].as_bool().unwrap_or(false),
     })
 }
@@ -172,6 +180,7 @@ mod tests {
             sites.toggle("b.test", Rule::StaysAwake);
             sites.toggle("a.test", Rule::StaysAwake);
             now.sites = Lasting::was_kept(sites);
+            now.zooms = Lasting::was_kept(Zooms::new([("c.test".into(), 1.21)]));
         });
         let again = Kept::read(&folder).unwrap();
         assert_eq!((again.now().side, again.now().width), (Side::Left, 230.0));
@@ -185,10 +194,15 @@ mod tests {
         ] {
             assert_eq!(again.now().sites.has(host, rule), has, "{host}");
         }
-        let before = r#"{"tabs": {"side": "top"}, "sites": {}}"#;
+        assert_eq!(again.now().zooms, kept.now().zooms);
+        let before = r#"{"tabs": {"side": "left"}, "sites": {}}"#;
         fs::write(folder.join(FILE), before).unwrap();
-        let idle = Kept::read(&folder).unwrap().now().sleep_after;
-        assert_eq!(idle, Some(memory::IDLE));
+        let old = Kept::read(&folder).unwrap();
+        assert_eq!(old.now().sleep_after, Some(memory::IDLE));
+        assert_eq!(
+            (old.now().side, old.now().zooms.of("c.test")),
+            (Side::Left, 1.0)
+        );
         fs::write(folder.join(FILE), "{}").unwrap();
         assert!(Kept::read(&folder).is_none());
         assert!(folder.join("settings.broken").exists());

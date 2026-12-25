@@ -75,7 +75,7 @@ pub fn act(strip: &Strip, mouse: Mouse, point: NSPoint) {
     }
 }
 
-/// The titles of the menu at a point. With one of them, it does what that item does.
+/// The menu at a point.
 pub fn menu(strip: &Strip, point: NSPoint, title: Option<&str>) -> Value {
     let item = strip.item_at(strip.along_point(point));
     let menu = item.map_or_else(|| Some(strip.empty_menu()), |item| strip.menu_of(item));

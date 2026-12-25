@@ -374,6 +374,7 @@ impl Browser {
             self.downloads().forget_private();
         }
         self.download_list().refresh();
+        self.refresh_dock();
     }
 
     /// For what ends Bruma with its window. It waits when somebody has to answer first.

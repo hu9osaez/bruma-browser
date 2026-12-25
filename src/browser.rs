@@ -29,6 +29,7 @@ use crate::certificate::{self, Certificates};
 use crate::column::Column;
 use crate::command::Command;
 use crate::dialogs::Question;
+use crate::dock::Dock;
 use crate::download_list::DownloadList;
 use crate::downloads::Downloads;
 use crate::extensions::Extensions;
@@ -37,6 +38,7 @@ use crate::held::Held;
 use crate::lasting::{Lasting, Privacy};
 use crate::manager::Manager;
 use crate::package::Id;
+use crate::page_actions::new_clipboard;
 use crate::popup_notice::Notice;
 use crate::popups::{Blocked, Popups};
 use crate::print::Printing;
@@ -50,12 +52,14 @@ use crate::sites::{Rule, Sites};
 use crate::sleep::Clock;
 use crate::strip::{Shown, Strip, Title};
 use crate::suggestions::Suggestions;
+use crate::switcher::Switcher;
 use crate::tab::{self, Asleep, Awake, Document, EXTENSION_SCHEME, Page, State, Tab, extension_of};
 use crate::tabs::{Closed, Group, GroupId, Placement, Tabs};
 use crate::usage_window::UsageWindow;
 use crate::visits::{Visit, Visits};
 use crate::web_tab::{WebTab, WebWindow};
-use crate::{error_page, extensions, inspector, menu, quirks, settings, sign_in, sleep};
+use crate::zooms::step;
+use crate::{error_page, extensions, floating, inspector, menu, quirks, settings, sign_in, sleep};
 
 /// What `sync` shows, and so what has to trigger it.
 const OBSERVED: [&str; 6] = [
@@ -96,7 +100,6 @@ const STOP: usize = 4;
 const SHIELD_OFF: usize = 5;
 const SHIELD_PREPARING: usize = 6;
 
-const ZOOM_STEP: f64 = 1.1;
 const PROGRESS_HEIGHT: f64 = 2.0;
 /// `WKNavigationAction.buttonNumber` for the middle button.
 const MIDDLE_BUTTON: NSInteger = 4;
@@ -147,8 +150,12 @@ pub struct Ivars {
     visits: Visits,
     bookmarks: Bookmarks,
     suggestions: Suggestions,
+    /// `None` while it is closed.
+    switcher: RefCell<Option<Retained<Switcher>>>,
     downloads: Retained<Downloads>,
     download_list: Retained<DownloadList>,
+    clipboard: Retained<NSPasteboard>,
+    dock: Dock,
 }
 
 define_class!(
@@ -178,6 +185,7 @@ define_class!(
                     Command::ToggleRule(Rule::ShowsAds) => self.blocking(&self.page()) == Status::On,
                     Command::ToggleRule(rule) => self.site_has(&self.page(), *rule),
                     Command::ToggleColumn => self.strip().is_column(),
+                    Command::ToggleFloating => self.floating_tab().is_some(),
                     Command::ToggleInspector => inspector::is_open(&self.page()),
                     Command::Bookmarks(action) => self.is_on_in_bookmarks(action),
                     _ => false,
@@ -255,6 +263,7 @@ define_class!(
         fn window_did_resize(&self, _notification: &NSNotification) {
             self.place_column();
             self.close_suggestions();
+            self.close_switcher();
         }
 
         #[unsafe(method(windowDidResignKey:))]
@@ -362,6 +371,7 @@ define_class!(
                 }
                 awake.document = Some(Document { can_return, is_error, edited: Vec::new(), blocked: Blocked::default() });
             });
+            self.zoom_as_its_site(page);
             self.count_visit(page);
         }
 
@@ -485,8 +495,14 @@ impl Browser {
         let ephemeral = config.is_some();
         let configuration = new_configuration(mtm);
         let proxy = config.as_ref().and_then(|config| config.proxy);
-        if ephemeral {
-            let store = unsafe { WKWebsiteDataStore::nonPersistentDataStore(mtm) };
+        if let Some(config) = &config {
+            let store = unsafe {
+                if config.keeps_data {
+                    WKWebsiteDataStore::defaultDataStore(mtm)
+                } else {
+                    WKWebsiteDataStore::nonPersistentDataStore(mtm)
+                }
+            };
             use_proxy(&store, proxy);
             unsafe { configuration.setWebsiteDataStore(&store) };
         }
@@ -558,6 +574,7 @@ impl Browser {
                 web: WebTab::new(&web),
                 privacy: Privacy::Normal,
                 state: State::Asleep(Asleep::at(None)),
+                seen: None,
             })),
             web,
             extensions,
@@ -578,8 +595,11 @@ impl Browser {
             visits: Visits::open(profile.as_deref()),
             bookmarks: Bookmarks::open(profile.as_deref(), ephemeral),
             suggestions: Suggestions::default(),
+            switcher: RefCell::default(),
             downloads: Downloads::new(downloads, mtm),
             download_list: DownloadList::new(mtm),
+            clipboard: new_clipboard(ephemeral),
+            dock: Dock::default(),
         });
         // SAFETY: the signature of NSObject's initializer.
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
@@ -730,6 +750,10 @@ impl Browser {
         &self.ivars().suggestions
     }
 
+    pub fn switcher(&self) -> &RefCell<Option<Retained<Switcher>>> {
+        &self.ivars().switcher
+    }
+
     pub fn address_field(&self) -> &AddressField {
         &self.ivars().address
     }
@@ -740,6 +764,19 @@ impl Browser {
 
     pub fn download_list(&self) -> &DownloadList {
         &self.ivars().download_list
+    }
+
+    /// Where the pages keep their data. In a person's run the extensions have theirs there too.
+    pub fn store(&self) -> Retained<WKWebsiteDataStore> {
+        unsafe { self.ivars().configuration.websiteDataStore() }
+    }
+
+    pub fn dock(&self) -> &Dock {
+        &self.ivars().dock
+    }
+
+    pub fn clipboard(&self) -> &NSPasteboard {
+        &self.ivars().clipboard
     }
 
     /// The row with the address, and after it the buttons of the extensions and the downloads.
@@ -847,7 +884,9 @@ impl Browser {
     /// Every change of order or of the tab in front goes through here: the one in front was in use until now.
     pub fn change_tabs<T>(&self, change: impl FnOnce(&mut Tabs<Tab>) -> T) -> T {
         let mut tabs = self.ivars().tabs.borrow_mut();
-        if let State::Awake(awake) = &mut tabs.active_mut().state {
+        let front = tabs.active_mut();
+        front.seen = Some(Instant::now());
+        if let State::Awake(awake) = &mut front.state {
             awake.used = Instant::now();
         }
         change(&mut tabs)
@@ -926,7 +965,14 @@ impl Browser {
             match command {
                 Command::Back => page.canGoBack(),
                 Command::Forward => page.canGoForward(),
-                Command::Reload => page.URL().is_some(),
+                Command::Reload
+                | Command::ReloadWithoutCache
+                | Command::CopyAddress
+                | Command::Share
+                | Command::StopSound(None) => page.URL().is_some(),
+                Command::ToggleFloating => page.URL().is_some() || self.floating_tab().is_some(),
+                Command::PasteAndGo => self.has_copied_text(),
+                Command::DuplicateTab(None) => self.can_duplicate(),
                 Command::Stop => page.isLoading(),
                 Command::Find
                 | Command::FindNext
@@ -934,7 +980,7 @@ impl Browser {
                 | Command::Print
                 | Command::ToggleInspector => page.URL().is_some(),
                 Command::ReopenTab => self.can_reopen(),
-                Command::SavePage => self.can_save_page(),
+                Command::SavePage | Command::ExportPdf => self.can_save_page(),
                 Command::Bookmarks(action) => self.can_act_on_bookmarks(action),
                 Command::ToggleRule(rule) => {
                     let waits =
@@ -949,6 +995,9 @@ impl Browser {
     pub fn run(&self, command: Command) -> Result<(), &'static str> {
         self.dismiss_sheet();
         self.close_suggestions();
+        if command != Command::SearchTabs {
+            self.close_switcher();
+        }
         let page = self.page();
         self.person_acted();
         let select = |index| {
@@ -970,11 +1019,14 @@ impl Browser {
             }
             Command::CloseTab(index) => self.close(index)?,
             Command::CloseActiveTab => self.close(self.tabs().1)?,
+            Command::DuplicateTab(index) => self.duplicate_tab(index)?,
+            Command::StopSound(index) => self.stop_sound(index)?,
             Command::ReopenTab => self.reopen_tab()?,
             Command::SelectTab(index) => select(index)?,
             Command::SelectLastTab => select(self.tabs().0.len() - 1)?,
             Command::NextTab => self.change_tabs(Tabs::select_next),
             Command::PreviousTab => self.change_tabs(Tabs::select_previous),
+            Command::SearchTabs => self.toggle_switcher()?,
             Command::MoveTab(index, to) => change(
                 &|tabs| tabs.move_tab(index, to),
                 "the tab does not go there",
@@ -1014,9 +1066,13 @@ impl Browser {
                 self.focus_page();
             }
             Command::EditAddress => self.ivars().address.edit(),
+            Command::CopyAddress => self.copy_address()?,
+            Command::PasteAndGo => self.paste_and_go()?,
+            Command::Share => self.share()?,
             Command::Back => drop(unsafe { page.goBack() }),
             Command::Forward => drop(unsafe { page.goForward() }),
             Command::Reload => drop(unsafe { page.reload() }),
+            Command::ReloadWithoutCache => drop(unsafe { page.reloadFromOrigin() }),
             Command::Stop => unsafe { page.stopLoading() },
             Command::ToggleRule(rule) => {
                 if !self.can_run(&command) {
@@ -1033,6 +1089,8 @@ impl Browser {
             }
             Command::OpenBlocked(index) => self.open_blocked(index)?,
             Command::AllowWindows => self.allow_windows()?,
+            Command::AskToClearData(site) => self.ask_to_clear_data(site),
+            Command::ClearData(site) => self.clear_data(site),
             Command::ShowSite => self
                 .ivars()
                 .site_panel
@@ -1040,13 +1098,14 @@ impl Browser {
             Command::ShowSettings => self.show_settings(),
             Command::ToggleColumn => self.toggle_column(),
             Command::Print => self.print(&page),
+            Command::ToggleFloating => self.toggle_floating(),
             Command::ToggleInspector => inspector::toggle(&page)?,
             Command::Find => self.open_finder()?,
             Command::FindNext => self.find(Step::Next)?,
             Command::FindPrevious => self.find(Step::Previous)?,
-            Command::ZoomIn => zoom(&page, ZOOM_STEP),
-            Command::ZoomOut => zoom(&page, 1.0 / ZOOM_STEP),
-            Command::ActualSize => unsafe { page.setPageZoom(1.0) },
+            Command::ZoomIn => self.set_zoom(&page, step(unsafe { page.pageZoom() }, true)),
+            Command::ZoomOut => self.set_zoom(&page, step(unsafe { page.pageZoom() }, false)),
+            Command::ActualSize => self.set_zoom(&page, 1.0),
             Command::ChooseExtension => self.choose_extension(),
             Command::InstallExtension(file) => self.install_extension(file)?,
             Command::ManageExtensions => self.show_manager(),
@@ -1059,6 +1118,7 @@ impl Browser {
             Command::ClearHistory(span) => self.clear_history(span),
             Command::ForgetPages(addresses) => self.forget_pages(&addresses),
             Command::SavePage => self.save_page()?,
+            Command::ExportPdf => self.export_pdf()?,
             Command::ShowDownloads => self.download_list().toggle(),
             Command::CancelDownload(id) => self.downloads().cancel(id)?,
             Command::ResumeDownload(id) => self.resume_download(id)?,
@@ -1216,10 +1276,12 @@ impl Browser {
     /// Not in the window yet.
     pub fn new_tab(&self, state: State, privacy: Privacy) -> Tab {
         let web = WebTab::new(&self.ivars().web);
+        let seen = matches!(state, State::Awake(_)).then(Instant::now);
         Tab {
             web,
             privacy,
             state,
+            seen,
         }
     }
 
@@ -1516,6 +1578,7 @@ impl Browser {
             self.tell_extensions();
         }
         iv.site_panel.refresh();
+        self.refresh_switcher();
         self.save_soon();
         self.watch_unused();
     }
@@ -1561,6 +1624,12 @@ impl Browser {
         self.window().makeFirstResponder(Some(&self.page()));
     }
 
+    pub fn page_on_screen(&self) -> NSRect {
+        let area = self.content();
+        let area = area.convertRect_toView(area.bounds(), None);
+        self.window().convertRectToScreen(area)
+    }
+
     pub fn page_size(&self) -> NSSize {
         self.content().bounds().size
     }
@@ -1592,7 +1661,7 @@ impl Browser {
         manager.show();
     }
 
-    fn settings_window(&self) -> Option<Retained<SettingsWindow>> {
+    pub fn settings_window(&self) -> Option<Retained<SettingsWindow>> {
         self.ivars().settings_window.borrow().clone()
     }
 
@@ -1610,6 +1679,12 @@ impl Browser {
     pub fn settings_changed(&self) {
         if let Some(window) = self.settings_window() {
             window.refresh();
+        }
+    }
+
+    pub fn site_data_changed(&self) {
+        if let Some(window) = self.settings_window() {
+            window.find_data();
         }
     }
 
@@ -1634,10 +1709,6 @@ impl Browser {
         let load = unsafe { page.loadSimulatedRequest_responseHTMLString(&request, &html) };
         self.awake(page, |awake| awake.failure = Some(load));
     }
-}
-
-fn zoom(page: &WKWebView, factor: f64) {
-    unsafe { page.setPageZoom((page.pageZoom() * factor).clamp(0.3, 5.0)) };
 }
 
 fn request(address: &Address) -> Result<Retained<NSURLRequest>, &'static str> {
@@ -1778,6 +1849,7 @@ fn new_page(
         }
         configuration.setUserContentController(&controller);
         inspector::allow(configuration);
+        floating::allow(configuration);
         let page =
             WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), frame, configuration);
         page.setAutoresizingMask(

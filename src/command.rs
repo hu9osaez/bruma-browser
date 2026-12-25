@@ -15,12 +15,18 @@ pub enum Command {
     NewPrivateTab(Option<Address>),
     CloseTab(usize),
     CloseActiveTab,
+    /// Opens another one like it. `None` is the one in front.
+    DuplicateTab(Option<usize>),
+    /// What plays in it, video included. `None` is the one in front.
+    StopSound(Option<usize>),
     /// The last one that was closed.
     ReopenTab,
     SelectTab(usize),
     SelectLastTab,
     NextTab,
     PreviousTab,
+    /// Opens the panel that looks for an open tab, or closes it.
+    SearchTabs,
     MoveTab(usize, Place),
     /// Puts the tab in a new group.
     GroupTab(usize),
@@ -41,9 +47,17 @@ pub enum Command {
     CloseGroup(GroupId),
     Go(Address),
     EditAddress,
+    /// Without what only follows people.
+    CopyAddress,
+    /// Goes to the address in the clipboard, or looks for the text.
+    PasteAndGo,
+    /// Opens the list of macOS with where the address can go.
+    Share,
     Back,
     Forward,
     Reload,
+    /// Asks the server for everything again.
+    ReloadWithoutCache,
     Stop,
     /// For the site of the page in front.
     ToggleRule(Rule),
@@ -55,12 +69,17 @@ pub enum Command {
     OpenBlocked(usize),
     /// Lets the site in front open windows from now on.
     AllowWindows,
+    /// What it keeps on this Mac. `None` is every site. Asks first.
+    AskToClearData(Option<String>),
+    ClearData(Option<String>),
     /// Opens the panel with the rules of the site in front, or closes it.
     ShowSite,
     ShowSettings,
     /// Puts the tabs in a column at the side of the page, or back over the address.
     ToggleColumn,
     Print,
+    /// Makes the video of the page in front float over the other windows, or takes back the one that floats.
+    ToggleFloating,
     /// Opens the web inspector of the page in front, or closes it.
     ToggleInspector,
     /// Opens the bar that looks for a text in the page.
@@ -90,6 +109,7 @@ pub enum Command {
     ForgetPages(Vec<String>),
     /// Downloads what the tab shows.
     SavePage,
+    ExportPdf,
     /// Opens the list, or closes it.
     ShowDownloads,
     CancelDownload(usize),
@@ -128,6 +148,12 @@ pub enum Request {
     History(String),
     /// What there is of the bookmarks, after doing something with them.
     Bookmarks(String),
+    /// The sites that keep something on this Mac.
+    SiteData,
+    /// The text that was copied. With one here, copies it first. The person's clipboard is another.
+    Clipboard(String),
+    /// The menu of the address while somebody edits it, or what one of its items does.
+    AddressMenu(Option<String>),
     /// The same as the signal of the system, which cannot be provoked without root.
     Pressure,
     Js(String),
@@ -173,9 +199,9 @@ pub enum Request {
     },
     /// Enters full screen, or leaves it.
     FullScreen,
-    /// Each letter in the address bar, where the cursor is or in the place of the address.
+    /// Each letter in the panel that looks for a tab. Without it in the address bar, where the cursor is or in the place of the address.
     Type(String),
-    /// A key pressed in the window with the history or the consumption, or in the one of the browser when they are closed.
+    /// A key pressed in the window with the history or the consumption or in the panel that looks for a tab, or in the window of the browser when they are closed.
     Key {
         key: Key,
         command: bool,
@@ -214,6 +240,9 @@ impl Request {
             "close-usage" => Ok(Self::CloseUsage),
             "history" => Ok(Self::History(rest.into())),
             "bookmarks" => Ok(Self::Bookmarks(rest.into())),
+            "site-data" => Ok(Self::SiteData),
+            "clipboard" => Ok(Self::Clipboard(rest.into())),
+            "address-menu" => Ok(Self::AddressMenu((!rest.is_empty()).then(|| rest.into()))),
             "pressure" => Ok(Self::Pressure),
             "js" => Ok(Self::Js(rest.into())),
             "popup" => Ok(Self::Popup(rest.into())),
@@ -303,6 +332,11 @@ fn parse_command(text: &str) -> Result<Command, String> {
     let words = || argument.splitn(3, ' ');
     let number = |index| words().nth(index).and_then(|word| word.parse().ok());
     let tab = || number(0).ok_or(format!("{name} <index>"));
+    let tab_or_front = || match argument {
+        "" => Ok(None),
+        _ => tab().map(Some),
+    };
+    let site_or_all = || (!argument.is_empty()).then(|| argument.into());
     let group = |index| {
         let id = words().nth(index).and_then(|word| word.parse().ok());
         id.ok_or(format!("{name} needs the number of a group"))
@@ -313,10 +347,13 @@ fn parse_command(text: &str) -> Result<Command, String> {
         "new-tab" => Command::NewTab(Address::from_typed(argument)),
         "new-private-tab" => Command::NewPrivateTab(Address::from_typed(argument)),
         "close-tab" => Command::CloseActiveTab,
+        "duplicate-tab" => Command::DuplicateTab(tab_or_front()?),
+        "stop-sound" => Command::StopSound(tab_or_front()?),
         "reopen-tab" => Command::ReopenTab,
         "select-tab" => Command::SelectTab(tab()?),
         "next-tab" => Command::NextTab,
         "previous-tab" => Command::PreviousTab,
+        "search-tabs" => Command::SearchTabs,
         "move-tab" => Command::MoveTab(
             tab()?,
             Place {
@@ -344,9 +381,13 @@ fn parse_command(text: &str) -> Result<Command, String> {
         "ungroup" => Command::Ungroup(group(0)?),
         "close-group" => Command::CloseGroup(group(0)?),
         "go" => Command::Go(Address::from_typed(argument).ok_or("go <address>")?),
+        "copy-address" => Command::CopyAddress,
+        "paste-and-go" => Command::PasteAndGo,
+        "share" => Command::Share,
         "back" => Command::Back,
         "forward" => Command::Forward,
         "reload" => Command::Reload,
+        "reload-without-cache" => Command::ReloadWithoutCache,
         "stop" => Command::Stop,
         "toggle-rule" => {
             let rule = words().next().and_then(Rule::named);
@@ -361,15 +402,20 @@ fn parse_command(text: &str) -> Result<Command, String> {
         "forget-site" if !argument.is_empty() => Command::ForgetSite(argument.into()),
         "open-blocked" => Command::OpenBlocked(tab()?),
         "allow-windows" => Command::AllowWindows,
+        "ask-to-clear-data" => Command::AskToClearData(site_or_all()),
+        "clear-data" => Command::ClearData(site_or_all()),
         "show-site" => Command::ShowSite,
         "show-settings" => Command::ShowSettings,
         "toggle-column" => Command::ToggleColumn,
         "print" => Command::Print,
+        "toggle-floating" => Command::ToggleFloating,
         "toggle-inspector" => Command::ToggleInspector,
         "find" => Command::Find,
         "find-next" => Command::FindNext,
         "find-previous" => Command::FindPrevious,
         "zoom-in" => Command::ZoomIn,
+        "zoom-out" => Command::ZoomOut,
+        "actual-size" => Command::ActualSize,
         "install-extension" if !argument.is_empty() => Command::InstallExtension(argument.into()),
         "manage-extensions" => Command::ManageExtensions,
         "toggle-extension" => Command::ToggleExtension(extension()?),
@@ -385,6 +431,7 @@ fn parse_command(text: &str) -> Result<Command, String> {
         }),
         "forget-page" if !argument.is_empty() => Command::ForgetPages(vec![argument.into()]),
         "save-page" => Command::SavePage,
+        "export-pdf" => Command::ExportPdf,
         "show-downloads" => Command::ShowDownloads,
         "cancel-download" => Command::CancelDownload(download()?),
         "resume-download" => Command::ResumeDownload(download()?),
@@ -448,6 +495,16 @@ mod tests {
             (&remove, Request::Do(Command::RemoveExtension(extension()))),
             (&press, Request::Do(Command::PressExtension(extension()))),
             ("do reopen-tab", Request::Do(Command::ReopenTab)),
+            ("do duplicate-tab", Request::Do(Command::DuplicateTab(None))),
+            ("do stop-sound 2", Request::Do(Command::StopSound(Some(2)))),
+            ("site-data", Request::SiteData),
+            (
+                "do clear-data a.test",
+                Request::Do(Command::ClearData(Some("a.test".into()))),
+            ),
+            ("do clear-data", Request::Do(Command::ClearData(None))),
+            ("clipboard a b", Request::Clipboard("a b".into())),
+            ("address-menu", Request::AddressMenu(None)),
             ("usage", Request::Usage),
             ("do show-usage", Request::Do(Command::ShowUsage)),
             ("do sleep-tab 1", Request::Do(Command::SleepTab(1))),
@@ -548,6 +605,7 @@ mod tests {
             "do fly",
             "do select-tab x",
             "do sleep-tab",
+            "do duplicate-tab x",
             "do move-tab 1",
             "do move-tab 1 2 x",
             "do join-group 1",

@@ -46,6 +46,8 @@ pub struct Config {
     pub extensions: Option<PathBuf>,
     /// Folder for what the run keeps for the next one. Without one it keeps nothing.
     pub profile: Option<PathBuf>,
+    /// Whether the pages keep their data in the home folder, where extensions have theirs, as in a person's run.
+    pub keeps_data: bool,
 }
 
 impl Config {
@@ -62,6 +64,8 @@ impl Config {
                     .collect::<Option<_>>()?,
             })
         };
+        // Nobody runs this on the real home folder.
+        let has_own_home = env::var_os("CFFIXED_USER_HOME").is_some();
         Some(Self {
             proxy: match config.get("proxy") {
                 Some(port) => Some(port.as_u64()?.try_into().ok()?),
@@ -76,10 +80,8 @@ impl Config {
                 None => None,
             },
             extensions: match config.get("extensions") {
-                // WebKit keeps their data in the home folder, and nobody runs this on the real one.
-                Some(folder) if env::var_os("CFFIXED_USER_HOME").is_some() => {
-                    Some(folder.as_str()?.into())
-                }
+                // WebKit keeps their data in the home folder.
+                Some(folder) if has_own_home => Some(folder.as_str()?.into()),
                 Some(_) => return None,
                 None => None,
             },
@@ -87,6 +89,7 @@ impl Config {
                 Some(folder) => Some(folder.as_str()?.into()),
                 None => None,
             },
+            keeps_data: has_own_home && config["keeps_data"] == true,
         })
     }
 }
@@ -167,6 +170,18 @@ fn answer_line(browser: &Browser, line: &str, reply: mpsc::Sender<Value>) {
         }
         Ok(Request::History(text)) => history(browser, &text),
         Ok(Request::Bookmarks(text)) => bookmark_automation::answer(browser, &text),
+        Ok(Request::SiteData) => {
+            return browser.find_data_sites(move |sites| {
+                let _ = reply.send(json!({ "sites": sites }));
+            });
+        }
+        Ok(Request::Clipboard(text)) => {
+            if !text.is_empty() {
+                browser.copy(&NSString::from_str(&text));
+            }
+            json!({ "text": browser.copied_text().map(|text| text.to_string()) })
+        }
+        Ok(Request::AddressMenu(title)) => address_menu(browser, title.as_deref()),
         Ok(Request::Pressure) => {
             browser.memory_is_low();
             json!({ "ok": true })
@@ -324,7 +339,7 @@ fn press(browser: &Browser, key: Key, command: bool) {
     let usage = usage.filter(|window| window.isVisible());
     let marks = browser.bookmarks().window.borrow().clone();
     let marks = marks.map(|marks| marks.window().retain());
-    let window = history.or(usage).or(marks);
+    let window = browser.switcher_window().or(history).or(usage).or(marks);
     let window = window.unwrap_or_else(|| browser.window().retain());
     let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
         NSEventType::KeyDown,
@@ -352,16 +367,40 @@ fn press(browser: &Browser, key: Key, command: bool) {
 }
 
 fn type_text(browser: &Browser, text: &str) {
-    if browser.address_editor().is_none() {
+    let switcher = browser.switcher_window();
+    let editor = switcher.and_then(|window| window.firstResponder()?.downcast().ok());
+    if editor.is_none() && browser.address_editor().is_none() {
         browser.address_field().edit();
     }
-    let editor = browser.address_editor().expect("the address has the focus");
+    let editor = editor.or_else(|| browser.address_editor());
+    let editor = editor.expect("the panel or the address has the focus");
     let here = NSRange::new(NSNotFound as usize, 0);
     for letter in text.chars() {
         // SAFETY: the method takes a string.
         unsafe {
             editor.insertText_replacementRange(&NSString::from_str(&letter.to_string()), here)
         };
+    }
+}
+
+fn address_menu(browser: &Browser, title: Option<&str>) -> Value {
+    browser.address_field().edit();
+    let editor = browser.address_editor().expect("the address has the focus");
+    let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+        NSEventType::RightMouseDown,
+        editor.convertPoint_toView(NSPoint::new(4.0, 4.0), None),
+        flags(false),
+        NSProcessInfo::processInfo().systemUptime(),
+        browser.window().windowNumber(),
+        None,
+        0,
+        1,
+        1.0,
+    )
+    .expect("a mouse event");
+    match editor.menuForEvent(&event) {
+        Some(menu) => strip_automation::use_menu(&menu, title),
+        None => json!({ "error": "no menu there" }),
     }
 }
 
@@ -380,6 +419,16 @@ fn typing(browser: &Browser) -> Value {
         "selected": selected.to_string(),
         "suggestions": pages.collect::<Value>(),
         "row": row,
+    })
+}
+
+/// The panel that looks for a tab. Null while it is closed.
+fn switcher(browser: &Browser) -> Value {
+    let shown = browser.switcher().borrow().as_ref().map(|it| it.shown());
+    shown.map_or(Value::Null, |(rows, row)| {
+        let rows = rows.into_iter();
+        let rows = rows.map(|row| json!({ "title": row.title, "url": row.address }));
+        json!({ "tabs": rows.collect::<Value>(), "row": row })
     })
 }
 
@@ -469,6 +518,11 @@ fn state(browser: &Browser) -> Value {
         "downloads": downloads,
         "dialog": dialog,
         "fullScreen": browser.window().styleMask().contains(NSWindowStyleMask::FullScreen),
+        "switcher": switcher(browser),
+        "zoom": unsafe { page.pageZoom() },
+        "settings": browser.settings_window().filter(|window| window.window().isVisible()).map(|window| json!({ "dataSites": window.data_sites() })),
+        "floating": browser.floating_tab().map(|(index, _)| index),
+        "dock": browser.dock().shown().map(|dock| json!({ "running": dock.running, "percent": dock.percent })),
         "covered": browser.window().attachedSheet().is_some(),
         "finding": browser.finder().is_open(),
         "foundNothing": browser.finder().found_nothing(),

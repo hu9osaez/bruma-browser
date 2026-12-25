@@ -56,6 +56,12 @@ impl Strip {
             self.offer_groups(&menu, index, &shown);
             menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
         }
+        let duplicate = Command::DuplicateTab(Some(index));
+        self.offer(&menu, "Duplicar pestaña", duplicate);
+        if !shown.tabs[index].asleep {
+            let stop = Command::StopSound(Some(index));
+            self.offer(&menu, "Detener sonido y video", stop);
+        }
         self.offer(&menu, "Cerrar pestaña", Command::CloseTab(index));
         menu
     }

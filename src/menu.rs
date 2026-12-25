@@ -68,6 +68,7 @@ static MENUS: &[(&str, &[Entry])] = &[
             ),
             Run("Abrir dirección…", CMD, "l", Command::EditAddress),
             Separator,
+            Run("Duplicar pestaña", NONE, "", Command::DuplicateTab(None)),
             Run("Cerrar pestaña", CMD, "w", Command::CloseActiveTab),
             Run(
                 "Reabrir pestaña cerrada",
@@ -78,6 +79,8 @@ static MENUS: &[(&str, &[Entry])] = &[
             Send("Cerrar ventana", CMD_SHIFT, "W", c"performClose:"),
             Separator,
             Run("Guardar página…", CMD, "s", Command::SavePage),
+            Run("Exportar como PDF", NONE, "", Command::ExportPdf),
+            Run("Compartir…", NONE, "", Command::Share),
             Run("Imprimir…", CMD, "p", Command::Print),
         ],
     ),
@@ -89,7 +92,9 @@ static MENUS: &[(&str, &[Entry])] = &[
             Separator,
             Send("Cortar", CMD, "x", c"cut:"),
             Send("Copiar", CMD, "c", c"copy:"),
+            Run("Copiar dirección", CMD_SHIFT, "C", Command::CopyAddress),
             Send("Pegar", CMD, "v", c"paste:"),
+            Run("Pegar e ir", NONE, "", Command::PasteAndGo),
             Send(
                 "Pegar con el mismo estilo",
                 CMD_OPTION.union(Keys::Shift),
@@ -108,6 +113,12 @@ static MENUS: &[(&str, &[Entry])] = &[
         "Visualización",
         &[
             Run("Recargar", CMD, "r", Command::Reload),
+            Run(
+                "Recargar sin caché",
+                CMD_OPTION,
+                "r",
+                Command::ReloadWithoutCache,
+            ),
             Run("Detener", CMD, ".", Command::Stop),
             Separator,
             Run(
@@ -136,6 +147,8 @@ static MENUS: &[(&str, &[Entry])] = &[
             ),
             Separator,
             Run("Pestañas al costado", NONE, "", Command::ToggleColumn),
+            Run("Video flotante", CMD_SHIFT, "P", Command::ToggleFloating),
+            Run("Detener sonido y video", NONE, "", Command::StopSound(None)),
             Run("Inspector web", CMD_OPTION, "i", Command::ToggleInspector),
             Separator,
             Run("Tamaño real", CMD, "0", Command::ActualSize),
@@ -154,6 +167,12 @@ static MENUS: &[(&str, &[Entry])] = &[
             Separator,
             Run("Mostrar todo el historial", CMD, "y", Command::ShowHistory),
             Run("Borrar historial…", NONE, "", Command::AskToClearHistory),
+            Run(
+                "Borrar datos de los sitios…",
+                NONE,
+                "",
+                Command::AskToClearData(None),
+            ),
         ],
     ),
     (
@@ -217,6 +236,7 @@ static MENUS: &[(&str, &[Entry])] = &[
                 "\u{19}",
                 Command::PreviousTab,
             ),
+            Run("Buscar pestaña…", CMD, "k", Command::SearchTabs),
             Run("Descargas", CMD_OPTION, "l", Command::ShowDownloads),
             Run("Consumo", CMD_CTRL, "u", Command::ShowUsage),
             Hidden(CMD, "1", Command::SelectTab(0)),
@@ -241,6 +261,20 @@ pub fn command(tag: NSInteger) -> Option<&'static Command> {
         Run(.., command) | Hidden(.., command) => Some(command),
         Send(..) | Separator => None,
     }
+}
+
+/// The item that runs `command`, for another menu.
+pub fn again(
+    command: &Command,
+    target: &AnyObject,
+    mtm: MainThreadMarker,
+) -> Option<Retained<NSMenuItem>> {
+    let mut entries = MENUS.iter().flat_map(|(_, entries)| *entries);
+    let tag = entries.position(|entry| matches!(entry, Run(.., own) if own == command))?;
+    let entry = MENUS.iter().flat_map(|(_, entries)| *entries).nth(tag)?;
+    let item = item(entry, tag as NSInteger, target, mtm);
+    item.setKeyEquivalent(&NSString::new());
+    Some(item)
 }
 
 /// Items with a command send `runMenuItem:` to `target`.

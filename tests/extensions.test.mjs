@@ -108,6 +108,13 @@ test('Extensions', { concurrency: 3 }, async t => {
       app = await again(); await app.loaded('http://a.test/'); assert.equal((await app.state()).dialog, null); assert.equal((await only(app)).id, id); assert.equal(await mark(app), '1.0', 'it is there for the first page');
       await press(app, id); assert.equal(await popup(app, 'return (await chrome.storage.local.get("mark")).mark'), 'kept');
     }),
+    check('keeps its data when the person deletes the one of all sites', async app => {
+      const databases = 'return (await indexedDB.databases()).map(d => d.name).join()', make = 'await new Promise(ok => { const q = indexedDB.open("notes"); q.onsuccess = () => { q.result.close(); ok(); }; }); localStorage.setItem("mark", "kept"); return 1';
+      const { id } = await install(app, zip('1.0')); await press(app, id); await popup(app, make); await app.js('localStorage.setItem("mark", "gone"); document.cookie = "a=1; max-age=999"; 0');
+      const sites = async () => (await app.send('site-data')).sites; await until('the data of the site', async () => (await sites()).join() === 'a.test');
+      await app.send('do clear-data'); await until('nothing', async () => !(await sites()).length); await app.send('close-popup'); await visit(app, 'a.test'); assert.equal(await app.js('localStorage.getItem("mark") + document.cookie'), 'null');
+      await press(app, id); assert.equal(await popup(app, databases), 'notes'); assert.equal(await popup(app, 'return localStorage.getItem("mark")'), 'kept');
+    }, { keeps_data: true }),
     check('hears only once that it was installed', async app => {
       // WebKit takes what loads in its first seconds for something that was there before.
       await sleep(6000); const { id } = await install(app, zip('1.0')); const installs = async () => { await until('pop-up', async () => { await app.send('close-popup'); await press(app, id); return await popup(app, 'return 1').catch(() => ''); }); await sleep(500); return popup(app, 'return (await chrome.storage.local.get("installs")).installs'); };

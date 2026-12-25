@@ -32,6 +32,8 @@ pub struct Tab {
     /// The one of its page, that it keeps while it sleeps.
     pub privacy: Privacy,
     pub state: State,
+    /// When it was last in front, or opened. `None` for one of the last time that nobody has seen yet.
+    pub seen: Option<Instant>,
 }
 
 #[derive(Clone)]

@@ -15,6 +15,7 @@ use crate::private_notice::PrivateNotice;
 use crate::sites::Sites;
 use crate::tab::Tab;
 use crate::tabs::Placement;
+use crate::zooms::Zooms;
 
 /// What `Browser` keeps for the private tabs.
 pub struct Private {
@@ -31,6 +32,7 @@ struct Shared {
     configuration: Retained<WKWebViewConfiguration>,
     /// It starts as what the person decided for the other tabs.
     sites: Sites,
+    zooms: Zooms,
 }
 
 impl Private {
@@ -65,6 +67,7 @@ impl Browser {
         private.shared.replace(Some(Shared {
             configuration: configuration.clone(),
             sites: self.settings().now().sites.clone().into_inner(),
+            zooms: self.settings().now().zooms.clone().into_inner(),
         }));
         configuration
     }
@@ -131,6 +134,27 @@ impl Browser {
             && (is_for_private || shared.sites.agree(&before, site))
         {
             change(&mut shared.sites);
+        }
+    }
+
+    pub fn zoom_of(&self, privacy: Privacy, site: &str) -> f64 {
+        if privacy == Privacy::Private
+            && let Some(shared) = &*self.private().shared.borrow()
+        {
+            return shared.zooms.of(site);
+        }
+        self.settings().now().zooms.of(site)
+    }
+
+    /// The private tabs start with the sizes of the others, and what the person changes there ends with them.
+    pub fn decide_zoom(&self, privacy: Privacy, change: &dyn Fn(&mut Zooms)) {
+        let mut after = self.settings().now().zooms.clone().into_inner();
+        change(&mut after);
+        if let Some(after) = privacy.lasting(after) {
+            self.settings().change(|now| now.zooms = after);
+        }
+        if let Some(shared) = &mut *self.private().shared.borrow_mut() {
+            change(&mut shared.zooms);
         }
     }
 

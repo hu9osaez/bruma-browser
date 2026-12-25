@@ -1,6 +1,7 @@
 //! The window with the settings, in sections. It only shows them: what its controls do are commands of the browser.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
+use std::collections::BTreeSet;
 use std::time::Duration;
 
 use objc2::rc::Retained;
@@ -37,8 +38,20 @@ pub struct Ivars {
     places: RefCell<Vec<Retained<NSButton>>>,
     /// How long an unused tab waits to sleep. Its items have the seconds as their tags, and the last one has none.
     sleep: Retained<NSPopUpButton>,
-    /// The sites in the list, with a box for each one of `Rule::SWITCHES`.
-    rows: RefCell<Vec<(String, Vec<Retained<NSButton>>)>>,
+    rows: RefCell<Vec<Row>>,
+    /// The sites that keep something on this Mac.
+    data: Retained<NSPopUpButton>,
+    /// What deletes it, from the one chosen there and from all.
+    clear: OnceCell<[Retained<NSButton>; 2]>,
+}
+
+/// A site in the list.
+#[derive(Clone)]
+struct Row {
+    site: String,
+    /// One for each one of `Rule::SWITCHES`.
+    boxes: Vec<Retained<NSButton>>,
+    zoom: Retained<NSTextField>,
 }
 
 define_class!(
@@ -77,6 +90,18 @@ define_class!(
                 self.run(Command::ForgetSite(site.to_string()));
             }
         }
+
+        #[unsafe(method(clearOne:))]
+        fn clear_one(&self, _button: &NSButton) {
+            if let Some(site) = self.ivars().data.titleOfSelectedItem() {
+                self.run(Command::AskToClearData(Some(site.to_string())));
+            }
+        }
+
+        #[unsafe(method(clearAll:))]
+        fn clear_all(&self, _button: &NSButton) {
+            self.run(Command::AskToClearData(None));
+        }
     }
 );
 
@@ -113,6 +138,8 @@ impl SettingsWindow {
             places: RefCell::default(),
             sleep: NSPopUpButton::new(mtm),
             rows: RefCell::default(),
+            data: NSPopUpButton::new(mtm),
+            clear: OnceCell::new(),
         });
         // SAFETY: the signature of NSObject's initializer.
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
@@ -174,11 +201,15 @@ impl SettingsWindow {
     }
 
     pub fn show(&self) {
-        if !self.window().isVisible() {
+        let was_closed = !self.window().isVisible();
+        if was_closed {
             self.ivars().rows.take();
             self.rebuild();
         }
         self.window().makeKeyAndOrderFront(None);
+        if was_closed {
+            self.find_data();
+        }
     }
 
     /// Shows the rules as they are now. A closed window does it when it opens.
@@ -187,11 +218,11 @@ impl SettingsWindow {
             return;
         }
         // A box that takes away the last rule of its site leaves the site there, or nobody could change their mind.
-        let names = self.ivars().browser.settings().now().sites.names();
+        let names = self.names();
         let rows = self.ivars().rows.borrow().clone();
         if names
             .iter()
-            .all(|name| rows.iter().any(|(site, _)| site == name))
+            .all(|name| rows.iter().any(|row| row.site == *name))
         {
             self.show_choices();
         } else {
@@ -204,10 +235,18 @@ impl SettingsWindow {
         self.ivars()
             .rows
             .borrow_mut()
-            .retain(|(own, _)| own != site);
+            .retain(|row| row.site != site);
         if self.window().isVisible() {
             self.rebuild();
         }
+    }
+
+    /// The sites with something of their own.
+    fn names(&self) -> BTreeSet<String> {
+        let settings = self.ivars().browser.settings().now();
+        let mut names = settings.sites.names();
+        names.extend(settings.zooms.pairs().keys().cloned());
+        names
     }
 
     fn has_column(&self) -> bool {
@@ -223,11 +262,15 @@ impl SettingsWindow {
         let seconds = idle.map_or(NEVER, |idle| idle.as_secs());
         self.ivars().sleep.selectItemWithTag(seconds as NSInteger);
         let rows = self.ivars().rows.borrow().clone();
-        for (site, boxes) in &rows {
+        for Row { site, boxes, zoom } in &rows {
             for (one, rule) in boxes.iter().zip(Rule::SWITCHES) {
                 let on = is_on(&self.ivars().browser.settings().now().sites, site, rule);
                 one.setState(state(on));
             }
+            let size = self.ivars().browser.settings().now().zooms.of(site);
+            zoom.setHidden(size == 1.0);
+            let size = format!("Tamaño: {:.0} %", size * 100.0);
+            zoom.setStringValue(&NSString::from_str(&size));
         }
     }
 
@@ -237,8 +280,8 @@ impl SettingsWindow {
             old.removeFromSuperview();
         }
         self.add_places();
-        let mut names = iv.browser.settings().now().sites.names();
-        names.extend(iv.rows.take().into_iter().map(|(site, _)| site));
+        let mut names = self.names();
+        names.extend(iv.rows.take().into_iter().map(|row| row.site));
         self.add_heading(
             "Sitios",
             if names.is_empty() {
@@ -247,13 +290,12 @@ impl SettingsWindow {
                 "Lo que decidiste para cada sitio y sus subdominios."
             },
         );
-        let rows = names.into_iter().map(|site| {
-            let boxes = self.add_site(&site);
-            (site, boxes)
-        });
+        let rows = names.into_iter().map(|site| self.add_site(site));
         let rows = rows.collect();
         iv.rows.replace(rows);
         self.show_choices();
+        self.end_section();
+        self.add_data();
         if !QUIRKS.is_empty() {
             self.end_section();
             self.add_heading(
@@ -299,6 +341,80 @@ impl SettingsWindow {
         self.end_section();
     }
 
+    fn add_data(&self) {
+        let iv = self.ivars();
+        self.add_heading(
+            "Datos de los sitios",
+            "Las cookies, lo que cada sitio guarda en este Mac y las copias de sus archivos.",
+        );
+        let clear = iv.clear.get_or_init(|| {
+            let button = |title: &str, action| {
+                let title = NSString::from_str(title);
+                // SAFETY: `SettingsWindow` implements both actions.
+                unsafe {
+                    NSButton::buttonWithTitle_target_action(
+                        &title,
+                        Some(self),
+                        Some(action),
+                        self.mtm(),
+                    )
+                }
+            };
+            let label = ns_string!("Sitio con datos en este Mac");
+            iv.data.setAccessibilityLabel(Some(label));
+            iv.data
+                .widthAnchor()
+                .constraintEqualToConstant(230.0)
+                .setActive(true);
+            [
+                button("Borrar sus datos…", sel!(clearOne:)),
+                button("Borrar los de todos…", sel!(clearAll:)),
+            ]
+        });
+        let row = NSStackView::new(self.mtm());
+        row.addView_inGravity(&iv.data, NSStackViewGravity::Leading);
+        row.addView_inGravity(&clear[0], NSStackViewGravity::Leading);
+        row.addView_inGravity(&clear[1], NSStackViewGravity::Trailing);
+        self.add(&row);
+    }
+
+    /// Asks WebKit, which answers later. A closed window does it when it opens.
+    pub fn find_data(&self) {
+        if self.window().isVisible() {
+            let this = self.retain();
+            let browser = &self.ivars().browser;
+            browser.find_data_sites(move |sites| this.show_data(&sites));
+        }
+    }
+
+    /// The sites that a person can choose there.
+    pub fn data_sites(&self) -> Vec<String> {
+        let titles = self.ivars().data.itemTitles();
+        titles.iter().map(|title| title.to_string()).collect()
+    }
+
+    fn show_data(&self, sites: &[String]) {
+        let data = &self.ivars().data;
+        let chosen = data.titleOfSelectedItem();
+        data.removeAllItems();
+        for site in sites {
+            data.addItemWithTitle(&NSString::from_str(site));
+        }
+        if let Some(chosen) = chosen
+            && data.indexOfItemWithTitle(&chosen) >= 0
+        {
+            data.selectItemWithTitle(&chosen);
+        }
+        let has_any = !sites.is_empty();
+        if !has_any {
+            data.addItemWithTitle(ns_string!("Ningún sitio tiene datos"));
+        }
+        data.setEnabled(has_any);
+        for button in self.ivars().clear.get().into_iter().flatten() {
+            button.setEnabled(has_any);
+        }
+    }
+
     fn end_section(&self) {
         let list = &self.ivars().list;
         if let Some(last) = list.arrangedSubviews().lastObject() {
@@ -315,9 +431,9 @@ impl SettingsWindow {
         self.add(&column(&[&name, &text], self));
     }
 
-    fn add_site(&self, site: &str) -> Vec<Retained<NSButton>> {
+    fn add_site(&self, site: String) -> Row {
         let mtm = self.mtm();
-        let id = NSString::from_str(site);
+        let id = NSString::from_str(&site);
         let name = NSTextField::labelWithString(&id, mtm);
         name.setLineBreakMode(NSLineBreakMode::ByTruncatingMiddle);
         name.setFont(Some(
@@ -327,6 +443,11 @@ impl SettingsWindow {
             NSLayoutPriorityDefaultLow,
             NSLayoutConstraintOrientation::Horizontal,
         );
+        let zoom = small_text(120.0, mtm);
+        let first = NSStackView::new(mtm);
+        first.setAlignment(NSLayoutAttribute::FirstBaseline);
+        first.addArrangedSubview(&name);
+        first.addArrangedSubview(&zoom);
         let line = NSStackView::new(mtm);
         line.setSpacing(14.0);
         let boxes = Rule::SWITCHES.iter().enumerate().map(|(index, rule)| {
@@ -365,10 +486,10 @@ impl SettingsWindow {
         let label = format!("Quitar {site}");
         remove.setAccessibilityLabel(Some(&NSString::from_str(&label)));
         let row = NSStackView::new(mtm);
-        row.addView_inGravity(&column(&[&name, &line], self), NSStackViewGravity::Leading);
+        row.addView_inGravity(&column(&[&first, &line], self), NSStackViewGravity::Leading);
         row.addView_inGravity(&remove, NSStackViewGravity::Trailing);
         self.add(&row);
-        boxes
+        Row { site, boxes, zoom }
     }
 
     fn add_quirk(&self, quirk: &Quirk, today: Date) {

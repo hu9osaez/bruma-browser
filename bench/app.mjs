@@ -32,6 +32,7 @@ export async function until(what, check, ms = 30_000) {
 
 /** `config`: `proxy` is a local port that answers for every site. `blocking` is `{ store, lists }`: a folder for the compiled rules and the URLs of the filter lists.
  *  `profile` is a folder for what the run keeps for the next one, like its tabs.
+ *  `keeps_data` keeps the data of the pages next to the one of the extensions, as in a person's run. Only with `extensions`.
  *  `extensions` is a folder for the installed extensions. WebKit keeps their data under the home folder, so such a run gets a home of its own inside it. */
 export async function launch(config, ...urls) {
   const p = start(config, urls, ['pipe', 'pipe', 'inherit']), waiting = [];

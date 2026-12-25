@@ -1,0 +1,177 @@
+//! What a person does with a whole page or its tab: copies its address, shares it, keeps it as a PDF, makes another one
+//! like it or makes it quiet.
+
+use block2::RcBlock;
+use objc2::rc::Retained;
+use objc2::runtime::AnyObject;
+use objc2::{AllocAnyThread, Message};
+use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString, NSSharingServicePicker};
+use objc2_foundation::*;
+
+use crate::address::Address;
+use crate::blocker;
+use crate::browser::{Browser, NO_TAB};
+use crate::clean_address::clean;
+use crate::command::Command;
+use crate::dialogs::Question;
+use crate::tab::{self, Page, State};
+use crate::tabs::Placement;
+
+const NO_PAGE: &str = "no page in this tab";
+
+/// Where a run copies and pastes. An automated one never touches what the person has there.
+pub fn new_clipboard(ephemeral: bool) -> Retained<NSPasteboard> {
+    if ephemeral {
+        NSPasteboard::pasteboardWithUniqueName()
+    } else {
+        NSPasteboard::generalPasteboard()
+    }
+}
+
+impl Browser {
+    /// The address of the page in front, to give to somebody else.
+    fn address_to_give(&self) -> Result<Retained<NSString>, &'static str> {
+        let url = tab::url(&self.page());
+        if url.is_empty() {
+            return Err(NO_PAGE);
+        }
+        Ok(NSString::from_str(&clean(&url.to_string())))
+    }
+
+    pub fn copy_address(&self) -> Result<(), &'static str> {
+        let address = self.address_to_give()?;
+        self.copy(&address);
+        Ok(())
+    }
+
+    pub fn copy(&self, text: &NSString) {
+        self.clipboard().clearContents();
+        // SAFETY: a constant of AppKit.
+        let kind = unsafe { NSPasteboardTypeString };
+        self.clipboard().setString_forType(text, kind);
+    }
+
+    pub fn copied_text(&self) -> Option<Retained<NSString>> {
+        // SAFETY: a constant of AppKit.
+        self.clipboard()
+            .stringForType(unsafe { NSPasteboardTypeString })
+    }
+
+    /// Without reading it, which macOS may tell the person about.
+    pub fn has_copied_text(&self) -> bool {
+        // SAFETY: a constant of AppKit.
+        let kinds = NSArray::from_slice(&[unsafe { NSPasteboardTypeString }]);
+        self.clipboard().availableTypeFromArray(&kinds).is_some()
+    }
+
+    /// The same as typing the text in the address and pressing Return.
+    pub fn paste_and_go(&self) -> Result<(), &'static str> {
+        let text = self.copied_text().unwrap_or_default().to_string();
+        // The field has only one line.
+        let text = text.trim().replace(['\n', '\r'], " ");
+        let address = Address::from_typed(&text).ok_or("no text to paste")?;
+        self.run(Command::Go(address))
+    }
+
+    pub fn share(&self) -> Result<(), &'static str> {
+        let address = self.address_to_give()?;
+        let url = NSURL::URLWithString(&address).ok_or(NO_PAGE)?;
+        let items = NSArray::<AnyObject>::from_retained_slice(&[url.into()]);
+        // SAFETY: a URL can be shared.
+        let picker = unsafe {
+            NSSharingServicePicker::initWithItems(NSSharingServicePicker::alloc(), &items)
+        };
+        let field = self.address_field();
+        picker.showRelativeToRect_ofView_preferredEdge(field.bounds(), field, NSRectEdge::MinY);
+        Ok(())
+    }
+
+    /// All of it in one long page, next to the other downloads. One that is a PDF already is saved as it is.
+    pub fn export_pdf(&self) -> Result<(), &'static str> {
+        if !self.can_save_page() {
+            return Err("nothing to save");
+        }
+        let (this, page) = (self.retain(), self.page());
+        let asking = page.clone();
+        let answered = RcBlock::new(move |kind: *mut AnyObject, _error: *mut NSError| {
+            // SAFETY: WebKit passes a valid object or null.
+            let kind = unsafe { kind.as_ref() }.and_then(|kind| kind.downcast_ref::<NSString>());
+            if !kind.is_some_and(|kind| kind.to_string() == "application/pdf") {
+                this.make_pdf(&asking);
+            } else if this.page() == asking {
+                let _ = this.save_page();
+            }
+        });
+        let code = ns_string!("document.contentType");
+        unsafe { page.evaluateJavaScript_completionHandler(code, Some(&answered)) };
+        Ok(())
+    }
+
+    fn make_pdf(&self, page: &Page) {
+        let url = unsafe { page.URL() };
+        let title = unsafe { page.title() }.filter(|title| !title.is_empty());
+        let title = title.map(|title| title.to_string());
+        let name = title.or_else(|| blocker::site(url.as_deref()));
+        let name = format!("{}.pdf", name.as_deref().unwrap_or("Página"));
+        let (this, asking) = (self.retain(), page.clone());
+        let privacy = self.privacy_of(page);
+        let made = RcBlock::new(move |pdf: *mut NSData, _error: *mut NSError| {
+            // SAFETY: WebKit passes a valid object or null.
+            match unsafe { pdf.as_ref() } {
+                Some(pdf) => this.downloads().save(&name, pdf, url.clone(), privacy),
+                None => this.say_not_exported(&asking),
+            }
+        });
+        unsafe { page.createPDFWithConfiguration_completionHandler(None, &made) };
+    }
+
+    fn say_not_exported(&self, page: &Page) {
+        let question = Question {
+            title: "No se puede exportar esta página".into(),
+            detail: ns_string!("Prueba con Imprimir, que también puede guardar un PDF."),
+            accept: "Aceptar",
+            can_refuse: false,
+            field: None,
+        };
+        self.ask(page, question, |_| ());
+    }
+
+    fn index_or_front(&self, index: Option<usize>) -> usize {
+        index.unwrap_or_else(|| self.tabs().1)
+    }
+
+    pub fn can_duplicate(&self) -> bool {
+        let (tabs, front) = self.tabs();
+        tabs[front].asleep().has_address()
+    }
+
+    /// Another tab next to it with the same page, history and zoom. `None` is the one in front.
+    pub fn duplicate_tab(&self, index: Option<usize>) -> Result<(), &'static str> {
+        let index = self.index_or_front(index);
+        let (tab, privacy) = {
+            let tabs = self.tabs().0;
+            let own = tabs.get(index).ok_or(NO_TAB)?;
+            (own.asleep(), own.privacy)
+        };
+        if !tab.has_address() {
+            return Err(NO_PAGE);
+        }
+        let tab = self.new_tab(State::Asleep(tab), privacy);
+        self.change_tabs(|tabs| {
+            tabs.select(index);
+            tabs.open(tab, Placement::Front);
+        });
+        Ok(())
+    }
+
+    /// Everything that plays in the tab stops until somebody plays it again. `None` is the one in front.
+    pub fn stop_sound(&self, index: Option<usize>) -> Result<(), &'static str> {
+        let index = self.index_or_front(index);
+        let tabs = self.tabs().0;
+        // One that sleeps is quiet already.
+        if let Some(page) = tabs.get(index).ok_or(NO_TAB)?.page() {
+            unsafe { page.pauseAllMediaPlaybackWithCompletionHandler(None) };
+        }
+        Ok(())
+    }
+}
