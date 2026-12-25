@@ -17,6 +17,7 @@ mod extensions;
 mod file_name;
 mod filters;
 mod find;
+mod floating;
 mod group_editor;
 mod history;
 mod history_window;

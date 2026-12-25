@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
-import { launch, temporary, until } from '../bench/app.mjs';
+import { launch, sleep, temporary, until } from '../bench/app.mjs';
 import { listen } from '../bench/server.mjs';
 
 process.env.CFFIXED_USER_HOME = temporary('home');
@@ -11,8 +11,11 @@ process.env.CFFIXED_USER_HOME = temporary('home');
 const wav = Buffer.alloc(44 + 80_000, 128);
 wav.write('RIFF', 0); wav.writeUInt32LE(36 + 80_000, 4); wav.write('WAVEfmt ', 8); wav.writeUInt32LE(16, 16); wav.writeUInt16LE(1, 20); wav.writeUInt16LE(1, 22); wav.writeUInt32LE(8000, 24); wav.writeUInt32LE(8000, 28); wav.writeUInt16LE(1, 32); wav.writeUInt16LE(8, 34); wav.write('data', 36); wav.writeUInt32LE(80_000, 40);
 const pdf = Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R>>\n');
+/** Two seconds of one color, without sound. */
+const video = 'AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAM9bW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAB9AAAQAAAQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAox0cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAABAAAAAAAAB9AAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAACAAAAAgAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAAfQAABAAAABAAAAAAIEbWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAABAAAAAgABVxAAAAAAALWhkbHIAAAAAAAAAAHZpZGUAAAAAAAAAAAAAAABWaWRlb0hhbmRsZXIAAAABr21pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAAW9zdGJsAAAAv3N0c2QAAAAAAAAAAQAAAK9hdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAACAAIABIAAAASAAAAAAAAAABDExhdmMgbGlieDI2NAAAAAAAAAAAAAAAAAAAAAAAAAAAGP//AAAANWF2Y0MBZAAK/+EAGGdkAAqs2UlsBEAAAAMAQAAAAwEDxIllgAEABmjr4OSyLP34+AAAAAAQcGFzcAAAAAEAAAABAAAAFGJ0cnQAAAAAAAAA/AAAAAAAAAAYc3R0cwAAAAAAAAABAAAABAAAIAAAAAAUc3RzcwAAAAAAAAABAAAAAQAAAChjdHRzAAAAAAAAAAMAAAABAABAAAAAAAEAAIAAAAAAAgAAIAAAAAAcc3RzYwAAAAAAAAABAAAAAQAAAAQAAAABAAAAJHN0c3oAAAAAAAAAAAAAAAQAAAAbAAAADAAAAAwAAAAMAAAAFHN0Y28AAAAAAAAAAQAAA20AAAA9dWR0YQAAADVtZXRhAAAAAAAAACFoZGxyAAAAAAAAAABtZGlyYXBwbAAAAAAAAAAAAAAAAAhpbHN0AAAACGZyZWUAAABHbWRhdAAAABdliIQAFf/+nrvgUnL5Bh6IiIM66bE2/QAAAAhBmiNsQS8V0AAAAAhBnkF4gn+LgQAAAAgBnmJqQS+QgA==';
 const pages = {
   '/a': '<title>A</title><p>a</p>', '/b': '<title>B</title><p>b</p>', '/kept': '<title>Kept</title><script src=/kept.js></script>',
+  '/video': `<title>Video</title><button id=go style="width:100px;height:50px">go</button><video id=small width=50 muted loop autoplay src="data:video/mp4;base64,${video}"></video><video id=big width=200 muted loop autoplay src="data:video/mp4;base64,${video}"></video><script>go.onclick = () => small.requestPictureInPicture()</script>`,
   '/sound': '<title>Sound</title><button id=go style="width:100px;height:50px">go</button><audio id=one src=/sound.wav loop></audio><audio id=two src=/sound.wav loop></audio><script>go.onclick = () => { one.play(); two.play(); }</script>',
 };
 let web; const asked = [];
@@ -62,6 +65,12 @@ test('A page and its tab', { concurrency: 4 }, async t => {
       await app.send(`do new-tab ${at('/a')}`); await app.loaded(at('/a')); await app.send('do stop-sound 0'); await app.send('do select-tab 0'); await until('silence', async () => await quiet() === 'true true', 5000);
       await app.click('#go'); await until('sound again', async () => await quiet() === 'false false'); await app.send('do stop-sound'); await until('silence again', async () => await quiet() === 'true true', 5000); await assert.rejects(app.send('do stop-sound 9'));
     }),
+    check('a video floats by a button of its page or by the command, over any tab, and its tab does not sleep', '/video', async app => {
+      const floats = async tab => { await until(`${tab} floats`, async () => (await app.state()).floating === tab, 10_000); }, which = () => app.js('document.pictureInPictureElement?.id'), asleep = async () => (await app.state()).tabs.map(t => t.asleep).join();
+      await until('both play', async () => await app.js('String(!small.paused && !big.paused && big.readyState > 2)') === 'true'); await app.click('#go'); await floats(0); assert.equal(await which(), 'small'); await app.send('do toggle-floating'); await floats(null);
+      await app.send('do toggle-floating'); await floats(0); assert.equal(await which(), 'big'); await app.send(`do new-tab ${at('/a')}`); await app.loaded(at('/a')); await sleep(1500); assert.equal(await asleep(), 'false,false');
+      await app.send('do toggle-floating'); await floats(null); await until('sleep', async () => await asleep() === 'true,false'); await app.send('do toggle-floating'); await sleep(500); await floats(null);
+    }, { memory: { awake: 0, idle_ms: 300 } }),
     check('a PDF of it goes to the downloads', '/b', async (app, folder) => {
       await app.send('do export-pdf'); await until('the file', async () => (await app.state()).downloads[0]?.state === 'done'); assert.deepEqual(fs.readdirSync(folder), ['B.pdf']); assert.equal(fs.readFileSync(path.join(folder, 'B.pdf')).subarray(0, 5).toString(), '%PDF-');
       await app.send(`do go ${at('/doc.pdf')}`); await app.loaded(at('/doc.pdf')); await app.send('do export-pdf'); await until('the other file', () => fs.existsSync(path.join(folder, 'doc.pdf'))); assert.ok(fs.readFileSync(path.join(folder, 'doc.pdf')).equals(pdf));

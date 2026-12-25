@@ -71,6 +71,8 @@ pub enum Command {
     /// Puts the tabs in a column at the side of the page, or back over the address.
     ToggleColumn,
     Print,
+    /// Makes the video of the page in front float over the other windows, or takes back the one that floats.
+    ToggleFloating,
     /// Opens the web inspector of the page in front, or closes it.
     ToggleInspector,
     /// Opens the bar that looks for a text in the page.
@@ -377,6 +379,7 @@ fn parse_command(text: &str) -> Result<Command, String> {
         "show-settings" => Command::ShowSettings,
         "toggle-column" => Command::ToggleColumn,
         "print" => Command::Print,
+        "toggle-floating" => Command::ToggleFloating,
         "toggle-inspector" => Command::ToggleInspector,
         "find" => Command::Find,
         "find-next" => Command::FindNext,

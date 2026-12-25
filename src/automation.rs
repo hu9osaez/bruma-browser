@@ -511,6 +511,7 @@ fn state(browser: &Browser) -> Value {
         "switcher": switcher(browser),
         "zoom": unsafe { page.pageZoom() },
         "settings": browser.settings_window().filter(|window| window.window().isVisible()).map(|window| json!({ "dataSites": window.data_sites() })),
+        "floating": browser.floating_tab().map(|(index, _)| index),
         "covered": browser.window().attachedSheet().is_some(),
         "finding": browser.finder().is_open(),
         "foundNothing": browser.finder().found_nothing(),

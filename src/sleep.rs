@@ -18,6 +18,7 @@ use objc2_foundation::*;
 use objc2_web_kit::*;
 
 use crate::browser::{Browser, NO_TAB};
+use crate::floating;
 use crate::inspector;
 use crate::memory::{Behind, Policy};
 use crate::sites::Rule;
@@ -35,6 +36,7 @@ pub enum Stays {
     Call,
     FullScreen,
     Sound,
+    Floating,
     Inspected,
     Unsent,
 }
@@ -49,6 +51,7 @@ impl Stays {
             Self::Call => "usa la cámara o el micrófono",
             Self::FullScreen => "está en pantalla completa",
             Self::Sound => "está sonando",
+            Self::Floating => "tiene un video flotando",
             Self::Inspected => "tiene abierto el inspector",
             Self::Unsent => "tiene texto que se perdería",
         }
@@ -284,6 +287,8 @@ fn busy(page: &WKWebView) -> Option<Stays> {
         Some(Stays::Call)
     } else if full_screen != WKFullscreenState::NotInFullscreen {
         Some(Stays::FullScreen)
+    } else if floating::has_video(page) {
+        Some(Stays::Floating)
     } else if inspector::is_open(page) {
         Some(Stays::Inspected)
     } else {

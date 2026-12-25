@@ -132,6 +132,7 @@ static MENUS: &[(&str, &[Entry])] = &[
             ),
             Separator,
             Run("Pestañas al costado", NONE, "", Command::ToggleColumn),
+            Run("Video flotante", CMD_SHIFT, "P", Command::ToggleFloating),
             Run("Detener sonido y video", NONE, "", Command::StopSound(None)),
             Run("Inspector web", CMD_OPTION, "i", Command::ToggleInspector),
             Separator,
