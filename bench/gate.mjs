@@ -16,10 +16,12 @@ async function startup() {
   try { return (await until('first request', () => served[0])).at - t0; } finally { p.kill('SIGKILL'); await sleep(300); }
 }
 
-/** The GPU helper keeps up to 40 MB of drawings for as long as 13 s after a page loads, so read after 14 s, once the last three were quiet. A page that never rests is read anyway and fails on CPU. */
-async function settle(pid) {
-  for (let quiet = 0, i = 0, last = usage(pid).cpu_s; i < 14 || (quiet < 3 && i < 20); i++) { await sleep(1000); const now = usage(pid).cpu_s; quiet = now - last < 0.02 ? quiet + 1 : 0; last = now; }
-  return usage(pid);
+/** The GPU helper keeps up to 40 MB of drawings for as long as 13 s after a page loads, so read after 14 s, once the last three were quiet. A page that never rests is read anyway and fails on CPU.
+ * With one tab, 4 of 12 times it kept 14 MB for 22 to 36 s. With `drawings`, wait up to 45 s for it to go below that many MB. */
+async function settle(pid, drawings = Infinity) {
+  let last = usage(pid); const holds = () => last.procs.some(p => p.name.includes('GPU') && p.mb > drawings);
+  for (let quiet = 0, i = 0; i < 14 || (quiet < 3 && i < 20) || (i < 45 && holds()); i++) { await sleep(1000); const now = usage(pid); quiet = now.cpu_s - last.cpu_s < 0.02 ? quiet + 1 : 0; last = now; }
+  return last;
 }
 
 /** What blocking adds to an open page: apps with and without lists, side by side because a page keeps shrinking after it loads. The GPU helper is left out: it holds drawings, not rules, and swings by 40 MB. */
@@ -35,7 +37,7 @@ async function blockingCosts() {
 async function memory() {
   served = []; const app = await launch({ blocking: blocking(ready), extensions: temporary('extensions') }, url(0, port));
   try {
-    await app.loaded(url(0, port)); const one = await settle(app.pid);
+    await app.loaded(url(0, port)); const one = await settle(app.pid, 20);
     for (let n = 1; n < 10; n++) { await app.send(`do new-tab ${url(n, port)}`); await app.loaded(url(n, port)); await sleep(300); }
     const before = await settle(app.pid); await sleep(5000); const ten = usage(app.pid);
     const contents = ten.procs.filter(p => p.name.includes('WebContent')).length, failed = served.filter(r => r.status !== 200 && r.path !== '/favicon.ico');
