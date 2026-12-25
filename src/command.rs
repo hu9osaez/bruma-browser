@@ -44,6 +44,20 @@ pub enum Command {
     /// Its button in the toolbar.
     PressExtension(Id),
     ShowExtensionOptions(Id),
+    ShowHistory,
+    /// Asks how much of it.
+    AskToClearHistory,
+    ClearHistory(Span),
+    /// By their addresses in the history.
+    ForgetPages(Vec<String>),
+}
+
+/// The last part of the history.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Span {
+    Hour,
+    Today,
+    All,
 }
 
 /// One line of the automation protocol.
@@ -51,6 +65,8 @@ pub enum Command {
 pub enum Request {
     Do(Command),
     State,
+    /// The pages of the history with these words.
+    History(String),
     /// The same as the signal of the system, which cannot be provoked without root.
     Pressure,
     Js(String),
@@ -73,6 +89,20 @@ pub enum Request {
         y: f64,
         command: bool,
     },
+    /// A key pressed in the window with the history, or in the one of the browser when that one is closed.
+    Key {
+        key: Key,
+        command: bool,
+    },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Key {
+    Down,
+    Up,
+    Return,
+    Escape,
+    Delete,
 }
 
 impl Request {
@@ -81,6 +111,7 @@ impl Request {
         match verb {
             "do" => parse_command(rest).map(Self::Do),
             "state" => Ok(Self::State),
+            "history" => Ok(Self::History(rest.into())),
             "pressure" => Ok(Self::Pressure),
             "js" => Ok(Self::Js(rest.into())),
             "popup" => Ok(Self::Popup(rest.into())),
@@ -91,6 +122,7 @@ impl Request {
             "fill" => Ok(Self::Fill(rest.split(' ').map(Into::into).collect())),
             "close-sheet" => Ok(Self::CloseSheet),
             "click" => parse_click(rest).ok_or("click <x> <y> [command]".into()),
+            "key" => parse_key(rest).ok_or("key <down|up|return|escape|delete> [command]".into()),
             _ => Err(format!("unknown request: {verb}")),
         }
     }
@@ -100,12 +132,31 @@ fn parse_click(text: &str) -> Option<Request> {
     let mut words = text.split(' ');
     let x = words.next()?.parse().ok()?;
     let y = words.next()?.parse().ok()?;
-    let command = match words.next() {
-        None => false,
-        Some("command") => true,
-        Some(_) => return None,
-    };
+    let command = parse_modifier(words.next())?;
     Some(Request::Click { x, y, command })
+}
+
+fn parse_key(text: &str) -> Option<Request> {
+    let mut words = text.split(' ');
+    let key = match words.next()? {
+        "down" => Key::Down,
+        "up" => Key::Up,
+        "return" => Key::Return,
+        "escape" => Key::Escape,
+        "delete" => Key::Delete,
+        _ => return None,
+    };
+    let command = parse_modifier(words.next())?;
+    Some(Request::Key { key, command })
+}
+
+/// Whether Command is down.
+fn parse_modifier(word: Option<&str>) -> Option<bool> {
+    match word {
+        None => Some(false),
+        Some("command") => Some(true),
+        Some(_) => None,
+    }
 }
 
 fn parse_command(text: &str) -> Result<Command, String> {
@@ -134,6 +185,15 @@ fn parse_command(text: &str) -> Result<Command, String> {
         "toggle-extension" => Command::ToggleExtension(extension()?),
         "remove-extension" => Command::RemoveExtension(extension()?),
         "press-extension" => Command::PressExtension(extension()?),
+        "show-history" => Command::ShowHistory,
+        "ask-to-clear-history" => Command::AskToClearHistory,
+        "clear-history" => Command::ClearHistory(match argument {
+            "hour" => Span::Hour,
+            "today" => Span::Today,
+            "all" => Span::All,
+            _ => return Err("clear-history <hour|today|all>".into()),
+        }),
+        "forget-page" if !argument.is_empty() => Command::ForgetPages(vec![argument.into()]),
         _ => return Err(format!("unknown command: {name}")),
     })
 }
@@ -177,7 +237,25 @@ mod tests {
             (&remove, Request::Do(Command::RemoveExtension(extension()))),
             (&press, Request::Do(Command::PressExtension(extension()))),
             ("do reopen-tab", Request::Do(Command::ReopenTab)),
+            ("history", Request::History(String::new())),
+            ("history a b", Request::History("a b".into())),
+            ("do show-history", Request::Do(Command::ShowHistory)),
+            (
+                "do clear-history today",
+                Request::Do(Command::ClearHistory(Span::Today)),
+            ),
+            (
+                "do forget-page https://a.test/",
+                Request::Do(Command::ForgetPages(vec!["https://a.test/".into()])),
+            ),
             ("do select-tab 2", Request::Do(Command::SelectTab(2))),
+            (
+                "key return command",
+                Request::Key {
+                    key: Key::Return,
+                    command: true,
+                },
+            ),
             (
                 "click 1.5 2 command",
                 Request::Click {
@@ -201,10 +279,16 @@ mod tests {
             "do select-tab x",
             "do go",
             "do install-extension",
+            "do clear-history",
+            "do clear-history week",
+            "do forget-page",
             "do press-extension",
             "do remove-extension ../..",
             "click 1",
             "click 1 2 x",
+            "key",
+            "key x",
+            "key down x",
         ] {
             assert!(Request::parse(line).is_err(), "{line}");
         }

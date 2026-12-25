@@ -9,6 +9,8 @@ mod error_page;
 mod extensions;
 mod filters;
 mod find;
+mod history;
+mod history_window;
 mod library;
 mod manager;
 mod memory;
@@ -24,6 +26,7 @@ mod strip;
 mod tab;
 mod tabs;
 mod update;
+mod visits;
 mod web_tab;
 
 use std::path::Path;

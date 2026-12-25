@@ -13,7 +13,7 @@ use block2::RcBlock;
 use dispatch2::{DispatchQueue, MainThreadBound};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2::{MainThreadMarker, MainThreadOnly, msg_send};
+use objc2::{MainThreadMarker, MainThreadOnly, Message, msg_send};
 use objc2_app_kit::{
     NSApplication, NSApplicationDelegate, NSEvent, NSEventModifierFlags, NSEventType,
     NSModalResponseCancel, NSTextField,
@@ -24,7 +24,7 @@ use serde_json::{Value, json};
 
 use crate::blocker::{Source, Status};
 use crate::browser::Browser;
-use crate::command::Request;
+use crate::command::{Key, Request};
 use crate::extensions;
 use crate::memory::Policy;
 use crate::tab::Page;
@@ -157,6 +157,7 @@ fn answer_line(browser: &Browser, line: &str, reply: mpsc::Sender<Value>) {
             Err(error) => json!({ "error": error }),
         },
         Ok(Request::State) => state(browser),
+        Ok(Request::History(text)) => history(browser, &text),
         Ok(Request::Pressure) => {
             browser.memory_is_low();
             json!({ "ok": true })
@@ -231,6 +232,10 @@ fn answer_line(browser: &Browser, line: &str, reply: mpsc::Sender<Value>) {
             click(browser, NSPoint::new(x, y), command);
             json!({ "ok": true })
         }
+        Ok(Request::Key { key, command }) => {
+            press(browser, key, command);
+            json!({ "ok": true })
+        }
         Err(error) => json!({ "error": error }),
     };
     let _ = reply.send(answer);
@@ -239,16 +244,11 @@ fn answer_line(browser: &Browser, line: &str, reply: mpsc::Sender<Value>) {
 /// Goes straight to the page, because a window that is not active would swallow its first click.
 fn click(browser: &Browser, point: NSPoint, command: bool) {
     let page = browser.page();
-    let keys = if command {
-        NSEventModifierFlags::Command
-    } else {
-        NSEventModifierFlags::empty()
-    };
     let event = |kind| {
         NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
             kind,
             page.convertPoint_toView(point, None),
-            keys,
+            flags(command),
             NSProcessInfo::processInfo().systemUptime(),
             browser.window().windowNumber(),
             None,
@@ -260,6 +260,46 @@ fn click(browser: &Browser, point: NSPoint, command: bool) {
     };
     page.mouseDown(&event(NSEventType::LeftMouseDown));
     page.mouseUp(&event(NSEventType::LeftMouseUp));
+}
+
+/// Goes straight to what has the focus, because no window of an app in the background gets the keyboard.
+fn press(browser: &Browser, key: Key, command: bool) {
+    let (code, text) = match key {
+        Key::Down => (125, ns_string!("\u{f701}")),
+        Key::Up => (126, ns_string!("\u{f700}")),
+        Key::Return => (36, ns_string!("\r")),
+        Key::Escape => (53, ns_string!("\u{1b}")),
+        Key::Delete => (51, ns_string!("\u{7f}")),
+    };
+    let history = browser.history_window().filter(|window| window.isVisible());
+    let window = history.unwrap_or_else(|| browser.window().retain());
+    let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+        NSEventType::KeyDown,
+        NSPoint::ZERO,
+        flags(command),
+        NSProcessInfo::processInfo().systemUptime(),
+        window.windowNumber(),
+        None,
+        text,
+        text,
+        false,
+        code,
+    )
+    .expect("a key event");
+    if command && window.performKeyEquivalent(&event) {
+        return;
+    }
+    if let Some(focus) = window.firstResponder() {
+        focus.keyDown(&event);
+    }
+}
+
+fn flags(command: bool) -> NSEventModifierFlags {
+    if command {
+        NSEventModifierFlags::Command
+    } else {
+        NSEventModifierFlags::empty()
+    }
 }
 
 fn state(browser: &Browser) -> Value {
@@ -315,6 +355,13 @@ fn state(browser: &Browser) -> Value {
         "finding": browser.finder().is_open(),
         "foundNothing": browser.finder().found_nothing(),
     })
+}
+
+fn history(browser: &Browser, text: &str) -> Value {
+    let pages = browser.visits().history.find(text, None, 200).into_iter();
+    pages
+        .map(|page| json!({ "url": page.address, "title": page.title, "visits": page.visits }))
+        .collect()
 }
 
 fn call(page: &Page, body: &str, reply: mpsc::Sender<Value>) {

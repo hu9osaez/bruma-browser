@@ -5,10 +5,11 @@ use std::time::Instant;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2_foundation::*;
-use objc2_web_kit::{WKFrameInfo, WKWebView};
+use objc2_web_kit::{WKFrameInfo, WKNavigation, WKWebView};
 
 use crate::package::Id;
 use crate::session::SavedTab;
+use crate::visits::Visit;
 use crate::web_tab::WebTab;
 
 /// The scheme that WebKit has for the pages of extensions.
@@ -44,6 +45,9 @@ pub struct Awake {
     pub form_in_history: bool,
     /// `None` until the first one loads, and after a crash.
     pub document: Option<Document>,
+    /// The load of an error page that did not arrive yet.
+    pub failure: Option<Retained<WKNavigation>>,
+    pub visit: Visit,
 }
 
 /// What would be lost with the document that a page shows.
@@ -51,6 +55,8 @@ pub struct Awake {
 pub struct Document {
     /// Whether its address is enough to load it again. The answer to a form would send the form again.
     pub can_return: bool,
+    /// Whether it only says why the page of its address is not there.
+    pub is_error: bool,
     /// The frames where something was edited.
     pub edited: Vec<Retained<WKFrameInfo>>,
 }
@@ -64,6 +70,8 @@ pub struct Asleep {
     state: Option<Retained<AnyObject>>,
     /// The same as in `Awake`.
     pub form_in_history: bool,
+    /// Whether something was already seen in the tab. Then what comes back in it is not a visit.
+    pub was_visited: bool,
 }
 
 impl Awake {
@@ -76,6 +84,8 @@ impl Awake {
             form_on_its_way: false,
             form_in_history: false,
             document: None,
+            failure: None,
+            visit: Visit::None,
         }
     }
 }
@@ -149,6 +159,7 @@ impl Asleep {
                 zoom: page.pageZoom(),
                 state: page.interactionState(),
                 form_in_history: awake.form_in_history || awake.form_on_its_way,
+                was_visited: awake.document.is_some(),
             }
         }
     }
@@ -161,6 +172,7 @@ impl Asleep {
             zoom: 1.0,
             state: None,
             form_in_history: false,
+            was_visited: false,
         }
     }
 
@@ -170,6 +182,7 @@ impl Asleep {
             title: NSString::from_str(&saved.title),
             zoom: saved.zoom,
             state: state.map(Into::into),
+            was_visited: true,
             ..Self::at(Some(NSURL::URLWithString(&NSString::from_str(&saved.url))?))
         })
     }

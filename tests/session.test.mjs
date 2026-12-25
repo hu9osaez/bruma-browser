@@ -70,7 +70,7 @@ test('Tabs that come back', { concurrency: 4 }, async t => {
       await open(app, '/login'); await submit(app, 'document', '/a');
       // The form behind B has to be remembered after B sleeps and wakes.
       await until('B asleep', async () => (await app.state()).tabs[1].asleep); await app.send('do select-tab 1'); await app.loaded(at('/b')); assert.equal((await app.state()).canGoBack, true); await app.send('do select-tab 3'); await app.loaded(at('/a'));
-      await sleep(7500); assert.deepEqual(holding(profile, SECRET), []); assert.equal(holding(profile, '/login').length, 1, 'the login is in the history of its tab');
+      await sleep(7500); assert.deepEqual(holding(profile, SECRET), []); assert.equal(holding(profile, '/login').filter(f => f.endsWith('session.json')).length, 1, 'the login is in the history of its tab');
       await app.quit(); assert.deepEqual(holding(profile, SECRET), []);
       const sent = posts; app = await start(); await shows(app, '(bought) (B) (framed) [A]');
       assert.equal((await app.loaded(at('/a'))).canGoBack, true, 'a login that leads somewhere else leaves nothing to hide');
@@ -88,7 +88,7 @@ test('Tabs that come back', { concurrency: 4 }, async t => {
       await open(app, '/a'); await app.send('do new-tab'); await app.quit(); app = await start(); await shows(app, '[A]');
     }),
     check('a session that makes no sense opens an empty Bruma', async (start, profile) => {
-      let app = await start(at('/a')); await app.loaded(at('/a')); await app.quit(); const [file] = files(profile), whole = fs.readFileSync(file);
+      let app = await start(at('/a')); await app.loaded(at('/a')); await app.quit(); const file = path.join(profile, 'session.json'), whole = fs.readFileSync(file);
       for (const broken of [whole.subarray(0, whole.length / 2), '', '{"tabs":[{}],"active":0}', '\0']) { fs.writeFileSync(file, broken); app = await start(); await shows(app, '[]'); await app.quit(); }
       // What WebKit kept is no use here, but the address still is.
       const cut = JSON.parse(whole); cut.tabs[0].state = cut.tabs[0].state.slice(0, 40); fs.writeFileSync(file, JSON.stringify(cut)); app = await start(); await app.loaded(at('/a')); await until('page', async () => await app.js('document.body.innerText') === 'a');

@@ -35,6 +35,7 @@ use crate::reopen::Kept;
 use crate::strip::{Strip, Title};
 use crate::tab::{self, Asleep, Awake, Document, EXTENSION_SCHEME, Page, State, Tab, extension_of};
 use crate::tabs::{Closed, Placement, Tabs};
+use crate::visits::{Visit, Visits};
 use crate::web_tab::{WebTab, WebWindow};
 use crate::{error_page, extensions, menu, sign_in, sleep};
 
@@ -109,6 +110,7 @@ pub struct Ivars {
     last_crash: Cell<Option<(*const WKWebView, Instant)>>,
     kept: Kept,
     printing: Printing,
+    visits: Visits,
 }
 
 define_class!(
@@ -124,9 +126,9 @@ define_class!(
         #[unsafe(method(runMenuItem:))]
         fn run_menu_item(&self, item: &NSMenuItem) {
             let Some(command) = menu::command(item.tag()) else { return };
-            // The keys that close a tab close the window with the extensions when it is the one in use.
-            match self.manager_in_use() {
-                Some(manager) if *command == Command::CloseActiveTab => manager.window().close(),
+            // The keys that close a tab close the window with the extensions or the history when it is the one in use.
+            match self.other_window_in_use() {
+                Some(window) if *command == Command::CloseActiveTab => window.close(),
                 _ => self.run_from_window(command.clone()),
             }
         }
@@ -166,7 +168,10 @@ define_class!(
         }
 
         #[unsafe(method(observeValueForKeyPath:ofObject:change:context:))]
-        fn page_changed(&self, _key: *mut NSString, _page: *mut AnyObject, _change: *mut AnyObject, _context: *mut c_void) {
+        fn page_changed(&self, key: Option<&NSString>, page: Option<&WKWebView>, _change: *mut AnyObject, _context: *mut c_void) {
+            if let (Some(key), Some(page)) = (key, page) {
+                self.follow_visit(&key.to_string(), page);
+            }
             self.sync();
         }
     }
@@ -242,13 +247,16 @@ define_class!(
         }
 
         #[unsafe(method(webView:didCommitNavigation:))]
-        fn page_arrived(&self, page: &WKWebView, _navigation: Option<&WKNavigation>) {
+        fn page_arrived(&self, page: &WKWebView, navigation: Option<&WKNavigation>) {
             let written_by_another = tab::is_written_by_another(unsafe { page.URL() }.as_deref());
             self.awake(page, |awake| {
                 awake.form_in_history |= mem::take(&mut awake.form_on_its_way);
                 let can_return = !awake.sending_form && !written_by_another;
-                awake.document = Some(Document { can_return, edited: Vec::new() });
+                let failure = awake.failure.take();
+                let is_error = failure.is_some_and(|failure| navigation.is_some_and(|n| ptr::eq(n, &*failure)));
+                awake.document = Some(Document { can_return, is_error, edited: Vec::new() });
             });
+            self.count_visit(page);
         }
 
         /// The usual answer to a login sends the browser somewhere else, and then the form is not in the history.
@@ -276,7 +284,7 @@ define_class!(
                 let item = unsafe { page.backForwardList().currentItem() };
                 if let Some(item) = item {
                     let url = unsafe { item.URL() };
-                    show_error(page, &url, "La página dejó de funcionar.");
+                    self.show_error(page, &url, "La página dejó de funcionar.");
                 }
             } else {
                 unsafe { page.reload() };
@@ -436,6 +444,7 @@ impl Browser {
             printing: Printing::default(),
             last_crash: Cell::new(None),
             kept: Kept::default(),
+            visits: Visits::open(profile.as_deref()),
         });
         // SAFETY: the signature of NSObject's initializer.
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
@@ -469,6 +478,7 @@ impl Browser {
         iv.web.connect(self);
         menu::install(app, self);
         app.setDelegate(Some(ProtocolObject::from_ref(self)));
+        self.show_visits_in_menu(app);
         for item in &iv.items {
             // SAFETY: `Browser` implements the action.
             unsafe {
@@ -514,6 +524,10 @@ impl Browser {
 
     pub fn kept(&self) -> &Kept {
         &self.ivars().kept
+    }
+
+    pub fn visits(&self) -> &Visits {
+        &self.ivars().visits
     }
 
     /// Of the toolbar, with the ones of the extensions before the last.
@@ -583,6 +597,7 @@ impl Browser {
         self.adopt(&page);
         let mut awake = Awake::new(page.clone(), extension);
         awake.form_in_history = asleep.form_in_history;
+        awake.visit = Visit::before(&asleep);
         self.change_tabs(|tabs| tabs.pages_mut()[index].state = State::Awake(awake));
         page
     }
@@ -744,6 +759,10 @@ impl Browser {
             Command::RemoveExtension(id) => self.ask_to_remove_extension(&id)?,
             Command::PressExtension(id) => self.press_extension(&id)?,
             Command::ShowExtensionOptions(id) => self.show_extension_options(&id)?,
+            Command::ShowHistory => self.show_history(),
+            Command::AskToClearHistory => self.ask_to_clear_history(),
+            Command::ClearHistory(span) => self.clear_history(span),
+            Command::ForgetPages(addresses) => self.forget_pages(&addresses),
         }
         self.sync();
         Ok(())
@@ -1004,7 +1023,7 @@ impl Browser {
             if is_blank == Some(true)
                 && let Some(url) = unsafe { action.request() }.URL()
             {
-                show_error(&asking, &url, "El formulario no se volvió a enviar.");
+                this.show_error(&asking, &url, "El formulario no se volvió a enviar.");
             }
         });
     }
@@ -1023,7 +1042,7 @@ impl Browser {
             .userInfo()
             .objectForKey(unsafe { NSURLErrorFailingURLErrorKey });
         if let Some(url) = url.and_then(|url| url.downcast::<NSURL>().ok()) {
-            show_error(page, &url, &error.localizedDescription().to_string());
+            self.show_error(page, &url, &error.localizedDescription().to_string());
         }
     }
 
@@ -1122,9 +1141,11 @@ impl Browser {
         self.ivars().manager.borrow().clone()
     }
 
-    pub fn manager_in_use(&self) -> Option<Retained<Manager>> {
-        self.manager()
-            .filter(|manager| manager.window().isKeyWindow())
+    /// The window with the extensions or the one with the history, when a person is using it.
+    pub fn other_window_in_use(&self) -> Option<Retained<NSWindow>> {
+        let manager = self.manager().map(|manager| manager.window().retain());
+        let mut others = manager.into_iter().chain(self.history_window());
+        others.find(|window| window.isKeyWindow())
     }
 
     fn show_manager(&self) {
@@ -1149,14 +1170,15 @@ impl Browser {
             .contentView()
             .expect("a window has a content view")
     }
-}
 
-/// The tab keeps the address that failed, so reloading tries it again.
-fn show_error(page: &WKWebView, url: &NSURL, reason: &str) {
-    let shown = url.absoluteString().unwrap_or_default().to_string();
-    let html = NSString::from_str(&error_page::html(&shown, reason));
-    let request = NSURLRequest::requestWithURL(url);
-    unsafe { page.loadSimulatedRequest_responseHTMLString(&request, &html) };
+    /// The tab keeps the address that failed, so reloading tries it again.
+    fn show_error(&self, page: &WKWebView, url: &NSURL, reason: &str) {
+        let shown = url.absoluteString().unwrap_or_default().to_string();
+        let html = NSString::from_str(&error_page::html(&shown, reason));
+        let request = NSURLRequest::requestWithURL(url);
+        let load = unsafe { page.loadSimulatedRequest_responseHTMLString(&request, &html) };
+        self.awake(page, |awake| awake.failure = Some(load));
+    }
 }
 
 fn zoom(page: &WKWebView, factor: f64) {

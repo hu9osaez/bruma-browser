@@ -152,10 +152,8 @@ impl Browser {
 
     /// The one that a person is looking at.
     fn window_in_use(&self) -> Retained<NSWindow> {
-        match self.manager_in_use() {
-            Some(manager) => manager.window().retain(),
-            None => self.window().retain(),
-        }
+        self.other_window_in_use()
+            .unwrap_or_else(|| self.window().retain())
     }
 
     pub fn choose_extension(&self) {

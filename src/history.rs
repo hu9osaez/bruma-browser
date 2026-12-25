@@ -1,0 +1,524 @@
+//! The pages that were visited, in a database: one row per address.
+//!
+//! Nobody has to know when it fails: a visit that cannot be written is lost, and a search that cannot be made finds nothing.
+
+use std::cell::RefCell;
+use std::fs::{self, OpenOptions, Permissions};
+use std::io;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use objc2_foundation::{NSString, NSStringCompareOptions};
+use rusqlite::{Connection, ErrorCode, Row, ToSql, params, params_from_iter};
+
+const FILE: &str = "history.db";
+/// Where a file that cannot be read goes, in case somebody can save something of it.
+const BROKEN: &str = "history.broken";
+/// Next to the file, and SQLite gives them its permissions.
+const COMPANIONS: [&str; 2] = ["history.db-wal", "history.db-shm"];
+
+/// Longer addresses hold data and not a place, and a page can make as many as it wants.
+const LONGEST_ADDRESS: usize = 4096;
+const LONGEST_TITLE: usize = 500;
+
+const HOUR: i64 = 3_600_000;
+const YEAR: i64 = 365 * 24 * HOUR;
+
+/// What is deleted is written over with zeros, and what SQLite needs to sort never goes to a file.
+const SETUP: &str = "
+    PRAGMA journal_mode = WAL;
+    PRAGMA synchronous = NORMAL;
+    PRAGMA secure_delete = ON;
+    PRAGMA temp_store = MEMORY;
+    PRAGMA cache_size = -1000;
+    CREATE TABLE IF NOT EXISTS page (
+        id INTEGER PRIMARY KEY,
+        folded TEXT NOT NULL,
+        visits INTEGER NOT NULL,
+        last INTEGER NOT NULL,
+        address TEXT NOT NULL UNIQUE,
+        title TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS page_last ON page (last);
+";
+
+pub struct History {
+    /// `None` for one that lives in memory.
+    folder: Option<PathBuf>,
+    db: RefCell<Connection>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Visited {
+    id: i64,
+    pub address: String,
+    pub title: String,
+    pub visits: i64,
+    /// Of the last visit, in milliseconds since 1970.
+    pub last: i64,
+}
+
+impl Visited {
+    fn from_row(row: &Row) -> rusqlite::Result<Self> {
+        Ok(Self {
+            id: row.get("id")?,
+            address: row.get("address")?,
+            title: row.get("title")?,
+            visits: row.get("visits")?,
+            last: row.get("last")?,
+        })
+    }
+
+    /// What to call it: a page can have no title.
+    pub fn name(&self) -> &str {
+        if self.title.is_empty() {
+            &self.address
+        } else {
+            &self.title
+        }
+    }
+}
+
+impl History {
+    pub fn open(folder: Option<&Path>, now: i64) -> Self {
+        let this = Self {
+            folder: folder.map(Path::to_path_buf),
+            db: RefCell::new(connect(folder)),
+        };
+        this.with(|db| {
+            let old = db.execute("DELETE FROM page WHERE last < ?", [now - YEAR])?;
+            if old > 0 { empty_log(db) } else { Ok(()) }
+        });
+        this
+    }
+
+    /// Runs `work`, and starts again without the file when it turns out to be broken.
+    fn with<T: Default>(&self, work: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> T {
+        let result = work(&self.db.borrow());
+        if let Err(error) = &result
+            && is_broken(error)
+            && let Some(folder) = &self.folder
+        {
+            // The file is closed before it moves.
+            drop(self.db.replace(connect(None)));
+            move_aside(folder);
+            self.db.replace(connect(Some(folder)));
+        }
+        result.unwrap_or_default()
+    }
+
+    /// `address` comes from `address_to_keep`. An empty title leaves the one that the page had the last time.
+    pub fn visit(&self, address: &str, title: &str, now: i64) {
+        self.with(|db| {
+            db.execute(
+                "INSERT INTO page (address, title, folded, visits, last) VALUES (?1, ?2, ?3, 1, ?4)
+                 ON CONFLICT (address) DO UPDATE SET visits = visits + 1, last = excluded.last",
+                params![address, "", searchable(address, ""), now],
+            )
+        });
+        self.name(address, title);
+    }
+
+    /// Changes the title of a page that is there.
+    pub fn name(&self, address: &str, title: &str) {
+        if title.is_empty() {
+            return;
+        }
+        let title: String = title.chars().take(LONGEST_TITLE).collect();
+        self.with(|db| {
+            db.execute(
+                "UPDATE page SET title = ?2, folded = ?3 WHERE address = ?1 AND title <> ?2",
+                params![address, title, searchable(address, &title)],
+            )
+        });
+    }
+
+    /// The last pages with every word of `text` in the title or the address, whatever their accents, the newest first.
+    /// `after` is the last one of the part before this one.
+    pub fn find(&self, text: &str, after: Option<&Visited>, limit: usize) -> Vec<Visited> {
+        let words = words(text);
+        // Without words the index has the order. With them it is faster to read everything than to jump from row to row.
+        let last = if words.is_empty() { "last" } else { "+last" };
+        let sql = format!(
+            "SELECT * FROM page WHERE ({last}, id) < (?, ?) {} ORDER BY {last} DESC, id DESC LIMIT ?",
+            "AND instr(folded, ?)".repeat(words.len())
+        );
+        let (last, id) = after.map_or((i64::MAX, i64::MAX), |after| (after.last, after.id));
+        let limit = limit as i64;
+        let mut values: Vec<&dyn ToSql> = vec![&last, &id];
+        values.extend(words.iter().map(|word| word as &dyn ToSql));
+        values.push(&limit);
+        self.with(|db| {
+            db.prepare(&sql)?
+                .query_map(params_from_iter(values), Visited::from_row)?
+                .collect()
+        })
+    }
+
+    /// Deletes the pages whose last visit is not before `start`, so that nothing on the disk has them.
+    pub fn forget_since(&self, start: i64) {
+        self.forget(|db| db.execute("DELETE FROM page WHERE last >= ?", [start]));
+    }
+
+    pub fn forget_pages(&self, addresses: &[String]) {
+        self.forget(|db| {
+            let all = db.unchecked_transaction()?;
+            for address in addresses {
+                all.execute("DELETE FROM page WHERE address = ?", [address])?;
+            }
+            all.commit()?;
+            Ok(addresses.len())
+        });
+    }
+
+    fn forget(&self, delete: impl FnOnce(&Connection) -> rusqlite::Result<usize>) {
+        // Nobody can look inside of it to delete only a part.
+        if let Some(folder) = &self.folder {
+            let _ = fs::remove_file(folder.join(BROKEN));
+        }
+        self.with(|db| {
+            delete(db)?;
+            empty_log(db)
+        });
+    }
+}
+
+/// In memory when there is no `folder` or nothing can be written there.
+fn connect(folder: Option<&Path>) -> Connection {
+    let open = |folder: &Path| match open_file(folder) {
+        Err(error) if is_broken(&error) => {
+            move_aside(folder);
+            open_file(folder)
+        }
+        result => result,
+    };
+    folder
+        .and_then(|folder| open(folder).ok())
+        .unwrap_or_else(|| {
+            let db = Connection::open_in_memory().expect("memory for an empty database");
+            db.execute_batch(SETUP).expect("a table in memory");
+            db
+        })
+}
+
+fn open_file(folder: &Path) -> rusqlite::Result<Connection> {
+    let file = folder.join(FILE);
+    // Where somebody has been is nobody else's business. SQLite says why when this fails.
+    let _ = make_private(&file);
+    let db = Connection::open(file)?;
+    // The window waits for this.
+    db.busy_timeout(Duration::from_millis(100))?;
+    db.execute_batch(SETUP)?;
+    Ok(db)
+}
+
+fn make_private(file: &Path) -> io::Result<()> {
+    if let Some(folder) = file.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    let mut options = OpenOptions::new();
+    options.write(true).create(true).truncate(false).mode(0o600);
+    options
+        .open(file)?
+        .set_permissions(Permissions::from_mode(0o600))
+}
+
+fn move_aside(folder: &Path) {
+    let _ = fs::rename(folder.join(FILE), folder.join(BROKEN));
+    for name in COMPANIONS {
+        let _ = fs::remove_file(folder.join(name));
+    }
+}
+
+/// The log has the pages of the file as they were before.
+fn empty_log(db: &Connection) -> rusqlite::Result<()> {
+    db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
+}
+
+fn is_broken(error: &rusqlite::Error) -> bool {
+    matches!(
+        error.sqlite_error_code(),
+        Some(ErrorCode::DatabaseCorrupt | ErrorCode::NotADatabase)
+    )
+}
+
+pub fn now() -> i64 {
+    let since = SystemTime::now().duration_since(UNIX_EPOCH);
+    since.map_or(0, |since| since.as_millis() as i64)
+}
+
+pub fn an_hour_before(time: i64) -> i64 {
+    time - HOUR
+}
+
+/// How the history writes an address, without the user and the password that it may have. `None` for what is not of the web.
+pub fn address_to_keep(url: &str) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    if !["http", "https"].contains(&scheme) || url.len() > LONGEST_ADDRESS {
+        return None;
+    }
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (authority, path) = rest.split_at(end);
+    let host = authority.rsplit('@').next().unwrap_or_default();
+    Some(format!("{scheme}://{host}{path}"))
+}
+
+/// The host of an address of the history, with its port and without `www.`.
+pub fn site(address: &str) -> &str {
+    let rest = without_start(address);
+    rest.split(['/', '?', '#']).next().unwrap_or(rest)
+}
+
+/// Without what nobody types.
+fn without_start(address: &str) -> &str {
+    let rest = address.split_once("://").map_or(address, |(_, rest)| rest);
+    rest.strip_prefix("www.").unwrap_or(rest)
+}
+
+fn searchable(address: &str, title: &str) -> String {
+    let address = without_start(address);
+    let readable = NSString::from_str(address).stringByRemovingPercentEncoding();
+    let address = readable.map_or_else(|| address.into(), |readable| readable.to_string());
+    fold(&format!("{address}\n{title}"))
+}
+
+fn words(text: &str) -> Vec<String> {
+    fold(text).split_whitespace().map(String::from).collect()
+}
+
+/// Lower case, without accents.
+fn fold(text: &str) -> String {
+    let options = NSStringCompareOptions::CaseInsensitiveSearch
+        | NSStringCompareOptions::DiacriticInsensitiveSearch
+        | NSStringCompareOptions::WidthInsensitiveSearch;
+    NSString::from_str(text)
+        .stringByFoldingWithOptions_locale(options, None)
+        .to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOW: i64 = 1_800_000_000_000;
+
+    fn folder(name: &str) -> PathBuf {
+        let name = format!("bruma-history-{name}-{}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        let _ = fs::remove_dir_all(&folder);
+        folder
+    }
+
+    fn found(history: &History, text: &str) -> Vec<String> {
+        let pages = history.find(text, None, 1000).into_iter();
+        pages.map(|page| page.address).collect()
+    }
+
+    /// The files of `folder` that have `text` in them.
+    fn holding(folder: &Path, text: &str) -> Vec<String> {
+        let files = fs::read_dir(folder).unwrap().map(|file| file.unwrap());
+        let has = |bytes: Vec<u8>| {
+            bytes
+                .windows(text.len())
+                .any(|part| part == text.as_bytes())
+        };
+        files
+            .filter(|file| has(fs::read(file.path()).unwrap()))
+            .map(|file| file.file_name().into_string().unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn a_page_is_one_row_with_its_visits_its_last_title_and_its_last_time() {
+        let history = History::open(None, NOW);
+        history.visit("https://a.test/", "One", NOW);
+        history.visit("https://b.test/", "", NOW + 1);
+        history.visit("https://a.test/", "", NOW + 2);
+        let pages = history.find("", None, 100);
+        let [a, b] = &pages[..] else {
+            panic!("{pages:?}")
+        };
+        assert_eq!((a.name(), a.visits, a.last), ("One", 2, NOW + 2));
+        assert_eq!(
+            (b.name(), b.visits, b.last),
+            ("https://b.test/", 1, NOW + 1)
+        );
+
+        history.name("https://a.test/", "Two");
+        history.name("https://c.test/", "Never visited");
+        assert_eq!(found(&history, "two"), ["https://a.test/"]);
+        assert!(found(&history, "one").is_empty());
+        assert_eq!(found(&history, "").len(), 2);
+    }
+
+    #[test]
+    fn finds_words_in_any_order_without_their_accents() {
+        let history = History::open(None, NOW);
+        history.visit("https://www.musica.test/x", "La bruma — Canción", NOW);
+        history.visit("https://es.test/wiki/Ping%C3%BCino", "", NOW);
+        for text in [
+            "cancion bruma",
+            "CANCIÓN",
+            "musica.test/x",
+            "  la   música ",
+        ] {
+            assert_eq!(found(&history, text), ["https://www.musica.test/x"]);
+        }
+        assert_eq!(
+            found(&history, "pinguino wiki"),
+            ["https://es.test/wiki/Ping%C3%BCino"]
+        );
+        for text in ["cancion lluvia", "www", "https", "%", "_"] {
+            assert!(found(&history, text).is_empty(), "{text}");
+        }
+    }
+
+    #[test]
+    fn comes_in_parts_without_losing_or_repeating_any() {
+        let history = History::open(None, NOW);
+        // Several at the same time, to stop in the middle of them.
+        for index in 0..25 {
+            history.visit(&format!("https://a.test/{index}"), "page", NOW + index / 4);
+        }
+        for text in ["", "page"] {
+            let mut all: Vec<Visited> = Vec::new();
+            loop {
+                let part = history.find(text, all.last(), 7);
+                if part.is_empty() {
+                    break;
+                }
+                all.extend(part);
+            }
+            let all: Vec<_> = all.into_iter().map(|page| page.address).collect();
+            let wanted = (0..25).rev().map(|index| format!("https://a.test/{index}"));
+            assert_eq!(all, wanted.collect::<Vec<_>>());
+        }
+    }
+
+    #[test]
+    fn comes_back_and_only_for_its_owner() {
+        let folder = folder("round");
+        let history = History::open(Some(&folder), NOW);
+        history.visit("https://a.test/", "A", NOW);
+        for file in fs::read_dir(&folder).unwrap() {
+            let file = file.unwrap();
+            let mode = file.metadata().unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600, "{:?}", file.file_name());
+        }
+        // As when the app dies: nothing closes the file.
+        std::mem::forget(history);
+        let history = History::open(Some(&folder), NOW);
+        assert_eq!(found(&history, ""), ["https://a.test/"]);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn what_is_deleted_is_not_in_any_file() {
+        let folder = folder("forget");
+        let history = History::open(Some(&folder), NOW);
+        let fill = || {
+            for index in 0..500 {
+                let address = format!("https://old.test/{index}");
+                history.visit(&address, "an-old-title", NOW - 3 * HOUR);
+            }
+            history.visit("https://new.test/", "a-new-title", NOW);
+        };
+        fs::write(folder.join(BROKEN), "https://old.test/").unwrap();
+        fill();
+        assert!(!holding(&folder, "new.test").is_empty());
+        history.forget_since(an_hour_before(NOW));
+        for text in ["new.test", "a-new-title"] {
+            assert!(holding(&folder, text).is_empty(), "{text}");
+        }
+        assert!(!folder.join(BROKEN).exists());
+        assert_eq!(found(&history, "").len(), 500);
+
+        fill();
+        history.forget_pages(&["https://old.test/7".into(), "https://new.test/".into()]);
+        assert!(found(&history, "new").is_empty());
+        assert_eq!(found(&history, "").len(), 499);
+
+        history.forget_since(i64::MIN);
+        for text in ["old.test", "an-old-title"] {
+            assert!(holding(&folder, text).is_empty(), "{text}");
+        }
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_year_is_enough() {
+        let folder = folder("year");
+        let history = History::open(Some(&folder), NOW);
+        history.visit("https://old.test/", "", NOW - YEAR - 1);
+        history.visit("https://new.test/", "", NOW - YEAR + 1);
+        drop(history);
+        let history = History::open(Some(&folder), NOW);
+        assert_eq!(found(&history, ""), ["https://new.test/"]);
+        assert!(holding(&folder, "old.test").is_empty());
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_broken_file_starts_a_new_history() {
+        let folder = folder("broken");
+        let file = folder.join(FILE);
+        let history = History::open(Some(&folder), NOW);
+        for index in 0..500 {
+            history.visit(&format!("https://old.test/{index}"), "", NOW);
+        }
+        drop(history);
+        let whole = fs::read(&file).unwrap();
+        // A file of something else, and one that only shows its damage when somebody reads that part.
+        let mut damaged = whole.clone();
+        damaged[8192..].fill(0xa5);
+        for broken in [b"not a database, whatever it is".repeat(200), damaged] {
+            fs::write(&file, &broken).unwrap();
+            let history = History::open(Some(&folder), NOW);
+            history.find("old", None, 10);
+            history.visit("https://new.test/", "", NOW);
+            drop(history);
+            assert_eq!(fs::read(folder.join(BROKEN)).unwrap(), broken);
+            let history = History::open(Some(&folder), NOW);
+            assert_eq!(found(&history, ""), ["https://new.test/"]);
+        }
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn works_where_nothing_can_be_written() {
+        let history = History::open(Some(Path::new("/dev/null/folder")), NOW);
+        history.visit("https://a.test/", "", NOW);
+        assert_eq!(found(&history, ""), ["https://a.test/"]);
+    }
+
+    #[test]
+    fn keeps_addresses_of_the_web_without_who_enters() {
+        for (url, kept) in [
+            ("https://a.test/x?q=1#y", "https://a.test/x?q=1#y"),
+            ("http://localhost:3000", "http://localhost:3000"),
+            ("https://ana:clave@a.test/x@y", "https://a.test/x@y"),
+            ("https://ana:cl@ve@a.test?x=@", "https://a.test?x=@"),
+        ] {
+            assert_eq!(address_to_keep(url).as_deref(), Some(kept));
+        }
+        let long = format!("https://a.test/{}", "x".repeat(LONGEST_ADDRESS));
+        for url in [
+            "about:blank",
+            "blob:https://a.test/1",
+            "file:///tmp/a.html",
+            "webkit-extension://a/b.html",
+            "data:text/html,https://a.test/",
+            "",
+            &long,
+        ] {
+            assert_eq!(address_to_keep(url), None);
+        }
+    }
+
+    #[test]
+    fn a_site_is_what_people_call_it() {
+        assert_eq!(site("https://www.a.test/x"), "a.test");
+        assert_eq!(site("http://localhost:3000?x"), "localhost:3000");
+    }
+}

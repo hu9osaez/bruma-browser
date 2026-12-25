@@ -30,6 +30,7 @@ const CMD_OPTION: Keys = CMD.union(Keys::Option);
 const CMD_CTRL: Keys = CMD.union(CTRL);
 
 const WINDOW_MENU: &str = "Ventana";
+pub const HISTORY_MENU: &str = "Historial";
 
 static MENUS: &[(&str, &[Entry])] = &[
     (
@@ -112,10 +113,13 @@ static MENUS: &[(&str, &[Entry])] = &[
         ],
     ),
     (
-        "Navegación",
+        HISTORY_MENU,
         &[
             Run("Atrás", CMD, "[", Command::Back),
             Run("Adelante", CMD, "]", Command::Forward),
+            Separator,
+            Run("Mostrar todo el historial", CMD, "y", Command::ShowHistory),
+            Run("Borrar historial…", NONE, "", Command::AskToClearHistory),
         ],
     ),
     (
