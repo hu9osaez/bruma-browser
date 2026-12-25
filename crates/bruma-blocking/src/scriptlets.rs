@@ -18,6 +18,8 @@ use serde_json::{Value, json};
 
 /// The only sites with scriptlets. A page of any other never sees them, and a list cannot add one.
 const SITES: [&str; 3] = ["youtube.com", "youtube-nocookie.com", "youtubekids.com"];
+/// How many names a list can chain. Each one doubles the work when an object of the page holds itself.
+const LONGEST: usize = 8;
 /// The ones that work without any list.
 const SHIPPED: &str = include_str!("scriptlets.txt");
 
@@ -262,7 +264,7 @@ fn action(arguments: &[String]) -> Option<Value> {
                 "false" => rule["value"] = json!(false),
                 number => rule["value"] = json!(number.parse::<i32>().ok()?),
             }
-            (!chain.contains(&"")).then_some(rule)
+            (chain.len() <= LONGEST && !chain.contains(&"")).then_some(rule)
         }
         "json-prune" if is_short(2) && !argument(0).is_empty() => Some(json!({
             "do": "prune", "paths": paths(argument(0)), "needs": paths(argument(1)),

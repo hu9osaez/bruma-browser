@@ -42,7 +42,7 @@
     const all = held.get(owner), followers = all.get(key) ?? [];
     if (!all.has(key)) {
       let now = owner[key];
-      const get = () => now, set = next => { now = next; for (const act of followers) try { act(next); } catch {} };
+      const get = () => now, set = next => { now = next; for (const act of [...followers]) try { act(next); } catch {} };
       if (!defineProperty(owner, key, { get, set, configurable: true, enumerable: true })) return;
       all.set(key, followers);
     }
