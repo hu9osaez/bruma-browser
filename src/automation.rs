@@ -248,6 +248,9 @@ fn answer_line(browser: &Browser, line: &str, reply: mpsc::Sender<Value>) {
         Ok(Request::Menu { x, y, title }) => {
             strip_automation::menu(browser.strip(), NSPoint::new(x, y), title.as_deref())
         }
+        Ok(Request::Paint { x, y }) => {
+            json!({ "paint": browser.strip().color_at(NSPoint::new(x, y)) })
+        }
         Ok(Request::Look { dark }) => {
             // SAFETY: the names are the ones of AppKit.
             let name = unsafe {

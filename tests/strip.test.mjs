@@ -132,9 +132,18 @@ test('The strip', { concurrency: 4 }, async t => {
         app = await launch({ profile }); await app.loaded(at('a')); await app.send('do toggle-column'); await until('260', async () => +await app.js('innerWidth') === width - 260);
       } finally { await app.kill(); }
     }),
+    check('a person sees the front tab, the color of a group and the other tabs without a shape', async app => {
+      await open(app, 'b', 'c'); await group(app, 'x', 0); const color = async (name, x, y) => (await app.send(`paint ${x + (await find(app, name)).x} ${y}`)).paint; await app.send('look light'); await sleep(300);
+      const same = (one, other) => one.every((part, i) => Math.abs(part - other[i]) < 3), is = async (what, name, x, y, wanted) => { const got = await color(name, x, y); assert.ok(same(got, wanted), `${what}: ${got}`); };
+      await is('a group is blue', 'x', 10, 12, [26, 115, 232, 255]); await is('the front tab is darker', 'c', 20, 7, [0, 0, 0, 26]); await is('another tab has no shape', 'b', 20, 7, [0, 0, 0, 0]);
+      const { middle } = await find(app, 'b'); await mouse(app, 'move', middle); await is('and it has one under the mouse', 'b', 20, 7, [0, 0, 0, 13]); await mouse(app, 'leave', middle); await is('until it leaves', 'b', 20, 7, [0, 0, 0, 0]);
+      const letters = async name => { const one = await find(app, name); let all = 0; for (let x = 9; x < 20; x += 0.5) all += (await app.send(`paint ${one.x + x} 19`)).paint[3] > 60; return all; }; assert.ok(await letters('b') > 0, 'the title is there');
+      const soft = [138, 180, 248, 255]; await app.send('look dark'); await until('a softer blue in the dark', async () => same(await color('x', 10, 12), soft), 10_000); await app.send('do toggle-column'); await sleep(300); const { strip } = await app.state(), chip = strip.items.find(i => i.text === 'x');
+      assert.ok(same((await app.send(`paint ${chip.x + 10} ${chip.y + 2}`)).paint, soft), 'the same group in the column');
+    }),
     ...['top', 'left'].map(side => check(`nothing runs while nobody does anything, with the tabs at the ${side}`, async app => {
       await open(app, 'b', 'c'); await group(app, 'x', 0, 1); await drag(app, 'c', 0); await shows(app, 'c* x(a b)'); if (side === 'left') await app.send('do toggle-column'); assert.equal((await app.state()).side, side); await sleep(2500);
-      const spent = async () => usage(app.pid).procs.find(p => p.pid === app.pid); const one = await spent(); await sleep(3000); const other = await spent(); assert.ok(other, 'the app runs');
+      const spent = async () => usage(app.pid).procs.find(p => p.pid === app.pid); await sleep(300); const painted = async () => (await app.state()).strip.painted, pictures = await painted(), one = await spent(); await sleep(3000); const other = await spent(); assert.ok(other, 'the app runs'); assert.equal(await painted(), pictures, 'nothing new to paint');
       assert.ok(other.cpu_s - one.cpu_s < 0.02, `${other.cpu_s - one.cpu_s} s in 3 s`);
     })),
   ]);

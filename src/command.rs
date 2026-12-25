@@ -153,6 +153,11 @@ pub enum Request {
         y: f64,
         title: Option<String>,
     },
+    /// The color that the strip has at a point.
+    Paint {
+        x: f64,
+        y: f64,
+    },
     /// Light or dark, whatever the system has, and over the other windows: a page that nobody sees is not drawn.
     Look {
         dark: bool,
@@ -211,6 +216,7 @@ impl Request {
             "click" => parse_click(rest).ok_or("click <x> <y> [command]".into()),
             "mouse" => parse_mouse(rest).ok_or("mouse <down|drag|up|middle|move> <x> <y>".into()),
             "menu" => parse_menu(rest).ok_or("menu <x> <y> [title]".into()),
+            "paint" => parse_paint(rest).ok_or("paint <x> <y>".into()),
             "look" if rest == "light" => Ok(Self::Look { dark: false }),
             "look" if rest == "dark" => Ok(Self::Look { dark: true }),
             "full-screen" => Ok(Self::FullScreen),
@@ -243,6 +249,12 @@ fn parse_mouse(text: &str) -> Option<Request> {
     let (x, y) = point.split_once(' ')?;
     let (x, y) = (x.parse().ok()?, y.parse().ok()?);
     Some(Request::Mouse { mouse, x, y })
+}
+
+fn parse_paint(text: &str) -> Option<Request> {
+    let (x, y) = text.split_once(' ')?;
+    let (x, y) = (x.parse().ok()?, y.parse().ok()?);
+    Some(Request::Paint { x, y })
 }
 
 fn parse_menu(text: &str) -> Option<Request> {
@@ -480,6 +492,7 @@ mod tests {
                     y: 2.5,
                 },
             ),
+            ("paint 10 2.5", Request::Paint { x: 10.0, y: 2.5 }),
             (
                 "menu 1 2 Cerrar grupo",
                 Request::Menu {

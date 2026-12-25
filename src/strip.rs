@@ -4,6 +4,7 @@
 use std::cell::{Cell as Slot, OnceCell, RefCell};
 use std::ptr;
 
+use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{
@@ -14,10 +15,12 @@ use objc2_foundation::*;
 
 use crate::browser::Browser;
 use crate::command::Command;
+use crate::gpui_port::Painted;
 use crate::group_editor::GroupEditor;
 use crate::layout::{Chip, Item, Layout, Measures, Placed, lines};
-use crate::strip_cell::{Cell, Face, Quiet, chip_color, chip_size};
+use crate::strip_cell::{Cell, Quiet, chip_size, is_dark};
 use crate::strip_drag::Press;
+use crate::strip_picture::{Colors, Face, Line, Look, Picture, Plus, Symbols, Thing};
 use crate::tabs::{Group, GroupId};
 
 const HEIGHT: f64 = 40.0;
@@ -48,8 +51,6 @@ const COLUMN: Measures = Measures {
 const SIDE: f64 = 8.0;
 /// The tabs of a group leave room for its line.
 const INDENT: f64 = 10.0;
-/// In seconds.
-const MOVEMENT: f64 = 0.15;
 
 /// All that the strip shows.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -65,18 +66,21 @@ pub struct Shown {
 pub struct Title {
     /// The same for a tab wherever it goes, and different for each.
     pub key: usize,
-    pub text: Retained<NSString>,
+    pub text: String,
     pub asleep: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Key {
+pub enum Key {
     Tab(usize),
     Chip(GroupId),
 }
 
 pub struct Ivars {
     browser: OnceCell<Retained<Browser>>,
+    /// All that a person sees. The other views are for the pointer, the keyboard and VoiceOver.
+    picture: Painted<Picture>,
+    colors: Slot<Colors>,
     /// What scrolls. It cuts what does not fit.
     lane: Retained<Lane>,
     plus: OnceCell<Retained<Quiet>>,
@@ -85,7 +89,6 @@ pub struct Ivars {
     /// From top to bottom instead of from left to right.
     is_column: Slot<bool>,
     cells: RefCell<Vec<(Key, Retained<Cell>)>>,
-    lines: RefCell<Vec<(GroupId, Retained<NSBox>)>>,
     shown: RefCell<Shown>,
     layout: RefCell<Layout>,
     scroll: Slot<f64>,
@@ -254,6 +257,17 @@ define_class!(
             }
         }
 
+        #[unsafe(method(hoverButton:))]
+        fn hover_button(&self, _button: &Quiet) {
+            self.place(false);
+        }
+
+        #[unsafe(method(viewDidChangeEffectiveAppearance))]
+        fn look_changed(&self) {
+            self.ivars().colors.set(colors(&self.effectiveAppearance()));
+            self.place(false);
+        }
+
         #[unsafe(method(newTab:))]
         fn new_tab(&self, _sender: &AnyObject) {
             self.run(Command::NewTab(None));
@@ -273,12 +287,13 @@ impl Strip {
         lane.setClipsToBounds(true);
         let this = Self::alloc(mtm).set_ivars(Ivars {
             browser: OnceCell::new(),
+            picture: Painted::new(Symbols, mtm),
+            colors: Slot::default(),
             lane,
             plus: OnceCell::new(),
             free: NSView::new(mtm),
             is_column: Slot::default(),
             cells: RefCell::default(),
-            lines: RefCell::default(),
             shown: RefCell::default(),
             layout: RefCell::default(),
             scroll: Slot::default(),
@@ -292,7 +307,8 @@ impl Strip {
         // SAFETY: the signature of NSView's designated initializer.
         let this: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: frame] };
         let iv = this.ivars();
-        let plus = Quiet::new("plus", "Nueva pestaña", 12.0, &this, sel!(newTab:), mtm);
+        let plus = Quiet::new("Nueva pestaña", &this, sel!(newTab:), mtm);
+        this.addSubview(&iv.picture.canvas);
         this.addSubview(&iv.lane);
         this.addSubview(&iv.free);
         this.addSubview(&plus);
@@ -363,7 +379,6 @@ impl Strip {
             let (label, help) = shown.explain(key);
             cell.explain(&label, &help);
         }
-        self.dress();
         self.measure();
         if was_in_sight || shown.front() != old.front() {
             self.aim(Item::Tab(shown.active));
@@ -414,7 +429,7 @@ impl Strip {
     fn new_cell(&self, key: Key) -> Retained<Cell> {
         let mtm = self.mtm();
         let close = matches!(key, Key::Tab(_))
-            .then(|| Quiet::new("xmark", "Cerrar pestaña", 9.0, self, sel!(closeTab:), mtm));
+            .then(|| Quiet::new("Cerrar pestaña", self, sel!(closeTab:), mtm));
         let cell = Cell::new(close, self, mtm);
         self.ivars().lane.addSubview(&cell);
         cell
@@ -474,7 +489,13 @@ impl Strip {
         let frames = layout.placed.iter().map(|one| {
             let frame = self.frame_of(one);
             let cell = self.cell_of(one.item);
-            let close = cell.and_then(|cell| cell.close_in(frame));
+            let close = cell
+                .and_then(|cell| cell.close_button())
+                .map(|(mut close, _)| {
+                    close.origin.x += frame.origin.x;
+                    close.origin.y += frame.origin.y;
+                    close
+                });
             (one.item, seen(frame), close.map(seen))
         });
         frames.collect()
@@ -501,13 +522,9 @@ impl Strip {
         self.forget_press();
         self.ivars().held.take();
         self.ivars().scroll.set(0.0);
-        if let Some(plus) = self.ivars().plus.get() {
-            plus.set_text(is_column.then_some("Nueva pestaña"));
-        }
         if !is_column {
             self.setFrameSize(NSSize::new(self.frame().size.width, HEIGHT));
         }
-        self.dress();
         self.fit();
     }
 
@@ -550,6 +567,16 @@ impl Strip {
         self.ivars().editor.name()
     }
 
+    /// How many pictures of it the screen got.
+    pub fn painted(&self) -> usize {
+        self.ivars().picture.canvas.painted()
+    }
+
+    /// Red, green, blue and opacity of what is painted there.
+    pub fn color_at(&self, point: NSPoint) -> Option<[u8; 4]> {
+        self.ivars().picture.canvas.color_at(point)
+    }
+
     pub fn shown(&self) -> Shown {
         self.ivars().shown.borrow().clone()
     }
@@ -578,49 +605,43 @@ impl Strip {
 
     fn hover(&self, item: Option<Item>) {
         if self.ivars().hovered.replace(item) != item {
-            self.dress();
+            self.place(false);
         }
     }
 
-    /// Gives each cell its look.
-    pub fn dress(&self) {
-        let iv = self.ivars();
-        let shown = iv.shown.borrow().clone();
-        let hovered = iv.hovered.get();
+    /// How an item looks now.
+    fn face(&self, shown: &Shown, item: Item) -> Face {
+        let hovered = self.ivars().hovered.get();
         let lifted = self.lifted();
+        let is_lifted = match (item, lifted) {
+            (Item::Tab(index), Some(Item::Chip(id))) => shown.own[index] == Some(id),
+            _ => lifted == Some(item),
+        };
         let is_plain = |index: usize| {
             index != shown.active && hovered != Some(Item::Tab(index)) && lifted.is_none()
         };
-        for (key, cell) in self.cells() {
-            let Some(item) = shown.item(key) else {
-                continue;
-            };
-            let is_lifted = match (item, lifted) {
-                (Item::Tab(index), Some(Item::Chip(id))) => shown.own[index] == Some(id),
-                _ => lifted == Some(item),
-            };
-            cell.wear(match item {
-                Item::Tab(index) => Face {
-                    text: shown.tabs[index].text.clone(),
-                    color: None,
-                    active: index == shown.active,
-                    asleep: shown.tabs[index].asleep,
-                    hovered: hovered == Some(item) && lifted.is_none(),
-                    lifted: is_lifted,
-                    divided: !self.is_column()
-                        && index > 0
-                        && shown.own[index - 1] == shown.own[index]
-                        && is_plain(index - 1)
-                        && is_plain(index),
-                },
-                Item::Chip(id) => Face {
-                    text: shown.chip_text(id),
-                    color: shown.group(id).map(|group| group.look.color),
-                    hovered: hovered == Some(item),
-                    lifted: is_lifted,
-                    ..Face::default()
-                },
-            });
+        match item {
+            Item::Tab(index) => Face {
+                text: shown.tabs[index].text.clone().into(),
+                color: None,
+                active: index == shown.active,
+                asleep: shown.tabs[index].asleep,
+                hovered: hovered == Some(item) && lifted.is_none(),
+                lifted: is_lifted,
+                divided: !self.is_column()
+                    && index > 0
+                    && shown.own[index - 1] == shown.own[index]
+                    && is_plain(index - 1)
+                    && is_plain(index),
+                close: None,
+            },
+            Item::Chip(id) => Face {
+                text: shown.chip_text(id).into(),
+                color: shown.group(id).map(|group| group.look.color),
+                hovered: hovered == Some(item),
+                lifted: is_lifted,
+                ..Face::default()
+            },
         }
     }
 
@@ -700,33 +721,34 @@ impl Strip {
             away.filter(|_| is_moved)
         };
 
-        let is_still = NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion();
-        let time = if animated && !is_still { MOVEMENT } else { 0.0 };
-        within(time, || {
-            let gap = self.measures().gap;
-            let size = self.bounds().size;
-            let thick = if self.is_column() {
-                size.width
-            } else {
-                size.height
-            };
-            let len = match drag {
-                Some(_) => layout.seen,
-                None => layout.seen.min(layout.end + gap),
-            };
-            iv.lane.setFrameSize(self.across(0.0, len, 0.0, thick).size);
-            let scroll = self.across(self.scroll(), 0.0, 0.0, 0.0).origin;
-            iv.lane.animator().setBoundsOrigin(scroll);
-            if let Some(button) = iv.plus.get() {
-                button.animator().setFrame(self.plus_frame());
-            }
-            let start = layout.plus + self.measures().plus + gap;
-            let all = self.along_point(NSPoint::new(size.width, size.height));
-            let room = (all - start).max(0.0);
-            iv.free.setFrame(self.across(start, room, 0.0, thick));
-        });
+        let gap = self.measures().gap;
+        let size = self.bounds().size;
+        let thick = if self.is_column() {
+            size.width
+        } else {
+            size.height
+        };
+        let len = match drag {
+            Some(_) => layout.seen,
+            None => layout.seen.min(layout.end + gap),
+        };
+        let lane = self.across(0.0, len, 0.0, thick);
+        let scroll = self.across(self.scroll(), 0.0, 0.0, 0.0);
+        iv.lane.setFrameSize(lane.size);
+        iv.lane.setBoundsOrigin(scroll.origin);
+        let plus = self.plus_frame();
+        if let Some(button) = iv.plus.get() {
+            button.setFrame(plus);
+        }
+        let start = layout.plus + self.measures().plus + gap;
+        let all = self.along_point(NSPoint::new(size.width, size.height));
+        iv.free
+            .setFrame(self.across(start, (all - start).max(0.0), 0.0, thick));
+
+        let shown = iv.shown.borrow();
+        let mut things = Vec::new();
         for (key, cell) in self.cells() {
-            let item = iv.shown.borrow().item(key);
+            let item = shown.item(key);
             let Some(one) = placed.iter().find(|one| Some(one.item) == item) else {
                 cell.setHidden(true);
                 continue;
@@ -734,54 +756,73 @@ impl Strip {
             let away = away(one.group, item);
             let mut frame = self.frame_of(one);
             *self.start_of(&mut frame) += away.unwrap_or_default();
-            within(if away.is_some() { 0.0 } else { time }, || cell.go(frame));
+            cell.setFrame(frame);
+            cell.setHidden(false);
+            let mut face = self.face(&shown, one.item);
+            cell.set_state(face.active, face.active || face.hovered);
+            face.close = cell
+                .close_button()
+                .map(|(frame, hovered)| (frame.into(), hovered));
+            things.push(Thing {
+                key,
+                place: frame.into(),
+                face,
+                is_held: away.is_some(),
+            });
         }
-        self.place_lines(placed, time, |id| away(Some(id), None));
+        things.sort_by_key(|thing| thing.face.lifted);
+        let lines = lines(placed, !self.is_column())
+            .into_iter()
+            .filter_map(|(id, start, end)| {
+                let away = away(Some(id), None);
+                let side = if self.is_column() {
+                    SIDE + 3.0
+                } else {
+                    TOP + TAB + 2.0
+                };
+                let start = start + away.unwrap_or_default();
+                Some(Line {
+                    group: id,
+                    place: self.across(start, end - start, side, LINE).into(),
+                    color: shown.group(id)?.look.color,
+                    is_held: away.is_some(),
+                })
+            });
+        let button = iv.plus.get().is_some_and(|plus| plus.is_hovered());
+        let text = self.is_column().then(|| "Nueva pestaña".into());
+        let look = Look {
+            lane: lane.into(),
+            scroll: scroll.into(),
+            things,
+            lines: lines.collect(),
+            plus: Plus {
+                place: plus.into(),
+                hovered: button,
+                text,
+            },
+            colors: iv.colors.get(),
+        };
+        let is_still = NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion();
+        self.paint(look, animated && !is_still, len.max(start));
     }
 
-    fn place_lines(&self, placed: &[Placed], time: f64, away: impl Fn(GroupId) -> Option<f64>) {
-        let iv = self.ivars();
-        let mut old = iv.lines.take();
-        let mut now = Vec::new();
-        for (id, start, end) in lines(placed, !self.is_column()) {
-            let own = old.iter().position(|(own, _)| *own == id);
-            let (is_new, line) = match own {
-                Some(own) => (false, old.swap_remove(own).1),
-                None => (true, self.new_line()),
-            };
-            if let Some(group) = self.group(id) {
-                line.setFillColor(&chip_color(group.look.color));
-            }
-            let away = away(id);
-            let side = if self.is_column() {
-                SIDE + 3.0
-            } else {
-                TOP + TAB + 2.0
-            };
-            let start_now = start + away.unwrap_or_default();
-            let frame = self.across(start_now, end - start, side, LINE);
-            if is_new {
-                line.setFrame(frame);
-            } else {
-                let time = if away.is_some() { 0.0 } else { time };
-                within(time, || line.animator().setFrame(frame));
-            }
-            now.push((id, line));
-        }
-        for (_, line) in old {
-            line.removeFromSuperview();
-        }
-        iv.lines.replace(now);
-    }
-
-    fn new_line(&self) -> Retained<NSBox> {
-        let line = NSBox::new(self.mtm());
-        line.setBoxType(NSBoxType::Custom);
-        line.setBorderWidth(0.0);
-        line.setCornerRadius(LINE / 2.0);
-        let lane = &self.ivars().lane;
-        lane.addSubview_positioned_relativeTo(&line, NSWindowOrderingMode::Below, None);
-        line
+    /// The picture is only as long as what it has, because each point of it is memory.
+    fn paint(&self, look: Look, is_animated: bool, len: f64) {
+        let Painted { canvas, .. } = &self.ivars().picture;
+        let is_moving = self.ivars().picture.change(|picture| {
+            picture.show(look, is_animated);
+            picture.is_moving()
+        });
+        let size = self.bounds().size;
+        let old = canvas.frame().size;
+        let old = self.along_point(NSPoint::new(old.width, old.height));
+        let len = if is_moving { len.max(old) } else { len };
+        let new = if self.is_column() {
+            NSSize::new(size.width, len.min(size.height))
+        } else {
+            NSSize::new(len.min(size.width), size.height)
+        };
+        canvas.setFrameSize(new);
     }
 
     /// In the lane.
@@ -810,30 +851,30 @@ impl Strip {
             }
         }
     }
-
-    /// Puts what moves over the others.
-    pub fn raise(&self, item: Item) {
-        let shown = self.shown();
-        let moved = shown.tabs.iter().zip(&shown.own);
-        let tabs = moved.enumerate().filter(|(index, (_, own))| match item {
-            Item::Tab(tab) => *index == tab,
-            Item::Chip(id) => **own == Some(id),
-        });
-        let tabs = tabs.map(|(index, _)| Item::Tab(index));
-        let chip = matches!(item, Item::Chip(_)).then_some(item);
-        for cell in chip.into_iter().chain(tabs).filter_map(|i| self.cell_of(i)) {
-            let lane = &self.ivars().lane;
-            lane.addSubview_positioned_relativeTo(&cell, NSWindowOrderingMode::Above, None);
-        }
-    }
 }
 
-/// Runs `change` with animations that take `time` seconds.
-fn within(time: f64, change: impl FnOnce()) {
-    NSAnimationContext::beginGrouping();
-    NSAnimationContext::currentContext().setDuration(time);
-    change();
-    NSAnimationContext::endGrouping();
+/// The colors of the system in a window with this look.
+fn colors(look: &NSAppearance) -> Colors {
+    let colors = Slot::default();
+    let read = RcBlock::new(|| {
+        let read = |color: Retained<NSColor>| {
+            let color = color.colorUsingColorSpace(&NSColorSpace::sRGBColorSpace());
+            let color = color.expect("a color that is not a pattern");
+            let part = |part: f64| part as f32;
+            let (r, g) = (part(color.redComponent()), part(color.greenComponent()));
+            let (b, a) = (part(color.blueComponent()), part(color.alphaComponent()));
+            gpui::Rgba { r, g, b, a }.into()
+        };
+        colors.set(Colors {
+            dark: is_dark(look),
+            text: read(NSColor::labelColor()),
+            second: read(NSColor::secondaryLabelColor()),
+            third: read(NSColor::tertiaryLabelColor()),
+            window: read(NSColor::windowBackgroundColor()),
+        });
+    });
+    look.performAsCurrentDrawingAppearance(&read);
+    colors.get()
 }
 
 impl Shown {
@@ -896,17 +937,17 @@ impl Shown {
     }
 
     /// The name, and how many tabs there are when nobody can see them.
-    pub fn chip_text(&self, id: GroupId) -> Retained<NSString> {
+    pub fn chip_text(&self, id: GroupId) -> String {
         let Some(group) = self.group(id) else {
-            return NSString::new();
+            return String::new();
         };
         let name = group.look.name.trim();
         let count = self.count(id);
-        NSString::from_str(&match (group.look.collapsed, name) {
+        match (group.look.collapsed, name) {
             (false, name) => name.into(),
             (true, "") => count.to_string(),
             (true, name) => format!("{name} · {count}"),
-        })
+        }
     }
 
     /// What VoiceOver says of a cell, and what the pointer does.
@@ -914,7 +955,7 @@ impl Shown {
         match self.item(key) {
             Some(Item::Tab(index)) => {
                 let title = &self.tabs[index];
-                let mut help = title.text.to_string();
+                let mut help = title.text.clone();
                 if title.asleep {
                     help += " (dormida para ahorrar memoria)";
                 }

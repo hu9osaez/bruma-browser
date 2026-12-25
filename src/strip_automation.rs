@@ -33,6 +33,7 @@ pub fn state(strip: &Strip) -> Value {
         "plus": rect(strip.plus_frame()),
         "dragging": strip.lifted().is_some(),
         "editing": strip.edited_name(),
+        "painted": strip.painted(),
     })
 }
 

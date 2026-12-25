@@ -85,16 +85,12 @@ impl Strip {
             if press.drag.is_none() && (point - press.from).abs() < STILL {
                 return;
             }
-            press.drag.is_none().then_some(press.item)
+            press.drag.is_none()
         };
-        if let Some(item) = starts {
-            self.raise(item);
+        if starts {
             self.listen_to_escape();
         }
         self.drag_on();
-        if starts.is_some() {
-            self.dress();
-        }
         self.scroll_at_the_edge();
     }
 
@@ -110,24 +106,19 @@ impl Strip {
             (Item::Tab(_), None) => return true,
         }
         // The place can be the one that it had.
-        self.settle();
+        self.place(true);
         true
     }
 
     /// Everything goes back to its place.
     pub fn cancel_drag(&self) {
         self.end_press();
-        self.settle();
+        self.place(true);
     }
 
     /// For when what was pressed is not where it was.
     pub fn forget_press(&self) {
         self.end_press();
-    }
-
-    fn settle(&self) {
-        self.dress();
-        self.place(true);
     }
 
     fn end_press(&self) -> Option<Press> {

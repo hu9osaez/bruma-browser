@@ -1319,11 +1319,12 @@ impl Browser {
             .iter()
             .map(|tab| Title {
                 key: Retained::as_ptr(&tab.web) as usize,
-                text: tab.label(),
+                text: tab.label().to_string(),
                 asleep: tab.page().is_none(),
             })
             .collect();
-        iv.window.setTitle(&titles[active].text);
+        iv.window
+            .setTitle(&NSString::from_str(&titles[active].text));
         let (groups, own) = self.groups();
         iv.strip.show(Shown {
             tabs: titles,
