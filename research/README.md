@@ -37,6 +37,7 @@ node ../bench/server.mjs speedometer &                                   # puert
 | Sitios reales | `node bench/web.mjs webkit`, `webkit <reglas>...` o `chrome` |
 | Kits de interfaz para Rust | `cargo build --release` en cada carpeta de `ui`, `clang -fobjc-arc -framework Cocoa -framework WebKit ui/appkit-page.m -o <salida>`, luego `node ui/measure.mjs 5 <nombre>=<binario>...` |
 | Memoria del proceso de Bruma, dos versiones por turnos | `[IDLE=1500] node memory/appmem.mjs <repeticiones> <pestañas> <row\|column> <nombre>=<binario>...` |
+| Inicio a primera petición, 6 veces | `BRUMA=<binario> node memory/start.mjs`, por turnos entre versiones |
 | Páginas anteriores de una pestaña, con sitios reales | `IDLE=9000 node memory/back.mjs [binario]` |
 | CPU de Bruma con 12 pestañas cargando detrás | `node memory/behind.mjs <repeticiones> <nombre>=<binario>...` |
 | Modo lectura contra 33 artículos | `node reader/snapshot.mjs <carpeta>`, luego `node reader/compare.mjs <carpeta>` |
