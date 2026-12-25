@@ -3,9 +3,12 @@
 use std::cell::Cell;
 
 use objc2::rc::Retained;
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::*;
-use objc2_foundation::{NSPoint, NSRange, NSRect, NSSize, NSString, ns_string};
+use objc2_foundation::{NSPoint, NSRange, NSRect, NSSize, NSString, NSUInteger, ns_string};
+
+use crate::command::Command;
+use crate::menu;
 
 const HEIGHT: f64 = 32.0;
 const TEXT_HEIGHT: f64 = 18.0;
@@ -37,6 +40,13 @@ define_class!(
             unsafe { msg_send![super(self), textView: editor, shouldChangeTextInRange: range, replacementString: text] }
         }
 
+        /// The one of any text, with what only makes sense for an address.
+        #[unsafe(method_id(textView:menu:forEvent:atIndex:))]
+        fn menu(&self, _editor: &NSTextView, menu: &NSMenu, _event: &NSEvent, _index: NSUInteger) -> Option<Retained<NSMenu>> {
+            self.add_to(menu);
+            Some(menu.retain())
+        }
+
         #[unsafe(method(focusRingMaskBounds))]
         fn focus_ring_bounds(&self) -> NSRect {
             self.capsule_rect()
@@ -63,6 +73,23 @@ impl AddressField {
         field.setUsesSingleLineMode(true);
         field.setAutomaticTextCompletionEnabled(false);
         field
+    }
+
+    /// After the item that pastes.
+    fn add_to(&self, menu: &NSMenu) {
+        let browser = self.delegate();
+        let item = browser
+            .and_then(|browser| menu::again(&Command::PasteAndGo, (*browser).as_ref(), self.mtm()));
+        if let Some(item) = item {
+            // SAFETY: it only looks for it.
+            let paste = unsafe { menu.indexOfItemWithTarget_andAction(None, Some(sel!(paste:))) };
+            let paste = if paste < 0 {
+                menu.numberOfItems() - 1
+            } else {
+                paste
+            };
+            menu.insertItem_atIndex(&item, paste + 1);
+        }
     }
 
     /// Whether the last change put something in, and not only took something away.

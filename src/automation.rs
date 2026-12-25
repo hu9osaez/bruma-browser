@@ -172,6 +172,13 @@ fn answer_line(browser: &Browser, line: &str, reply: mpsc::Sender<Value>) {
             json!({ "ok": true })
         }
         Ok(Request::History(text)) => history(browser, &text),
+        Ok(Request::Clipboard(text)) => {
+            if !text.is_empty() {
+                browser.copy(&NSString::from_str(&text));
+            }
+            json!({ "text": browser.copied_text().map(|text| text.to_string()) })
+        }
+        Ok(Request::AddressMenu(title)) => address_menu(browser, title.as_deref()),
         Ok(Request::Pressure) => {
             browser.memory_is_low();
             json!({ "ok": true })
@@ -365,6 +372,27 @@ fn type_text(browser: &Browser, text: &str) {
         unsafe {
             editor.insertText_replacementRange(&NSString::from_str(&letter.to_string()), here)
         };
+    }
+}
+
+fn address_menu(browser: &Browser, title: Option<&str>) -> Value {
+    browser.address_field().edit();
+    let editor = browser.address_editor().expect("the address has the focus");
+    let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+        NSEventType::RightMouseDown,
+        editor.convertPoint_toView(NSPoint::new(4.0, 4.0), None),
+        flags(false),
+        NSProcessInfo::processInfo().systemUptime(),
+        browser.window().windowNumber(),
+        None,
+        0,
+        1,
+        1.0,
+    )
+    .expect("a mouse event");
+    match editor.menuForEvent(&event) {
+        Some(menu) => strip_automation::choose(&menu, title),
+        None => json!({ "error": "no menu there" }),
     }
 }
 

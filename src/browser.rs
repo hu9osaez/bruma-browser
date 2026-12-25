@@ -34,6 +34,7 @@ use crate::find::{Finder, Step};
 use crate::manager::Manager;
 use crate::memory::Policy;
 use crate::package::Id;
+use crate::page_actions::new_clipboard;
 use crate::print::Printing;
 use crate::reopen::Kept;
 use crate::rows::Rows;
@@ -135,6 +136,7 @@ pub struct Ivars {
     switcher: RefCell<Option<Retained<Switcher>>>,
     downloads: Retained<Downloads>,
     download_list: Retained<DownloadList>,
+    clipboard: Retained<NSPasteboard>,
 }
 
 define_class!(
@@ -551,6 +553,7 @@ impl Browser {
             switcher: RefCell::default(),
             downloads: Downloads::new(downloads, mtm),
             download_list: DownloadList::new(mtm),
+            clipboard: new_clipboard(ephemeral),
         });
         // SAFETY: the signature of NSObject's initializer.
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
@@ -679,6 +682,10 @@ impl Browser {
 
     pub fn download_list(&self) -> &DownloadList {
         &self.ivars().download_list
+    }
+
+    pub fn clipboard(&self) -> &NSPasteboard {
+        &self.ivars().clipboard
     }
 
     /// The row with the address, and after it the buttons of the extensions and the downloads.
@@ -856,7 +863,13 @@ impl Browser {
             match command {
                 Command::Back => page.canGoBack(),
                 Command::Forward => page.canGoForward(),
-                Command::Reload => page.URL().is_some(),
+                Command::Reload
+                | Command::ReloadWithoutCache
+                | Command::CopyAddress
+                | Command::Share
+                | Command::StopSound(None) => page.URL().is_some(),
+                Command::PasteAndGo => self.has_copied_text(),
+                Command::DuplicateTab(None) => self.can_duplicate(),
                 Command::Stop => page.isLoading(),
                 Command::Find
                 | Command::FindNext
@@ -864,7 +877,7 @@ impl Browser {
                 | Command::Print
                 | Command::ToggleInspector => page.URL().is_some(),
                 Command::ReopenTab => self.can_reopen(),
-                Command::SavePage => self.can_save_page(),
+                Command::SavePage | Command::ExportPdf => self.can_save_page(),
                 Command::ToggleRule(rule) => {
                     let waits =
                         *rule == Rule::ShowsAds && self.blocking(&page) == Status::Preparing;
@@ -898,6 +911,8 @@ impl Browser {
             }
             Command::CloseTab(index) => self.close(index)?,
             Command::CloseActiveTab => self.close(self.tabs().1)?,
+            Command::DuplicateTab(index) => self.duplicate_tab(index)?,
+            Command::StopSound(index) => self.stop_sound(index)?,
             Command::ReopenTab => self.reopen_tab()?,
             Command::SelectTab(index) => select(index)?,
             Command::SelectLastTab => select(self.tabs().0.len() - 1)?,
@@ -943,9 +958,13 @@ impl Browser {
                 self.focus_page();
             }
             Command::EditAddress => self.ivars().address.edit(),
+            Command::CopyAddress => self.copy_address()?,
+            Command::PasteAndGo => self.paste_and_go()?,
+            Command::Share => self.share()?,
             Command::Back => drop(unsafe { page.goBack() }),
             Command::Forward => drop(unsafe { page.goForward() }),
             Command::Reload => drop(unsafe { page.reload() }),
+            Command::ReloadWithoutCache => drop(unsafe { page.reloadFromOrigin() }),
             Command::Stop => unsafe { page.stopLoading() },
             Command::ToggleRule(rule) => {
                 if !self.can_run(&command) {
@@ -986,6 +1005,7 @@ impl Browser {
             Command::ClearHistory(span) => self.clear_history(span),
             Command::ForgetPages(addresses) => self.forget_pages(&addresses),
             Command::SavePage => self.save_page()?,
+            Command::ExportPdf => self.export_pdf()?,
             Command::ShowDownloads => self.download_list().toggle(),
             Command::CancelDownload(id) => self.downloads().cancel(id)?,
             Command::ResumeDownload(id) => self.downloads().resume(id, &page)?,
