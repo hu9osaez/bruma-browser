@@ -8,8 +8,8 @@ use std::ptr::NonNull;
 
 use block2::RcBlock;
 use objc2::rc::Retained;
-use objc2::{MainThreadOnly, Message};
-use objc2_foundation::{NSArray, NSString};
+use objc2::{MainThreadMarker, MainThreadOnly, Message};
+use objc2_foundation::{NSArray, NSSet, NSString};
 use objc2_web_kit::{WKWebsiteDataRecord, WKWebsiteDataStore};
 
 use crate::browser::Browser;
@@ -35,7 +35,7 @@ impl Browser {
             found(&unsafe { records.as_ref() }.to_vec());
         });
         unsafe {
-            let types = WKWebsiteDataStore::allWebsiteDataTypes(self.mtm());
+            let types = kinds(self.mtm());
             self.store()
                 .fetchDataRecordsOfTypes_completionHandler(&types, &found);
         }
@@ -83,7 +83,7 @@ impl Browser {
             let browser = this.clone();
             let done = RcBlock::new(move || browser.site_data_changed());
             unsafe {
-                let types = WKWebsiteDataStore::allWebsiteDataTypes(this.mtm());
+                let types = kinds(this.mtm());
                 this.store()
                     .removeDataOfTypes_forDataRecords_completionHandler(
                         &types,
@@ -93,6 +93,15 @@ impl Browser {
             }
         });
     }
+}
+
+/// Everything that a site keeps. How long each site was on screen is not among it: macOS keeps that for Screen Time, for all the copies of Bruma together, so it would show sites that kept nothing.
+fn kinds(mtm: MainThreadMarker) -> Retained<NSSet<NSString>> {
+    let all = unsafe { WKWebsiteDataStore::allWebsiteDataTypes(mtm) };
+    let kept = all
+        .iter()
+        .filter(|kind| kind.to_string() != "WKWebsiteDataTypeScreenTime");
+    NSSet::from_retained_slice(&kept.collect::<Vec<_>>())
 }
 
 fn name(record: &WKWebsiteDataRecord) -> String {
