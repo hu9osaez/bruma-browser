@@ -18,6 +18,8 @@ use crate::bar::{BarButton, open_under};
 use crate::browser::Browser;
 use crate::dialogs::Question;
 use crate::library::{Library, Record};
+use crate::notices::Notices;
+use crate::offscreen::Hidden;
 use crate::package::{self, Id, Package};
 use crate::tab::EXTENSION_SCHEME;
 use crate::tabs::Placement;
@@ -31,6 +33,8 @@ const AGENT: &str = "Chrome/143.0.0.0 Safari/537.36";
 const ICON_SIZE: f64 = 18.0;
 /// The symbol for an extension without an icon.
 const DEFAULT_ICON: &str = "puzzlepiece.extension";
+/// It lets `bridge.js` talk to Bruma, and `compat.js` hides it from the extension.
+const MESSAGES: &str = "nativeMessaging";
 const NOT_INSTALLED: &str = "that extension is not installed";
 const NOT_READY: &str = "that extension cannot be pressed now";
 
@@ -44,6 +48,8 @@ pub struct Extensions {
     installed: RefCell<Vec<Installed>>,
     popup: RefCell<Option<Popup>>,
     known: RefCell<Known>,
+    notices: Notices,
+    hidden: Hidden,
     /// A person does not see the pop-up, so nothing but a command may close it.
     automated: bool,
 }
@@ -185,6 +191,8 @@ impl Extensions {
             library,
             popup: RefCell::default(),
             known: RefCell::default(),
+            notices: Notices::new(automated),
+            hidden: Hidden::default(),
             automated,
         }
     }
@@ -252,6 +260,20 @@ impl Extensions {
         }
     }
 
+    pub fn notices(&self) -> &Notices {
+        &self.notices
+    }
+
+    pub fn hidden(&self) -> &Hidden {
+        &self.hidden
+    }
+
+    /// An installed package and the folder where it is.
+    pub fn package(&self, id: &Id) -> Option<(Package, PathBuf)> {
+        let record = self.find(id)?.record;
+        Some((record.package, self.library.path(&record.folder)))
+    }
+
     fn open_popup(&self) -> Option<Retained<WKWebView>> {
         let popup = self.popup.borrow();
         let popup = popup.as_ref()?;
@@ -292,6 +314,7 @@ impl Extensions {
                     context.setPermissionStatus_forPermission(granted, &permission);
                 }
             }
+            context.setPermissionStatus_forPermission(granted, &NSString::from_str(MESSAGES));
             for site in &record.package.sites {
                 let site = NSString::from_str(site);
                 let mtm = self.window.mtm();
@@ -372,7 +395,10 @@ pub fn add_what_chrome_has(controller: &WKUserContentController) {
         controller.addUserScript(
             &WKUserScript::initWithSource_injectionTime_forMainFrameOnly(
                 WKUserScript::alloc(controller.mtm()),
-                ns_string!(include_str!("compat.js")),
+                ns_string!(concat!(
+                    include_str!("compat.js"),
+                    include_str!("bridge.js")
+                )),
                 WKUserScriptInjectionTime::AtDocumentStart,
                 false,
             ),
@@ -418,6 +444,7 @@ impl Browser {
         };
         let this = self.retain();
         let folder = record.folder.clone();
+        package::refresh(&extensions.library.path(&folder));
         extensions.read(&folder, move |extension| {
             this.extension_was_read(&record, extension.as_deref());
             done();
@@ -633,6 +660,8 @@ impl Browser {
         if let Some(State::On(context, _)) = extensions.find(id).map(|one| one.state) {
             extensions.close_popup();
             self.close_pages_of(id);
+            self.close_hidden_pages(id);
+            self.forget_notices(id);
             extensions.set_state(id, State::Off);
             extensions.unload(&context);
         }
@@ -761,6 +790,39 @@ impl Browser {
         self.installed_extensions()?.open_popup()
     }
 
+    /// The page of the open pop-up when it is the one of that extension.
+    pub fn popup_of(&self, id: &Id) -> Option<Retained<WKWebView>> {
+        let extensions = self.installed_extensions()?;
+        let context = unsafe {
+            extensions
+                .popup
+                .borrow()
+                .as_ref()?
+                .action
+                .webExtensionContext()
+        };
+        let is_own = self.extension_of(&*context?).as_ref() == Some(id);
+        extensions.open_popup().filter(|_| is_own)
+    }
+
+    pub fn extension_of(&self, context: &WKWebExtensionContext) -> Option<Id> {
+        let all = self.installed_extensions()?.all().into_iter();
+        let mut on = all.filter_map(|one| match one.state {
+            State::On(own, _) => Some((own, one.record.package.id)),
+            _ => None,
+        });
+        Some(on.find(|(own, _)| **own == *context)?.1)
+    }
+
+    /// Calls `done` when what runs behind the extension runs, or cannot.
+    pub fn start_background(&self, id: &Id, done: impl Fn() + 'static) {
+        let one = self.installed_extensions().and_then(|all| all.find(id));
+        if let Some(State::On(context, _)) = one.map(|one| one.state) {
+            let done = RcBlock::new(move |_: *mut NSError| done());
+            unsafe { context.loadBackgroundContentWithCompletionHandler(&done) };
+        }
+    }
+
     pub fn close_popup(&self) {
         if let Some(extensions) = self.installed_extensions() {
             extensions.close_popup();
@@ -826,6 +888,10 @@ impl Browser {
             });
             let Some(own) = own else { return };
             let package = &mut own.record.package;
+            // It is Bruma that needs it.
+            if !package.permissions.iter().any(|name| name == MESSAGES) {
+                permissions.retain(|name| name != MESSAGES);
+            }
             // WebKit does not hold the ones that it does not know.
             permissions.sort();
             let changed = package.permissions != permissions || package.sites != sites;
@@ -981,7 +1047,7 @@ impl Browser {
             Summary {
                 memory_mb: context
                     .as_ref()
-                    .and_then(|context| usage::read(process_of(context)?))
+                    .and_then(|context| usage::read(self.process_of(&package.id, context)?))
                     .map(|reading| reading.memory_mb()),
                 has_options: context
                     .as_ref()
@@ -1005,10 +1071,16 @@ impl Browser {
                 return None;
             };
             let package = one.record.package;
-            Some((package.id, package.name, process_of(&context)?))
+            let process = self.process_of(&package.id, &context)?;
+            Some((package.id, package.name, process))
         };
         let all = all.unwrap_or_default().into_iter();
         all.filter_map(running).collect()
+    }
+
+    /// Its hidden document can go on when the background rests, and it is in the same process.
+    fn process_of(&self, id: &Id, context: &WKWebExtensionContext) -> Option<Pid> {
+        background_of(context).or_else(|| usage::process_of(&*self.document_of(id)?))
     }
 }
 
@@ -1025,8 +1097,8 @@ fn add_missing(to: &mut Vec<String>, from: &[String]) {
     }
 }
 
-/// The process of an extension. `None` while it is not running. The name is private: without it nothing is known.
-fn process_of(context: &WKWebExtensionContext) -> Option<Pid> {
+/// The process of the background. `None` while it rests. The name is private: without it nothing is known.
+fn background_of(context: &WKWebExtensionContext) -> Option<Pid> {
     if !context.respondsToSelector(sel!(_backgroundWebView)) {
         return None;
     }

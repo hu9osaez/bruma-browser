@@ -1,0 +1,274 @@
+//! Pages of extensions that nobody sees. An extension opens one with `chrome.offscreen` for what its worker cannot do,
+//! and Bruma opens one for a moment when it has something to say to an extension that runs.
+//!
+//! They run in the process of their extension, with its data.
+
+use std::cell::{OnceCell, RefCell};
+
+use block2::{DynBlock, RcBlock};
+use objc2::rc::Retained;
+use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
+use objc2::{DefinedClass, MainThreadOnly, Message, define_class, msg_send};
+use objc2_foundation::{NSError, NSRect, NSString, NSTimer, NSURL, NSURLRequest};
+use objc2_web_kit::*;
+use serde_json::{Value, json};
+
+use crate::bridge::{Answer, Reply};
+use crate::browser::Browser;
+use crate::package::Id;
+use crate::tab::{EXTENSION_SCHEME, Page};
+
+const ONLY_ONE: &str = "Only a single offscreen document may be created.";
+const NONE: &str = "No current offscreen document.";
+const NOT_OWN: &str = "The document has to be a page of the extension.";
+/// Every package has it, and it asks for nothing else.
+const EMPTY_PAGE: &str = "manifest.json";
+/// Enough for what a page sent to arrive.
+const LAST_WORDS: f64 = 2.0;
+
+/// The documents that the extensions opened, and the pages with something to say.
+#[derive(Default)]
+pub struct Hidden {
+    documents: RefCell<Vec<Document>>,
+    saying: RefCell<Vec<Retained<Watcher>>>,
+}
+
+type Loaded = Box<dyn FnOnce(&Watcher, Answer)>;
+
+struct Document {
+    extension: Id,
+    watcher: Retained<Watcher>,
+}
+
+pub struct Ivars {
+    browser: Retained<Browser>,
+    /// The start of every address that it can go to.
+    own: String,
+    page: OnceCell<Page>,
+    /// Hears once how the first load ended.
+    loaded: RefCell<Option<Loaded>>,
+}
+
+define_class!(
+    /// A hidden page and what happens to it.
+    // SAFETY: NSObject has no subclassing requirements, and `Watcher` does not implement `Drop`.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = Ivars]
+    struct Watcher;
+
+    unsafe impl NSObjectProtocol for Watcher {}
+
+    unsafe impl WKNavigationDelegate for Watcher {
+        /// It has the powers of the extension, so it never leaves it. The frames in it are pages of the web.
+        #[unsafe(method(webView:decidePolicyForNavigationAction:decisionHandler:))]
+        fn decide(
+            &self,
+            _page: &WKWebView,
+            action: &WKNavigationAction,
+            decide: &DynBlock<dyn Fn(WKNavigationActionPolicy)>,
+        ) {
+            let (frame, url) = unsafe { (action.targetFrame(), action.request().URL()) };
+            let is_frame = frame.is_some_and(|frame| !unsafe { frame.isMainFrame() });
+            let url = url.and_then(|url| url.absoluteString());
+            let is_own = url.is_some_and(|url| url.to_string().starts_with(&self.ivars().own));
+            decide.call((if is_frame || is_own {
+                WKNavigationActionPolicy::Allow
+            } else {
+                WKNavigationActionPolicy::Cancel
+            },));
+        }
+
+        #[unsafe(method(webView:didFinishNavigation:))]
+        fn finished(&self, _page: &WKWebView, _navigation: Option<&WKNavigation>) {
+            self.tell(Ok(Value::Null));
+        }
+
+        #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
+        fn did_not_start(
+            &self,
+            _page: &WKWebView,
+            _navigation: Option<&WKNavigation>,
+            error: &NSError,
+        ) {
+            self.fail(error.localizedDescription().to_string());
+        }
+
+        #[unsafe(method(webView:didFailNavigation:withError:))]
+        fn failed(&self, _page: &WKWebView, _navigation: Option<&WKNavigation>, error: &NSError) {
+            self.fail(error.localizedDescription().to_string());
+        }
+
+        #[unsafe(method(webViewWebContentProcessDidTerminate:))]
+        fn died(&self, _page: &WKWebView) {
+            self.fail("The page stopped working.".into());
+        }
+    }
+);
+
+impl Watcher {
+    fn new(
+        browser: &Browser,
+        id: &Id,
+        configuration: &WKWebViewConfiguration,
+        url: &NSURL,
+        loaded: impl FnOnce(&Self, Answer) + 'static,
+    ) -> Retained<Self> {
+        let mtm = browser.mtm();
+        let this = Self::alloc(mtm).set_ivars(Ivars {
+            browser: browser.retain(),
+            own: own(id),
+            page: OnceCell::new(),
+            loaded: RefCell::new(Some(Box::new(loaded))),
+        });
+        // SAFETY: the signature of NSObject's initializer.
+        let this: Retained<Self> = unsafe { msg_send![super(this), init] };
+        unsafe {
+            // Nobody can press anything in it.
+            configuration
+                .setMediaTypesRequiringUserActionForPlayback(WKAudiovisualMediaTypes::None);
+            // WebKit stops the pages that are in no window.
+            let preferences = configuration.preferences();
+            preferences.setInactiveSchedulingPolicy(WKInactiveSchedulingPolicy::None);
+            let page = WKWebView::initWithFrame_configuration(
+                WKWebView::alloc(mtm),
+                NSRect::ZERO,
+                configuration,
+            );
+            page.setInspectable(true);
+            page.setNavigationDelegate(Some(ProtocolObject::from_ref(&*this)));
+            page.loadRequest(&NSURLRequest::requestWithURL(url));
+            let _ = this.ivars().page.set(page);
+        }
+        this
+    }
+
+    fn page(&self) -> &Page {
+        self.ivars().page.get().expect("a watcher has its page")
+    }
+
+    fn tell(&self, how: Answer) {
+        let loaded = self.ivars().loaded.take();
+        if let Some(loaded) = loaded {
+            loaded(self, how);
+        }
+    }
+
+    fn fail(&self, why: String) {
+        self.tell(Err(why));
+        self.ivars().browser.let_go_of(self);
+    }
+}
+
+fn own(id: &Id) -> String {
+    format!("{EXTENSION_SCHEME}://{}/", id.as_str())
+}
+
+impl Browser {
+    fn hidden(&self) -> Option<&Hidden> {
+        Some(self.installed_extensions()?.hidden())
+    }
+
+    /// The document that the extension opened.
+    pub fn document_of(&self, id: &Id) -> Option<Page> {
+        let documents = self.hidden()?.documents.borrow();
+        let own = documents.iter().find(|one| one.extension == *id)?;
+        Some(own.watcher.page().clone())
+    }
+
+    /// Answers when it has loaded.
+    pub fn open_document(&self, id: &Id, url: &str, reply: Reply) {
+        if self.document_of(id).is_some() {
+            return reply(Err(ONLY_ONE.into()));
+        }
+        let is_own = url.starts_with(&own(id));
+        let url = NSURL::URLWithString(&NSString::from_str(url)).filter(|_| is_own);
+        let configuration = self
+            .installed_extensions()
+            .and_then(|extensions| extensions.configuration(id));
+        let (Some(url), Some(configuration), Some(hidden)) = (url, configuration, self.hidden())
+        else {
+            return reply(Err(NOT_OWN.into()));
+        };
+        let watcher = Watcher::new(self, id, &configuration, &url, move |_, how| reply(how));
+        hidden.documents.borrow_mut().push(Document {
+            extension: id.clone(),
+            watcher,
+        });
+    }
+
+    pub fn close_document(&self, id: &Id) -> Answer {
+        let hidden = self.hidden().ok_or(NONE)?;
+        // It outlives the borrow, because letting go of a page calls WebKit.
+        let closed = {
+            let mut documents = hidden.documents.borrow_mut();
+            let place = documents.iter().position(|one| one.extension == *id);
+            documents.remove(place.ok_or(NONE)?)
+        };
+        closed.watcher.tell(Err("The document was closed.".into()));
+        Ok(Value::Null)
+    }
+
+    /// The page of `watcher` ends. Calling WebKit with something borrowed would be a panic.
+    fn let_go_of(&self, watcher: &Watcher) {
+        let Some(hidden) = self.hidden() else { return };
+        let is_it = |other: &Watcher| std::ptr::eq(other, watcher);
+        let documents = hidden.documents.take().into_iter();
+        let (gone, stay): (Vec<_>, _) = documents.partition(|one| is_it(&one.watcher));
+        hidden.documents.replace(stay);
+        let saying = hidden.saying.take().into_iter();
+        let (said, waiting): (Vec<_>, _) = saying.partition(|one| is_it(one));
+        hidden.saying.replace(waiting);
+        drop((gone, said));
+    }
+
+    /// Runs `code` once in a page of the extension that lasts for a moment.
+    pub fn run_in_extension(&self, id: &Id, code: String) {
+        let Some(hidden) = self.hidden() else { return };
+        let configuration = self
+            .installed_extensions()
+            .and_then(|extensions| extensions.configuration(id));
+        let url = NSURL::URLWithString(&NSString::from_str(&(own(id) + EMPTY_PAGE)));
+        let (Some(configuration), Some(url)) = (configuration, url) else {
+            return;
+        };
+        let watcher = Watcher::new(self, id, &configuration, &url, move |watcher, how| {
+            if how.is_err() {
+                return;
+            }
+            let code = NSString::from_str(&code);
+            unsafe {
+                watcher
+                    .page()
+                    .evaluateJavaScript_completionHandler(&code, None);
+            }
+            let said = watcher.retain();
+            let end = RcBlock::new(move |_| said.ivars().browser.let_go_of(&said));
+            // SAFETY: the block runs on this thread, the one of the timer.
+            unsafe {
+                NSTimer::scheduledTimerWithTimeInterval_repeats_block(LAST_WORDS, false, &end)
+            };
+        });
+        hidden.saying.borrow_mut().push(watcher);
+    }
+
+    /// Ends what the extension does out of sight.
+    pub fn close_hidden_pages(&self, id: &Id) {
+        let _ = self.close_document(id);
+    }
+
+    /// What `runtime.getContexts` says of the pages that WebKit does not call tabs.
+    pub fn contexts_of(&self, id: &Id) -> Value {
+        let page = |kind: &str, page: Option<Page>| {
+            let url = page.and_then(|page| unsafe { page.URL() }?.absoluteString())?;
+            Some(json!({ "contextType": kind, "documentUrl": url.to_string() }))
+        };
+        // It asks from a page or from the background, so the background can be resting.
+        let is_awake = self.running_extensions().iter().any(|(own, ..)| own == id);
+        let background = is_awake.then(|| json!({ "contextType": "BACKGROUND" }));
+        let document = page("OFFSCREEN_DOCUMENT", self.document_of(id));
+        let popup = page("POPUP", self.popup_of(id));
+        let all = background.into_iter().chain(document).chain(popup);
+        all.collect()
+    }
+}

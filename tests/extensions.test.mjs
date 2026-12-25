@@ -59,6 +59,20 @@ const press = async (app, id) => { await app.send(`do press-extension ${id}`); a
 const mark = app => app.js('document.documentElement.dataset.control ?? "none"');
 const visit = async (app, host) => { await app.send(`do new-tab http://${host}/`); await app.loaded(`http://${host}/`); };
 
+/** An extension with these permissions, and with `worker` as its background. Its pop-up can use everything. */
+const make = (name, permissions, worker, more = {}) => {
+  const d = fs.mkdtempSync(path.join(work, `${name}-`)), all = { 'worker.js': worker, 'popup.html': '<!doctype html><title>pop-up</title><body>hola', 'hidden.html': '<!doctype html><title>Hidden</title><body><script src=hidden.js></script>', 'hidden.js': 'localStorage.hidden = "was here";' };
+  all['manifest.json'] = JSON.stringify({ manifest_version: 3, name, version: '1.0', permissions, background: { service_worker: 'worker.js' }, action: { default_popup: 'popup.html' }, ...more });
+  for (const [file, text] of Object.entries(all)) fs.writeFileSync(path.join(d, file), text);
+  return d;
+};
+const BELL = `const note = what => chrome.storage.local.get({ heard: [] }).then(({ heard }) => chrome.storage.local.set({ heard: [...heard, what] }));
+  let last = Promise.resolve(); const hear = (...what) => { last = last.then(() => note(what.join(' '))); };
+  chrome.notifications.onClicked.addListener(id => hear('clicked', id)); chrome.notifications.onButtonClicked.addListener((id, n) => hear('button', id, n)); chrome.notifications.onClosed.addListener((id, byUser) => hear('closed', id, byUser));`;
+const heard = app => popup(app, 'return (await chrome.storage.local.get({ heard: [] })).heard.join(", ")');
+const notify = (app, id, options) => popup(app, `return chrome.notifications.create("${id}", ${JSON.stringify({ type: 'basic', title: 'Hola', message: 'Llegó algo', iconUrl: 'icon.png', ...options })})`);
+const notices = async app => (await app.state()).notices;
+
 test('Extensions', { concurrency: 3 }, async t => {
   const check = (name, body, config = {}) => t.test(name, async () => {
     const store = temporary('store'); let app; const open = async (...urls) => app = await launch({ proxy: web.port, extensions: store, ...config }, ...(urls.length ? urls : ['http://a.test/']));
@@ -68,7 +82,7 @@ test('Extensions', { concurrency: 3 }, async t => {
     check('says what it will be able to do before it installs, and no means no', async (app, { store }) => {
       await app.send(`do install-extension ${zip('1.0')}`); const asked = await dialog(app);
       assert.match(asked.title, /Instalar «Control»/); assert.match(asked.detail, /todos los sitios/i); assert.match(asked.detail, /pestañas/i); assert.deepEqual(asked.buttons, ['Instalar', 'Cancelar']);
-      assert.match(asked.detail, /notificaciones/i, 'it says what Bruma cannot offer');
+      assert.match(asked.detail, /Mostrarte notificaciones/);
       await app.send('answer Cancelar'); await sleep(300); const s = await app.state(); assert.deepEqual([s.extensions, s.dialog], [[], null]);
       assert.deepEqual(fs.readdirSync(store, { recursive: true }).filter(f => /worker\.js$/.test(f)), [], 'nothing of the package stays');
       const e = await install(app, zip('1.0')); assert.deepEqual([e.name, e.version, e.on], ['Control', '1.0', true]);
@@ -90,6 +104,36 @@ test('Extensions', { concurrency: 3 }, async t => {
     check('a permission that WebKit does not know is one that it does not have', async app => {
       const { id } = await install(app, zip('1.0')); await press(app, id); const has = name => popup(app, `const wanted = { permissions: ["${name}"] }; return [await chrome.permissions.contains(wanted), await new Promise(answer => chrome.permissions.contains(wanted, answer))].join()`);
       assert.equal(await has('privacy'), 'false,false'); assert.equal(await has('tabs'), 'true,true');
+    }),
+    check('shows notifications with its name, and hears what the person does with them', async app => {
+      const { id } = await install(app, make('Campana', ['notifications', 'storage'], BELL)); await press(app, id); assert.equal((await notices(app)).asked, false, 'macOS does not ask before the first one');
+      assert.equal(await notify(app, 'one', { buttons: [{ title: 'Abrir' }, { title: 'Luego' }] }), 'one'); const { asked, open: [first] } = await notices(app);
+      assert.deepEqual([asked, first.title, first.from, first.body, first.buttons], [true, 'Hola', 'Campana', 'Llegó algo', ['Abrir', 'Luego']]);
+      assert.equal(await popup(app, 'return String(await chrome.notifications.update("one", { message: "Otra cosa" })) + await chrome.notifications.update("none", { message: "x" })'), 'truefalse'); assert.equal((await notices(app)).open[0].body, 'Otra cosa');
+      await notify(app, 'two'); await notify(app, 'three'); assert.equal(await popup(app, 'return Object.keys(await chrome.notifications.getAll()).sort().join()'), 'one,three,two');
+      await app.send(`notice 1 ${id}/one`); await app.send(`notice close ${id}/two`); assert.equal(await popup(app, 'return String(await chrome.notifications.clear("three"))'), 'true');
+      await until('what it heard', async () => (await heard(app)).split(', ').length >= 4); const all = await heard(app);
+      assert.match(all, /button one 1/); assert.match(all, /closed one true/); assert.match(all, /closed two true/); assert.match(all, /closed three false/); assert.deepEqual((await notices(app)).open, []);
+      await notify(app, 'four'); await app.send('close-popup'); await app.send(`do toggle-extension ${id}`); await until('no notices', async () => !(await notices(app)).open.length);
+    }),
+    check('hears a click on a notification after it went to rest', async app => {
+      const { id } = await install(app, make('Campana', ['notifications', 'storage'], BELL)); await press(app, id); await notify(app, 'late'); await app.send('close-popup');
+      await until('rest', async () => (await only(app)).memory_mb == null, 100_000); await app.send(`notice click ${id}/late`); await sleep(1000); await press(app, id);
+      await until('the click', async () => /clicked late/.test(await heard(app)));
+    }),
+    check('opens one hidden page of its own, which counts in its memory', async app => {
+      const { id } = await install(app, make('Taller', ['offscreen'], '')); await press(app, id); const open = url => popup(app, `return Promise.race([chrome.offscreen.createDocument({ url: ${JSON.stringify(url)}, reasons: ["DOM_PARSER"], justification: "x" }).then(() => "open", e => e.message), new Promise(r => setTimeout(r, 5000, "no answer"))])`);
+      const has = () => popup(app, 'return String(await chrome.offscreen.hasDocument())'); assert.equal(await has(), 'false');
+      for (const foreign of ['http://b.test/', `webkit-extension://${'a'.repeat(32)}/hidden.html`]) { assert.notEqual(await open(foreign), 'open'); assert.equal(await has(), 'false', foreign); }
+      assert.equal(await open('hidden.html'), 'open'); assert.match(await open('hidden.html'), /single offscreen/); assert.equal(await has(), 'true'); assert.equal(await popup(app, 'return localStorage.hidden'), 'was here', 'it has the storage of the extension');
+      assert.equal(await popup(app, 'return (await chrome.runtime.getContexts({ contextTypes: ["OFFSCREEN_DOCUMENT"] })).map(c => c.documentUrl).join()'), `webkit-extension://${id}/hidden.html`); assert.equal((await app.state()).tabs.length, 1, 'nobody sees it');
+      await app.send('close-popup'); await sleep(65_000); assert.ok((await only(app)).memory_mb > 1, 'also while the worker rests');
+      await press(app, id); await popup(app, 'return chrome.offscreen.closeDocument()'); assert.equal(await has(), 'false'); await app.send('close-popup'); await until('rest', async () => (await only(app)).memory_mb == null, 100_000);
+    }),
+    check('its hidden page cannot leave it', async app => {
+      const d = make('Taller', ['offscreen'], ''); fs.writeFileSync(path.join(d, 'hidden.js'), 'localStorage.tries = (+localStorage.tries || 0) + 1; location.href = "http://b.test/";'); const { id } = await install(app, d); await press(app, id);
+      await popup(app, 'return chrome.offscreen.createDocument({ url: "hidden.html", reasons: ["DOM_PARSER"], justification: "x" })'); await sleep(1000);
+      assert.equal(await popup(app, 'return localStorage.tries + (await chrome.runtime.getContexts({ contextTypes: ["OFFSCREEN_DOCUMENT"] })).map(c => c.documentUrl).join()'), `1webkit-extension://${id}/hidden.html`);
     }),
     check('its button also closes its pop-up', async app => {
       const { id } = await install(app, zip('1.0')); const isOpen = () => popup(app, 'return 1').then(() => true, () => false);

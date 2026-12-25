@@ -224,6 +224,9 @@ define_class!(
         #[unsafe(method(applicationWillTerminate:))]
         fn will_terminate(&self, _notification: &NSNotification) {
             self.downloads().discard_unfinished();
+            if let Some(extensions) = self.installed_extensions() {
+                extensions.notices().end();
+            }
         }
     }
 

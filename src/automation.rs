@@ -209,6 +209,10 @@ fn answer_line(browser: &Browser, line: &str, reply: mpsc::Sender<Value>) {
             browser.close_popup();
             json!({ "ok": true })
         }
+        Ok(Request::Notice { press, key }) => {
+            browser.press_notice(&key, press);
+            json!({ "ok": true })
+        }
         Ok(Request::Answer(title)) => {
             let buttons = browser.open_alert().map(|alert| alert.buttons().to_vec());
             let mut buttons = buttons.unwrap_or_default().into_iter();
@@ -456,6 +460,7 @@ fn state(browser: &Browser) -> Value {
             Status::Off => "off",
         },
         "extensions": extensions,
+        "notices": browser.shown_notices(),
         "downloads": downloads,
         "dialog": dialog,
         "fullScreen": browser.window().styleMask().contains(NSWindowStyleMask::FullScreen),

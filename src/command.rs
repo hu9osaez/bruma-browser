@@ -3,6 +3,7 @@
 use std::path::PathBuf;
 
 use crate::address::Address;
+use crate::notices::Press;
 use crate::package::Id;
 use crate::sites::Rule;
 use crate::tabs::{Color, GroupId, Place};
@@ -122,6 +123,11 @@ pub enum Request {
     /// The body of an async function for the open pop-up of an extension.
     Popup(String),
     ClosePopup,
+    /// What a person does with a notification of an extension, which goes by its key.
+    Notice {
+        press: Press,
+        key: String,
+    },
     /// Writes a text in the bar that looks for it in the page.
     Find(String),
     /// Writes each word in a field of the question on the screen.
@@ -200,6 +206,7 @@ impl Request {
             "js" => Ok(Self::Js(rest.into())),
             "popup" => Ok(Self::Popup(rest.into())),
             "close-popup" => Ok(Self::ClosePopup),
+            "notice" => parse_notice(rest).ok_or("notice <click|close|button number> <key>".into()),
             "find" => Ok(Self::Find(rest.into())),
             "open" => Ok(Self::Open(rest.into())),
             "answer" => Ok(Self::Answer(rest.into())),
@@ -216,6 +223,17 @@ impl Request {
             _ => Err(format!("unknown request: {verb}")),
         }
     }
+}
+
+fn parse_notice(text: &str) -> Option<Request> {
+    let (press, key) = text.split_once(' ')?;
+    let press = match press {
+        "click" => Press::Notice,
+        "close" => Press::Close,
+        number => Press::Button(number.parse().ok()?),
+    };
+    let key = key.into();
+    Some(Request::Notice { press, key })
 }
 
 fn parse_click(text: &str) -> Option<Request> {
@@ -392,6 +410,13 @@ mod tests {
             ),
             ("popup return 1", Request::Popup("return 1".into())),
             ("close-popup", Request::ClosePopup),
+            (
+                "notice 1 a/b c",
+                Request::Notice {
+                    press: Press::Button(1),
+                    key: "a/b c".into(),
+                },
+            ),
             ("answer No, gracias", Request::Answer("No, gracias".into())),
             (
                 "do install-extension /a b.zip",
