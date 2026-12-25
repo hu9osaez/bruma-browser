@@ -219,6 +219,14 @@ pub enum Request {
         y: f64,
         command: bool,
     },
+    /// A real mouse that goes down at `x` and up at `to`, in points of the capsule of the address, from its left and its bottom.
+    PressAddress {
+        x: f64,
+        y: f64,
+        to: f64,
+    },
+    /// What there is in the address bar, touching nothing.
+    Typing,
     /// A real mouse over the strip of tabs, in its own points.
     Mouse {
         mouse: Mouse,
@@ -317,6 +325,10 @@ impl Request {
             "fill" => Ok(Self::Fill(rest.split(' ').map(Into::into).collect())),
             "close-sheet" => Ok(Self::CloseSheet),
             "click" => parse_click(rest).ok_or("click <x> <y> [command]".into()),
+            "press-address" => {
+                parse_press_address(rest).ok_or("press-address <x> <y> [to x]".into())
+            }
+            "typing" => Ok(Self::Typing),
             "mouse" => parse_mouse(rest).ok_or("mouse <down|drag|up|middle|move> <x> <y>".into()),
             "menu" => parse_menu(rest).ok_or("menu <x> <y> [title]".into()),
             "paint" => parse_paint(rest).ok_or("paint <x> <y>".into()),
@@ -368,6 +380,14 @@ fn parse_click(text: &str) -> Option<Request> {
     let y = words.next()?.parse().ok()?;
     let command = parse_modifier(words.next())?;
     Some(Request::Click { x, y, command })
+}
+
+fn parse_press_address(text: &str) -> Option<Request> {
+    let mut words = text.split(' ').map(str::parse);
+    let x = words.next()?.ok()?;
+    let y = words.next()?.ok()?;
+    let to = words.next().unwrap_or(Ok(x)).ok()?;
+    Some(Request::PressAddress { x, y, to })
 }
 
 fn parse_mouse(text: &str) -> Option<Request> {
@@ -743,6 +763,14 @@ mod tests {
                     x: 1.5,
                     y: 2.0,
                     command: true,
+                },
+            ),
+            (
+                "press-address 40 16",
+                Request::PressAddress {
+                    x: 40.0,
+                    y: 16.0,
+                    to: 40.0,
                 },
             ),
         ] {

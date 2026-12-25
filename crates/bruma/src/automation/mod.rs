@@ -8,7 +8,7 @@ use std::env;
 use std::ffi::{CString, c_char};
 use std::io::{self, Write};
 use std::path::PathBuf;
-use std::ptr;
+use std::ptr::{self, NonNull};
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
@@ -20,12 +20,12 @@ use objc2::runtime::{AnyObject, NSObjectProtocol};
 use objc2::{MainThreadMarker, MainThreadOnly, Message, msg_send, sel};
 use objc2_app_kit::{
     NSAccessibility, NSAlert, NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
-    NSApplication, NSApplicationDelegate, NSEvent, NSEventModifierFlags, NSEventType,
+    NSApplication, NSApplicationDelegate, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType,
     NSModalResponseCancel, NSTextField, NSTextInputClient, NSWindowStyleMask,
 };
 use objc2_foundation::{
-    NSArray, NSError, NSNotFound, NSPoint, NSProcessInfo, NSRange, NSSize, NSString, NSURL,
-    ns_string,
+    NSArray, NSDate, NSDefaultRunLoopMode, NSError, NSNotFound, NSPoint, NSProcessInfo, NSRange,
+    NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSTimer, NSURL, ns_string,
 };
 use objc2_web_kit::{WKContentWorld, WKWebViewConfiguration};
 use serde_json::{Value, json};
@@ -345,6 +345,11 @@ fn answer_line(browser: &Browser, line: &str, reply: mpsc::Sender<Value>) {
             click(browser, NSPoint::new(x, y), command);
             json!({ "ok": true })
         }
+        Ok(Request::PressAddress { x, y, to }) => {
+            press_address(browser, NSPoint::new(x, y), to);
+            typing(browser)
+        }
+        Ok(Request::Typing) => typing(browser),
         Ok(Request::Mouse { mouse, x, y }) => {
             browser.person_acted();
             strip::act(browser.strip(), mouse, NSPoint::new(x, y));
@@ -413,6 +418,61 @@ fn click(browser: &Browser, point: NSPoint, command: bool) {
     }
     page.mouseDown(&event(NSEventType::LeftMouseDown));
     page.mouseUp(&event(NSEventType::LeftMouseUp));
+}
+
+/// Does what the window does with a click, because one that is not active would swallow it.
+fn press_address(browser: &Browser, from: NSPoint, to: f64) {
+    let window = browser.window();
+    let capsule = browser.address_field().capsule_on_screen().origin;
+    let event = |kind, x| {
+        let place = NSPoint::new(capsule.x + x, capsule.y + from.y);
+        NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+            kind,
+            window.convertPointFromScreen(place),
+            flags(false),
+            NSProcessInfo::processInfo().systemUptime(),
+            window.windowNumber(),
+            None,
+            0,
+            1,
+            1.0,
+        )
+        .expect("a mouse event")
+    };
+    let down = event(NSEventType::LeftMouseDown, from.x);
+    let (drag, up) = (NSEventType::LeftMouseDragged, NSEventType::LeftMouseUp);
+    let moves = (to != from.x).then(|| (0.05, event(drag, to)));
+    // A finger takes a while, and whoever takes the click follows the mouse until it goes up.
+    for (wait, event) in moves.into_iter().chain([(0.1, event(up, to))]) {
+        let app = NSApplication::sharedApplication(browser.mtm());
+        let post = RcBlock::new(move |_: NonNull<NSTimer>| app.postEvent_atStart(&event, false));
+        // SAFETY: the block runs here, in the main thread.
+        unsafe {
+            let timer = NSTimer::timerWithTimeInterval_repeats_block(wait, false, &post);
+            NSRunLoop::currentRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes);
+        }
+    }
+    let content = window.contentView().expect("the window has a view");
+    // SAFETY: the view of the window holds the one with the content.
+    let frame = unsafe { content.superview() }.unwrap_or(content);
+    if let Some(view) = frame.hitTest(down.locationInWindow()) {
+        // The focus comes first, so whoever takes the click already has it.
+        if view.acceptsFirstResponder() {
+            window.makeFirstResponder(Some(&view));
+        }
+        view.mouseDown(&down);
+        // Nobody followed the mouse if it is still on its way.
+        let app = NSApplication::sharedApplication(browser.mtm());
+        let soon = NSDate::dateWithTimeIntervalSinceNow(0.15);
+        // SAFETY: the name is the one of Foundation.
+        let mode = unsafe { NSDefaultRunLoopMode };
+        let up = NSEventMask::LeftMouseUp;
+        if let Some(up) =
+            app.nextEventMatchingMask_untilDate_inMode_dequeue(up, Some(&soon), mode, true)
+        {
+            view.mouseUp(&up);
+        }
+    }
 }
 
 /// Goes straight to what has the focus, because no window of an app in the background gets the keyboard.

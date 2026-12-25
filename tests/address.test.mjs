@@ -50,6 +50,13 @@ test('Address', { concurrency: 4 }, async t => {
     check('a user name does not pass for the server', '/a', async app => {
       await app.send(`do go http://www.paypal.com-signin@evil.localhost:${server.port}/user`); await until('page', async () => (await app.state()).tabs[0].title === '/user'); assert.equal(await address(app), evil('/user'));
     }),
+    check('a click anywhere in the bar selects all of it, ready to write another', '/a', async app => {
+      const press = async (...where) => (await app.send(`press-address ${where.join(' ')}`)).selected, leave = () => app.send('key escape');
+      for (const [x, y] of [[40, 16], [330, 16], [40, 2], [40, 30], [4, 16]]) { assert.equal(await press(x, y), evil('/a'), `at ${x}, ${y}`); await leave(); }
+      const some = await press(60, 16, 120); assert.ok(some && some !== evil('/a') && evil('/a').includes(some), some); await leave();
+      await press(40, 16); assert.equal(await press(60, 16), ''); assert.equal(await press(60, 30), '', 'the cursor stays where it was'); await leave();
+      await press(40, 16); assert.equal((await app.send('type z')).address, 'z');
+    }),
     check('a long name shows its end, which is who the server is', '/a', async app => {
       const host = `${['www.paypal.com', ...Array(20).fill('signin-secure')].join('.').slice(0, 230).replace(/\.$/, '')}.evil.localhost:${server.port}`;
       await app.send(`do go http://${host}/long`); await until('page', async () => (await app.state()).tabs[0].title === '/long');
