@@ -47,6 +47,7 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use objc2::MainThreadMarker;
+use objc2::rc::autoreleasepool;
 use objc2_app_kit::{NSApplication, NSApplicationActivationOptions, NSRunningApplication};
 use objc2_foundation::ns_string;
 
@@ -92,7 +93,8 @@ fn main() -> ExitCode {
 
     let app = NSApplication::sharedApplication(mtm);
     let automated = config.is_some();
-    let browser = Browser::open(&app, addresses, config);
+    // The pool of `run` never sees what is made here, and the first tabs would keep their processes until the end.
+    let browser = autoreleasepool(|_| Browser::open(&app, addresses, config));
     if automated {
         automation::start(browser);
     }
