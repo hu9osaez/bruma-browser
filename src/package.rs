@@ -196,7 +196,7 @@ fn icon(icons: &Value) -> Option<String> {
 }
 
 /// Whether a path from a manifest stays in its package.
-fn is_inside(path: &str) -> bool {
+pub fn is_inside(path: &str) -> bool {
     let mut parts = Path::new(path).components();
     parts.all(|part| matches!(part, Component::Normal(_) | Component::CurDir))
 }
@@ -434,18 +434,58 @@ fn adapt_worker(manifest: &mut Value, folder: &Path) -> io::Result<()> {
         names.find(is_free).expect("a free name")
     };
     let (shim, wrapper) = (free(), free());
-    let [first, then] = [&shim, original].map(|name| json!(format!("./{name}")));
-    let source = if background["type"] == "module" {
+    let is_module = background["type"] == "module";
+    let folder_of_worker = folder.join(place);
+    fs::write(folder_of_worker.join(&shim), SHIMS)?;
+    fs::write(
+        folder_of_worker.join(&wrapper),
+        wrap(&shim, original, is_module),
+    )?;
+    background["service_worker"] = json!(format!("{place}{wrapper}"));
+    Ok(())
+}
+
+const SHIMS: &str = concat!(
+    include_str!("compat.js"),
+    include_str!("bridge.js"),
+    include_str!("worker.js")
+);
+
+/// The end is for `bridge.js`, which has things to say to the listeners of the original.
+fn wrap(shim: &str, original: &str, is_module: bool) -> String {
+    let [first, then] = [shim, original].map(|name| json!(format!("./{name}")));
+    let start = if is_module {
         format!("import {first};\nimport {then};\n")
     } else {
         format!("importScripts({first}, {then});\n")
     };
-    let folder_of_worker = folder.join(place);
-    let shims = concat!(include_str!("compat.js"), include_str!("worker.js"));
-    fs::write(folder_of_worker.join(&shim), shims)?;
-    fs::write(folder_of_worker.join(&wrapper), source)?;
-    background["service_worker"] = json!(format!("{place}{wrapper}"));
-    Ok(())
+    start + "globalThis[Symbol.for('bruma.ready')]?.();\n"
+}
+
+/// Gives a package that another version of Bruma installed the scripts of this one.
+pub fn refresh(folder: &Path) -> Option<()> {
+    let manifest = read_json(&folder.join(MANIFEST))?;
+    let background = &manifest["background"];
+    let wrapper = background["service_worker"].as_str()?;
+    if !is_inside(wrapper) {
+        return None;
+    }
+    let wrapper = folder.join(wrapper);
+    let old = fs::read_to_string(&wrapper).ok()?;
+    let mut names = old.split('"').skip(1).step_by(2);
+    let mut name = || names.next()?.strip_prefix("./");
+    let (shim, original) = (name()?, name()?);
+    let is_ours = |name: &str| name.starts_with("bruma-") && !name.contains('/');
+    if !is_ours(shim) || !is_ours(wrapper.file_name()?.to_str()?) {
+        return None;
+    }
+    let source = wrap(shim, original, background["type"] == "module");
+    for (file, text) in [(wrapper.with_file_name(shim), SHIMS), (wrapper, &source)] {
+        if fs::read(&file).ok()? != text.as_bytes() {
+            fs::write(file, text).ok()?;
+        }
+    }
+    Some(())
 }
 
 /// What a permission means for a person.
@@ -486,11 +526,11 @@ const MEANINGS: &[(&str, Meaning)] = &[
     ("scripting", Nothing),
     ("alarms", Nothing),
     ("unlimitedStorage", Nothing),
-    ("notifications", Missing("notificaciones")),
+    ("notifications", Can("Mostrarte notificaciones")),
     ("nativeMessaging", Missing("hablar con otras apps")),
     ("clipboardRead", Missing("leer el portapapeles")),
     ("sidePanel", Missing("panel lateral")),
-    ("offscreen", Missing("documentos ocultos")),
+    ("offscreen", Nothing),
     ("userScripts", Missing("scripts del usuario")),
     ("fontSettings", Missing("lista de tipos de letra")),
     ("idle", Missing("saber si estás usando el equipo")),
@@ -742,13 +782,13 @@ mod tests {
                 "/js/back.js",
                 "classic",
                 "js/bruma-1.js",
-                "importScripts(\"./bruma-0.js\", \"./back.js\");\n",
+                "importScripts(\"./bruma-0.js\", \"./back.js\");\nglobalThis[Symbol.for('bruma.ready')]?.();\n",
             ),
             (
                 "bruma-0.js",
                 "module",
                 "bruma-2.js",
-                "import \"./bruma-1.js\";\nimport \"./bruma-0.js\";\n",
+                "import \"./bruma-1.js\";\nimport \"./bruma-0.js\";\nglobalThis[Symbol.for('bruma.ready')]?.();\n",
             ),
         ] {
             let manifest = json!({ "manifest_version": 3, "name": "a", "version": "1",
@@ -762,7 +802,31 @@ mod tests {
             let adapted: Value = serde_json::from_str(&folder.read("manifest.json")).unwrap();
             assert_eq!(adapted["background"]["service_worker"], wrapper);
             assert_eq!(folder.read(wrapper), source);
+
+            // One that an old version of Bruma left.
+            let out = folder.0.join("out");
+            let (imports, _) = source.split_once("globalThis").unwrap();
+            let shim = if kind == "module" {
+                "bruma-1.js"
+            } else {
+                "js/bruma-0.js"
+            };
+            fs::write(out.join(wrapper), imports).unwrap();
+            fs::write(out.join(shim), "old").unwrap();
+            refresh(&out).unwrap();
+            assert_eq!(folder.read(wrapper), source);
+            assert_eq!(folder.read(shim), SHIMS);
         }
+        let own = [
+            (
+                "manifest.json",
+                r#"{ "background": { "service_worker": "w.js" } }"#,
+            ),
+            ("w.js", "importScripts(\"./bruma-0.js\", \"./back.js\");"),
+            ("bruma-0.js", "its own"),
+        ];
+        let folder = Folder::new("own", &own);
+        assert_eq!(refresh(&folder.0.join("in")), None, "it is not one of ours");
     }
 
     #[test]
@@ -843,13 +907,14 @@ mod tests {
                 "contextMenus",
                 "alarms",
                 "notifications",
+                "history",
                 "dance",
             ]),
             &list(&["*://*.a.com/*", "https://a.com/x", "http://b.com/*"]),
         );
         assert_eq!(
             text,
-            "Podrá:\n• Leer y cambiar lo que ves en a.com, b.com\n• Ver el título y la dirección de tus pestañas\n• Agregar opciones al menú contextual\n\nTambién pide algo que Bruma todavía no ofrece: notificaciones, dance."
+            "Podrá:\n• Leer y cambiar lo que ves en a.com, b.com\n• Ver el título y la dirección de tus pestañas\n• Agregar opciones al menú contextual\n• Mostrarte notificaciones\n\nTambién pide algo que Bruma todavía no ofrece: historial, dance."
         );
         assert_eq!(
             explain(&[], &[]),

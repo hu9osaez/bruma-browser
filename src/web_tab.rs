@@ -7,12 +7,13 @@ use std::ptr::{NonNull, null_mut};
 
 use block2::DynBlock;
 use objc2::rc::Retained;
-use objc2::runtime::{NSObject, ProtocolObject};
+use objc2::runtime::{AnyObject, NSObject, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
 use objc2_app_kit::NSWindowStyleMask;
 use objc2_foundation::*;
 use objc2_web_kit::*;
 
+use crate::bridge;
 use crate::browser::Browser;
 use crate::extensions::Ask;
 use crate::tabs::Placement;
@@ -156,6 +157,26 @@ define_class!(
             self.browser().show_popup(context, action);
             done.call((null_mut(),));
         }
+
+        /// No other app is there. Without this an extension would wait for it.
+        #[unsafe(method(webExtensionController:connectUsingMessagePort:forExtensionContext:completionHandler:))]
+        fn connect_app(&self, _controller: &WKWebExtensionController, _port: &WKWebExtensionMessagePort, _context: &WKWebExtensionContext, done: &Done) {
+            done.call((Retained::as_ptr(&refusal(bridge::NO_APP)).cast_mut(),));
+        }
+
+        /// What `bridge.js` asks for, which is always a text.
+        #[unsafe(method(webExtensionController:sendMessage:toApplicationWithIdentifier:forExtensionContext:replyHandler:))]
+        fn message(&self, _controller: &WKWebExtensionController, message: &AnyObject, app: Option<&NSString>, context: &WKWebExtensionContext, reply: &DynBlock<dyn Fn(*mut AnyObject, *mut NSError)>) {
+            let text = message.downcast_ref::<NSString>().map_or_else(String::new, |text| text.to_string());
+            let done = reply.copy();
+            let answer = Box::new(move |answer| {
+                let text = NSString::from_str(&bridge::write(answer));
+                done.call((Retained::as_ptr(&text).cast_mut().cast(), null_mut()));
+            });
+            if let Err(why) = self.browser().answer_extension(context, app.map(|app| app.to_string()), &text, answer) {
+                reply.call((null_mut(), Retained::as_ptr(&refusal(why)).cast_mut()));
+            }
+        }
     }
 
     impl WebWindow {
@@ -168,6 +189,17 @@ define_class!(
         }
     }
 );
+
+/// An error for the script of an extension.
+fn refusal(why: &str) -> Retained<NSError> {
+    let why = NSString::from_str(why);
+    let why: &AnyObject = &why;
+    // SAFETY: the description is a string, as the key wants.
+    unsafe {
+        let info = NSDictionary::from_slices(&[NSLocalizedDescriptionKey], &[why]);
+        NSError::errorWithDomain_code_userInfo(ns_string!("app.bruma"), 1, Some(&info))
+    }
+}
 
 impl WebWindow {
     pub fn new(mtm: MainThreadMarker) -> Retained<Self> {
