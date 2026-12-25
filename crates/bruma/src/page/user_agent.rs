@@ -18,7 +18,7 @@ use bruma_core::sites::Rule;
 use bruma_core::sites::quirks;
 
 use crate::browser::Browser;
-use crate::page::tab::is_written_by_another;
+use crate::page::tab::{Going, is_written_by_another};
 use crate::sites::blocker;
 
 /// The one of Chrome 159, which only says its major version and always the same system. Move it with the stable version:
@@ -38,11 +38,12 @@ impl Browser {
         set(page, chrome);
     }
 
-    /// The page that is there now, the new one or the one that stayed, may not have the last value.
-    pub fn navigation_ended(&self, page: &WKWebView) {
+    /// `None` is any of them. The page that is there now, the new one or the one that stayed, may not have the last value.
+    pub fn navigation_ended(&self, page: &WKWebView, navigation: Option<&WKNavigation>) {
         let was_going = self.awake(page, |awake| {
             awake.started = false;
-            awake.going.take().is_some()
+            let is_own = |going: &mut Going| navigation.is_none() || going.is(navigation);
+            awake.going.take_if(is_own).is_some()
         });
         if was_going == Some(true) {
             self.sync();
@@ -82,9 +83,11 @@ impl Browser {
             awake.form_on_its_way = false;
             awake.restarts += 1;
         });
-        let going = unsafe { page.loadRequest(&again) };
+        let navigation = unsafe { page.loadRequest(&again) };
         // It still goes where the person said.
-        self.awake(page, |awake| awake.going = awake.going.take().and(going));
+        if self.awake(page, |awake| awake.going.is_some()) == Some(true) {
+            self.go(page, navigation);
+        }
         true
     }
 

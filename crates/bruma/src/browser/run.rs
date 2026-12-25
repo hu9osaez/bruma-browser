@@ -180,9 +180,8 @@ impl Browser {
             Command::CloseGroup(id) => self.close_group(id)?,
             Command::Go(address) => {
                 let request = self.request(&address)?;
-                let going = unsafe { page.loadRequest(&request) };
-                self.go(&page, going);
-                self.awake(&page, |awake| awake.asked = Some(request));
+                let navigation = unsafe { page.loadRequest(&request) };
+                self.go(&page, navigation);
                 self.focus_page();
             }
             Command::EditAddress => self.ivars().address.edit(),
@@ -214,7 +213,7 @@ impl Browser {
             Command::Stop => {
                 unsafe { page.stopLoading() };
                 // Nothing says that it ended when it had not begun.
-                self.navigation_ended(&page);
+                self.navigation_ended(&page, None);
             }
             Command::ToggleRule(rule) => {
                 if !self.can_run(&command) {

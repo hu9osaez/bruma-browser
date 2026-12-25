@@ -53,6 +53,20 @@ pub enum State {
     Asleep(Asleep),
 }
 
+/// What the person asked for.
+#[derive(Clone)]
+pub struct Going {
+    pub navigation: Retained<WKNavigation>,
+    /// What begins before it was asked for before it.
+    pub has_begun: bool,
+}
+
+impl Going {
+    pub fn is(&self, navigation: Option<&WKNavigation>) -> bool {
+        navigation.is_some_and(|other| std::ptr::eq(other, &*self.navigation))
+    }
+}
+
 #[derive(Clone)]
 pub struct Awake {
     pub page: Page,
@@ -81,9 +95,7 @@ pub struct Awake {
     /// What the error page of the tab can let in.
     pub refused: Option<Box<Refused>>,
     /// Where the person is going, until something arrives. A page that goes somewhere on its own is not there yet.
-    pub going: Option<Retained<WKNavigation>>,
-    /// What the person asked for and WebKit has not begun to load.
-    pub asked: Option<Retained<NSURLRequest>>,
+    pub going: Option<Going>,
     /// Whether the page that opened this one can write in it before anything arrives.
     pub is_written_by_opener: bool,
     /// Whether a navigation of the main frame is waiting for its answer, maybe after some redirects.
@@ -150,7 +162,6 @@ impl Awake {
             dialogs: Row::default(),
             refused: None,
             going: None,
-            asked: None,
             is_written_by_opener: false,
             started: false,
             restarts: 0,

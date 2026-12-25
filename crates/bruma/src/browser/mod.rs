@@ -372,13 +372,13 @@ define_class!(
 
         #[unsafe(method(webView:navigationAction:didBecomeDownload:))]
         fn link_became_download(&self, page: &WKWebView, _action: &WKNavigationAction, download: &WKDownload) {
-            self.navigation_ended(page);
+            self.navigation_ended(page, None);
             self.page_downloads(page, download);
         }
 
         #[unsafe(method(webView:navigationResponse:didBecomeDownload:))]
         fn answer_became_download(&self, page: &WKWebView, response: &WKNavigationResponse, download: &WKDownload) {
-            self.navigation_ended(page);
+            self.navigation_ended(page, None);
             self.answer_downloads(page, response, download);
         }
 
@@ -386,29 +386,31 @@ define_class!(
         fn navigation_started(&self, page: &WKWebView, navigation: Option<&WKNavigation>) {
             self.awake(page, |awake| {
                 awake.started = true;
-                let is_error = navigation.is_some_and(|new| awake.is_failure(new));
-                awake.asked.take_if(|_| !is_error);
-                let is_own = |going: &mut Retained<WKNavigation>| navigation.is_some_and(|new| ptr::eq(new, &**going));
-                awake.going.take_if(|going| !is_own(going))
+                match &mut awake.going {
+                    Some(going) if going.is(navigation) => going.has_begun = true,
+                    Some(going) if going.has_begun => awake.going = None,
+                    _ => (),
+                }
             });
             self.sync();
         }
 
         #[unsafe(method(webView:didCommitNavigation:))]
         fn page_arrived(&self, page: &WKWebView, navigation: Option<&WKNavigation>) {
-            self.navigation_ended(page);
+            let is_error = self.awake(page, |awake| navigation.is_some_and(|new| awake.is_failure(new))) == Some(true);
+            // The page of an error takes nobody away from what they asked for after it.
+            self.navigation_ended(page, navigation.filter(|_| is_error));
             // What the last document asked is about nothing now.
             self.refuse_held(page);
             let url = unsafe { page.URL() };
             let written_by_another = tab::is_written_by_another(url.as_deref());
             let has_password = tab::has_password(url.as_deref());
-            let forgotten = self.awake(page, |awake| {
+            self.awake(page, |awake| {
                 awake.secret_in_history |= mem::take(&mut awake.form_on_its_way) || has_password;
                 let can_return = !awake.sending_form && !written_by_another;
                 awake.downloads.leave();
                 awake.gesture.leave();
                 awake.restarts = 0;
-                let is_error = navigation.is_some_and(|new| awake.is_failure(new));
                 awake.failure = None;
                 if !is_error {
                     awake.refused = None;
@@ -418,16 +420,11 @@ define_class!(
                 }
                 awake.document = Some(Document { can_return, is_error, edited: Vec::new(), blocked: Blocked::default(), icon: 0 });
                 awake.probe = Probe::default();
-                awake.asked.take().filter(|_| is_error)
             });
             self.leave_inner(page);
             self.zoom_as_its_site(page);
             self.leave_reader(page);
             self.count_visit(page);
-            // WebKit forgets what was asked while the page of an error was on its way.
-            if let Some(request) = forgotten.flatten() {
-                self.go(page, unsafe { page.loadRequest(&request) });
-            }
         }
 
         /// The usual answer to a login sends the browser somewhere else, and then the form is not in the history.
@@ -437,8 +434,8 @@ define_class!(
         }
 
         #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
-        fn load_failed(&self, page: &WKWebView, _navigation: Option<&WKNavigation>, error: &NSError) {
-            self.navigation_ended(page);
+        fn load_failed(&self, page: &WKWebView, navigation: Option<&WKNavigation>, error: &NSError) {
+            self.navigation_ended(page, navigation);
             self.wait_for_download(page);
             self.page_failed(page, error);
         }

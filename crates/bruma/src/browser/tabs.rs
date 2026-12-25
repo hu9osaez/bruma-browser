@@ -20,7 +20,7 @@ use super::{Browser, NO_GROUP, NO_TAB, OBSERVED};
 use crate::history::visits::Visit;
 use crate::inner::Beginning;
 use crate::page::site_icon::{self, Icon};
-use crate::page::tab::{Awake, Page, State, Tab, extension_of};
+use crate::page::tab::{Awake, Going, Page, State, Tab, extension_of};
 use crate::page::web_tab::WebTab;
 
 impl Browser {
@@ -133,7 +133,11 @@ impl Browser {
     }
 
     /// The person takes `page` somewhere, so its address can say it at once.
-    pub(super) fn go(&self, page: &WKWebView, going: Option<Retained<WKNavigation>>) {
+    pub fn go(&self, page: &WKWebView, navigation: Option<Retained<WKNavigation>>) {
+        let going = navigation.map(|navigation| Going {
+            navigation,
+            has_begun: false,
+        });
         self.awake(page, |awake| awake.going = going);
     }
 

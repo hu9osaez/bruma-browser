@@ -45,7 +45,7 @@ test('What others look for', { concurrency: 4 }, async t => {
       await until('search', async () => await url(app) === 'https://www.google.com/search?q=gato');
     }),
     check('each key does not ask, and an answer that comes late says nothing', async ({ app, asked, type, shows }) => {
-      await type('g'); await app.send('type a'); await app.send('type t'); await until('question', () => asked.length); assert.deepEqual(asked, ['www.google.com gat']);
+      await app.send('do edit-address'); await Promise.all(['g', 'a', 't'].map(key => app.send(`type ${key}`))); await until('question', () => asked.length); assert.deepEqual(asked, ['www.google.com gat']);
       const s = await app.send('type o'); assert.equal(s.address, 'gato'); await shows(['gatos bebés', 'gato montés']);
       await sleep(PAUSE); assert.deepEqual(rows(await app.send('type')), ['gatos bebés', 'gato montés']); assert.deepEqual(asked.slice(1), ['www.google.com gato']);
       // Nor does one that comes after the person left.

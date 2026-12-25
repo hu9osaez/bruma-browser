@@ -218,7 +218,7 @@ impl Browser {
             .userInfo()
             .objectForKey(unsafe { NSURLErrorFailingURLErrorKey });
         if let Some(url) = url.and_then(|url| url.downcast::<NSURL>().ok())
-            && !goes_on(page, &url)
+            && !self.goes_on(page, &url)
         {
             let reason = error.localizedDescription().to_string();
             let Some(refused) = self.refused_certificate(error, &url) else {
@@ -229,7 +229,7 @@ impl Browser {
             self.is_strict(page, refused.host.clone(), move |is_strict| {
                 let refused = (!is_strict).then(|| Box::new(refused.clone()));
                 let is_there = this.awake(&own, |awake| awake.refused = refused).is_some();
-                if is_there && !goes_on(&own, &url) {
+                if is_there && !this.goes_on(&own, &url) {
                     this.show_error(&own, &url, &reason);
                 }
             });
@@ -244,6 +244,19 @@ impl Browser {
         let request = NSURLRequest::requestWithURL(url);
         let load = unsafe { page.loadSimulatedRequest_responseHTMLString(&request, &html) };
         self.awake(page, |awake| awake.failure = Some(load));
+    }
+
+    /// Whether `page` is already on its way to another place than `failed`, whose error page would take the place of that one.
+    fn goes_on(&self, page: &WKWebView, failed: &NSURL) -> bool {
+        // WebKit says nothing of what the person asked for until it begins. This was the last one before it.
+        let asked = self.awake(page, |awake| {
+            let going = awake.going.as_mut();
+            going.map(|going| going.has_begun = true).is_some()
+        });
+        // What is on the screen can be loading too, such as the page of the error before this one.
+        let (next, is_loading) = unsafe { (page.URL(), page.isLoading()) };
+        asked == Some(true)
+            || is_loading && next.as_deref() != Some(failed) && next != url_on_screen(page)
     }
 }
 
@@ -260,11 +273,4 @@ pub(super) fn is_written_by_opener(action: &WKNavigationAction) -> bool {
 fn is_inner(url: &NSURL) -> bool {
     let scheme = url.scheme().unwrap_or_default().to_string();
     scheme.eq_ignore_ascii_case(inner::SCHEME)
-}
-
-/// Whether `page` is already on its way to another place than `failed`, whose error page would take the place of that one.
-/// What is on the screen can be loading too, such as the page of the error before this one.
-fn goes_on(page: &WKWebView, failed: &NSURL) -> bool {
-    let (next, is_loading) = unsafe { (page.URL(), page.isLoading()) };
-    is_loading && next.as_deref() != Some(failed) && next != url_on_screen(page)
 }
