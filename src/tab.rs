@@ -53,6 +53,8 @@ pub struct Awake {
     pub downloads: Allowance,
     /// Whether a navigation of the main frame is waiting for its answer, maybe after some redirects.
     pub started: bool,
+    /// How many redirects started over since something arrived.
+    pub restarts: u8,
     /// Whether it ever had the user agent of Chrome.
     pub was_chrome: bool,
 }
@@ -95,6 +97,7 @@ impl Awake {
             visit: Visit::None,
             downloads: Allowance::default(),
             started: false,
+            restarts: 0,
             was_chrome: false,
         }
     }

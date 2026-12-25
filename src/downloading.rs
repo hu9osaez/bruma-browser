@@ -119,7 +119,10 @@ impl Browser {
     pub fn page_downloads(&self, page: &WKWebView, download: &WKDownload) {
         let url = origin(page, download);
         // A page that is not in a tab any more had its last click there.
-        let verdict = self.awake(page, |awake| awake.downloads.start());
+        let verdict = self.awake(page, |awake| {
+            awake.restarts = 0;
+            awake.downloads.start()
+        });
         match verdict.unwrap_or(Verdict::Go) {
             Verdict::Go => self.downloads().start(download, url, false),
             Verdict::Wait => self.downloads().start(download, url, true),

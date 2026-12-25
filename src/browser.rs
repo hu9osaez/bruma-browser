@@ -333,6 +333,7 @@ define_class!(
                 awake.secret_in_history |= mem::take(&mut awake.form_on_its_way) || has_password;
                 let can_return = !awake.sending_form && !written_by_another;
                 awake.downloads.leave();
+                awake.restarts = 0;
                 let failure = awake.failure.take();
                 let is_error = failure.is_some_and(|failure| navigation.is_some_and(|n| ptr::eq(n, &*failure)));
                 awake.document = Some(Document { can_return, is_error, edited: Vec::new() });

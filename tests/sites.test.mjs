@@ -17,6 +17,7 @@ test('Rules of a site', { concurrency: 4 }, async t => {
       if (url.pathname !== '/favicon.ico') asked.push(`${url.host}${url.pathname} ${browser(q.headers['user-agent'])}`);
       if (q.headers.cookie?.includes('strict')) strict.push(url.pathname);
       if (url.pathname === '/redirect') s.writeHead(302, { location: target }).end();
+      else if (url.pathname === '/loop') s.writeHead(302, { location: `${url.host === 'chat.test' ? NEWS : CHAT}/loop` }).end();
       else if (url.pathname === '/file') s.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment' }).end('x');
       else s.writeHead(200, { 'content-type': url.pathname === '/x.js' ? 'text/javascript' : 'text/html', 'cache-control': url.pathname === '/again' ? 'no-store' : 'max-age=0', ...url.pathname === '/account' && { 'set-cookie': 'strict=1; SameSite=Strict' } }).end(url.pathname === '/x.js' ? '' : page(url));
     });
@@ -55,6 +56,10 @@ test('Rules of a site', { concurrency: 4 }, async t => {
       await at.go(app, to(`${CHAT}/redirect`, `${NEWS}/b`), `${NEWS}/b`); ({ asked, page } = await at.said(app)); assert.deepEqual(asked, ['chat.test/redirect Chrome', 'news.test/b Bruma', 'news.test/x.js Bruma']); assert.equal(page, 'news.test Bruma');
       await at.go(app, to(`${NEWS}/redirect`, to(`${CHAT}/redirect`, `${NEWS}/c`)), `${NEWS}/c`); ({ asked } = await at.said(app)); assert.deepEqual(asked, ['news.test/redirect Bruma', 'chat.test/redirect Chrome', 'news.test/c Bruma', 'news.test/x.js Bruma']);
       await app.send('do back'); await app.loaded(`${NEWS}/b`); await app.send('do back'); await app.loaded(`${CHAT}/a`); assert.equal((await at.said(app)).page, 'chat.test Chrome');
+    }),
+    check('two sites that send each other the browser end in an error', async at => {
+      const app = await withRule(at); await app.send(`do go ${NEWS}/loop`); await until('error page', async () => (await app.state()).tabs[0].title === 'No se puede abrir la página');
+      await sleep(300); assert.ok(at.asked.length < 60, `${at.asked.length} requests`); await at.go(app, to(`${NEWS}/redirect`, `${CHAT}/a`), `${CHAT}/a`); assert.ok((await at.said(app)).asked.includes('chat.test/a Chrome'));
     }),
     check('a redirect that another site started does not take the cookies that only the own site can send', async at => {
       const app = await withRule(at); await at.go(app, `${CHAT}/account`); await at.go(app, `${CHAT}/typed`);

@@ -23,6 +23,8 @@ use crate::tab::is_written_by_another;
 /// https://versionhistory.googleapis.com/v1/chrome/platforms/mac/channels/stable/versions
 const CHROME: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36";
 const HEADER: &str = "User-Agent";
+/// WebKit gives up after 20 redirects, but counts from zero each time that one starts over.
+const MAX_RESTARTS: u8 = 20;
 
 impl Browser {
     /// Makes `page` say what it has to while it shows `url`.
@@ -60,15 +62,18 @@ impl Browser {
         let is_get = request.HTTPMethod().is_none_or(|m| m.to_string() == "GET");
         // From the history it would become a new entry.
         let is_new = kind != WKNavigationType::BackForward && kind != WKNavigationType::Reload;
-        let is_redirect = self.awake(page, |awake| awake.started) == Some(true);
-        if is_right || !is_get || !is_new || !is_redirect {
+        let can_restart = self.awake(page, |awake| awake.started && awake.restarts < MAX_RESTARTS);
+        if is_right || !is_get || !is_new || can_restart != Some(true) {
             return false;
         }
         // The rest of the request stays, with who asked for it, and WebKit fills in the header.
         let again = request.mutableCopy();
         again.setValue_forHTTPHeaderField(None, &header);
         // The same as for any redirect of a form.
-        self.awake(page, |awake| awake.form_on_its_way = false);
+        self.awake(page, |awake| {
+            awake.form_on_its_way = false;
+            awake.restarts += 1;
+        });
         unsafe { page.loadRequest(&again) };
         true
     }
