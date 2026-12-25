@@ -311,6 +311,10 @@ test('Extensions', { concurrency: 3 }, async t => {
       await app.send('do show-extensions'); const now = await bar(app); assert.equal(now.popup, null, 'one at a time'); assert.ok(now.panel);
       await app.send(`do press-extension ${id}`); assert.equal(await opened(), 'Control'); assert.equal((await bar(app)).panel, null, 'also when the button in the bar opens it');
     }),
+    check('the panel opens in the same moment that its button comes', async app => {
+      await app.send(`do install-extension ${zip('1.0')}`); await dialog(app); app.send('answer Instalar').catch(() => {});
+      await until('the button', () => app.send('do show-extensions').then(() => true, () => false)); assert.ok((await bar(app)).panel, 'it said that it opened');
+    }),
     check('the panel shows its badge as it changes', async app => {
       await install(app, make('Cuenta', ['tabs'], 'chrome.tabs.onCreated.addListener(() => chrome.action.setBadgeText({ text: "7" }));')); await app.send('do show-extensions'); const texts = async () => (await bar(app)).panel.texts;
       assert.ok(!(await texts()).includes('7')); // WebKit loses an event that comes while the worker starts.

@@ -220,8 +220,12 @@ pub fn closes_with(browser: &Browser) -> NSPopoverBehavior {
     }
 }
 
-/// Opens `popover` under a button.
+/// Opens `popover` under a button. One that has just come has no size until the window places it, and AppKit opens nothing
+/// under a button without a size.
 pub fn open_under(popover: &NSPopover, button: &NSView) {
+    if let Some(window) = button.window() {
+        window.layoutIfNeeded();
+    }
     open_at(popover, button.bounds(), button);
 }
 
