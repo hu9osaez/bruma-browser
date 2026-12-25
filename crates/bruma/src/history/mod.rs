@@ -1,2 +1,2 @@
+pub mod page;
 pub mod visits;
-pub mod window;

@@ -7,9 +7,13 @@ use std::sync::Arc;
 use block2::{Block, RcBlock};
 use gpui::RenderImage;
 use image::{Frame, RgbaImage};
+use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol};
-use objc2::{Message, msg_send, sel};
-use objc2_app_kit::{NSCompositingOperation, NSGraphicsContext, NSImage, NSImageInterpolation};
+use objc2::{AnyThread, Message, msg_send, sel};
+use objc2_app_kit::{
+    NSBitmapFormat, NSBitmapImageRep, NSCompositingOperation, NSDeviceRGBColorSpace,
+    NSGraphicsContext, NSImage, NSImageInterpolation,
+};
 use objc2_core_graphics::*;
 use objc2_foundation::*;
 use objc2_web_kit::WKWebView;
@@ -78,6 +82,39 @@ impl Icon {
         })
     }
 
+    /// The same for a view of AppKit.
+    pub fn image(&self) -> Option<Retained<NSImage>> {
+        let pixels = self.picture.as_bytes(0)?;
+        let side = SIDE as isize;
+        // SAFETY: without planes it makes its own memory, for these measures.
+        let picture = unsafe {
+            NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bitmapFormat_bytesPerRow_bitsPerPixel(
+                NSBitmapImageRep::alloc(),
+                ptr::null_mut(),
+                side,
+                side,
+                8,
+                4,
+                true,
+                false,
+                NSDeviceRGBColorSpace,
+                NSBitmapFormat::AlphaNonpremultiplied,
+                side * 4,
+                32,
+            )
+        }?;
+        // SAFETY: it has 4 bytes for each pixel, as `pixels`, and nobody else has it yet.
+        let own = unsafe { std::slice::from_raw_parts_mut(picture.bitmapData(), pixels.len()) };
+        let own = own.as_chunks_mut::<4>().0;
+        for (to, [blue, green, red, alpha]) in own.iter_mut().zip(pixels.as_chunks::<4>().0) {
+            *to = [*red, *green, *blue, *alpha];
+        }
+        let size = NSSize::new(side as f64 / 2.0, side as f64 / 2.0);
+        let image = NSImage::initWithSize(NSImage::alloc(), size);
+        image.addRepresentation(&picture);
+        Some(image)
+    }
+
     /// The color there, as a page writes it.
     pub fn middle(&self) -> String {
         let pixels = self.picture.as_bytes(0).expect("the only frame");
@@ -124,6 +161,14 @@ impl Browser {
             }
         });
         taker.call((RcBlock::as_ptr(&take),));
+    }
+
+    /// The one that an open tab has for the site of `url`. A private one keeps it to itself.
+    pub fn icon_of(&self, url: &NSURL) -> Option<Retained<NSImage>> {
+        let site = blocker::site(Some(url))?;
+        let tabs = self.tabs().0.into_iter().filter(|tab| !tab.is_private());
+        let mut icons = tabs.filter_map(|tab| tab.icon);
+        icons.find(|icon| icon.site == site)?.image()
     }
 
     fn draw_icon(&self, page: &Page, site: String, file: &NSData) {

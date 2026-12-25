@@ -40,6 +40,15 @@ const open = async (app, p) => { await app.send(`do new-tab ${at(p)}`); await ap
 const submit = async (app, end) => { await app.js('document.forms[0].submit(); 0'); await app.loaded(at(end)); };
 const error = app => until('error page', async () => { const s = await app.state(), t = s.tabs[s.active]; return !t.loading && t.title && (await app.js('document.body.innerText')).includes('localhost'); });
 
+/** What the page of Bruma in front has in sight. */
+const page = async app => (await app.send('inner')).state.rows;
+/** Opens Bruma with 450 pages, one for each hour that went by. */
+const old = async (start, profile) => {
+  const first = await start(); await keeps(first); await first.quit();
+  const rows = Array.from({ length: 450 }, (_, i) => `('${at(`/old/${i}`)}', 'Old ${i}', 'old ${i}', 'localhost', 1, ${Date.now()} - ${i} * 3600000)`); execFileSync('sqlite3', [path.join(profile, 'history.db'), `INSERT INTO page (address, title, folded, site, visits, last) VALUES ${rows}`]);
+  return start();
+};
+
 test('The history', { concurrency: 4 }, async t => {
   // `start` opens Bruma as often as a check wants, always on the same profile.
   const check = (name, body, config = {}) => t.test(name, async () => {
@@ -151,14 +160,42 @@ test('The history', { concurrency: 4 }, async t => {
       await type('nothing like this'); await app.send('key return'); await until('search', async () => (await app.state()).address === 'https://www.google.com/search?q=nothing%20like%20this');
       await app.send('do clear-history all'); s = await type('sit'); assert.deepEqual([s.address, s.suggestions], ['sit', []]);
     }, { proxy: web.port }),
-    check('the window goes down as far as the history does, and its keys open and delete', async (start, profile) => {
-      let app = await start(); await keeps(app); await app.quit();
-      const rows = Array.from({ length: 450 }, (_, i) => `('${at(`/old/${i}`)}', 'Old ${i}', 'old ${i}', 'localhost', 1, ${Date.now()} - ${i} * 3600000)`); execFileSync('sqlite3', [path.join(profile, 'history.db'), `INSERT INTO page (address, title, folded, site, visits, last) VALUES ${rows}`]);
-      app = await start(); const tabs = async () => (await app.state()).tabs.map(t => t.url.replace(at(''), '')).join();
-      await app.send('do show-history'); await app.send('key down'); await app.send('key return command'); await until('new tab', async () => await tabs() === ',/old/0');
+    check('the page goes down as far as the history does, and its keys open and delete', async (start, profile) => {
+      const app = await old(start, profile), tabs = async () => (await app.state()).tabs.map(t => t.url.replace(at(''), '')).join();
+      await app.send('do show-history'); assert.equal(await tabs(), 'bruma://history'); await app.send('inner accept'); await app.send('key return command'); await until('new tab', async () => await tabs() === 'bruma://history,/old/0'); assert.equal((await app.state()).active, 0);
+      // Its own visit comes with the load, and would bring back what the key deletes.
+      await until('loaded', async () => !(await app.state()).tabs[1].loading);
       await app.send('key delete'); assert.equal((await visits(app, 'old'))[0], '/old/1 «Old 1» 1');
       for (let i = 1; i < 420; i++) await app.send('key down');
-      await app.send('key return'); await until('same tab', async () => await tabs() === ',/old/420').catch(async () => assert.equal(await tabs(), ',/old/420'));
+      assert.deepEqual((await page(app)).filter(r => r.chosen).map(r => r.title), ['Old 420']);
+      await app.send('key return'); await until('same tab', async () => await tabs() === '/old/420,/old/0').catch(async () => assert.equal(await tabs(), '/old/420,/old/0'));
+      // What the page of the web replaced is one step back.
+      await until('loaded', async () => !(await app.state()).tabs[0].loading); await app.send('do back'); await until('back', async () => await tabs() === 'bruma://history,/old/0'); assert.ok((await page(app)).length);
+    }),
+    check('the page has the days, finds words, and only reads what somebody sees', async (start, profile) => {
+      const app = await old(start, profile); await app.send('do show-history'); let { state, texts } = await app.send('inner');
+      assert.equal(texts[0], 'Historial'); assert.equal(state.read, 200); assert.ok(state.rows.length < 60, `${state.rows.length} rows`); const days = state.rows.filter(r => r.day).map(r => r.day); assert.equal(days[0], 'Hoy'); assert.equal(days[1] ?? 'Ayer', 'Ayer');
+      // The menu asks for the search of the page, not for the one of the web.
+      await app.send('do find'); assert.equal((await app.state()).finding, false); ({ state } = await app.send('inner write old 449')); assert.deepEqual(state.rows.filter(r => r.url).map(r => r.title), ['Old 449']); assert.match(state.rows[0].day, /^[A-ZÁÉÍÓÚ].* de /);
+      const none = await app.send('inner write lluvia'); assert.deepEqual([none.state.rows, none.texts.at(-1)], [[], 'Ninguna página tiene esas palabras.']);
+    }),
+    check('its buttons delete one page or the chosen ones, and open behind', async (start, profile) => {
+      const app = await old(start, profile), first = async () => (await page(app)).filter(r => r.url).slice(0, 2).map(r => r.title); await app.send('do show-history'); assert.deepEqual(await first(), ['Old 0', 'Old 1']);
+      await app.send('inner press Quitar: Old 0'); assert.deepEqual(await first(), ['Old 1', 'Old 2']);
+      for (const n of [1, 3]) await app.send(`inner press Elegir: Old ${n}`); await app.send('inner press Quitar 2 páginas'); assert.deepEqual(await first(), ['Old 2', 'Old 4']); assert.equal((await visits(app, 'old 3')).includes('/old/3 «Old 3» 1'), false);
+      await app.send('inner press Abrir en otra pestaña: Old 2'); const s = await until('tab', async () => { const s = await app.state(); return s.tabs.length === 2 && s; }); assert.deepEqual([s.active, s.tabs[1].url], [0, at('/old/2')]);
+      await app.send('inner press Borrar historial…'); assert.match((await until('question', async () => (await app.state()).dialog)).title, /Qué parte del historial/);
+    }),
+    check('a press on a page opens it there, and with Command behind', async (start, profile) => {
+      const app = await old(start, profile), press = async (title, more = '') => { const { at: [x, y] } = (await page(app)).find(r => r.title === title); await app.send(`click ${x} ${y}${more}`); }; await app.send('do show-history');
+      await press('Old 3', ' command'); let s = await until('behind', async () => { const s = await app.state(); return s.tabs.length === 2 && s; }); assert.deepEqual([s.active, s.tabs[1].url], [0, at('/old/3')]);
+      const [day] = await page(app); await app.send(`click ${day.at[0]} ${day.at[1]}`); assert.equal((await app.state()).tabs[0].url, 'bruma://history');
+      await press('Old 5'); await until('here', async () => (await app.state()).tabs[0].url === at('/old/5'));
+    }),
+    check('the page is one, and shows what was visited while it was behind', async start => {
+      const app = await start(at('/a')); await app.loaded(at('/a')); await app.send('do show-history'); const titles = async () => (await page(app)).filter(r => r.url).map(r => r.title); assert.deepEqual(await titles(), ['A']);
+      await open(app, '/b'); await keeps(app, '/b «B» 1', '/a «A» 1'); await app.send('do show-history'); const { tabs, active } = await app.state(); assert.deepEqual([tabs.length, active], [3, 1]); assert.deepEqual(await titles(), ['B', 'A']);
+      await app.send('do clear-history all'); assert.deepEqual([(await app.send('inner')).texts.at(-1), await titles()], ['Aquí aparecen las páginas que visitas.', []]);
     }),
   ]);
 });

@@ -16,12 +16,14 @@ use objc2_foundation::*;
 use objc2_web_kit::{WKBackForwardListItem, WKWebView};
 
 use bruma_core::address::Address;
+use bruma_core::address::inner::Inner;
 use bruma_core::history::{self, History};
+use bruma_core::lasting::Privacy;
+use bruma_core::tabs::Placement;
 
 use crate::browser::Browser;
 use crate::browser::command::{Command, Span};
 use crate::browser::menu;
-use crate::history::window::HistoryWindow;
 use crate::page::dialogs::Question;
 use crate::page::tab::Asleep;
 
@@ -39,7 +41,6 @@ const SPANS: [(&str, Span); 3] = [
 /// What `Browser` keeps for the history.
 pub struct Visits {
     pub history: History,
-    window: RefCell<Option<Retained<HistoryWindow>>>,
     menu: RefCell<Option<Retained<RecentPages>>>,
 }
 
@@ -48,7 +49,6 @@ impl Visits {
     pub fn open(profile: Option<&Path>) -> Self {
         Self {
             history: History::open(profile, history::now()),
-            window: RefCell::default(),
             menu: RefCell::default(),
         }
     }
@@ -173,7 +173,7 @@ impl Browser {
     }
 
     fn history_deleted(&self, is_deleted: bool) {
-        self.history_changed();
+        self.inner_changed(Inner::History);
         if !is_deleted {
             let question = Question {
                 title: "No se pudo borrar el historial".into(),
@@ -188,19 +188,12 @@ impl Browser {
         }
     }
 
-    fn history_changed(&self) {
-        let window = self.visits().window.borrow().clone();
-        if let Some(window) = window {
-            window.refresh();
-        }
-    }
-
     pub fn ask_to_clear_history(&self) {
         let mtm = self.mtm();
         let alert = NSAlert::new(mtm);
         alert.setMessageText(ns_string!("¿Qué parte del historial quieres borrar?"));
         alert.setInformativeText(ns_string!(
-            "Las páginas se borran de este Mac y no se pueden recuperar. Se quedan las cookies, los demás datos de los sitios y las pestañas abiertas con sus páginas anteriores."
+            "Las páginas se borran de este Mac y no se pueden recuperar. Se quedan las cookies, los demás datos de los sitios, la lista de descargas y las pestañas abiertas con sus páginas anteriores."
         ));
         alert.addButtonWithTitle(ns_string!("Borrar"));
         let cancel = alert.addButtonWithTitle(ns_string!("Cancelar"));
@@ -219,21 +212,6 @@ impl Browser {
                 this.run_from_window(Command::ClearHistory(*span));
             }
         });
-    }
-
-    pub fn show_history(&self) {
-        let window = self.visits().window.borrow().clone();
-        let window = window.unwrap_or_else(|| {
-            let window = HistoryWindow::new(self);
-            self.visits().window.replace(Some(window.clone()));
-            window
-        });
-        window.show();
-    }
-
-    pub fn history_window(&self) -> Option<Retained<NSWindow>> {
-        let window = self.visits().window.borrow();
-        window.as_ref().map(|window| window.window().retain())
     }
 
     /// Puts the last pages at the end of the menu of the history whenever it opens.
@@ -258,6 +236,15 @@ impl Browser {
         } else {
             Command::Go(address)
         });
+    }
+
+    /// In a new tab next to the one in front, which stays there.
+    pub fn open_visited_behind(&self, address: &str) {
+        let request = Address::from_typed(address).and_then(|it| self.request(&it).ok());
+        if let Some(request) = request {
+            self.load_in_new_page(&request, Placement::Behind, Privacy::Normal);
+            self.sync();
+        }
     }
 }
 

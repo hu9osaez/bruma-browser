@@ -15,6 +15,7 @@ use bruma_core::address::inner::Inner;
 use bruma_core::tabs::Placement;
 
 use crate::browser::Browser;
+use crate::history::page::HistoryPage;
 use crate::page::tab::{Asleep, Awake, Page, State, Tab};
 
 /// What draws one of them. It lives as long as its tab shows it.
@@ -22,7 +23,6 @@ pub trait InnerPage {
     fn view(&self) -> &NSView;
 
     /// What it shows may not be true any more.
-    #[allow(dead_code)] // Until every page is in.
     fn refresh(&self) {}
 
     /// What gets the keys when the page comes to the front. `None` leaves them in the address.
@@ -96,7 +96,8 @@ impl Awake {
 
 fn draw(inner: Inner, browser: &Browser) -> Rc<dyn InnerPage> {
     match inner {
-        Inner::NewTab | Inner::Welcome | Inner::History | Inner::Downloads | Inner::Extensions => {
+        Inner::History => Rc::new(HistoryPage::new(browser)),
+        Inner::NewTab | Inner::Welcome | Inner::Downloads | Inner::Extensions => {
             Rc::new(plain::Plain::new(inner, browser.mtm()))
         }
     }
@@ -172,7 +173,24 @@ impl Browser {
                 place,
             })
         });
+        let had_keys = self.front_inner_has_keys(left.as_ref().and_then(Option::as_ref));
         erase(left.flatten());
+        if had_keys {
+            self.focus_page();
+        }
+    }
+
+    /// Whether the keys go to something inside the page of `beginning`, which would take them with it.
+    fn front_inner_has_keys(&self, beginning: Option<&Beginning>) -> bool {
+        let Some(Place::Front {
+            drawn: Some(drawn), ..
+        }) = beginning.map(|it| &it.place)
+        else {
+            return false;
+        };
+        let focus = self.window().firstResponder();
+        let focus = focus.and_then(|focus| focus.downcast::<NSView>().ok());
+        focus.is_some_and(|focus| focus.isDescendantOf(drawn.view()))
     }
 
     /// Whether "Back" goes to the page of Bruma where the tab began.
@@ -239,7 +257,6 @@ impl Browser {
     }
 
     /// Every tab with that page of Bruma shows what there is now.
-    #[allow(dead_code)] // Until every page is in.
     pub fn inner_changed(&self, inner: Inner) {
         for tab in self.tabs().0 {
             let own = tab.as_awake().filter(|awake| awake.inner() == Some(inner));

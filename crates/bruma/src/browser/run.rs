@@ -6,6 +6,7 @@ use objc2_foundation::*;
 use objc2_web_kit::*;
 
 use bruma_core::address::Address;
+use bruma_core::address::inner::Inner;
 use bruma_core::article::Change;
 use bruma_core::lasting::Privacy;
 use bruma_core::sites::Rule;
@@ -86,8 +87,8 @@ impl Browser {
                 Command::PasteAndGo => self.has_copied_text(),
                 Command::DuplicateTab(None) => self.can_duplicate(),
                 Command::Stop => page.isLoading(),
-                Command::Find
-                | Command::FindNext
+                Command::Find => page.URL().is_some() || self.front_inner().is_some(),
+                Command::FindNext
                 | Command::FindPrevious
                 | Command::Print
                 | Command::ToggleInspector => page.URL().is_some(),
@@ -241,7 +242,7 @@ impl Browser {
             Command::RemoveExtension(id) => self.ask_to_remove_extension(&id)?,
             Command::PressExtension(id) => self.press_extension(&id)?,
             Command::ShowExtensionOptions(id) => self.show_extension_options(&id)?,
-            Command::ShowHistory => self.show_history(),
+            Command::ShowHistory => self.open_inner(Inner::History),
             Command::AskToClearHistory => self.ask_to_clear_history(),
             Command::ClearHistory(span) => self.clear_history(span),
             Command::ForgetPages(addresses) => self.forget_pages(&addresses),
@@ -263,7 +264,7 @@ impl Browser {
     }
 
     pub(super) fn open_finder(&self) -> Result<(), &'static str> {
-        if !self.can_run(&Command::Find) {
+        if unsafe { self.page().URL() }.is_none() {
             return Err("no page to look in");
         }
         self.finder().open(&self.view_of(&self.page()));

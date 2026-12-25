@@ -355,6 +355,9 @@ fn answer_line(browser: &Browser, line: &str, reply: mpsc::Sender<Value>) {
 
 /// Goes straight to the page, because a window that is not active would swallow its first click.
 fn click(browser: &Browser, point: NSPoint, command: bool) {
+    if let Some(inner) = browser.front_inner() {
+        return inner::click(browser, inner.view(), point, flags(command));
+    }
     let page = browser.view_of(&browser.page());
     let event = |kind| {
         NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
@@ -387,13 +390,12 @@ fn press(browser: &Browser, key: Key, command: bool) {
         Key::Escape => (53, ns_string!("\u{1b}")),
         Key::Delete => (51, ns_string!("\u{7f}")),
     };
-    let history = browser.history_window().filter(|window| window.isVisible());
     let usage = browser.usage_window().borrow().clone();
     let usage = usage.map(|usage| usage.window().retain());
     let usage = usage.filter(|window| window.isVisible());
     let marks = browser.bookmarks().window.borrow().clone();
     let marks = marks.map(|marks| marks.window().retain());
-    let window = browser.switcher_window().or(history).or(usage).or(marks);
+    let window = browser.switcher_window().or(usage).or(marks);
     let window = window.unwrap_or_else(|| browser.window().retain());
     let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
         NSEventType::KeyDown,

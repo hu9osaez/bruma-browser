@@ -100,6 +100,34 @@ pub fn accept(browser: &Browser) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// A real click at `point`, from the top of the page. It goes to what a person would press there.
+pub fn click(browser: &Browser, root: &NSView, point: NSPoint, keys: NSEventModifierFlags) {
+    browser.window().layoutIfNeeded();
+    let point = NSPoint::new(point.x, root.bounds().size.height - point.y);
+    let place = root.convertPoint_toView(point, None);
+    // SAFETY: a plain getter.
+    let parent = unsafe { root.superview() };
+    let hit = parent.and_then(|parent| root.hitTest(parent.convertPoint_fromView(place, None)));
+    let event = |kind| {
+        NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+            kind,
+            place,
+            keys,
+            NSProcessInfo::processInfo().systemUptime(),
+            browser.window().windowNumber(),
+            None,
+            0,
+            1,
+            1.0,
+        )
+        .expect("a mouse event")
+    };
+    if let Some(hit) = hit {
+        hit.mouseDown(&event(NSEventType::LeftMouseDown));
+        hit.mouseUp(&event(NSEventType::LeftMouseUp));
+    }
+}
+
 fn name(control: &NSControl) -> Option<String> {
     let button = control.downcast_ref::<NSButton>();
     let title = button.map(|button| button.title().to_string());
