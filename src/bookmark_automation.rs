@@ -91,7 +91,7 @@ fn state(browser: &Browser) -> Value {
     });
     let editor = marks.editor.borrow().clone().map(|editor| {
         let (title, name, folder, folders) = editor.shown();
-        json!({ "title": title, "name": name, "folder": folder, "folders": folders })
+        json!({ "title": title, "name": name, "folder": folder, "folders": folders, "on_screen": editor.is_on_screen() })
     });
     let window = marks.window.borrow().clone().map(|window| {
         let rows = window.shown().into_iter();

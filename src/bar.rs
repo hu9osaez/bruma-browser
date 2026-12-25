@@ -6,7 +6,9 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::*;
-use objc2_foundation::{NSEdgeInsets, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{
+    NSEdgeInsets, NSObjectProtocol, NSPoint, NSRect, NSRectEdge, NSSize, NSString,
+};
 
 use crate::browser::Browser;
 
@@ -128,7 +130,8 @@ impl BarButton {
         };
         let bounds = self.bounds().size;
         let written = unsafe { text.sizeWithAttributes(Some(&attributes)) };
-        let width = (written.width + 6.0).clamp(BADGE_HEIGHT, bounds.width);
+        // The button can be narrower than any badge.
+        let width = (written.width + 6.0).max(BADGE_HEIGHT).min(bounds.width);
         let place = NSPoint::new(bounds.width - width, 0.0);
         let rect = NSRect::new(place, NSSize::new(width, BADGE_HEIGHT));
         let radius = BADGE_HEIGHT / 2.0;
@@ -152,8 +155,17 @@ pub fn closes_with(browser: &Browser) -> NSPopoverBehavior {
 
 /// Opens `popover` under a button.
 pub fn open_under(popover: &NSPopover, button: &NSView) {
-    let edge = objc2_foundation::NSRectEdge::MaxY;
-    popover.showRelativeToRect_ofView_preferredEdge(button.bounds(), button, edge);
+    open_at(popover, button.bounds(), button);
+}
+
+/// Opens `popover` under a place of `view`.
+pub fn open_at(popover: &NSPopover, place: NSRect, view: &NSView) {
+    let edge = if view.isFlipped() {
+        NSRectEdge::MaxY
+    } else {
+        NSRectEdge::MinY
+    };
+    popover.showRelativeToRect_ofView_preferredEdge(place, view, edge);
 }
 
 /// Opens `popover` under the end of something long.
@@ -161,6 +173,6 @@ pub fn open_under_end(popover: &NSPopover, view: &NSView) {
     let mut end = view.bounds();
     end.origin.x += end.size.width - BUTTON.width;
     end.size.width = BUTTON.width;
-    let edge = objc2_foundation::NSRectEdge::MaxY;
+    let edge = NSRectEdge::MaxY;
     popover.showRelativeToRect_ofView_preferredEdge(end, view, edge);
 }

@@ -9,7 +9,7 @@ use objc2::{DefinedClass, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::*;
 use objc2_foundation::*;
 
-use crate::bar::{closes_with, open_under};
+use crate::bar::{closes_with, open_at};
 use crate::bookmarking::Action;
 use crate::bookmarks::Mark;
 use crate::browser::Browser;
@@ -223,12 +223,13 @@ impl Editor {
         iv.folders.replace(folders.collect());
     }
 
-    pub fn open(&self, below: &NSView) {
+    /// Below a place of `view`.
+    pub fn open(&self, place: NSRect, view: &NSView) {
         let iv = self.ivars();
         if iv.browser.is_automated() {
             iv.browser.window().orderFrontRegardless();
         }
-        open_under(&iv.popover, below);
+        open_at(&iv.popover, place, view);
         // SAFETY: the action takes any sender.
         unsafe { iv.name.selectText(None) };
     }
@@ -266,7 +267,14 @@ impl Editor {
     fn take_folder(&self) {
         let index = self.ivars().choice.indexOfSelectedItem() as usize;
         let folder = self.ivars().folders.borrow().get(index).copied();
-        if let Some(folder) = folder {
+        let own = self
+            .ivars()
+            .browser
+            .bookmarks()
+            .kept
+            .now()
+            .place(self.ivars().id);
+        if let Some(folder) = folder.filter(|folder| own.is_none_or(|(own, _)| own != *folder)) {
             self.run(Action::Move(vec![self.ivars().id], folder, usize::MAX));
         }
     }
@@ -282,6 +290,10 @@ impl Editor {
             chosen.to_string(),
             all.iter().map(|title| title.to_string()).collect(),
         )
+    }
+
+    pub fn is_on_screen(&self) -> bool {
+        self.ivars().popover.isShown()
     }
 
     /// As if a person typed `text`.

@@ -82,9 +82,24 @@ test('The bookmarks', { concurrency: 4 }, async t => {
       await has(await start(), tree, ' | ');
     }, {}),
     check('a file that cannot be read is kept aside, and the next one is a new one', async (start, profile) => {
-      const kept = path.join(profile, 'bookmarks.json'); fs.writeFileSync(kept, '{"bar": [{"id": 3, "na'); const app = await start(at('/a')); await app.loaded(at('/a')); await has(app, tree, ' | ');
+      const kept = path.join(profile, 'bookmarks.json'); fs.writeFileSync(kept, '{"bar": [{"id": 3, "na'); let app = await start(at('/a')); assert.match((await dialog(app)).title, /No se pudieron leer los marcadores/); await app.send('answer Aceptar'); await app.loaded(at('/a')); await has(app, tree, ' | ');
       await keep(app, '/a'); await app.quit(); assert.equal(JSON.parse(fs.readFileSync(kept)).bar.length, 1);
       assert.ok(files(profile).some(f => f !== kept && fs.readFileSync(f, 'utf8') === '{"bar": [{"id": 3, "na'));
+      app = await start(at('/a')); await app.loaded(at('/a')); assert.equal((await app.state()).dialog, null, 'it says it once');
+    }),
+    check('one bad entry does not take the others with it', async (start, profile) => {
+      const kept = path.join(profile, 'bookmarks.json'), url = at('/a');
+      fs.writeFileSync(kept, JSON.stringify({ bar: [{ id: 3, name: 'one', url }, { id: 3, name: 'same number', url: at('/b') }, { name: 'no number', url: at('/c') }, { id: 5, url: at('/d') }, 7, { id: 6, name: 'nothing' }], other: [{ id: 9, name: 'folder', inside: [{ id: 10, name: 'deep', url }] }] }));
+      const app = await start(at('/a')); await app.loaded(at('/a')); await has(app, tree, `one /a, same number /b, no number /c,  /d | folder [deep /a]`);
+      const { tree: t } = await app.send('bookmarks'), ids = [...t.bar, ...t.other].map(n => n.id); assert.equal(new Set(ids).size, ids.length); await keep(app, '/e'); await has(app, tree, `one /a, same number /b, no number /c,  /d, Title of e /e | folder [deep /a]`);
+    }),
+    check('editing one bookmark after another keeps the name of the first, and the same folder keeps its place', async (start, profile) => {
+      const app = await start(at('/a')); await app.loaded(at('/a')); await take(app, file(profile, bar([1, 2, 3].map(n => link(`/${n}`, `n${n}`)).join('')))); await app.send('do toggle-bookmark-bar'); await until('bar', async () => (await app.send('bookmarks')).bar?.names.length === 3);
+      await app.send('bookmarks right 0 Editar…'); await app.send('bookmarks name first'); await app.send('bookmarks right 1 Editar…');
+      let e = await editor(app); assert.deepEqual([e.name, e.on_screen], ['n2', true]); await has(app, tree, 'first /1, n2 /2, n3 /3 | ');
+      await app.send(`bookmarks folder ${e.folders.indexOf(e.folder)}`); await has(app, tree, 'first /1, n2 /2, n3 /3 | ');
+      await app.send(`bookmarks folder ${e.folders.indexOf('Otros marcadores')}`); await has(app, tree, 'first /1, n3 /3 | n2 /2'); await sleep(500); e = await editor(app); assert.deepEqual([e.name, e.on_screen], ['n2', true]);
+      await app.send('bookmarks done'); await closed(app);
     }),
     check('the bar opens here, behind and in a menu, keeps what does not fit, and stays for the next run', async (start, profile) => {
       const names = Array.from({ length: 40 }, (_, i) => `Bookmark number ${i}`);

@@ -473,14 +473,21 @@ pub struct Kept {
     removed: RefCell<Vec<Vec<Removed>>>,
     /// Whether the last change is only in memory.
     is_unsaved: Cell<bool>,
+    /// Whether there was a file and it made no sense, so this run began without bookmarks.
+    pub was_broken: bool,
 }
 
 impl Kept {
     /// In memory without a `folder`.
     pub fn open(folder: Option<&Path>) -> Self {
         let file = folder.map(|folder| folder.join(FILE));
+        let existed = file.as_ref().is_some_and(|file| file.exists());
+        let mut was_broken = false;
         let (file, now) = match file.as_deref().map(|file| disk::read(file, from_json)) {
-            None | Some(Ok(None)) => (file, Tree::default()),
+            None | Some(Ok(None)) => {
+                was_broken = existed;
+                (file, Tree::default())
+            }
             Some(Ok(Some(now))) => (file, now),
             // It still has the bookmarks of the person, so nothing replaces it.
             Some(Err(_)) => {
@@ -495,6 +502,7 @@ impl Kept {
             now: RefCell::new(now),
             removed: RefCell::default(),
             is_unsaved: Cell::default(),
+            was_broken,
         }
     }
 
@@ -561,33 +569,43 @@ pub fn to_json(tree: &Tree) -> Value {
     json!({ "bar": all(bar.inside()), "other": all(other.inside()) })
 }
 
+/// Somebody may have changed the file by hand, so it takes whatever says what it is.
 fn from_json(value: &Value) -> Option<Tree> {
-    /// `seen` has the numbers that are taken.
+    /// `seen` has the numbers that are taken. The ones without a good number get 0.
     fn all(value: &Value, level: usize, seen: &mut HashSet<u64>) -> Option<Vec<Node>> {
         if level > DEEPEST {
             return None;
         }
         let mut nodes = Vec::new();
         for value in value.as_array()? {
-            let id = value["id"].as_u64()?;
-            if id > LAST || !seen.insert(id) {
-                return None;
-            }
-            let kind = match value["url"].as_str() {
-                // Somebody may have changed the file by hand.
-                Some(url) => match address_to_keep(url) {
+            let kind = match (value["url"].as_str(), &value["inside"]) {
+                (Some(url), _) => match address_to_keep(url) {
                     Some(address) => Kind::Page(address),
                     None => continue,
                 },
-                None => Kind::Folder(all(&value["inside"], level + 1, seen)?),
+                (None, inside @ Value::Array(_)) => Kind::Folder(all(inside, level + 1, seen)?),
+                (None, _) => continue,
             };
+            let id = value["id"].as_u64();
+            let id = id.filter(|id| *id <= LAST && seen.insert(*id));
             nodes.push(Node {
-                id: Mark(id),
-                name: clean(value["name"].as_str()?),
+                id: Mark(id.unwrap_or(0)),
+                name: clean(value["name"].as_str().unwrap_or_default()),
                 kind,
             });
         }
         Some(nodes)
+    }
+    fn number(nodes: &mut [Node], next: &mut u64) {
+        for node in nodes {
+            if node.id == Mark(0) {
+                node.id = Mark(*next);
+                *next += 1;
+            }
+            if let Kind::Folder(inside) = &mut node.kind {
+                number(inside, next);
+            }
+        }
     }
     let mut seen = HashSet::from([0, BAR.0, OTHER.0]);
     let mut tree = Tree::default();
@@ -595,6 +613,11 @@ fn from_json(value: &Value) -> Option<Tree> {
         root.kind = Kind::Folder(all(&value[name], 1, &mut seen)?);
     }
     tree.next = seen.into_iter().max()? + 1;
+    for root in &mut tree.roots {
+        if let Kind::Folder(inside) = &mut root.kind {
+            number(inside, &mut tree.next);
+        }
+    }
     Some(tree)
 }
 
@@ -851,14 +874,15 @@ mod tests {
         let place = temporary("broken");
         fs::create_dir_all(&place).unwrap();
         let (file, aside) = (place.join(FILE), place.join("bookmarks.broken"));
-        let twice = r#"{"bar": [{"id": 3, "name": "", "url": "https://a.test/"}], "other": [{"id": 3, "name": "", "inside": []}]}"#;
         let deep = "[{\"id\": 1, \"name\": \"\", \"inside\": ".repeat(5000);
-        for text in ["", "{}", "[1", twice, deep.as_str()] {
+        for text in ["", "{}", "[1", deep.as_str()] {
             fs::write(&file, text).unwrap();
-            assert!(Kept::open(Some(&place)).now().is_empty());
+            let kept = Kept::open(Some(&place));
+            assert!(kept.now().is_empty() && kept.was_broken);
             assert_eq!(fs::read_to_string(&aside).unwrap(), text);
             assert!(!file.exists());
         }
+        assert!(!Kept::open(Some(&place)).was_broken, "it says it once");
         fs::remove_dir_all(place).unwrap();
     }
 
@@ -877,6 +901,23 @@ mod tests {
         assert!(place.join(FILE).is_dir());
         assert!(!place.join("bookmarks.broken").exists());
         fs::remove_dir_all(place).unwrap();
+    }
+
+    #[test]
+    fn a_bad_entry_does_not_take_the_others_with_it() {
+        let text = format!(
+            r#"{{"bar": [{{"id": 3, "name": "a", "url": "https://a.test/"}}, {{"id": 3, "name": "b", "inside": [{{"name": "c", "url": "https://c.test/"}}]}}, 7, {{"id": 8, "name": "d"}}], "other": [{{"id": {LAST}, "name": "e", "url": "https://e.test/"}}]}}"#
+        );
+        let tree = from_json(&serde_json::from_str(&text).unwrap()).unwrap();
+        assert_eq!(drawn(&tree), "a b[c] | e");
+        let all = [BAR, OTHER].map(|root| tree.get(root).unwrap().inside());
+        let inside = all[0][1].inside();
+        let nodes = all.into_iter().flatten().chain(inside);
+        assert_eq!(nodes.map(|node| node.id).collect::<HashSet<_>>().len(), 4);
+        assert_eq!(
+            from_json(&to_json(&tree)).map(|tree| drawn(&tree)),
+            Some(drawn(&tree))
+        );
     }
 
     #[test]

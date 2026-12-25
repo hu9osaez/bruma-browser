@@ -171,9 +171,7 @@ impl Browser {
             Action::OpenAll(id) => return self.open_bookmarks_of(id),
             Action::Edit(id) => {
                 exists(id)?;
-                let bar = marks.bar.borrow().clone();
-                let button = bar.and_then(|bar| bar.button_of(id));
-                return self.edit_bookmark(id, button, false);
+                return self.edit_bookmark(id, true, false);
             }
             Action::ShowAll => {
                 self.show_bookmarks();
@@ -257,6 +255,16 @@ impl Browser {
         marks.said_unsaved.set(is_unsaved);
     }
 
+    /// Once at the start, or a person would think that they are gone.
+    pub fn say_when_bookmarks_broke(&self) {
+        if self.bookmarks().kept.was_broken {
+            self.say_about_bookmarks(
+                "No se pudieron leer los marcadores",
+                "El archivo está dañado. Bruma lo guardó en su carpeta con el nombre bookmarks.broken y empezó una lista nueva.",
+            );
+        }
+    }
+
     fn say_about_bookmarks(&self, title: &str, detail: &str) {
         let question = Question {
             title: title.into(),
@@ -290,7 +298,7 @@ impl Browser {
         let marks = self.bookmarks();
         let own = marks.kept.now().of_address(&address);
         if let Some(id) = own {
-            return self.edit_bookmark(id, None, false);
+            return self.edit_bookmark(id, false, false);
         }
         let (tabs, active) = self.tabs();
         let name = tabs[active].title().to_string();
@@ -304,29 +312,33 @@ impl Browser {
             added.is_some()
         });
         self.bookmarks_changed();
-        self.edit_bookmark(added.ok_or("the page does not fit")?, None, true)
+        self.edit_bookmark(added.ok_or("the page does not fit")?, false, true)
     }
 
-    /// Below `button`, or below the star, which is about the page in front.
-    fn edit_bookmark(
-        &self,
-        id: Mark,
-        button: Option<Retained<NSButton>>,
-        is_new: bool,
-    ) -> Result<(), &'static str> {
+    /// Below its place `in_bar` when it has one, or below the star, which is about the page in front.
+    fn edit_bookmark(&self, id: Mark, in_bar: bool, is_new: bool) -> Result<(), &'static str> {
         let marks = self.bookmarks();
         let old = marks.editor.borrow().clone();
         if let Some(old) = old {
+            // It keeps the name that it has, and then the bar has other buttons.
             old.close();
         }
-        let star = marks.star.get().map(|star| star.view().retain());
+        let bar = marks.bar.borrow().clone().filter(|_| in_bar);
+        let in_bar = bar.and_then(|bar| Some((bar.place_of(id)?, Retained::into_super(bar))));
+        let in_address = || {
+            let star = marks.star.get()?.view();
+            Some((
+                star.bounds(),
+                Retained::into_super(Retained::into_super(star.retain())),
+            ))
+        };
         let own = self.address_in_front();
         let own = own.and_then(|own| marks.kept.now().of_address(&own));
-        let is_in_front = button.is_none() && own == Some(id);
-        let below = button.or(star).ok_or("no address bar")?;
+        let is_in_front = in_bar.is_none() && own == Some(id);
+        let (place, view) = in_bar.or_else(in_address).ok_or("no address bar")?;
         let editor = Editor::new(self, id, is_new, is_in_front);
         marks.editor.replace(Some(editor.clone()));
-        editor.open(&below);
+        editor.open(place, &view);
         Ok(())
     }
 

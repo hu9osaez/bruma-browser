@@ -458,6 +458,11 @@ impl Browser {
         };
         if !yes {
             self.end_notice(&extension, id, false);
+            // macOS only takes the copy of a picture with a notification that it shows.
+            for picture in request.content().attachments() {
+                let copy = picture.URL().path().map(|path| path.to_string());
+                let _ = copy.map(fs::remove_file);
+            }
         } else if notices.has(&extension, id)
             && let Some(system) = notices.system(self)
         {

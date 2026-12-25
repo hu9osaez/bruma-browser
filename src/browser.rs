@@ -678,6 +678,7 @@ impl Browser {
         this.window().makeKeyAndOrderFront(None);
         this.place_column();
         this.focus_page();
+        this.say_when_bookmarks_broke();
         let browser = this.clone();
         this.ivars()
             .blocker

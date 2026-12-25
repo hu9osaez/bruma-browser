@@ -36,8 +36,8 @@ const at = p => `http://localhost:${server.port}${p}`, hidden = p => `http://127
 const files = folder => fs.readdirSync(folder, { recursive: true, withFileTypes: true }).filter(f => f.isFile()).map(f => path.join(f.parentPath, f.name));
 /** The files that hold `text` in their name, their attributes or inside: as it is, in UTF-16 or in something in base64. */
 const holding = (folder, text) => files(folder).filter(f => {
-  let raw; try { raw = fs.readFileSync(f); } catch (e) { if (e.code === 'ENOENT') return false; throw e; }
-  const attributes = execFileSync('xattr', ['-l', f], { stdio: ['ignore', 'pipe', 'ignore'] });
+  // Some files only last a moment.
+  let raw, attributes; try { raw = fs.readFileSync(f); attributes = execFileSync('xattr', ['-l', f], { stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) { if (!fs.existsSync(f)) return false; throw e; }
   const inside = (raw.toString('latin1').match(/[A-Za-z0-9+/]{16,}=*/g) ?? []).map(s => Buffer.from(s, 'base64'));
   return f.includes(text) || [raw, attributes, ...inside].some(b => b.includes(text) || b.includes(Buffer.from(text, 'utf16le')));
 });

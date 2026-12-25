@@ -126,7 +126,10 @@ impl Browser {
         let marks = self.bookmarks();
         let old = marks.bar.take();
         if let Some(old) = old {
-            old.ivars().holder.removeFromParentViewController();
+            let holder = &old.ivars().holder;
+            holder.removeFromParentViewController();
+            // The two have each other.
+            holder.setView(&NSView::new(self.mtm()));
         }
         let (shows, side) = {
             let now = self.settings().now();
@@ -258,8 +261,8 @@ impl BookmarkBar {
         button
     }
 
-    /// Where the editor of a bookmark goes: its own button, or the one with the rest.
-    pub fn button_of(&self, id: Mark) -> Option<Retained<NSButton>> {
+    /// Where the editor of a bookmark goes: its own button, or the one with the rest. Any change makes the buttons again.
+    pub fn place_of(&self, id: Mark) -> Option<NSRect> {
         let iv = self.ivars();
         let (folder, index) = iv.browser.bookmarks().kept.now().place(id)?;
         if folder != BAR {
@@ -267,7 +270,7 @@ impl BookmarkBar {
         }
         let own = iv.buttons.borrow().get(index).cloned();
         let own = own.filter(|_| index < iv.fits.get());
-        Some(Retained::into_super(own.unwrap_or_else(|| iv.more.clone())))
+        Some(own.unwrap_or_else(|| iv.more.clone()).frame())
     }
 
     fn open(&self, id: Mark, behind: bool) {
