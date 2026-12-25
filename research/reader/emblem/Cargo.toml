@@ -1,0 +1,13 @@
+# The extractor of Emblem (MIT), to compare it. It needs a clone of Emblem in build/emblem.
+[package]
+name = "emblem-extract"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+emblem-domain = { path = "../../../build/emblem/crates/emblem-domain" }
+emblem-primitives = { path = "../../../build/emblem/crates/emblem-primitives" }
+serde_json = "1"
+
+[workspace]

@@ -21,6 +21,7 @@ use objc2_web_kit::*;
 
 use crate::address::Address;
 use crate::address_field::AddressField;
+use crate::article::Change;
 use crate::automation::{self, Config};
 use crate::bar::{Bar, BarButton};
 use crate::blocker::{self, Blocker, Source, Status};
@@ -43,6 +44,8 @@ use crate::popup_notice::Notice;
 use crate::popups::{Blocked, Popups};
 use crate::print::Printing;
 use crate::private::Private;
+use crate::reader::Probe;
+use crate::reader_panel::ReaderPanel;
 use crate::reopen::Kept;
 use crate::rows::Rows;
 use crate::settings::Settings;
@@ -132,6 +135,7 @@ pub struct Ivars {
     extensions: Option<Extensions>,
     manager: RefCell<Option<Retained<Manager>>>,
     site_panel: Retained<SitePanel>,
+    reader_panel: Retained<ReaderPanel>,
     settings_window: RefCell<Option<Retained<SettingsWindow>>>,
     usage: RefCell<Option<Retained<UsageWindow>>>,
     /// The questions that wait for an answer.
@@ -188,6 +192,7 @@ define_class!(
                     Command::ToggleFloating => self.floating_tab().is_some(),
                     Command::ToggleInspector => inspector::is_open(&self.page()),
                     Command::Bookmarks(action) => self.is_on_in_bookmarks(action),
+                    Command::ToggleReader => self.is_reading(),
                     _ => false,
                 };
                 item.setState(if on { NSControlStateValueOn } else { NSControlStateValueOff });
@@ -373,8 +378,10 @@ define_class!(
                     awake.refused = None;
                 }
                 awake.document = Some(Document { can_return, is_error, edited: Vec::new(), blocked: Blocked::default() });
+                awake.probe = Probe::default();
             });
             self.zoom_as_its_site(page);
+            self.leave_reader(page);
             self.count_visit(page);
         }
 
@@ -398,6 +405,10 @@ define_class!(
                 return self.put_to_sleep(page);
             }
             self.awake(page, |awake| awake.document = None);
+            // The article does not need it, and the page comes back when the person leaves it.
+            if self.is_reading() {
+                return;
+            }
             let crash = (ptr::from_ref(page), Instant::now());
             let last = self.ivars().last_crash.replace(Some(crash));
             if last.is_some_and(|(p, at)| p == crash.0 && at.elapsed() < CRASH_LOOP) {
@@ -583,6 +594,7 @@ impl Browser {
             extensions,
             manager: RefCell::default(),
             site_panel: SitePanel::new(mtm),
+            reader_panel: ReaderPanel::new(mtm),
             settings_window: RefCell::default(),
             usage: RefCell::default(),
             alerts: RefCell::default(),
@@ -609,6 +621,7 @@ impl Browser {
         this.connect(app);
         this.ivars().download_list.connect_browser(&this, ephemeral);
         this.ivars().site_panel.connect_browser(&this, ephemeral);
+        this.ivars().reader_panel.connect_browser(&this, ephemeral);
         this.ivars().strip.connect_browser(&this, ephemeral);
         this.column().connect_browser(&this);
         this.arrange();
@@ -856,7 +869,7 @@ impl Browser {
         // Nobody may see it half restored, so it comes before `adopt`.
         asleep.restore(&page);
         self.adopt(&page);
-        let mut awake = Awake::new(page.clone(), extension);
+        let mut awake = Box::new(Awake::new(page.clone(), extension));
         awake.secret_in_history = asleep.secret_in_history;
         awake.visit = Visit::before(&asleep);
         self.change_tabs(|tabs| tabs.page_mut(index).state = State::Awake(awake));
@@ -899,7 +912,7 @@ impl Browser {
     pub fn awake<T>(&self, page: &WKWebView, change: impl FnOnce(&mut Awake) -> T) -> Option<T> {
         let mut tabs = self.ivars().tabs.borrow_mut();
         let mut awake = tabs.pages_mut().filter_map(|tab| match &mut tab.state {
-            State::Awake(awake) => Some(awake),
+            State::Awake(awake) => Some(&mut **awake),
             State::Asleep(_) => None,
         });
         awake.find(|awake| ptr::eq(&*awake.page, page)).map(change)
@@ -950,9 +963,13 @@ impl Browser {
 
     /// Makes `page` load the next time with the rules of the site that it shows.
     pub fn treat(&self, page: &WKWebView) {
-        let url = unsafe { page.URL() };
-        self.block(page, url.as_deref());
-        self.present(page, url.as_deref());
+        self.treat_as(page, unsafe { page.URL() }.as_deref());
+    }
+
+    /// `page` can be the view of an article too.
+    pub fn treat_as(&self, page: &WKWebView, url: Option<&NSURL>) {
+        self.block(page, url);
+        self.present(page, url);
     }
 
     pub fn run_from_window(&self, command: Command) {
@@ -962,12 +979,14 @@ impl Browser {
         }
     }
 
-    fn can_run(&self, command: &Command) -> bool {
+    pub fn can_run(&self, command: &Command) -> bool {
         let page = self.page();
         unsafe {
             match command {
-                Command::Back => page.canGoBack(),
-                Command::Forward => page.canGoForward(),
+                Command::Back => page.canGoBack() || self.can_step_in_article(&page, true),
+                Command::Forward => page.canGoForward() || self.can_step_in_article(&page, false),
+                Command::ToggleReader => self.can_read(&page),
+                Command::ShowReaderLook => self.is_reading(),
                 Command::Reload
                 | Command::ReloadWithoutCache
                 | Command::CopyAddress
@@ -1069,6 +1088,8 @@ impl Browser {
                 self.focus_page();
             }
             Command::EditAddress => self.ivars().address.edit(),
+            Command::Back if self.step_in_article(true) => (),
+            Command::Forward if self.step_in_article(false) => (),
             Command::CopyAddress => self.copy_address()?,
             Command::PasteAndGo => self.paste_and_go()?,
             Command::Share => self.share()?,
@@ -1100,12 +1121,18 @@ impl Browser {
                 .toggle(&self.ivars().buttons[SHIELD]),
             Command::ShowSettings => self.show_settings(),
             Command::ToggleColumn => self.toggle_column(),
-            Command::Print => self.print(&page),
+            Command::Print => self.print(&self.view_of(&page)),
             Command::ToggleFloating => self.toggle_floating(),
+            Command::ToggleReader => self.toggle_reader()?,
+            Command::ShowReaderLook => self.ivars().reader_panel.toggle()?,
+            Command::ChangeReader(change) => self.change_reader(change),
             Command::ToggleInspector => inspector::toggle(&page)?,
             Command::Find => self.open_finder()?,
             Command::FindNext => self.find(Step::Next)?,
             Command::FindPrevious => self.find(Step::Previous)?,
+            Command::ZoomIn if self.is_reading() => self.change_reader(Change::Larger),
+            Command::ZoomOut if self.is_reading() => self.change_reader(Change::Smaller),
+            Command::ActualSize if self.is_reading() => self.change_reader(Change::UsualSize),
             Command::ZoomIn => self.set_zoom(&page, step(unsafe { page.pageZoom() }, true)),
             Command::ZoomOut => self.set_zoom(&page, step(unsafe { page.pageZoom() }, false)),
             Command::ActualSize => self.set_zoom(&page, 1.0),
@@ -1141,7 +1168,7 @@ impl Browser {
         if !self.can_run(&Command::Find) {
             return Err("no page to look in");
         }
-        self.finder().open(&self.page());
+        self.finder().open(&self.view_of(&self.page()));
         Ok(())
     }
 
@@ -1269,7 +1296,7 @@ impl Browser {
         placement: Placement,
     ) -> Retained<WebTab> {
         self.adopt(page);
-        let state = State::Awake(Awake::new(page.clone(), extension));
+        let state = State::Awake(Box::new(Awake::new(page.clone(), extension)));
         let tab = self.new_tab(state, self.privacy_of(page));
         let web = tab.web.clone();
         self.change_tabs(|tabs| tabs.open(tab, placement));
@@ -1297,7 +1324,10 @@ impl Browser {
         }
         let (new, extension) = self.make_page(url.as_deref(), self.privacy_of(page));
         self.adopt(&new);
-        if self.replace(page, State::Awake(Awake::new(new.clone(), extension))) {
+        if self.replace(
+            page,
+            State::Awake(Box::new(Awake::new(new.clone(), extension))),
+        ) {
             self.retire(page);
             unsafe { new.loadRequest(request) };
         } else {
@@ -1381,7 +1411,11 @@ impl Browser {
             && !unsafe { WKWebView::handlesURLScheme(&scheme, self.mtm()) }
     }
 
-    fn policy(&self, page: &WKWebView, action: &WKNavigationAction) -> WKNavigationActionPolicy {
+    pub fn policy(
+        &self,
+        page: &WKWebView,
+        action: &WKNavigationAction,
+    ) -> WKNavigationActionPolicy {
         let request = unsafe { action.request() };
         let Some(url) = request.URL() else {
             return WKNavigationActionPolicy::Allow;
@@ -1520,6 +1554,7 @@ impl Browser {
         let iv = self.ivars();
         self.end_private();
         let page = &self.page();
+        self.follow_article(page);
         self.show(page);
         self.ask_held();
         self.show_blocked();
@@ -1582,6 +1617,7 @@ impl Browser {
         }
         iv.site_panel.refresh();
         self.refresh_switcher();
+        iv.reader_panel.show(self.has_article(), self.is_reading());
         self.save_soon();
         self.watch_unused();
     }
@@ -1589,22 +1625,23 @@ impl Browser {
     /// Only the page in front is in the window: the others would keep their graphics memory.
     fn show(&self, page: &Page) {
         let content = self.content();
+        let view = &self.view_of(page);
         let is_here =
             |page: &Page| unsafe { page.superview() }.is_some_and(|parent| *parent == *content);
         // In full screen WebKit has the page in a window of its own.
-        if is_here(page) || unsafe { page.fullscreenState() } != WKFullscreenState::NotInFullscreen
+        if is_here(view) || unsafe { page.fullscreenState() } != WKFullscreenState::NotInFullscreen
         {
             return;
         }
         self.dismiss_sheet();
         self.finder().close();
         let tabs = self.tabs().0;
-        for other in tabs.iter().filter_map(Tab::page).filter(|p| is_here(p)) {
+        for other in tabs.iter().flat_map(Tab::views).filter(|p| is_here(p)) {
             other.removeFromSuperview();
         }
-        page.setFrame(self.finder().page_area());
+        view.setFrame(self.finder().page_area());
         content.addSubview_positioned_relativeTo(
-            page,
+            view,
             NSWindowOrderingMode::Below,
             Some(&self.ivars().progress),
         );
@@ -1624,7 +1661,8 @@ impl Browser {
     }
 
     fn focus_page(&self) {
-        self.window().makeFirstResponder(Some(&self.page()));
+        let view = self.view_of(&self.page());
+        self.window().makeFirstResponder(Some(&view));
     }
 
     pub fn page_on_screen(&self) -> NSRect {

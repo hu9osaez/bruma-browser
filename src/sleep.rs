@@ -213,9 +213,10 @@ impl Browser {
     ///
     /// A sign-in window gives its answer to the page that opened it, and it is lost if one of them sleeps while a person looks for a code in another tab.
     fn linked(&self, page: &WKWebView) -> Vec<Page> {
-        let awake: Vec<Awake> = self.tabs().0.into_iter().filter_map(Tab::awake).collect();
+        let tabs = self.tabs().0;
+        let awake: Vec<&Awake> = tabs.iter().filter_map(Tab::as_awake).collect();
         let is_awake = |page: &Page| awake.iter().any(|one| one.page == *page);
-        let opened = |one: &&Awake| {
+        let opened = |one: &&&Awake| {
             let opener = one.opener.load().filter(is_awake);
             opener.is_some_and(|opener| *one.page == *page || *opener == *page)
         };
@@ -401,7 +402,7 @@ fn busy(page: &WKWebView) -> Option<Stays> {
 }
 
 /// Not public. The public answer is yes for a video that nobody started, and no for music that is not in the document.
-fn plays_sound(page: &WKWebView) -> bool {
+pub fn plays_sound(page: &WKWebView) -> bool {
     // Without an answer it stays awake, which costs memory and not what somebody hears.
     !page.respondsToSelector(sel!(_isPlayingAudio)) || unsafe { msg_send![page, _isPlayingAudio] }
 }

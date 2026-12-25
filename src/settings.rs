@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use serde_json::{Map, Value, json};
 
+use crate::article::{Look, Style};
 use crate::disk;
 use crate::lasting::Lasting;
 use crate::memory;
@@ -26,6 +27,8 @@ pub struct Settings {
     pub zooms: Lasting<Zooms>,
     /// Whether the bar with the bookmarks is in the window.
     pub shows_bookmarks: bool,
+    /// How the articles look in the reading mode.
+    pub reader: Style,
 }
 
 impl Default for Settings {
@@ -37,6 +40,7 @@ impl Default for Settings {
             sites: Lasting::default(),
             zooms: Lasting::default(),
             shows_bookmarks: false,
+            reader: Style::default(),
         }
     }
 }
@@ -98,7 +102,7 @@ impl Kept {
     }
 }
 
-/// `{"tabs": {"side": "top", "width": 220.0, "sleep_after": 300}, "sites": {"news.test": ["shows-ads"]}, "zoom": {"news.test": 1.21}, "bookmark_bar": false}`
+/// `{"tabs": {"side": "top", "width": 220.0, "sleep_after": 300}, "sites": {"news.test": ["shows-ads"]}, "zoom": {"news.test": 1.21}, "bookmark_bar": false, "reader": {"look": "sepia", "size": 19, "serif": true}}`
 fn to_json(settings: &Settings) -> Value {
     let mut sites = Map::new();
     for (site, rule) in settings.sites.pairs() {
@@ -110,6 +114,7 @@ fn to_json(settings: &Settings) -> Value {
         Side::Top => "top",
         Side::Left => "left",
     };
+    let reader = settings.reader;
     json!({
         "tabs": {
             "side": side,
@@ -119,6 +124,7 @@ fn to_json(settings: &Settings) -> Value {
         "sites": sites,
         "zoom": settings.zooms.pairs(),
         "bookmark_bar": settings.shows_bookmarks,
+        "reader": { "look": reader.look.name(), "size": reader.size, "serif": reader.serif },
     })
 }
 
@@ -156,7 +162,20 @@ fn from_json(value: &Value) -> Option<Settings> {
         sites: Lasting::was_kept(Sites::new(pairs)),
         zooms: Lasting::was_kept(Zooms::new(zooms)),
         shows_bookmarks: value["bookmark_bar"].as_bool().unwrap_or(false),
+        reader: reader(&value["reader"]),
     })
+}
+
+/// The files of the first versions have none.
+fn reader(value: &Value) -> Style {
+    let usual = Style::default();
+    let look = value["look"].as_str().and_then(Look::named);
+    let style = Style {
+        look: look.unwrap_or(usual.look),
+        serif: value["serif"].as_bool().unwrap_or(usual.serif),
+        ..usual
+    };
+    style.sized(value["size"].as_u64().unwrap_or(usual.size.into()))
 }
 
 #[cfg(test)]
@@ -181,6 +200,11 @@ mod tests {
             sites.toggle("a.test", Rule::StaysAwake);
             now.sites = Lasting::was_kept(sites);
             now.zooms = Lasting::was_kept(Zooms::new([("c.test".into(), 1.21)]));
+            now.reader = Style {
+                look: Look::Sepia,
+                serif: false,
+                size: 23,
+            };
         });
         let again = Kept::read(&folder).unwrap();
         assert_eq!((again.now().side, again.now().width), (Side::Left, 230.0));
@@ -194,6 +218,7 @@ mod tests {
         ] {
             assert_eq!(again.now().sites.has(host, rule), has, "{host}");
         }
+        assert_eq!(again.now().reader, kept.now().reader);
         assert_eq!(again.now().zooms, kept.now().zooms);
         let before = r#"{"tabs": {"side": "left"}, "sites": {}}"#;
         fs::write(folder.join(FILE), before).unwrap();
@@ -203,6 +228,7 @@ mod tests {
             (old.now().side, old.now().zooms.of("c.test")),
             (Side::Left, 1.0)
         );
+        assert_eq!(old.now().reader, Style::default());
         fs::write(folder.join(FILE), "{}").unwrap();
         assert!(Kept::read(&folder).is_none());
         assert!(folder.join("settings.broken").exists());

@@ -685,9 +685,8 @@ impl Browser {
                 name,
                 details,
                 processes: tab
-                    .page()
-                    .and_then(|p| usage::process_of(p))
-                    .into_iter()
+                    .views()
+                    .filter_map(|view| usage::process_of(view))
                     .collect(),
             });
         }

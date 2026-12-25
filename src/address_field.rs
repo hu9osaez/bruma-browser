@@ -9,23 +9,29 @@ use objc2_foundation::{NSPoint, NSRange, NSRect, NSSize, NSString, NSUInteger, n
 
 use crate::command::Command;
 use crate::menu;
-
 use crate::private_notice::symbol;
 
 const HEIGHT: f64 = 32.0;
 const TEXT_HEIGHT: f64 = 18.0;
 const TEXT_INSET: f64 = 14.0;
-/// What the text leaves free at the end of the capsule, for the star.
+/// What the star takes at the end of the capsule. Its place is there even when there is no star.
 pub const END: f64 = 24.0;
-/// The tag of the label of `warn`.
-const WARNING: isize = 1;
+/// What each view between the text and the star takes.
+const AT_END: NSSize = NSSize::new(30.0, 28.0);
 const MARK_SPACE: f64 = 8.0;
 
+type View = Retained<NSView>;
+
+/// What is in the capsule with the text, besides the star.
 #[derive(Default)]
 pub struct Ivars {
     has_grown: Cell<bool>,
     /// Before the text, only while a private tab is in front.
-    mark: RefCell<Option<Retained<NSView>>>,
+    mark: RefCell<Option<View>>,
+    /// Before the text, while what the page shows can be from somebody else.
+    warning: RefCell<Option<View>>,
+    /// After the text.
+    end: RefCell<Vec<View>>,
 }
 
 define_class!(
@@ -114,69 +120,77 @@ impl AddressField {
     /// Says before the address that the tab in front is private.
     pub fn set_private(&self, private: bool) {
         let mark = &self.ivars().mark;
-        let has_mark = mark.borrow().is_some();
-        let Some(capsule) = (unsafe { self.superview() }).filter(|_| has_mark != private) else {
+        if mark.borrow().is_some() == private {
             return;
-        };
-        let start = if private {
-            let new = private_mark(self.mtm());
-            let size = new.fittingSize();
-            let top = ((HEIGHT - size.height) / 2.0).round();
-            new.setFrame(NSRect::new(NSPoint::new(TEXT_INSET, top), size));
-            capsule.addSubview(&new);
-            mark.replace(Some(new));
-            TEXT_INSET + size.width.ceil() + MARK_SPACE
-        } else {
-            let old = mark.take();
-            old.inspect(|old| old.removeFromSuperview());
-            TEXT_INSET
-        };
-        let mut frame = self.frame();
-        frame.size.width += frame.origin.x - start;
-        frame.origin.x = start;
-        self.setFrame(frame);
+        }
+        self.swap(mark, private.then(|| private_mark(self.mtm())));
         self.setAccessibilityLabel(Some(if private {
             ns_string!("Dirección, pestaña privada")
         } else {
             ns_string!("Dirección")
         }));
-        self.noteFocusRingMaskChanged();
     }
 
     /// Says before the address that what the page shows can be from somebody else.
     pub fn warn(&self, is_unsafe: bool) {
+        let warning = &self.ivars().warning;
+        if warning.borrow().is_some() != is_unsafe {
+            self.swap(warning, is_unsafe.then(|| unsafe_mark(self.mtm())));
+        }
+    }
+
+    fn swap(&self, place: &RefCell<Option<View>>, new: Option<View>) {
+        if let Some(old) = place.replace(new) {
+            old.removeFromSuperview();
+        }
+        self.arrange();
+    }
+
+    /// Puts `views` after the text, in the place of the ones that were there.
+    pub fn show_at_end(&self, views: &[&NSView]) {
+        let end = &self.ivars().end;
+        if end
+            .borrow()
+            .iter()
+            .map(|view| &**view)
+            .eq(views.iter().copied())
+        {
+            return;
+        }
+        let old = end.replace(views.iter().map(|view| view.retain()).collect());
+        old.iter().for_each(|view| view.removeFromSuperview());
+        self.arrange();
+    }
+
+    /// Gives a place in the capsule to everything, and what is left to the text.
+    fn arrange(&self) {
         // SAFETY: the capsule holds the field.
         let Some(capsule) = (unsafe { self.superview() }) else {
             return;
         };
-        let views = capsule.subviews();
-        let old = views.iter().find(|view| view.tag() == WARNING);
-        if old.is_some() == is_unsafe {
-            return;
-        }
+        let put = |view: &NSView, left: f64, size: NSSize| {
+            let bottom = ((HEIGHT - size.height) / 2.0).round();
+            view.setFrame(NSRect::new(NSPoint::new(left, bottom), size));
+            if unsafe { view.superview() }.is_none() {
+                capsule.addSubview(view);
+            }
+        };
+        let iv = self.ivars();
+        let marks = [iv.mark.borrow().clone(), iv.warning.borrow().clone()];
         let mut start = TEXT_INSET;
-        if let Some(old) = old {
-            old.removeFromSuperview();
-        } else {
-            let label = NSTextField::labelWithString(ns_string!("No es segura"), self.mtm());
-            label.setTag(WARNING);
-            label.setTextColor(Some(&NSColor::systemRedColor()));
-            label.setToolTip(Some(ns_string!(
-                "Entraste aunque su certificado no es de confianza. Alguien podría leer lo que escribas."
-            )));
-            label.sizeToFit();
-            let mut own = label.frame();
-            // In the box of the address, so that both sit on one line.
-            own.origin = NSPoint::new(TEXT_INSET, self.frame().origin.y);
-            own.size.height = self.frame().size.height;
-            label.setFrame(own);
-            capsule.addSubview(&label);
-            start += own.size.width + 6.0;
+        for mark in marks.into_iter().flatten() {
+            let size = mark.frame().size;
+            put(&mark, start, size);
+            start += size.width.ceil() + MARK_SPACE;
         }
-        let mut own = self.frame();
-        own.size.width = capsule.bounds().size.width - start - TEXT_INSET;
-        own.origin.x = start;
-        self.setFrame(own);
+        let mut end = capsule.bounds().size.width - END - 6.0;
+        for view in iv.end.borrow().clone().iter().rev() {
+            end -= AT_END.width;
+            view.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
+            put(view, end, AT_END);
+        }
+        put(self, start, NSSize::new(end - start, TEXT_HEIGHT));
+        self.noteFocusRingMaskChanged();
     }
 
     pub fn capsule_on_screen(&self) -> NSRect {
@@ -202,12 +216,9 @@ impl AddressField {
         capsule.setFillColor(&NSColor::quaternarySystemFillColor());
         capsule.setContentViewMargins(NSSize::ZERO);
         capsule.setFrameSize(NSSize::new(400.0, HEIGHT));
-        self.setFrame(NSRect::new(
-            NSPoint::new(TEXT_INSET, (HEIGHT - TEXT_HEIGHT) / 2.0),
-            NSSize::new(400.0 - TEXT_INSET - END - 6.0, TEXT_HEIGHT),
-        ));
         self.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
         capsule.addSubview(self);
+        self.arrange();
         capsule
             .heightAnchor()
             .constraintEqualToConstant(HEIGHT)
@@ -230,7 +241,7 @@ impl AddressField {
     }
 }
 
-fn private_mark(mtm: MainThreadMarker) -> Retained<NSView> {
+fn private_mark(mtm: MainThreadMarker) -> View {
     let text = NSTextField::labelWithString(ns_string!("Privada"), mtm);
     text.setFont(Some(&NSFont::boldSystemFontOfSize(
         NSFont::smallSystemFontSize(),
@@ -246,5 +257,18 @@ fn private_mark(mtm: MainThreadMarker) -> Retained<NSView> {
         mark.addArrangedSubview(&image);
     }
     mark.addArrangedSubview(&text);
+    mark.setFrameSize(mark.fittingSize());
     Retained::into_super(mark)
+}
+
+fn unsafe_mark(mtm: MainThreadMarker) -> View {
+    let mark = NSTextField::labelWithString(ns_string!("No es segura"), mtm);
+    mark.setTextColor(Some(&NSColor::systemRedColor()));
+    mark.setToolTip(Some(ns_string!(
+        "Entraste aunque su certificado no es de confianza. Alguien podría leer lo que escribas."
+    )));
+    mark.sizeToFit();
+    // As tall as the field, so that both texts sit on one line.
+    mark.setFrameSize(NSSize::new(mark.frame().size.width, TEXT_HEIGHT));
+    Retained::into_super(Retained::into_super(mark))
 }

@@ -15,6 +15,7 @@ use crate::held::Row;
 use crate::lasting::{Lasting, Privacy};
 use crate::package::Id;
 use crate::popups::Blocked;
+use crate::reader::{Probe, Reader};
 use crate::session::SavedTab;
 use crate::tabs::Member;
 use crate::visits::Visit;
@@ -38,7 +39,7 @@ pub struct Tab {
 
 #[derive(Clone)]
 pub enum State {
-    Awake(Awake),
+    Awake(Box<Awake>),
     Asleep(Asleep),
 }
 
@@ -73,6 +74,9 @@ pub struct Awake {
     pub was_chrome: bool,
     /// The page that opened this one with a script or a link, if it is still there.
     pub opener: Weak<WKWebView>,
+    pub probe: Probe,
+    /// While somebody reads the article of the page.
+    pub reader: Option<Retained<Reader>>,
 }
 
 /// What would be lost with the document that a page shows.
@@ -120,6 +124,8 @@ impl Awake {
             restarts: 0,
             was_chrome: false,
             opener: Weak::default(),
+            probe: Probe::default(),
+            reader: None,
         }
     }
 }
@@ -137,14 +143,11 @@ impl Tab {
     }
 
     pub fn page(&self) -> Option<&Page> {
-        match &self.state {
-            State::Awake(awake) => Some(&awake.page),
-            State::Asleep(_) => None,
-        }
+        self.as_awake().map(|awake| &awake.page)
     }
 
-    pub fn awake(self) -> Option<Awake> {
-        match self.state {
+    pub fn as_awake(&self) -> Option<&Awake> {
+        match &self.state {
             State::Awake(awake) => Some(awake),
             State::Asleep(_) => None,
         }

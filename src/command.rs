@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::address::Address;
+use crate::article::{Change, Look};
 use crate::bookmarking::{self, Action};
 use crate::notices::Press;
 use crate::package::Id;
@@ -83,6 +84,11 @@ pub enum Command {
     ToggleFloating,
     /// Opens the web inspector of the page in front, or closes it.
     ToggleInspector,
+    /// Shows only the article of the page in front, or the page again.
+    ToggleReader,
+    /// Opens the panel with how the articles look, or closes it.
+    ShowReaderLook,
+    ChangeReader(Change),
     /// Opens the bar that looks for a text in the page.
     Find,
     FindNext,
@@ -158,6 +164,8 @@ pub enum Request {
     /// The same as the signal of the system, which cannot be provoked without root.
     Pressure,
     Js(String),
+    /// The same in the article that somebody reads.
+    Reader(String),
     /// The body of an async function for the open pop-up of an extension.
     Popup(String),
     ClosePopup,
@@ -251,6 +259,7 @@ impl Request {
             "address-menu" => Ok(Self::AddressMenu((!rest.is_empty()).then(|| rest.into()))),
             "pressure" => Ok(Self::Pressure),
             "js" => Ok(Self::Js(rest.into())),
+            "reader" => Ok(Self::Reader(rest.into())),
             "popup" => Ok(Self::Popup(rest.into())),
             "close-popup" => Ok(Self::ClosePopup),
             "notice" => parse_notice(rest).ok_or("notice <click|close|button number> <key>".into()),
@@ -434,6 +443,16 @@ fn parse_command(text: &str) -> Result<Command, String> {
         "zoom-in" => Command::ZoomIn,
         "zoom-out" => Command::ZoomOut,
         "actual-size" => Command::ActualSize,
+        "toggle-reader" => Command::ToggleReader,
+        "show-reader-look" => Command::ShowReaderLook,
+        "change-reader" => Command::ChangeReader(match argument {
+            "serif" => Change::Serif(true),
+            "sans" => Change::Serif(false),
+            _ => {
+                let look = Look::named(argument).map(Change::Look);
+                look.ok_or("change-reader <system|light|sepia|dark|serif|sans>")?
+            }
+        }),
         "install-extension" if !argument.is_empty() => Command::InstallExtension(argument.into()),
         "manage-extensions" => Command::ManageExtensions,
         "toggle-extension" => Command::ToggleExtension(extension()?),
@@ -530,6 +549,12 @@ mod tests {
             ("do clear-data", Request::Do(Command::ClearData(None))),
             ("clipboard a b", Request::Clipboard("a b".into())),
             ("address-menu", Request::AddressMenu(None)),
+            ("do toggle-reader", Request::Do(Command::ToggleReader)),
+            (
+                "do change-reader sepia",
+                Request::Do(Command::ChangeReader(Change::Look(Look::Sepia))),
+            ),
+            ("reader 1 + 1", Request::Reader("1 + 1".into())),
             ("usage", Request::Usage),
             ("do show-usage", Request::Do(Command::ShowUsage)),
             ("do sleep-tab 1", Request::Do(Command::SleepTab(1))),
@@ -641,6 +666,8 @@ mod tests {
             "do clear-history week",
             "do forget-page",
             "do toggle-rule",
+            "do change-reader",
+            "do change-reader blue",
             "do toggle-rule sees-bruma",
             "do forget-site",
             "do press-extension",

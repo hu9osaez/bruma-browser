@@ -28,7 +28,7 @@ use serde_json::{Value, json};
 use crate::blocker::{Source, Status};
 use crate::bookmark_automation;
 use crate::browser::Browser;
-use crate::command::{Key, Request};
+use crate::command::{Command, Key, Request};
 use crate::download_list::describe;
 use crate::downloads::{self, Download, Reason};
 use crate::extensions;
@@ -196,6 +196,15 @@ fn answer_line(browser: &Browser, line: &str, reply: mpsc::Sender<Value>) {
             };
             return;
         }
+        Ok(Request::Reader(_)) if !browser.is_reading() => json!({ "error": "nobody is reading" }),
+        Ok(Request::Reader(code)) => {
+            let done = answer_with_result(reply);
+            let view = browser.view_of(&browser.page());
+            unsafe {
+                view.evaluateJavaScript_completionHandler(&NSString::from_str(&code), Some(&done))
+            };
+            return;
+        }
         Ok(Request::Popup(code)) => match browser.open_popup() {
             Some(page) => return call(&page, &code, reply),
             None => json!({ "error": "no pop-up is open" }),
@@ -305,7 +314,7 @@ fn answer_line(browser: &Browser, line: &str, reply: mpsc::Sender<Value>) {
 
 /// Goes straight to the page, because a window that is not active would swallow its first click.
 fn click(browser: &Browser, point: NSPoint, command: bool) {
-    let page = browser.page();
+    let page = browser.view_of(&browser.page());
     let event = |kind| {
         NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
             kind,
@@ -506,8 +515,10 @@ fn state(browser: &Browser) -> Value {
         "active": active,
         "side": if browser.strip().is_column() { "left" } else { "top" },
         "strip": strip_automation::state(browser.strip()),
-        "canGoBack": unsafe { page.canGoBack() },
-        "canGoForward": unsafe { page.canGoForward() },
+        "article": browser.has_article(),
+        "reading": browser.is_reading(),
+        "canGoBack": browser.can_run(&Command::Back),
+        "canGoForward": browser.can_run(&Command::Forward),
         "address": browser.address_text(),
         "addressLabel": browser.address_field().accessibilityLabel().map(|label| label.to_string()),
         "privateNotice": browser.private().is_noticed(),
