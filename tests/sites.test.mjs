@@ -1,6 +1,6 @@
 // What a person decides for a site, on the real app. A local proxy answers for every site, so nothing reaches the network.
 // Needs bench/setup.sh and bundle.sh. Run: node --test 'tests/*.test.mjs'
-import { test } from 'node:test'; import assert from 'node:assert/strict';
+import { test } from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs'; import path from 'node:path';
 import { launch, sleep, temporary, until } from '../bench/app.mjs'; import { proxy } from '../bench/server.mjs';
 
 const CHAT = 'http://chat.test', NEWS = 'http://news.test', to = (page, url) => `${page}?to=${encodeURIComponent(url)}`;
@@ -25,7 +25,7 @@ test('Rules of a site', { concurrency: 4 }, async t => {
     const go = async (app, url, end = url) => { await app.send(`do go ${url}`); await app.loaded(end); };
     /** What the requests since the last time said, and what the page in front says. */
     const said = async app => { await sleep(150); return { asked: asked.splice(0), page: `${await app.js('location.host')} ${browser(await app.js('navigator.userAgent'))}` }; };
-    try { await body({ start, go, said, asked, strict }); } finally { for (const app of apps) await app.kill(); web.close(); }
+    try { await body({ start, go, said, asked, strict, settings: () => JSON.parse(fs.readFileSync(path.join(profile, 'settings.json'))) }); } finally { for (const app of apps) await app.kill(); web.close(); }
   });
   /** What an ordinary visit to `path` says. */
   const visit = (host, path, who) => ({ asked: [`${host}${path} ${who}`, `${host}/x.js ${who}`], page: `${host} ${who}` });
@@ -91,6 +91,13 @@ test('Rules of a site', { concurrency: 4 }, async t => {
       const show = async path => { const { tabs } = await app.state(); await app.send(`do select-tab ${tabs.findIndex(t => t.url === CHAT + path)}`); await app.loaded(CHAT + path); };
       await show('/behind'); assert.deepEqual(await at.said(app), visit('chat.test', '/behind', 'Bruma'));
       await show('/typed'); assert.equal(await app.js('text.value'), 'hola'); assert.deepEqual((await at.said(app)).asked, []);
+    }),
+    check('the size of a site is for all its pages, now and in the next run, and 100 % leaves nothing', async at => {
+      const first = await at.start(`${NEWS}/`), size = async app => (await app.state()).zoom, ratio = +await first.js('devicePixelRatio'); await first.send('do zoom-in'); await first.send('do zoom-in'); assert.equal(await size(first), 1.21); assert.ok(Math.abs(await first.js('devicePixelRatio') / ratio - 1.21) < 0.01);
+      for (const [url, zoom] of [['http://m.news.test/', 1.21], [`${CHAT}/`, 1], [`${NEWS}/b`, 1.21]]) { await at.go(first, url); assert.equal(await size(first), zoom, url); }
+      await first.send(`do new-tab ${NEWS}/c`); await first.loaded(`${NEWS}/c`); await first.send('do zoom-out'); await first.send('do select-tab 0'); assert.equal(await size(first), 1.1); await first.quit(); assert.deepEqual(at.settings().zoom, { 'news.test': 1.1 });
+      const app = await at.start(`${NEWS}/`); assert.equal(await size(app), 1.1); await app.send('do zoom-out'); assert.equal(await size(app), 1); assert.deepEqual(at.settings().zoom, {});
+      await app.send('do zoom-out'); assert.equal(await size(app), 0.909); await app.send('do forget-site news.test'); assert.equal(await size(app), 1); assert.deepEqual(at.settings().zoom, {});
     }),
     check('there is nothing to decide where there is no site', async at => {
       const app = await at.start(); for (const rule of ['stays-awake', 'sees-chrome', 'shows-ads']) await assert.rejects(app.send(`do toggle-rule ${rule}`), /no site/);

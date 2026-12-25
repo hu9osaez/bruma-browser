@@ -7,6 +7,7 @@ use serde_json::{Map, Value, json};
 
 use crate::disk;
 use crate::sites::{Rule, Sites};
+use crate::zooms::Zooms;
 
 const FILE: &str = "settings.json";
 const WIDTH: f64 = 220.0;
@@ -17,6 +18,7 @@ pub struct Settings {
     /// Of the column, that keeps it while the tabs are at the top.
     pub width: f64,
     pub sites: Sites,
+    pub zooms: Zooms,
 }
 
 impl Default for Settings {
@@ -25,6 +27,7 @@ impl Default for Settings {
             side: Side::default(),
             width: WIDTH,
             sites: Sites::default(),
+            zooms: Zooms::default(),
         }
     }
 }
@@ -83,7 +86,7 @@ impl Kept {
     }
 }
 
-/// `{"tabs": {"side": "top", "width": 220.0}, "sites": {"news.test": ["shows-ads"]}}`
+/// `{"tabs": {"side": "top", "width": 220.0}, "sites": {"news.test": ["shows-ads"]}, "zoom": {"news.test": 1.21}}`
 fn to_json(settings: &Settings) -> Value {
     let mut sites = Map::new();
     for (site, rule) in settings.sites.pairs() {
@@ -95,7 +98,7 @@ fn to_json(settings: &Settings) -> Value {
         Side::Top => "top",
         Side::Left => "left",
     };
-    json!({ "tabs": { "side": side, "width": settings.width }, "sites": sites })
+    json!({ "tabs": { "side": side, "width": settings.width }, "sites": sites, "zoom": settings.zooms.pairs() })
 }
 
 fn from_json(value: &Value) -> Option<Settings> {
@@ -115,10 +118,14 @@ fn from_json(value: &Value) -> Option<Settings> {
                 .map(|rule| (site.clone(), rule)),
         );
     }
+    // The first versions had none.
+    let zooms = value["zoom"].as_object().into_iter().flatten();
+    let zooms = zooms.filter_map(|(site, zoom)| Some((site.clone(), zoom.as_f64()?)));
     Some(Settings {
         side,
         width: tabs["width"].as_f64().unwrap_or(WIDTH),
         sites: Sites::new(pairs),
+        zooms: Zooms::new(zooms),
     })
 }
 
@@ -139,6 +146,7 @@ mod tests {
             now.sites.toggle("a.test", Rule::ShowsAds);
             now.sites.toggle("b.test", Rule::StaysAwake);
             now.sites.toggle("a.test", Rule::StaysAwake);
+            now.zooms.set("c.test", 1.21);
         });
         let again = Kept::read(&folder).unwrap();
         assert_eq!((again.now().side, again.now().width), (Side::Left, 230.0));
@@ -150,6 +158,14 @@ mod tests {
         ] {
             assert_eq!(again.now().sites.has(host, rule), has, "{host}");
         }
+        assert_eq!(again.now().zooms, kept.now().zooms);
+        let old = r#"{"tabs": {"side": "left"}, "sites": {}}"#;
+        fs::write(folder.join(FILE), old).unwrap();
+        let old = Kept::read(&folder).unwrap();
+        assert_eq!(
+            (old.now().side, old.now().zooms.of("c.test")),
+            (Side::Left, 1.0)
+        );
         fs::write(folder.join(FILE), "{}").unwrap();
         assert!(Kept::read(&folder).is_none());
         assert!(folder.join("settings.broken").exists());

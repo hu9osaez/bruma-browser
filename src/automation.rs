@@ -501,6 +501,7 @@ fn state(browser: &Browser) -> Value {
         "dialog": dialog,
         "fullScreen": browser.window().styleMask().contains(NSWindowStyleMask::FullScreen),
         "switcher": switcher(browser),
+        "zoom": unsafe { page.pageZoom() },
         "covered": browser.window().attachedSheet().is_some(),
         "finding": browser.finder().is_open(),
         "foundNothing": browser.finder().found_nothing(),

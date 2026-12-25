@@ -50,6 +50,7 @@ use crate::tabs::{Closed, Group, GroupId, Placement, Tabs};
 use crate::usage_window::UsageWindow;
 use crate::visits::{Visit, Visits};
 use crate::web_tab::{WebTab, WebWindow};
+use crate::zooms::step;
 use crate::{error_page, extensions, inspector, menu, quirks, settings, sign_in, sleep};
 
 /// What `sync` shows, and so what has to trigger it.
@@ -91,7 +92,6 @@ const STOP: usize = 4;
 const SHIELD_OFF: usize = 5;
 const SHIELD_PREPARING: usize = 6;
 
-const ZOOM_STEP: f64 = 1.1;
 const PROGRESS_HEIGHT: f64 = 2.0;
 /// `WKNavigationAction.buttonNumber` for the middle button.
 const MIDDLE_BUTTON: NSInteger = 4;
@@ -338,6 +338,7 @@ define_class!(
                 let is_error = failure.is_some_and(|failure| navigation.is_some_and(|n| ptr::eq(n, &*failure)));
                 awake.document = Some(Document { can_return, is_error, edited: Vec::new() });
             });
+            self.zoom_as_its_site(page);
             self.count_visit(page);
         }
 
@@ -990,9 +991,9 @@ impl Browser {
             Command::Find => self.open_finder()?,
             Command::FindNext => self.find(Step::Next)?,
             Command::FindPrevious => self.find(Step::Previous)?,
-            Command::ZoomIn => zoom(&page, ZOOM_STEP),
-            Command::ZoomOut => zoom(&page, 1.0 / ZOOM_STEP),
-            Command::ActualSize => unsafe { page.setPageZoom(1.0) },
+            Command::ZoomIn => self.set_zoom(&page, step(unsafe { page.pageZoom() }, true)),
+            Command::ZoomOut => self.set_zoom(&page, step(unsafe { page.pageZoom() }, false)),
+            Command::ActualSize => self.set_zoom(&page, 1.0),
             Command::ChooseExtension => self.choose_extension(),
             Command::InstallExtension(file) => self.install_extension(file)?,
             Command::ManageExtensions => self.show_manager(),
@@ -1513,10 +1514,6 @@ impl Browser {
         let load = unsafe { page.loadSimulatedRequest_responseHTMLString(&request, &html) };
         self.awake(page, |awake| awake.failure = Some(load));
     }
-}
-
-fn zoom(page: &WKWebView, factor: f64) {
-    unsafe { page.setPageZoom((page.pageZoom() * factor).clamp(0.3, 5.0)) };
 }
 
 fn request(address: &Address) -> Result<Retained<NSURLRequest>, &'static str> {

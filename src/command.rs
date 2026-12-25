@@ -373,6 +373,8 @@ fn parse_command(text: &str) -> Result<Command, String> {
         "find-next" => Command::FindNext,
         "find-previous" => Command::FindPrevious,
         "zoom-in" => Command::ZoomIn,
+        "zoom-out" => Command::ZoomOut,
+        "actual-size" => Command::ActualSize,
         "install-extension" if !argument.is_empty() => Command::InstallExtension(argument.into()),
         "manage-extensions" => Command::ManageExtensions,
         "toggle-extension" => Command::ToggleExtension(extension()?),

@@ -1,6 +1,7 @@
 //! The window with the settings, in sections. It only shows them: what its controls do are commands of the browser.
 
 use std::cell::RefCell;
+use std::collections::BTreeSet;
 
 use objc2::rc::Retained;
 use objc2::{DefinedClass, MainThreadOnly, Message, define_class, msg_send, sel};
@@ -30,8 +31,16 @@ pub struct Ivars {
     list: Retained<List>,
     /// In the order of `PLACES`.
     places: RefCell<Vec<Retained<NSButton>>>,
-    /// The sites in the list, with a box for each one of `Rule::SWITCHES`.
-    rows: RefCell<Vec<(String, Vec<Retained<NSButton>>)>>,
+    rows: RefCell<Vec<Row>>,
+}
+
+/// A site in the list.
+#[derive(Clone)]
+struct Row {
+    site: String,
+    /// One for each one of `Rule::SWITCHES`.
+    boxes: Vec<Retained<NSButton>>,
+    zoom: Retained<NSTextField>,
 }
 
 define_class!(
@@ -155,11 +164,11 @@ impl SettingsWindow {
             return;
         }
         // A box that takes away the last rule of its site leaves the site there, or nobody could change their mind.
-        let names = self.ivars().browser.settings().now().sites.names();
+        let names = self.names();
         let rows = self.ivars().rows.borrow().clone();
         if names
             .iter()
-            .all(|name| rows.iter().any(|(site, _)| site == name))
+            .all(|name| rows.iter().any(|row| row.site == *name))
         {
             self.show_choices();
         } else {
@@ -172,10 +181,18 @@ impl SettingsWindow {
         self.ivars()
             .rows
             .borrow_mut()
-            .retain(|(own, _)| own != site);
+            .retain(|row| row.site != site);
         if self.window().isVisible() {
             self.rebuild();
         }
+    }
+
+    /// The sites with something of their own.
+    fn names(&self) -> BTreeSet<String> {
+        let settings = self.ivars().browser.settings().now();
+        let mut names = settings.sites.names();
+        names.extend(settings.zooms.pairs().keys().cloned());
+        names
     }
 
     fn has_column(&self) -> bool {
@@ -188,11 +205,15 @@ impl SettingsWindow {
             place.setState(state((index == 1) == self.has_column()));
         }
         let rows = self.ivars().rows.borrow().clone();
-        for (site, boxes) in &rows {
+        for Row { site, boxes, zoom } in &rows {
             for (one, rule) in boxes.iter().zip(Rule::SWITCHES) {
                 let on = is_on(&self.ivars().browser.settings().now().sites, site, rule);
                 one.setState(state(on));
             }
+            let size = self.ivars().browser.settings().now().zooms.of(site);
+            zoom.setHidden(size == 1.0);
+            let size = format!("Tamaño: {:.0} %", size * 100.0);
+            zoom.setStringValue(&NSString::from_str(&size));
         }
     }
 
@@ -202,8 +223,8 @@ impl SettingsWindow {
             old.removeFromSuperview();
         }
         self.add_places();
-        let mut names = iv.browser.settings().now().sites.names();
-        names.extend(iv.rows.take().into_iter().map(|(site, _)| site));
+        let mut names = self.names();
+        names.extend(iv.rows.take().into_iter().map(|row| row.site));
         self.add_heading(
             "Sitios",
             if names.is_empty() {
@@ -212,10 +233,7 @@ impl SettingsWindow {
                 "Lo que decidiste para cada sitio y sus subdominios."
             },
         );
-        let rows = names.into_iter().map(|site| {
-            let boxes = self.add_site(&site);
-            (site, boxes)
-        });
+        let rows = names.into_iter().map(|site| self.add_site(site));
         let rows = rows.collect();
         iv.rows.replace(rows);
         self.show_choices();
@@ -271,9 +289,9 @@ impl SettingsWindow {
         self.add(&column(&[&name, &text], self));
     }
 
-    fn add_site(&self, site: &str) -> Vec<Retained<NSButton>> {
+    fn add_site(&self, site: String) -> Row {
         let mtm = self.mtm();
-        let id = NSString::from_str(site);
+        let id = NSString::from_str(&site);
         let name = NSTextField::labelWithString(&id, mtm);
         name.setLineBreakMode(NSLineBreakMode::ByTruncatingMiddle);
         name.setFont(Some(
@@ -283,6 +301,11 @@ impl SettingsWindow {
             NSLayoutPriorityDefaultLow,
             NSLayoutConstraintOrientation::Horizontal,
         );
+        let zoom = small_text(120.0, mtm);
+        let first = NSStackView::new(mtm);
+        first.setAlignment(NSLayoutAttribute::FirstBaseline);
+        first.addArrangedSubview(&name);
+        first.addArrangedSubview(&zoom);
         let line = NSStackView::new(mtm);
         line.setSpacing(14.0);
         let boxes = Rule::SWITCHES.iter().enumerate().map(|(index, rule)| {
@@ -321,10 +344,10 @@ impl SettingsWindow {
         let label = format!("Quitar {site}");
         remove.setAccessibilityLabel(Some(&NSString::from_str(&label)));
         let row = NSStackView::new(mtm);
-        row.addView_inGravity(&column(&[&name, &line], self), NSStackViewGravity::Leading);
+        row.addView_inGravity(&column(&[&first, &line], self), NSStackViewGravity::Leading);
         row.addView_inGravity(&remove, NSStackViewGravity::Trailing);
         self.add(&row);
-        boxes
+        Row { site, boxes, zoom }
     }
 
     fn add_quirk(&self, quirk: &Quirk, today: Date) {

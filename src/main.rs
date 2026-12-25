@@ -57,6 +57,7 @@ mod usage_window;
 mod user_agent;
 mod visits;
 mod web_tab;
+mod zooms;
 
 use std::path::Path;
 use std::process::ExitCode;
