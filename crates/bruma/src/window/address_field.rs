@@ -49,13 +49,13 @@ define_class!(
     pub struct AddressField;
 
     impl AddressField {
-        /// The first click selects the whole address, ready to be replaced.
+        /// Selects the whole address, ready to be replaced, unless the mouse chose a part of it. Only the click that brings
+        /// the focus gets here: the ones after it go to the editor, which is over the field.
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, event: &NSEvent) {
-            let was_editing = self.currentEditor().is_some();
             let _: () = unsafe { msg_send![super(self), mouseDown: event] };
             let nothing_selected = |editor: Retained<NSText>| editor.selectedRange().length == 0;
-            if !was_editing && self.currentEditor().is_some_and(nothing_selected) {
+            if self.currentEditor().is_some_and(nothing_selected) {
                 unsafe { self.selectText(None) };
             }
         }
@@ -92,6 +92,34 @@ define_class!(
         fn draw_focus_ring(&self) {
             let radius = HEIGHT / 2.0;
             NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(self.capsule_rect(), radius, radius).fill();
+        }
+    }
+);
+
+define_class!(
+    /// What is around the text. A click there also starts to edit the address.
+    // SAFETY: NSBox has no subclassing requirements, and `Capsule` does not implement `Drop`.
+    #[unsafe(super(NSBox))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = Retained<AddressField>]
+    struct Capsule;
+
+    impl Capsule {
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, _event: &NSEvent) {
+            if self.ivars().currentEditor().is_none() {
+                self.ivars().edit();
+            }
+        }
+
+        #[unsafe(method(resetCursorRects))]
+        fn cursor(&self) {
+            let text = self.ivars().frame();
+            let around = NSRect::new(
+                NSPoint::new(text.origin.x, 0.0),
+                NSSize::new(text.size.width, self.bounds().size.height),
+            );
+            self.addCursorRect_cursor(around, &NSCursor::IBeamCursor());
         }
     }
 );
@@ -243,7 +271,10 @@ impl AddressField {
 
     /// Puts the field in the view that goes next to the buttons.
     pub fn capsule(&self) -> Retained<NSView> {
-        let capsule = NSBox::new(self.mtm());
+        let capsule = Capsule::alloc(self.mtm()).set_ivars(self.retain());
+        // SAFETY: the signature of NSView's designated initializer.
+        let capsule: Retained<Capsule> =
+            unsafe { msg_send![super(capsule), initWithFrame: NSRect::ZERO] };
         capsule.setBoxType(NSBoxType::Custom);
         capsule.setBorderWidth(0.0);
         capsule.setCornerRadius(HEIGHT / 2.0);
@@ -265,7 +296,7 @@ impl AddressField {
         width
             .constraintLessThanOrEqualToConstant(10_000.0)
             .setActive(true);
-        Retained::into_super(capsule)
+        Retained::into_super(Retained::into_super(capsule))
     }
 
     fn capsule_rect(&self) -> NSRect {
