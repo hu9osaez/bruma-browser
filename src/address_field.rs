@@ -206,6 +206,7 @@ fn private_mark(mtm: MainThreadMarker) -> Retained<NSView> {
     text.setFont(Some(&NSFont::boldSystemFontOfSize(
         NSFont::smallSystemFontSize(),
     )));
+    text.setTextColor(Some(&NSColor::systemIndigoColor()));
     // The label of the field already says it.
     text.setAccessibilityElement(false);
     let mark = NSStackView::new(mtm);

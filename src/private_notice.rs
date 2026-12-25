@@ -108,7 +108,6 @@ fn text(text: &str, font: &NSFont, mtm: MainThreadMarker) -> Retained<NSTextFiel
 }
 
 /// The mark of a private tab. No normal tab has anything with this color, whatever the accent of the system is.
-/// It is in the image because a toolbar paints the ones without color as it likes.
 pub fn symbol(points: f64) -> Option<Retained<NSImage>> {
     let name = NSString::from_str(SYMBOL);
     let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(&name, None)?;
