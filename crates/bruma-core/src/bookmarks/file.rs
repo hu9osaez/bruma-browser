@@ -23,6 +23,8 @@ pub struct Imported {
     pub pages: usize,
     /// How many addresses are not for Bruma, like the ones that run a script.
     pub skipped: usize,
+    /// Whether there was more than what a person can have, and it was left out.
+    pub is_cut: bool,
 }
 
 /// A folder that is still open.
