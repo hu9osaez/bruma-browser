@@ -16,7 +16,7 @@ jobs:
       - run: cargo test --locked
       - run: ./bench/setup.sh
       - run: ./bundle.sh
-      - run: node --test 'tests/*.test.mjs'
+      - run: node --test --test-concurrency=3 'tests/*.test.mjs'
       - name: Same decisions as Brave's engine
         run: |
           cargo build --release --locked --example verdicts

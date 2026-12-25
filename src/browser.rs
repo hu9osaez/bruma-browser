@@ -1437,12 +1437,12 @@ fn use_proxy(store: &WKWebsiteDataStore, config: Option<&Config>) {
     }
 }
 
-/// Where the app keeps what is not a setting.
 /// Where what a run leaves for the next one is. `None` for one that leaves nothing.
 pub fn profile(config: Option<&Config>) -> Option<PathBuf> {
     config.map_or_else(|| Some(support_folder()), |config| config.profile.clone())
 }
 
+/// Where the app keeps what is not a setting.
 fn support_folder() -> PathBuf {
     let support = user_folder(NSSearchPathDirectory::ApplicationSupportDirectory)
         .expect("a user has an Application Support folder");

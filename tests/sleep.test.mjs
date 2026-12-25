@@ -40,7 +40,7 @@ test('Sleeping tabs', { concurrency: 4 }, async t => {
       await app.js('document.forms[0].submit()'); await app.loaded(at('/buy')); const sent = posts;
       execFileSync('kill', ['-9', ...usage(app.pid).procs.filter(p => p.name.includes('WebContent')).map(p => String(p.pid))]); await sleep(1500);
       // Leaving the tab refuses the question.
-      await openA(app); await app.send('do select-tab 0'); await until('reason', async () => (await app.js('document.body.innerText')).includes('no se volvió a enviar')); assert.equal(posts, sent);
+      await openA(app); await app.send('do select-tab 0'); await until('reason', async () => (await app.js('document.body?.innerText ?? ""')).includes('no se volvió a enviar')); assert.equal(posts, sent);
     }),
     check('a page that failed wakes with its address in the bar', '/a', async app => {
       const url = `http://localhost:${dead.port}/x`; await app.send(`do go ${url}`); await until('error page', async () => await strip(app) === 'No se puede abrir la página');

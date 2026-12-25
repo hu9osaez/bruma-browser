@@ -24,7 +24,8 @@ export function start(config, urls, stdio) {
   return spawn(`${build}disclaim`, [EXE, '--automation', JSON.stringify(config), ...urls], { stdio, env });
 }
 
-export async function until(what, check, ms = 10_000) {
+/** The time is for a busy computer: with every suite at once, a process took 16 s to end. */
+export async function until(what, check, ms = 30_000) {
   for (const end = Date.now() + ms; Date.now() < end; await sleep(25)) { const r = await check(); if (r) return r; }
   throw Error(`timeout: ${what}`);
 }

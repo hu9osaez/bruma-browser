@@ -16,9 +16,9 @@ async function startup() {
   try { return (await until('first request', () => served[0])).at - t0; } finally { p.kill('SIGKILL'); await sleep(300); }
 }
 
-/** Pages still painting hold GPU buffers, so read only after three quiet seconds. A page that never rests is read anyway and fails on CPU. */
+/** The GPU helper keeps up to 40 MB of drawings for as long as 13 s after a page loads, so read after 14 s, once the last three were quiet. A page that never rests is read anyway and fails on CPU. */
 async function settle(pid) {
-  for (let quiet = 0, i = 0, last = usage(pid).cpu_s; quiet < 3 && i < 20; i++) { await sleep(1000); const now = usage(pid).cpu_s; quiet = now - last < 0.02 ? quiet + 1 : 0; last = now; }
+  for (let quiet = 0, i = 0, last = usage(pid).cpu_s; i < 14 || (quiet < 3 && i < 20); i++) { await sleep(1000); const now = usage(pid).cpu_s; quiet = now - last < 0.02 ? quiet + 1 : 0; last = now; }
   return usage(pid);
 }
 

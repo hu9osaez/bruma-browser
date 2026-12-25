@@ -138,13 +138,16 @@ test('Extensions', { concurrency: 3 }, async t => {
       for (const code of ['location.href = u', 'open(u)', 'Object.assign(document.body.appendChild(document.createElement("a")), { href: u, target: "_blank" }).click()']) { await visit(app, 'b.test'); await app.js(`{ const u = "${own('page.html')}"; ${code}; } 0`); await sleep(500); assert.ok(!(await titles()).includes('Control page'), code); }
       await visit(app, 'b.test'); await app.js(`document.body.insertAdjacentHTML("afterbegin", '<a id=go style="display:block;width:99px;height:50px" href="${own('page.html')}">go</a>'); 0`); await app.click('#go', 'command'); await sleep(500); assert.ok(!(await titles()).includes('Control page'), 'Command and click');
       await visit(app, 'b.test'); await app.js(`location.href = "${own('offered/stop.html')}"; 0`); await until('offered', async () => (await titles()).includes('Offered page'));
-      await app.send('do new-tab http://stopped.test/'); await until('redirected by a rule', async () => { const s = await app.state(); return s.tabs[s.active].title === 'Offered page'; });
+      // WebKit applies the rules some time after it says that the extension is on, so a page can come before them.
+      await until('redirected by a rule', async () => { await app.send('do new-tab http://stopped.test/'); await sleep(300); const s = await app.state(); return s.tabs[s.active].title === 'Offered page'; });
     }),
     check('a rule for some sites leaves the others alone', async app => {
       const { id } = await install(app, zip('1.0')); await press(app, id); const rules = [
         { id: 1, action: { type: 'block' }, condition: { regexFilter: '\\.js$', requestDomains: ['none.test'], resourceTypes: ['script'] } },
         { id: 2, action: { type: 'redirect', redirect: { regexSubstitution: `webkit-extension://${id}/offered/stop.html#\\0` } }, condition: { regexFilter: '^https?://.*', requestDomains: ['warned.test'], resourceTypes: ['main_frame'] } }];
       assert.equal(await popup(app, `await chrome.declarativeNetRequest.updateDynamicRules({ addRules: ${JSON.stringify([rules[0]])} }); return (await chrome.declarativeNetRequest.getDynamicRules()).length`), '0');
+      // WebKit loses a message that comes while the worker starts.
+      await until('worker', async () => await popup(app, 'return String(Array.isArray(await chrome.runtime.sendMessage({ addRules: [] })))') === 'true');
       assert.equal(await popup(app, `return JSON.stringify((await chrome.runtime.sendMessage({ addRules: ${JSON.stringify(rules)} })).map(r => r.id))`), '[2]', 'in the worker too');
       await app.send('close-popup'); await app.send('do new-tab http://www.warned.test/'); await until('warned', async () => { const s = await app.state(); return s.tabs[s.active].url.endsWith('/offered/stop.html#http://www.warned.test/'); });
       await app.send('do new-tab about:blank'); await visit(app, 'b.test'); assert.equal(await app.js('JSON.stringify(document.body.dataset)'), '{"ads":"1","cdn":"1"}');
