@@ -36,13 +36,15 @@ use crate::package::Id;
 use crate::print::Printing;
 use crate::reopen::Kept;
 use crate::rows::Rows;
+use crate::settings::Settings;
+use crate::sites::{Rule, Sites};
 use crate::strip::{Strip, Title};
 use crate::suggestions::Suggestions;
 use crate::tab::{self, Asleep, Awake, Document, EXTENSION_SCHEME, Page, State, Tab, extension_of};
 use crate::tabs::{Closed, Group, GroupId, Placement, Tabs};
 use crate::visits::{Visit, Visits};
 use crate::web_tab::{WebTab, WebWindow};
-use crate::{error_page, extensions, menu, sign_in, sleep};
+use crate::{error_page, extensions, menu, settings, sign_in, sleep};
 
 /// What `sync` shows, and so what has to trigger it.
 const OBSERVED: [&str; 6] = [
@@ -106,6 +108,7 @@ pub struct Ivars {
     strip: Retained<Strip>,
     /// Every page of the web starts from it. WebKit makes its own copy.
     configuration: Retained<WKWebViewConfiguration>,
+    settings: Rc<settings::Kept>,
     blocker: Rc<Blocker>,
     tabs: RefCell<Tabs<Tab>>,
     web: Retained<WebWindow>,
@@ -148,10 +151,12 @@ define_class!(
         #[unsafe(method(validateMenuItem:))]
         fn validate_menu_item(&self, item: &NSMenuItem) -> bool {
             menu::command(item.tag()).is_none_or(|command| {
-                if *command == Command::ToggleBlocking {
-                    let on = self.blocking(&self.page()) == Status::On;
-                    item.setState(if on { NSControlStateValueOn } else { NSControlStateValueOff });
-                }
+                let on = match command {
+                    Command::ToggleBlocking => self.blocking(&self.page()) == Status::On,
+                    Command::ToggleAwake => self.site_has(&self.page(), Rule::StaysAwake),
+                    _ => false,
+                };
+                item.setState(if on { NSControlStateValueOn } else { NSControlStateValueOff });
                 self.can_run(command)
             })
         }
@@ -466,17 +471,25 @@ impl Browser {
             Some(_) => profile.as_ref().map(|profile| profile.join("Downloads")),
             None => user_folder(NSSearchPathDirectory::DownloadsDirectory),
         };
-        let blocker = match config {
-            Some(config) => Blocker::new(config.blocking, None, mtm),
-            None => {
-                let defaults = NSUserDefaults::standardUserDefaults();
-                Blocker::new(
-                    Some(Source::standard(&support_folder())),
-                    Some(defaults),
-                    mtm,
-                )
-            }
+        let settings = profile.as_deref().and_then(settings::Kept::read);
+        let settings = settings.unwrap_or_else(|| {
+            let old = if ephemeral {
+                Sites::default()
+            } else {
+                old_sites()
+            };
+            let first = Settings {
+                sites: old,
+                ..Settings::default()
+            };
+            settings::Kept::new(profile.as_deref(), first)
+        });
+        let settings = Rc::new(settings);
+        let source = match config {
+            Some(config) => config.blocking,
+            None => Some(Source::standard(&support_folder())),
         };
+        let blocker = Blocker::new(source, Rc::clone(&settings), mtm);
         let window = new_window(mtm);
         let content = window.contentView().expect("a window has a content view");
         let progress = new_progress(&content, mtm);
@@ -501,6 +514,7 @@ impl Browser {
             finder,
             strip,
             configuration,
+            settings,
             blocker,
             tabs: RefCell::new(Tabs::new(Tab {
                 web: WebTab::new(&web),
@@ -568,6 +582,16 @@ impl Browser {
 
     pub fn window(&self) -> &NSWindow {
         &self.ivars().window
+    }
+
+    pub fn settings(&self) -> &settings::Kept {
+        &self.ivars().settings
+    }
+
+    /// Whether the person decided `rule` for the site of `page`.
+    pub fn site_has(&self, page: &WKWebView, rule: Rule) -> bool {
+        let site = blocker::site(unsafe { page.URL() }.as_deref());
+        site.is_some_and(|site| self.settings().now().sites.has(&site, rule))
     }
 
     pub fn installed_extensions(&self) -> Option<&Extensions> {
@@ -786,6 +810,7 @@ impl Browser {
                 Command::ReopenTab => self.can_reopen(),
                 Command::SavePage => self.can_save_page(),
                 Command::ToggleBlocking => self.ivars().blocker.can_toggle(page.URL().as_deref()),
+                Command::ToggleAwake => blocker::site(page.URL().as_deref()).is_some(),
                 _ => true,
             }
         }
@@ -864,6 +889,11 @@ impl Browser {
                     .toggle(unsafe { page.URL() }.as_deref());
                 self.blocking_changed();
                 unsafe { page.reload() };
+            }
+            Command::ToggleAwake => {
+                let site = blocker::site(unsafe { page.URL() }.as_deref()).ok_or("no site")?;
+                self.settings()
+                    .change(|now| now.sites.toggle(&site, Rule::StaysAwake));
             }
             Command::Print => self.print(&page),
             Command::Find => self.open_finder()?,
@@ -1442,6 +1472,18 @@ fn support_folder() -> PathBuf {
     let support = user_folder(NSSearchPathDirectory::ApplicationSupportDirectory)
         .expect("a user has an Application Support folder");
     support.join("app.bruma.Bruma")
+}
+
+/// The sites without blocking of the first versions, which kept them somewhere else.
+fn old_sites() -> Sites {
+    let key = ns_string!("sitesWithoutBlocking");
+    let old = NSUserDefaults::standardUserDefaults().stringArrayForKey(key);
+    let names = old.iter().flatten();
+    Sites::new(
+        names
+            .map(|name| (name.to_string(), Rule::ShowsAds))
+            .collect(),
+    )
 }
 
 fn user_folder(kind: NSSearchPathDirectory) -> Option<PathBuf> {

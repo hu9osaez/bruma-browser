@@ -104,6 +104,12 @@ static MENUS: &[(&str, &[Entry])] = &[
                 "",
                 Command::ToggleBlocking,
             ),
+            Run(
+                "Mantener despierto este sitio",
+                NONE,
+                "",
+                Command::ToggleAwake,
+            ),
             Separator,
             Run("Tamaño real", CMD, "0", Command::ActualSize),
             Run("Ampliar", CMD, "+", Command::ZoomIn),

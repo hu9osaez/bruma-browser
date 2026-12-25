@@ -1,27 +1,54 @@
-//! The sites where the user turned blocking off.
+//! What the person decided for some sites.
 
 /// A site is a host without its `www.`, and covers its subdomains.
-#[derive(Default)]
-pub struct Sites(Vec<String>);
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Sites(Vec<(String, Rule)>);
 
-impl Sites {
-    pub fn new(names: Vec<String>) -> Self {
-        Self(names)
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Rule {
+    /// Nothing is blocked there.
+    ShowsAds,
+    /// Its tabs never go to sleep.
+    StaysAwake,
+}
+
+impl Rule {
+    const NAMES: [(Self, &str); 2] = [
+        (Self::ShowsAds, "shows-ads"),
+        (Self::StaysAwake, "stays-awake"),
+    ];
+
+    pub fn name(self) -> &'static str {
+        let found = Self::NAMES.iter().find(|(rule, _)| *rule == self);
+        found.expect("every rule has a name").1
     }
 
-    pub fn names(&self) -> &[String] {
+    pub fn named(name: &str) -> Option<Self> {
+        let found = Self::NAMES.iter().find(|(_, own)| *own == name);
+        found.map(|(rule, _)| *rule)
+    }
+}
+
+impl Sites {
+    pub fn new(pairs: Vec<(String, Rule)>) -> Self {
+        Self(pairs)
+    }
+
+    pub fn pairs(&self) -> &[(String, Rule)] {
         &self.0
     }
 
-    pub fn covers(&self, host: &str) -> bool {
-        self.0.iter().any(|site| covers(site, host))
+    pub fn has(&self, host: &str, rule: Rule) -> bool {
+        let mut own = self.0.iter().filter(|(_, own)| *own == rule);
+        own.any(|(site, _)| covers(site, host))
     }
 
-    pub fn toggle(&mut self, host: &str) {
-        if self.covers(host) {
-            self.0.retain(|site| !covers(site, host));
+    pub fn toggle(&mut self, host: &str, rule: Rule) {
+        if self.has(host, rule) {
+            self.0
+                .retain(|(site, own)| *own != rule || !covers(site, host));
         } else {
-            self.0.push(name(host).into());
+            self.0.push((name(host).into(), rule));
         }
     }
 }
@@ -40,11 +67,12 @@ fn covers(site: &str, host: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
+    use super::Rule::{ShowsAds, StaysAwake};
     use super::*;
 
     fn off(hosts: &[&str]) -> Sites {
         let mut sites = Sites::default();
-        hosts.iter().for_each(|host| sites.toggle(host));
+        hosts.iter().for_each(|host| sites.toggle(host, ShowsAds));
         sites
     }
 
@@ -52,31 +80,36 @@ mod tests {
     fn covers_a_site_and_its_subdomains() {
         let sites = off(&["www.news.test"]);
         for host in ["news.test", "www.news.test", "m.news.test", "a.b.news.test"] {
-            assert!(sites.covers(host), "{host}");
+            assert!(sites.has(host, ShowsAds), "{host}");
         }
         for host in ["fakenews.test", "news.test.evil.test", "test", ""] {
-            assert!(!sites.covers(host), "{host}");
+            assert!(!sites.has(host, ShowsAds), "{host}");
         }
     }
 
     #[test]
     fn a_subdomain_does_not_cover_its_parent() {
         let sites = off(&["m.news.test"]);
-        assert!(sites.covers("m.news.test"));
-        assert!(!sites.covers("news.test"));
+        assert!(sites.has("m.news.test", ShowsAds));
+        assert!(!sites.has("news.test", ShowsAds));
     }
 
     #[test]
     fn a_whole_top_level_domain_is_never_a_site() {
         let sites = off(&["www.com"]);
-        assert!(sites.covers("www.com"));
-        assert!(!sites.covers("news.com"));
+        assert!(sites.has("www.com", ShowsAds));
+        assert!(!sites.has("news.com", ShowsAds));
     }
 
     #[test]
-    fn turning_back_on_removes_every_entry_that_covers_the_host() {
+    fn taking_a_rule_away_removes_every_entry_that_covers_the_host_and_no_other_rule() {
         let mut sites = off(&["m.news.test", "news.test", "other.test"]);
-        sites.toggle("m.news.test");
-        assert_eq!(sites.names(), ["other.test"]);
+        sites.toggle("news.test", StaysAwake);
+        sites.toggle("m.news.test", ShowsAds);
+        let left = [
+            ("other.test".into(), ShowsAds),
+            ("news.test".into(), StaysAwake),
+        ];
+        assert_eq!(sites.pairs(), left);
     }
 }

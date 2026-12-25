@@ -41,6 +41,8 @@ pub enum Command {
     Stop,
     /// For the site of the page in front.
     ToggleBlocking,
+    /// Whether the tabs of the site of the page in front may sleep.
+    ToggleAwake,
     Print,
     /// Opens the bar that looks for a text in the page.
     Find,
@@ -239,6 +241,7 @@ fn parse_command(text: &str) -> Result<Command, String> {
         "reload" => Command::Reload,
         "stop" => Command::Stop,
         "toggle-blocking" => Command::ToggleBlocking,
+        "toggle-awake" => Command::ToggleAwake,
         "print" => Command::Print,
         "find" => Command::Find,
         "find-next" => Command::FindNext,

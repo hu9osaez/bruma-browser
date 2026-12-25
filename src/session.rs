@@ -2,17 +2,16 @@
 
 use std::cell::RefCell;
 use std::fs::{self, File, OpenOptions, TryLockError};
-use std::io::{self, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use base64::prelude::{BASE64_STANDARD, Engine};
 use serde_json::{Value, json};
 
+use crate::disk;
 use crate::tabs::{Color, Look};
 
 const FILE: &str = "session.json";
-const BROKEN: &str = "session.broken";
 /// It is there from the start of a run until its first write.
 const STARTING: &str = "session.starting";
 
@@ -80,19 +79,9 @@ impl Session {
         failed
     }
 
-    /// No tabs when there is no file. One that makes no sense gets another name, in case somebody can save something of it.
+    /// No tabs when there is no file, or one that makes no sense.
     pub fn read(&self) -> Saved {
-        let file = self.folder.join(FILE);
-        let Ok(text) = fs::read(&file) else {
-            return Saved::default();
-        };
-        let saved = serde_json::from_slice(&text).ok();
-        saved
-            .and_then(|saved| from_json(&saved))
-            .unwrap_or_else(|| {
-                let _ = fs::rename(file, self.folder.join(BROKEN));
-                Saved::default()
-            })
+        disk::read(&self.folder.join(FILE), from_json).unwrap_or_default()
     }
 
     /// Changes the file in one step, and only when it would say something else.
@@ -101,16 +90,7 @@ impl Session {
         if *self.written.borrow() == text {
             return Ok(());
         }
-        let new = self.folder.join("session.new");
-        fs::create_dir_all(&self.folder)?;
-        // Where somebody has been is nobody else's business.
-        let mut options = OpenOptions::new();
-        options.write(true).create(true).truncate(true).mode(0o600);
-        let mut file = options.open(&new)?;
-        file.write_all(text.as_bytes())?;
-        // Without it a power cut can leave the new name with nothing inside.
-        file.sync_all()?;
-        fs::rename(new, self.folder.join(FILE))?;
+        disk::replace(&self.folder.join(FILE), &text)?;
         self.written.replace(text);
         let _ = fs::remove_file(self.folder.join(STARTING));
         Ok(())

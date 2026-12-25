@@ -15,14 +15,14 @@ use objc2::rc::Retained;
 use objc2_foundation::*;
 use objc2_web_kit::{WKContentRuleList, WKWebView};
 
-use crate::sites::{self, Sites};
+use crate::settings::Kept;
+use crate::sites::{self, Rule};
 use crate::tab::extension_of;
 use crate::update::{self, Manifest};
 
 /// What EasyList and EasyPrivacy declare.
 const EXPIRY: Duration = Duration::from_secs(4 * 24 * 60 * 60);
 const CHECK_EVERY: f64 = 10.0 * 60.0;
-const SITES_KEY: &str = "sitesWithoutBlocking";
 
 pub struct Source {
     /// Where the compiled lists are.
@@ -62,25 +62,13 @@ pub struct Blocker {
     lists: RefCell<Vec<Retained<WKContentRuleList>>>,
     /// The previous ones, until no page has them.
     old_lists: RefCell<Vec<Retained<WKContentRuleList>>>,
-    sites: RefCell<Sites>,
-    /// Keeps the sites for the next run.
-    defaults: Option<Retained<NSUserDefaults>>,
+    settings: Rc<Kept>,
     updating: Cell<bool>,
 }
 
 impl Blocker {
     /// Waits for the lists of the last run, so that the first page is protected. Call it before the app runs.
-    pub fn new(
-        source: Option<Source>,
-        defaults: Option<Retained<NSUserDefaults>>,
-        mtm: MainThreadMarker,
-    ) -> Rc<Self> {
-        let sites = defaults
-            .as_ref()
-            .and_then(|defaults| defaults.stringArrayForKey(&NSString::from_str(SITES_KEY)))
-            .map_or_else(Vec::new, |names| {
-                names.iter().map(|name| name.to_string()).collect()
-            });
+    pub fn new(source: Option<Source>, settings: Rc<Kept>, mtm: MainThreadMarker) -> Rc<Self> {
         let lists = source.as_ref().map_or_else(Vec::new, |source| {
             update::wait(|done| look_up(source, mtm, done))
         });
@@ -88,8 +76,7 @@ impl Blocker {
             source,
             lists: RefCell::new(lists),
             old_lists: RefCell::default(),
-            sites: RefCell::new(Sites::new(sites)),
-            defaults,
+            settings,
             updating: Cell::new(false),
         })
     }
@@ -98,7 +85,7 @@ impl Blocker {
         if self.lists.borrow().is_empty() {
             Status::Preparing
         } else if extension_of(url).is_some()
-            || host(url).is_some_and(|host| self.sites.borrow().covers(&host))
+            || host(url).is_some_and(|host| self.settings.now().sites.has(&host, Rule::ShowsAds))
         {
             Status::Off
         } else {
@@ -131,18 +118,8 @@ impl Blocker {
     /// Turns blocking off or on for the site of `url`. The pages do not change until the next `apply`.
     pub fn toggle(&self, url: Option<&NSURL>) {
         let Some(host) = host(url) else { return };
-        self.sites.borrow_mut().toggle(&host);
-        if let Some(defaults) = &self.defaults {
-            let names: Retained<NSArray<NSString>> = self
-                .sites
-                .borrow()
-                .names()
-                .iter()
-                .map(|name| NSString::from_str(name))
-                .collect();
-            // SAFETY: an array of strings can be kept in the defaults.
-            unsafe { defaults.setObject_forKey(Some(&names), &NSString::from_str(SITES_KEY)) };
-        }
+        self.settings
+            .change(|now| now.sites.toggle(&host, Rule::ShowsAds));
     }
 
     /// Updates the lists now and later, whenever they need it. Calls `changed` each time there are new ones.

@@ -36,6 +36,10 @@ test('Sleeping tabs', { concurrency: 4 }, async t => {
     check('a pop-up written by its opener stays, because no address brings it back', '/opener', async app => {
       await app.click('#go'); await until('pop-up', async () => (await strip(app)).endsWith(' receipt')); await openA(app); await sleep(LATER); assert.equal(await strip(app), '(opener) receipt A');
     }),
+    check('a site that stays awake never sleeps, and sleeps again after taking the rule away', '/a', async app => {
+      await app.send('do toggle-awake'); await app.send(`do new-tab ${at('/form')}`); await app.loaded(at('/form')); await sleep(LATER); assert.equal(await strip(app), 'A form');
+      await app.send('do select-tab 0'); await app.send('do toggle-awake'); await app.send('do select-tab 1'); await until('sleep', async () => await strip(app) === '(A) form');
+    }),
     check('the answer to a form that crashed says why it is not there', '/form', async app => {
       await app.js('document.forms[0].submit()'); await app.loaded(at('/buy')); const sent = posts;
       execFileSync('kill', ['-9', ...usage(app.pid).procs.filter(p => p.name.includes('WebContent')).map(p => String(p.pid))]); await sleep(1500);
