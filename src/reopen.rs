@@ -72,19 +72,25 @@ impl Browser {
     pub fn open_first_tabs(&self, profile: Option<&Path>) {
         let urls = self.kept().waiting.take().unwrap_or_default();
         let session = profile.map(Session::new);
-        let saved = session.as_ref().map(Session::read).unwrap_or_default();
+        // The tabs of a file that cannot be read are still there, so this run does not write over them.
+        let read = session.map(|session| session.read().map(|saved| (session, saved)));
+        let (session, saved) = match read {
+            Some(Ok((session, saved))) => (Some(session), saved),
+            _ => (None, Saved::default()),
+        };
         // The page in front may be what ended the last run. It waits asleep until somebody asks for it.
         let failed = session.as_ref().is_some_and(Session::start);
         if let Some(session) = session {
             self.keep_session(session);
         }
         let own = |tab: &SavedTab| Some((Asleep::from_saved(tab)?, tab.group));
+        let before = saved.tabs.iter().take(saved.active).filter_map(own).count();
         let mut tabs: Vec<_> = saved.tabs.iter().filter_map(own).collect();
         let addresses = tabs.len()..tabs.len() + urls.len();
         tabs.extend(urls.iter().map(|url| (Asleep::at(Some(url.clone())), None)));
         if !tabs.is_empty() {
             let active = if urls.is_empty() {
-                saved.active
+                before.min(tabs.len() - 1)
             } else {
                 addresses.start
             };

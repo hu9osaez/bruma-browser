@@ -19,13 +19,20 @@ pub fn replace(file: &Path, text: &str) -> io::Result<()> {
     fs::rename(new, file)
 }
 
-/// What `file` says. One that makes no sense gets another name, in case somebody can save something of it.
-pub fn read<T>(file: &Path, parse: impl FnOnce(&serde_json::Value) -> Option<T>) -> Option<T> {
-    let text = fs::read(file).ok()?;
+/// What `file` says, or `None` without one. One that makes no sense gets another name, in case somebody can save something
+/// of it. After an error the file still has what it had, so nobody may replace it.
+pub fn read<T>(
+    file: &Path,
+    parse: impl FnOnce(&serde_json::Value) -> Option<T>,
+) -> io::Result<Option<T>> {
+    let text = match fs::read(file) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        text => text?,
+    };
     let value = serde_json::from_slice(&text).ok();
     let read = value.and_then(|value| parse(&value));
     if read.is_none() {
-        let _ = fs::rename(file, file.with_extension("broken"));
+        fs::rename(file, file.with_extension("broken"))?;
     }
-    read
+    Ok(read)
 }

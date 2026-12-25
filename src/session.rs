@@ -79,9 +79,10 @@ impl Session {
         failed
     }
 
-    /// No tabs when there is no file, or one that makes no sense.
-    pub fn read(&self) -> Saved {
-        disk::read(&self.folder.join(FILE), from_json).unwrap_or_default()
+    /// No tabs when there is no file, or one that makes no sense. After an error nobody may write.
+    pub fn read(&self) -> io::Result<Saved> {
+        let saved = disk::read(&self.folder.join(FILE), from_json)?;
+        Ok(saved.unwrap_or_default())
     }
 
     /// Changes the file in one step, and only when it would say something else.
@@ -119,35 +120,39 @@ fn to_json(saved: &Saved) -> Value {
     json!({ "tabs": tabs, "groups": groups, "active": saved.active })
 }
 
+/// What makes no sense only loses itself. A tab needs an address, and nothing else.
 fn from_json(value: &Value) -> Option<Saved> {
     let tab = |tab: &Value| {
+        let state = tab["state"].as_str();
         Some(SavedTab {
             url: tab["url"].as_str()?.into(),
-            title: tab["title"].as_str()?.into(),
-            zoom: tab["zoom"].as_f64()?,
-            state: match &tab["state"] {
-                Value::Null => None,
-                state => Some(BASE64_STANDARD.decode(state.as_str()?).ok()?),
-            },
+            title: tab["title"].as_str().unwrap_or_default().into(),
+            zoom: tab["zoom"].as_f64().unwrap_or(1.0),
+            state: state.and_then(|state| BASE64_STANDARD.decode(state).ok()),
             group: tab["group"].as_u64().map(|group| group as usize),
         })
     };
-    let group = |look: &Value| {
-        Some(Look {
-            name: look["name"].as_str()?.into(),
-            color: Color::named(look["color"].as_str()?)?,
-            collapsed: look["collapsed"].as_bool()?,
-        })
+    let group = |look: &Value| Look {
+        name: look["name"].as_str().unwrap_or_default().into(),
+        color: look["color"]
+            .as_str()
+            .and_then(Color::named)
+            .unwrap_or_default(),
+        collapsed: look["collapsed"].as_bool().unwrap_or_default(),
     };
-    let tabs = value["tabs"].as_array()?.iter();
-    let tabs: Vec<_> = tabs.map(tab).collect::<Option<_>>()?;
+    let all = value["tabs"].as_array()?;
+    let tabs: Vec<_> = all.iter().filter_map(tab).collect();
+    if tabs.is_empty() && !all.is_empty() {
+        return None;
+    }
     // The files of the first versions have none.
     let groups = value["groups"].as_array().map(Vec::as_slice);
-    let groups = groups.unwrap_or_default().iter().map(group);
-    let groups = groups.collect::<Option<_>>()?;
-    let active = value["active"].as_u64()?.try_into().ok()?;
+    let groups = groups.unwrap_or_default().iter().map(group).collect();
+    let active = value["active"].as_u64().unwrap_or_default() as usize;
+    let before = all.iter().take(active).filter_map(tab).count();
     // The last run may have closed every tab.
-    (active < tabs.len() || tabs.is_empty()).then_some(Saved {
+    let active = before.min(tabs.len().saturating_sub(1));
+    Some(Saved {
         tabs,
         groups,
         active,
@@ -193,9 +198,9 @@ mod tests {
     fn gives_back_what_was_written_and_only_to_its_owner() {
         let folder = folder("round");
         let session = Session::new(&folder);
-        assert_eq!(session.read(), Saved::default());
+        assert_eq!(session.read().unwrap(), Saved::default());
         session.write(&saved()).unwrap();
-        assert_eq!(Session::new(&folder).read(), saved());
+        assert_eq!(Session::new(&folder).read().unwrap(), saved());
         let file = folder.join(FILE);
         let mode = fs::metadata(&file).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o600);
@@ -205,7 +210,7 @@ mod tests {
         session.write(&saved()).unwrap();
         assert!(!file.exists(), "nothing new to write");
         session.write(&Saved::default()).unwrap();
-        assert_eq!(session.read(), Saved::default());
+        assert_eq!(session.read().unwrap(), Saved::default());
         assert!(file.exists());
         fs::remove_dir_all(folder).unwrap();
     }
@@ -239,16 +244,63 @@ mod tests {
             String::new(),
             "[]".into(),
             r#"{"tabs":1,"active":0}"#.into(),
-            whole.replace("\"active\":1", "\"active\":2"),
-            whole.replace("\"active\":1", "\"active\":-1"),
-            whole.replace("AP8H", "AP8"),
-            whole.replace("\"zoom\":1.1", "\"zoom\":\"big\""),
+            r#"{"tabs":[{}],"active":0}"#.into(),
         ];
         for text in strange {
             assert_ne!(text, whole);
             fs::write(&file, &text).unwrap();
-            assert_eq!(session.read(), Saved::default(), "{text}");
+            assert_eq!(session.read().unwrap(), Saved::default(), "{text}");
         }
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_value_that_makes_no_sense_only_loses_itself() {
+        let strange = |change: fn(&mut Value)| {
+            let mut value = to_json(&saved());
+            change(&mut value);
+            from_json(&value).unwrap()
+        };
+        let whole = saved();
+        let without_first = strange(|v| v["tabs"][0]["url"] = 7.into());
+        assert_eq!(
+            (without_first.tabs, without_first.active),
+            (whole.tabs[1..].to_vec(), 0)
+        );
+        let without_last = strange(|v| v["tabs"][1] = Value::Null);
+        assert_eq!(
+            (without_last.tabs, without_last.active),
+            (whole.tabs[..1].to_vec(), 0)
+        );
+        assert_eq!(strange(|v| v["active"] = 9.into()).active, 1);
+        assert_eq!(strange(|v| v["active"] = (-1).into()).active, 0);
+        assert_eq!(
+            strange(|v| v["tabs"][0]["state"] = "AP8".into()).tabs[0].state,
+            None
+        );
+        assert_eq!(
+            strange(|v| v["tabs"][0]["zoom"] = "big".into()).tabs[0].zoom,
+            1.0
+        );
+        let color = strange(|v| v["groups"][0]["color"] = "gold".into());
+        assert_eq!(color.groups[0].color, Color::Grey);
+        assert_eq!(
+            (&color.groups[0].name, color.tabs),
+            (&whole.groups[0].name, whole.tabs)
+        );
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_is_not_an_empty_session() {
+        let folder = folder("closed");
+        let session = Session::new(&folder);
+        session.write(&saved()).unwrap();
+        let file = folder.join(FILE);
+        let allow = |mode| fs::set_permissions(&file, fs::Permissions::from_mode(mode)).unwrap();
+        allow(0o000);
+        assert!(session.read().is_err());
+        allow(0o600);
+        assert_eq!(session.read().unwrap(), saved());
         fs::remove_dir_all(folder).unwrap();
     }
 }

@@ -52,12 +52,15 @@ pub struct Kept {
 }
 
 impl Kept {
-    /// `None` for a folder where there are none yet.
+    /// `None` for a folder where there are none yet. With a file that cannot be read the ones of this run are not kept.
     pub fn read(folder: &Path) -> Option<Self> {
         let file = folder.join(FILE);
-        let now = disk::read(&file, from_json)?;
+        let (file, now) = match disk::read(&file, from_json) {
+            Ok(now) => (Some(file), now?),
+            Err(_) => (None, Settings::default()),
+        };
         Some(Self {
-            file: Some(file),
+            file,
             now: RefCell::new(now),
         })
     }
@@ -110,17 +113,20 @@ fn to_json(settings: &Settings) -> Value {
     })
 }
 
+/// A later version may have values that this one does not know. Each one loses only itself.
 fn from_json(value: &Value) -> Option<Settings> {
-    let tabs = &value["tabs"];
-    let side = match tabs["side"].as_str()? {
-        "top" => Side::Top,
-        "left" => Side::Left,
-        _ => return None,
+    let (tabs, sites) = (&value["tabs"], value["sites"].as_object());
+    if !tabs.is_object() && sites.is_none() {
+        return None;
+    }
+    let side = match tabs["side"].as_str() {
+        Some("left") => Side::Left,
+        _ => Side::default(),
     };
     let mut pairs = Vec::new();
-    for (site, rules) in value["sites"].as_object()? {
-        // A later version may have rules that this one does not know.
-        let rules = rules.as_array()?.iter().filter_map(Value::as_str);
+    for (site, rules) in sites.into_iter().flatten() {
+        let rules = rules.as_array().into_iter().flatten();
+        let rules = rules.filter_map(Value::as_str);
         pairs.extend(
             rules
                 .filter_map(Rule::named)
@@ -142,6 +148,7 @@ fn from_json(value: &Value) -> Option<Settings> {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::os::unix::fs::PermissionsExt;
 
     use super::*;
 
@@ -175,6 +182,36 @@ mod tests {
         fs::write(folder.join(FILE), "{}").unwrap();
         assert!(Kept::read(&folder).is_none());
         assert!(folder.join("settings.broken").exists());
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_value_that_makes_no_sense_only_loses_itself() {
+        let read = |tabs, sites| from_json(&json!({ "tabs": tabs, "sites": sites }));
+        let rules = json!({ "a.test": ["new", 7, "stays-awake"], "b.test": 1 });
+        let strange = read(json!({ "side": "bottom", "width": 230.0 }), rules).unwrap();
+        assert_eq!((strange.side, strange.width), (Side::Top, 230.0));
+        assert_eq!(strange.sites.pairs(), [("a.test".into(), Rule::StaysAwake)]);
+        let left = read(json!({ "side": "left" }), json!([])).unwrap();
+        assert_eq!((left.side, left.width), (Side::Left, WIDTH));
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_stays_as_it_was() {
+        let name = format!("bruma-settings-closed-{}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        let _ = fs::remove_dir_all(&folder);
+        let toggle = |kept: Kept, host| {
+            kept.change(|now| now.sites.toggle(host, Rule::ShowsAds));
+            assert!(kept.now().sites.has(host, Rule::ShowsAds));
+        };
+        toggle(Kept::new(Some(&folder), Settings::default()), "a.test");
+        let file = folder.join(FILE);
+        let whole = fs::read(&file).unwrap();
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
+        toggle(Kept::read(&folder).unwrap(), "b.test");
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(fs::read(&file).unwrap(), whole);
         fs::remove_dir_all(folder).unwrap();
     }
 }

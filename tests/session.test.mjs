@@ -112,6 +112,18 @@ test('Tabs that come back', { concurrency: 4 }, async t => {
       // What WebKit kept is no use here, but the address still is.
       const cut = JSON.parse(whole); cut.tabs[0].state = cut.tabs[0].state.slice(0, 40); fs.writeFileSync(file, JSON.stringify(cut)); app = await start(); await app.loaded(at('/a')); await until('page', async () => await app.js('document.body.innerText') === 'a');
     }),
+    check('one bad tab does not take the others with it, nor one unknown value the settings', async (start, profile) => {
+      let app = await start(at('/a')); await app.loaded(at('/a')); await open(app, '/b'); await open(app, '/c'); await app.send('do toggle-column'); await app.send('do toggle-rule stays-awake'); await app.quit();
+      const session = path.join(profile, 'session.json'), tabs = JSON.parse(fs.readFileSync(session)); delete tabs.tabs[0].url; tabs.tabs[1].zoom = 'big'; fs.writeFileSync(session, JSON.stringify(tabs));
+      const settings = path.join(profile, 'settings.json'), own = JSON.parse(fs.readFileSync(settings)); own.tabs.side = 'bottom'; fs.writeFileSync(settings, JSON.stringify(own));
+      app = await start(); await shows(app, '(B) [C]'); await app.send('do toggle-rule shows-ads localhost'); await app.quit(); assert.deepEqual(JSON.parse(fs.readFileSync(settings)).sites.localhost.sort(), ['shows-ads', 'stays-awake']);
+    }),
+    check('files that cannot be read are still there after a run', async (start, profile) => {
+      let app = await start(at('/a')); await app.loaded(at('/a')); await app.send('do toggle-rule stays-awake'); await app.quit();
+      const both = ['session.json', 'settings.json'].map(name => path.join(profile, name)), before = both.map(file => fs.readFileSync(file, 'utf8')); both.forEach(file => fs.chmodSync(file, 0));
+      app = await start(at('/b')); await app.loaded(at('/b')); await app.send('do toggle-rule sees-chrome'); await app.quit(); both.forEach(file => fs.chmodSync(file, 0o600));
+      assert.deepEqual(both.map(file => fs.readFileSync(file, 'utf8')), before); app = await start(); await shows(app, '[A]');
+    }),
     check('closed tabs come back with their history, the last one first', async start => {
       const app = await start(at('/a')); await app.loaded(at('/a')); await assert.rejects(app.send('do reopen-tab'), /no closed tab/);
       await open(app, '/b'); await go(app, '/long'); await open(app, '/c'); await app.send('do new-tab');
