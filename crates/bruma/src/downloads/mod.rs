@@ -465,6 +465,14 @@ impl Downloads {
         let path = one.path.clone().ok_or(CANNOT_SAVE.to_string());
         match path.and_then(|path| self.give_name(one, path)) {
             Ok(path) => {
+                // The file of an older one with this name went away, and this one is not it.
+                self.read_earlier();
+                for older in self.all() {
+                    let had = older.path.as_deref().map(lower);
+                    if older.id != one.id && had == Some(lower(&path)) {
+                        self.change(older.id, |older| older.path = None);
+                    }
+                }
                 self.change(one.id, |one| {
                     one.name = name_of(&path);
                     one.path = Some(path);
@@ -607,8 +615,12 @@ impl Downloads {
 
     fn shrunk(&self) {
         // Without any there is nothing to wait for.
-        if self.all().is_empty() {
+        let all = self.all();
+        if all.is_empty() {
             self.count_down();
+        }
+        let failed = |one: &Download| matches!(one.state, State::Stopped(Reason::Failed(_), _));
+        if !all.iter().any(failed) {
             self.were_seen();
         }
         self.changed();

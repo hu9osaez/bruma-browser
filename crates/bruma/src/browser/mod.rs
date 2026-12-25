@@ -29,6 +29,7 @@ use objc2_app_kit::*;
 use objc2_foundation::*;
 use objc2_web_kit::*;
 
+use bruma_core::address::inner::Inner;
 use bruma_core::address::Address;
 use bruma_core::lasting::{Lasting, Privacy};
 use bruma_core::settings;
@@ -295,6 +296,12 @@ define_class!(
         #[unsafe(method(windowWillClose:))]
         fn window_will_close(&self, _notification: &NSNotification) {
             NSApplication::sharedApplication(self.mtm()).terminate(None);
+        }
+
+        /// The person may have moved a file with the Finder, and the page of the downloads is still in front.
+        #[unsafe(method(windowDidBecomeKey:))]
+        fn window_did_become_key(&self, _notification: &NSNotification) {
+            self.inner_changed(Inner::Downloads);
         }
 
         #[unsafe(method(windowDidResize:))]

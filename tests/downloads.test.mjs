@@ -226,6 +226,14 @@ test('Downloads', { concurrency: 4 }, async t => {
     check('a file that somebody moved says so, and cannot be opened', '/links', async ({ app, folder, are }) => {
       await app.click('#file'); await are('done'); fs.renameSync(path.join(folder, 'a.zip'), path.join(folder, 'b.zip')); await app.send('do show-downloads'); assert.deepEqual(await rows(app), ['Hoy', 'a.zip | Ya no está en la carpeta donde se guardó']); await assert.rejects(app.send('inner press Mostrar en el Finder: a.zip'), /no such button/);
     }),
+    check('a new file with the name of one that is gone is not that one', '/links', async ({ app, folder, are }) => {
+      await app.click('#file'); await are('done'); fs.rmSync(path.join(folder, 'a.zip')); await app.click('#file'); await are('done', 'done'); await app.send('do show-downloads');
+      const [, now, before] = await rows(app); assert.match(now, /^a\.zip \| 5 bytes/); assert.equal(before, 'a.zip | Ya no está en la carpeta donde se guardó');
+    }),
+    check('the button forgets the failure of a private download with its tab', '/links', async ({ app, are }) => {
+      const failed = async () => (await app.state()).downloadButton.failed; await app.click('#file'); await are('done'); await app.send(`do new-private-tab ${at('/links')}`); await app.loaded(at('/links')); await app.click('#missing'); await are('failed', 'done');
+      assert.equal(await failed(), true); await app.send('do close-tab'); await are('done'); assert.equal(await failed(), false);
+    }),
     check('with many there is a search box, and with few there is none', '/links', async ({ app, again }) => {
       const field = async () => (await app.send('inner')).controls.some(c => c.field); await app.send('do show-downloads'); assert.equal(await field(), false);
       const all = Array.from({ length: 30 }, (_, i) => ({ path: `/nowhere/Canción ${i}.zip`, from: `https://${i % 2 ? 'odd' : 'even'}.test/x`, size: 5, at: Date.now() - i * 86400000 }));
