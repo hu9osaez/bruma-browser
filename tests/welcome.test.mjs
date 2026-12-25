@@ -65,7 +65,7 @@ test('What it does', { concurrency: 4 }, async t => {
     check('its third step brings bookmarks', async app => {
       chrome(home, { Default: { bar: [['uno', at('/a')]] } }); await press(app, 'Siguiente', 'Siguiente'); assert.equal((await control(app, 'Chrome')).on, true);
       await press(app, 'Traer marcadores'); assert.deepEqual((await app.send('bookmarks')).tree.bar.map(b => b.name), ['uno']); assert.equal(await step(app), 3);
-      assert.ok((await app.send('inner')).texts.some(x => x.startsWith('Chrome: llegó 1 marcador.')));
+      const said = async () => (await app.send('inner')).texts.some(x => x.startsWith('Chrome: llegó 1 marcador.')); assert.ok(await said()); await app.send('do toggle-column'); assert.ok(await said(), 'it is drawn again');
       // An automated run asks nothing of the system.
       await press(app, 'Hacer predeterminado');
     }),

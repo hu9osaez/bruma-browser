@@ -213,7 +213,7 @@ impl InnerPage for Page {
     fn refresh(&self) {
         self.0.show_choices();
         if self.0.ivars().step.get() == STEPS - 1 {
-            self.0.show(STEPS - 1);
+            self.0.draw(STEPS - 1);
         }
     }
 
@@ -303,8 +303,17 @@ impl Welcome {
     fn show(&self, step: usize) {
         let iv = self.ivars();
         iv.step.set(step);
-        iv.choices.take();
         iv.chooser.take();
+        self.draw(step);
+        if let Some(scroll) = iv.column.enclosingScrollView() {
+            scroll.contentView().scrollToPoint(NSPoint::ZERO);
+        }
+    }
+
+    /// The same step again keeps what was chosen in it.
+    fn draw(&self, step: usize) {
+        let iv = self.ivars();
+        iv.choices.take();
         for old in iv.column.arrangedSubviews() {
             old.removeFromSuperview();
         }
@@ -315,9 +324,6 @@ impl Welcome {
             _ => self.offer_bookmarks(),
         }
         self.fill_footer(step);
-        if let Some(scroll) = iv.column.enclosingScrollView() {
-            scroll.contentView().scrollToPoint(NSPoint::ZERO);
-        }
         if let Some(window) = iv.ground.window() {
             window.recalculateKeyViewLoop();
         }
@@ -496,7 +502,8 @@ impl Welcome {
             "Elige de dónde. Bruma solo los lee: en el otro navegador no cambia nada.",
             mtm,
         );
-        let chooser = Chooser::new(&iv.browser, false);
+        let kept = iv.chooser.take();
+        let chooser = kept.unwrap_or_else(|| Chooser::new(&iv.browser, false));
         let already = ALREADY.map(|(symbol, name, detail)| self.already(symbol, name, detail));
         let already = self.side_by_side(&[&already[0], &already[1], &already[2]]);
         let own = if iv.browser.is_default() {
