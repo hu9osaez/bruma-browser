@@ -14,6 +14,7 @@ mod sites;
 mod strip;
 mod ui;
 mod usage;
+mod welcome;
 mod window;
 
 use std::path::Path;
@@ -50,7 +51,7 @@ fn main() -> ExitCode {
             Some(config) => (Some(config), addresses),
             None => {
                 eprintln!(
-                    "--automation takes {{ proxy?: port, blocking?: {{ store, lists }}, memory?: {{ idle_ms }}, extensions?: folder, profile?: folder, keeps_data?: bool, in_sight?: bool, answers?: port }}, and extensions need CFFIXED_USER_HOME"
+                    "--automation takes {{ proxy?: port, blocking?: {{ store, lists }}, memory?: {{ idle_ms }}, extensions?: folder, profile?: folder, keeps_data?: bool, in_sight?: bool, answers?: port, welcome?: bool }}, and extensions need CFFIXED_USER_HOME"
                 );
                 return ExitCode::FAILURE;
             }

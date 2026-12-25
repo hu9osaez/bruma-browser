@@ -73,6 +73,14 @@ impl Browser {
         self.sync();
     }
 
+    /// Whether nobody asked for anything yet, neither a person nor another app.
+    pub fn has_only_an_empty_tab(&self) -> bool {
+        let waiting = self.kept().waiting.borrow();
+        let waits = waiting.as_ref().is_some_and(|urls| !urls.is_empty());
+        let (tabs, _) = self.tabs();
+        !waits && tabs.len() == 1 && tabs[0].url().is_empty() && !tabs[0].is_private()
+    }
+
     /// Opens the tabs of the last time, asleep, and after them one per address that waits. `profile` is where they are kept.
     /// Nothing is saved before, or a quit in the middle of the start would lose them.
     pub fn open_first_tabs(&self, profile: Option<&Path>) {

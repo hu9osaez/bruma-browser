@@ -16,13 +16,13 @@ use bruma_core::tabs::Placement;
 
 use crate::browser::Browser;
 use crate::page::tab::{Asleep, Awake, Page, State, Tab};
+use crate::welcome;
 
 /// What draws one of them. It lives as long as its tab shows it.
 pub trait InnerPage {
     fn view(&self) -> &NSView;
 
     /// What it shows may not be true any more.
-    #[allow(dead_code)] // Until every page is in.
     fn refresh(&self) {}
 
     /// What gets the keys when the page comes to the front. `None` leaves them in the address.
@@ -96,7 +96,8 @@ impl Awake {
 
 fn draw(inner: Inner, browser: &Browser) -> Rc<dyn InnerPage> {
     match inner {
-        Inner::NewTab | Inner::Welcome | Inner::History | Inner::Downloads | Inner::Extensions => {
+        Inner::Welcome => Rc::new(welcome::Page::new(browser)),
+        Inner::NewTab | Inner::History | Inner::Downloads | Inner::Extensions => {
             Rc::new(plain::Plain::new(inner, browser.mtm()))
         }
     }
@@ -239,7 +240,6 @@ impl Browser {
     }
 
     /// Every tab with that page of Bruma shows what there is now.
-    #[allow(dead_code)] // Until every page is in.
     pub fn inner_changed(&self, inner: Inner) {
         for tab in self.tabs().0 {
             let own = tab.as_awake().filter(|awake| awake.inner() == Some(inner));

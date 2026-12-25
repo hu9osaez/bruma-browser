@@ -234,6 +234,7 @@ impl Browser {
         if let Some(window) = self.settings_window() {
             window.refresh();
         }
+        self.inner_changed(Inner::Welcome);
     }
 
     pub fn site_data_changed(&self) {

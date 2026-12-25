@@ -56,6 +56,8 @@ pub struct Config {
     pub in_sight: bool,
     /// Local port of the server that answers what Bruma asks on its own. Without one nobody does.
     pub answers: Option<u16>,
+    /// Whether somebody new sees the welcome, as in a person's run.
+    pub welcome: bool,
 }
 
 impl Config {
@@ -99,6 +101,7 @@ impl Config {
             },
             keeps_data: has_own_home && config["keeps_data"] == true,
             in_sight: config["in_sight"] == true,
+            welcome: config["welcome"] == true,
             answers: match config.get("answers") {
                 Some(port) => Some(port.as_u64()?.try_into().ok()?),
                 None => None,

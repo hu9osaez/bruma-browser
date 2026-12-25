@@ -71,6 +71,7 @@ use crate::sites::blocker::{self, Blocker, Source, Status};
 use crate::sites::panel::SitePanel;
 use crate::strip::Strip;
 use crate::usage::window::UsageWindow;
+use crate::welcome::is_for_somebody_new;
 use crate::window::address_field::AddressField;
 use crate::window::bar::{Bar, BarButton};
 use crate::window::column::Column;
@@ -180,6 +181,8 @@ pub struct Ivars {
     /// Such a run starts behind the other windows, and other apps do not close what it opens.
     is_automated: bool,
     in_sight: bool,
+    /// Whether this run begins with the welcome, when nobody asks for something else.
+    takes_welcome: bool,
 }
 
 define_class!(
@@ -257,6 +260,12 @@ define_class!(
     }
 
     unsafe impl NSApplicationDelegate for Browser {
+        /// The links that opened Bruma come before this.
+        #[unsafe(method(applicationDidFinishLaunching:))]
+        fn did_launch(&self, _notification: &NSNotification) {
+            self.welcome();
+        }
+
         /// Links from other apps.
         #[unsafe(method(application:openURLs:))]
         fn open_links(&self, _app: &NSApplication, urls: &NSArray<NSURL>) {
@@ -589,6 +598,11 @@ impl Browser {
             Some(_) => profile.as_ref().map(|profile| profile.join("Downloads")),
             None => user_folder(NSSearchPathDirectory::DownloadsDirectory),
         };
+        // Before anything is made in that folder.
+        let wants_welcome = config.as_ref().is_none_or(|config| config.welcome);
+        let takes_welcome = wants_welcome
+            && profile.as_deref().is_some_and(is_for_somebody_new)
+            && (ephemeral || old_sites() == Sites::default());
         let settings = profile.as_deref().and_then(settings::Kept::read);
         let settings = settings.unwrap_or_else(|| {
             let old = if ephemeral {
@@ -675,6 +689,7 @@ impl Browser {
             dock: Dock::default(),
             is_automated: ephemeral,
             in_sight,
+            takes_welcome,
         });
         // SAFETY: the signature of NSObject's initializer.
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
@@ -803,6 +818,10 @@ impl Browser {
 
     pub fn column(&self) -> &Column {
         &self.ivars().column
+    }
+
+    pub fn takes_welcome(&self) -> bool {
+        self.ivars().takes_welcome
     }
 
     pub fn is_automated(&self) -> bool {

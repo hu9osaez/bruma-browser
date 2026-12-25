@@ -13,7 +13,11 @@ Necesitas macOS 26, las herramientas de línea de comandos de Xcode, [rustup](ht
 open build/Bruma.app
 ```
 
-Para que los enlaces de otras apps lleguen a Bruma, elígelo en Ajustes del Sistema > Escritorio y Dock > Navegador web predeterminado.
+Para que los enlaces de otras apps lleguen a Bruma, usa «Hacer predeterminado» en el último paso de la bienvenida, o elígelo en Ajustes del Sistema > Escritorio y Dock > Navegador web predeterminado.
+
+## La bienvenida
+
+La primera vez, Bruma saluda en una pestaña con tres pasos: dónde van las pestañas y qué buscador usar, traer marcadores, y qué hace Bruma por su cuenta. Lo que eliges se aplica al momento, y «Omitir» no cambia nada más. No aparece si ya usaste Bruma ni cuando la abre un enlace. Para volver a verla: menú Bruma > Ver la bienvenida.
 
 ## Uso diario
 
@@ -181,6 +185,7 @@ Dentro de [`crates/bruma/src`](crates/bruma/src) hay una carpeta por tema, y la 
 
 - **`browser/`** es dueño de la ventana. `command.rs` nombra cada orden y `run.rs` la ejecuta, venga del menú, de un botón o de una prueba.
 - **`window/`** es lo que rodea a la página: la dirección, las sugerencias y sus botones. **`strip/`** es la tira de pestañas.
+- **`welcome/`** es la bienvenida: sus tres pasos, sus dibujos y el navegador predeterminado.
 - **`page/`** es una pestaña y todo lo que su página le pide a la persona. `sleep.rs` la duerme y `reopen.rs` la devuelve.
 - **`bookmarks/`, `history/`, `downloads/`, `extensions/`, `reader/`, `private/`, `sites/`, `settings/` y `usage/`** tienen cada función completa, con sus ventanas.
 - **`automation/`** es la puerta de las pruebas.
