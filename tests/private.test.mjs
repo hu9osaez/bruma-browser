@@ -82,6 +82,11 @@ test('Private tabs', { concurrency: 4 }, async t => {
       await openPrivate(app, at('/who')); assert.equal(await text(app), 'who=private');
       await open(app, at('/who')); assert.equal(await text(app), 'who=normal'); assert.equal((await front(app)).private, false);
     }),
+    check('a site cannot tell by how this Mac draws that a private tab and a normal one are of the same person', async start => {
+      const app = await start(at('/a')), draw = `(() => { const c = document.createElement('canvas'), x = c.getContext('2d'); x.font = '20px serif'; x.fillText('Bruma', 5, 30); return c.toDataURL(); })()`;
+      const normal = await app.js(draw); await app.send(`do new-tab ${at('/b')}`); await app.loaded(at('/b')); assert.equal(await app.js(draw), normal, 'two normal tabs draw the same');
+      await openPrivate(app, at('/a')); assert.notEqual(await app.js(draw), normal);
+    }),
     check('closing the last one ends what they shared, and not before', async start => {
       const app = await start(at('/plain')); await app.loaded(at('/plain')); await openPrivate(app, at('/enter?who=private')); await openPrivate(app, at('/who')); assert.equal(await text(app), 'who=private');
       await app.send('do close-tab'); await openPrivate(app, at('/who')); assert.equal(await text(app), 'who=private', 'one was left');

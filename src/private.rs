@@ -4,8 +4,9 @@
 use std::cell::RefCell;
 
 use block2::RcBlock;
-use objc2::MainThreadOnly;
 use objc2::rc::Retained;
+use objc2::runtime::NSObjectProtocol;
+use objc2::{MainThreadOnly, msg_send, sel};
 use objc2_foundation::*;
 use objc2_web_kit::*;
 
@@ -53,6 +54,18 @@ impl Private {
     }
 }
 
+/// Makes what a page can measure of this Mac, such as how it draws, different in each site and in each run, as Safari does
+/// in its private windows. Otherwise a site could tell that a private tab and a normal one are of the same person.
+fn blur(configuration: &WKWebViewConfiguration) {
+    /// Of `_WKWebsiteNetworkConnectionIntegrityPolicy`.
+    const FINGERPRINTS: usize = 1 << 6;
+    let pages = unsafe { configuration.defaultWebpagePreferences() };
+    if pages.respondsToSelector(sel!(_setNetworkConnectionIntegrityPolicy:)) {
+        // SAFETY: it takes a set of options and returns nothing.
+        unsafe { msg_send![&pages, _setNetworkConnectionIntegrityPolicy: FINGERPRINTS] }
+    }
+}
+
 impl Browser {
     /// The one that the private pages start from, new when there were none.
     pub fn private_configuration(&self) -> Retained<WKWebViewConfiguration> {
@@ -64,6 +77,7 @@ impl Browser {
         use_proxy(&store, private.proxy);
         let configuration = new_configuration(self.mtm());
         unsafe { configuration.setWebsiteDataStore(&store) };
+        blur(&configuration);
         private.shared.replace(Some(Shared {
             configuration: configuration.clone(),
             sites: self.settings().now().sites.clone().into_inner(),
