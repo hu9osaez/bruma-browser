@@ -66,9 +66,9 @@ test('A page and its tab', { concurrency: 4 }, async t => {
       await app.click('#go'); await until('sound again', async () => await quiet() === 'false false'); await app.send('do stop-sound'); await until('silence again', async () => await quiet() === 'true true', 5000); await assert.rejects(app.send('do stop-sound 9'));
     }),
     check('a video floats by a button of its page or by the command, over any tab, and its tab does not sleep', '/video', async app => {
-      const floats = async tab => { await until(`${tab} floats`, async () => (await app.state()).floating === tab, 10_000); }, which = () => app.js('document.pictureInPictureElement?.id'), asleep = async () => (await app.state()).tabs.map(t => t.asleep).join();
-      await until('both play', async () => await app.js('String(!small.paused && !big.paused && big.readyState > 2)') === 'true'); await app.click('#go'); await floats(0); assert.equal(await which(), 'small'); await app.send('do toggle-floating'); await floats(null);
-      await app.send('do toggle-floating'); await floats(0); assert.equal(await which(), 'big'); await app.send(`do new-tab ${at('/a')}`); await app.loaded(at('/a')); await sleep(1500); assert.equal(await asleep(), 'false,false');
+      const floats = async tab => { await until(`${tab} floats`, async () => (await app.state()).floating === tab, 10_000); }, which = id => until(`the page knows of ${id}`, async () => await app.js('document.pictureInPictureElement?.id') === id, 10_000), asleep = async () => (await app.state()).tabs.map(t => t.asleep).join();
+      await until('both play', async () => await app.js('String(!small.paused && !big.paused && big.readyState > 2)') === 'true'); await app.click('#go'); await floats(0); await which('small'); await app.send('do toggle-floating'); await floats(null);
+      await app.send('do toggle-floating'); await floats(0); await which('big'); await app.send(`do new-tab ${at('/a')}`); await app.loaded(at('/a')); await sleep(1500); assert.equal(await asleep(), 'false,false');
       await app.send('do toggle-floating'); await floats(null); await until('sleep', async () => await asleep() === 'true,false'); await app.send('do toggle-floating'); await sleep(500); await floats(null);
     }, { memory: { awake: 0, idle_ms: 300 } }),
     check('a PDF of it goes to the downloads', '/b', async (app, folder) => {
