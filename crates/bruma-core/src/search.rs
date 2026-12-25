@@ -79,6 +79,7 @@ impl Engine {
             && !text.contains(['@', '\\'])
             && !text.contains("://")
             && !(is_one_word && text.contains([':', '/']))
+            && !text.split_whitespace().any(is_like_an_address)
             && text.chars().count() <= LONGEST;
         let service = match self {
             Self::Google => {
@@ -110,6 +111,13 @@ pub fn read_suggestions(answer: &[u8]) -> Vec<String> {
     found
 }
 
+/// One with a space in it is a search for `Address`, but what is around the space can still say where somebody goes.
+fn is_like_an_address(word: &str) -> bool {
+    let host = word.split(['/', '?']).next().unwrap_or_default();
+    let has_more = host.len() < word.len();
+    word.starts_with('/') || word.starts_with("~/") || has_more && host.contains(['.', ':'])
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -138,6 +146,13 @@ mod tests {
             ("https://example.com/?token=a", None),
             ("mira https://example.com/?token=a", None),
             ("bruma://histo", None),
+            ("docs.test/My File", None),
+            ("bank.test/?token=a b", None),
+            ("192.168.1.1/admin panel", None),
+            ("localhost:8080/a b", None),
+            ("/Users/ana/Mis cosas/a.pdf", None),
+            ("c/c++ libro", Some("c%2Fc%2B%2B%20libro")),
+            ("24/7 farmacia", Some("24%2F7%20farmacia")),
             ("someone@example", None),
             ("escribe a someone@example.com", None),
             ("C:\\a", None),
