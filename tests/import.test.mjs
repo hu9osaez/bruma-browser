@@ -39,6 +39,13 @@ test('The bookmarks of the other browsers', { concurrency: 4 }, async t => {
       chrome(home, { 'Profile 1': { name: 'Trabajo', bar: [page('d'), page('e')] } }); await press(app, 'Chrome (Trabajo)', bring);
       assert.equal(await tree(app), all.replace('[d]', '[d, e]'));
     }),
+    check('two folders with the same name stay apart the second time, and a very deep one comes', home => chrome(home, { Default: { bar: [['f', [page('a')]], ['f', [page('b')]]] } }), async (app, { home }) => {
+      await press(app, 'Chrome', 'Chrome', bring); assert.equal(await tree(app), 'f [a], f [b] | ');
+      const deep = Array.from({ length: 100 }).reduce(all => ['d', [all]], page('z'));
+      chrome(home, { Default: { bar: [['f', [page('a')]], ['f', [page('b')]]], other: [['g', [page('c')]], ['g', [page('d')]]] } }); await press(app, 'Chrome', bring);
+      chrome(home, { Default: { other: [['g', [page('c'), page('e')]], ['g', [page('d'), page('h')]], deep] } }); const said = await press(app, 'Chrome', bring);
+      assert.match(said.texts.at(-1), /^Chrome: 3 nuevos y 2 que ya tenías\./); assert.match(await tree(app), /Importado de Chrome \[g \[c, e\], g \[d, h\], d \[d .*z\]+$/);
+    }),
     check('the only browser is chosen already, and goes straight to an empty bar, which shows up', home => chrome(home, { Default: { bar: [page('a'), ['f', [page('b')]]], other: [page('c')] } }), async (app, { open }) => {
       const window = await list(app); assert.deepEqual(names(window), ['Chrome']); assert.equal(button(window, 'Chrome').on, true); assert.equal((await app.send('bookmarks')).bar, null);
       await press(app, bring); assert.equal(await tree(app), 'a, f [b] | c'); assert.deepEqual((await app.send('bookmarks')).bar.names, ['a', 'f']);
@@ -62,6 +69,11 @@ test('The bookmarks of the other browsers', { concurrency: 4 }, async t => {
     }, async app => {
       const said = await press(app, 'Chrome (Uno)', 'Chrome (Dos)', bring); assert.match(said.texts.at(-1), /^Chrome \(Uno\): no se pudieron leer\..*\nChrome \(Dos\): llegó 1 marcador\./);
       assert.equal(await tree(app), ' | Importado de Chrome (Dos) [Barra de marcadores [b]]');
+    }),
+    check('a broken file next to a good one says that something is missing', home => {
+      const root = chrome(home, { Default: { bar: [page('a')] } }), own = path.join(root, 'Default'); fs.copyFileSync(path.join(own, 'Bookmarks'), path.join(own, 'AccountBookmarks')); fs.writeFileSync(path.join(own, 'Bookmarks'), '{"roots": [[[');
+    }, async app => {
+      const said = await press(app, bring); assert.equal(said.texts.at(-1), 'Chrome: llegó 1 marcador. Uno de sus archivos está dañado, y lo que tenía quedó fuera.\nConservan las carpetas que tenían.'); assert.equal(await tree(app), 'a | ');
     }),
     check('an address that runs something does not come', home => chrome(home, { Default: { bar: [['mala', 'javascript:alert(1)'], page('a')] } }), async app => {
       await press(app, bring); assert.equal(await tree(app), 'a | ');

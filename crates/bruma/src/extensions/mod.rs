@@ -48,6 +48,8 @@ const DEFAULT_ICON: &str = "puzzlepiece.extension";
 /// It lets `bridge.js` talk to Bruma, and `compat.js` hides it from the extension.
 const MESSAGES: &str = "nativeMessaging";
 const NOT_INSTALLED: &str = "that extension is not installed";
+/// In seconds. It is usually a moment.
+const SLOWEST_WORKER: f64 = 3.0;
 const NOT_READY: &str = "that extension cannot be pressed now";
 
 type Context = Retained<WKWebExtensionContext>;
@@ -61,6 +63,8 @@ pub struct Extensions {
     /// Since there is one installed.
     menu: OnceCell<Retained<ExtensionsMenu>>,
     popup: RefCell<Option<Popup>>,
+    /// The new ones whose worker is not ready yet, and whether the person pressed their button in the meantime.
+    starting: RefCell<Vec<(Id, bool)>>,
     known: RefCell<Known>,
     notices: Notices,
     hidden: Hidden,
@@ -207,6 +211,7 @@ impl Extensions {
             library,
             menu: OnceCell::new(),
             popup: RefCell::default(),
+            starting: RefCell::default(),
             known: RefCell::default(),
             notices: Notices::new(automated),
             hidden: Hidden::default(),
@@ -620,6 +625,7 @@ impl Browser {
                 Some(old) => extensions.library.discard(&old.record.folder),
                 None => self.start_out_of_bar(extensions, &package.id),
             }
+            self.wait_for_worker(extensions, &package.id);
             self.show_extensions();
             return saved;
         }
@@ -680,6 +686,10 @@ impl Browser {
             self.close_hidden_pages(id);
             self.forget_notices(id);
             extensions.set_state(id, State::Off);
+            extensions
+                .starting
+                .borrow_mut()
+                .retain(|(one, _)| one != id);
             extensions.unload(&context);
         }
     }
@@ -746,8 +756,46 @@ impl Browser {
         self.show_extensions();
     }
 
+    /// WebKit wakes a worker only for what it listens to, and it learns that the first time that the worker runs. Until then
+    /// a pop-up that asks its worker something gets `undefined`, so the button of a new extension waits.
+    fn wait_for_worker(&self, extensions: &Extensions, id: &Id) {
+        let mut starting = extensions.starting.borrow_mut();
+        starting.retain(|(one, _)| one != id);
+        starting.push((id.clone(), false));
+        drop(starting);
+        let (this, own) = (self.retain(), id.clone());
+        let ready = Rc::new(move || this.worker_is_ready(&own));
+        let end = Rc::clone(&ready);
+        self.start_background(id, move || end());
+        // One that never says that it is ready would leave a button that does nothing.
+        let end = RcBlock::new(move |_| ready());
+        unsafe {
+            NSTimer::scheduledTimerWithTimeInterval_repeats_block(SLOWEST_WORKER, false, &end)
+        };
+    }
+
+    fn worker_is_ready(&self, id: &Id) {
+        let Ok(extensions) = self.extensions() else {
+            return;
+        };
+        let waited = {
+            let mut starting = extensions.starting.borrow_mut();
+            let place = starting.iter().position(|(one, _)| one == id);
+            place.map(|place| starting.remove(place))
+        };
+        if waited.is_some_and(|(_, pressed)| pressed) && self.press_extension(id).is_err() {
+            NSBeep();
+        }
+    }
+
     pub fn press_extension(&self, id: &Id) -> Result<(), &'static str> {
         let extensions = self.extensions()?;
+        let mut starting = extensions.starting.borrow_mut();
+        if let Some((_, pressed)) = starting.iter_mut().find(|(one, _)| one == id) {
+            *pressed = true;
+            return Ok(());
+        }
+        drop(starting);
         match extensions.find(id).ok_or(NOT_INSTALLED)?.state {
             State::On(context, _) => {
                 let front = self.front_known_tab().ok_or(NOT_READY)?;

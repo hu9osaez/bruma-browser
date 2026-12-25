@@ -6,7 +6,9 @@ use std::cell::RefCell;
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{NSObjectProtocol, ProtocolObject};
-use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2::{
+    AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send,
+};
 use objc2_foundation::*;
 use objc2_web_kit::*;
 
@@ -14,7 +16,7 @@ use bruma_extensions::package::Id;
 
 use crate::page::tab::EXTENSION_SCHEME;
 
-/// How long the page lives, in seconds. It needs less than one.
+/// How long the page can live, in seconds. It needs less than one.
 const PATIENCE: f64 = 10.0;
 
 /// Each kind on its own, so that one that fails does not keep the others.
@@ -74,13 +76,19 @@ define_class!(
     unsafe impl WKNavigationDelegate for Cleaner {
         #[unsafe(method(webView:didFinishNavigation:))]
         fn finished(&self, page: &WKWebView, _navigation: Option<&WKNavigation>) {
+            // What is deleted from a database stays in its file until nobody has it open. Then WebKit removes the file, so
+            // this page has to end as soon as it can.
+            let this = self.retain();
+            let done = RcBlock::new(move |_, _| {
+                this.ivars().take();
+            });
             unsafe {
                 page.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler(
                     &NSString::from_str(DELETE),
                     None,
                     None,
                     &WKContentWorld::defaultClientWorld(self.mtm()),
-                    None,
+                    Some(&done),
                 );
             }
         }

@@ -8,13 +8,16 @@ pub mod files;
 mod firefox;
 mod safari;
 
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::vec::IntoIter;
 
+use serde_json::{Deserializer, Value};
+
 use self::files::Unread;
 use crate::bookmarks::file::Imported;
-use crate::bookmarks::{BAR, DEEPEST, Kind, Mark, New, OTHER, Tree, address_to_keep, clean};
+use crate::bookmarks::{BAR, DEEPEST, Mark, New, Node, OTHER, Tree, address_to_keep, clean};
 
 /// Leaves room for "Otros marcadores", for the folder of the browser and for the one of its bar.
 const LEVELS: usize = DEEPEST - 3;
@@ -137,6 +140,31 @@ fn name_or(name: String, usual: &str) -> String {
     }
 }
 
+/// Reads JSON where a folder can be inside of hundreds of others. The usual limit is about 60 of them, because the reader
+/// calls itself for each one.
+fn json(file: &[u8]) -> Option<Value> {
+    /// A folder is two: itself and the list of what it has.
+    const DEEPEST: usize = 1000;
+    let (mut level, mut is_text, mut bytes) = (0_usize, false, file.iter());
+    while let Some(byte) = bytes.next() {
+        match byte {
+            b'"' => is_text = !is_text,
+            b'\\' if is_text => _ = bytes.next(),
+            b'[' | b'{' if !is_text => level += 1,
+            b']' | b'}' if !is_text => level = level.saturating_sub(1),
+            _ => (),
+        }
+        if level > DEEPEST {
+            return None;
+        }
+    }
+    let mut reader = Deserializer::from_slice(file);
+    reader.disable_recursion_limit();
+    let mut all = reader.into_iter();
+    let value = all.next()?.ok()?;
+    all.next().is_none().then_some(value)
+}
+
 /// Adds a folder to `all`, unless it is empty.
 fn add_folder(all: &mut Vec<New>, name: &str, inside: Vec<New>) {
     if !inside.is_empty() {
@@ -209,14 +237,16 @@ pub fn put(imported: Imported, browser: &str, is_alone: bool, tree: &mut Tree) -
         tree.walk(&mut |node| kept.extend(node.address().map(String::from)));
         kept
     };
-    let new = without(other, &kept);
-    let added = count(&new);
+    let mut added = 0;
+    walk(&other, &mut |address| {
+        added += usize::from(!kept.contains(address))
+    });
     if added > 0 {
         let folder = New::Folder {
             name: folder_name(browser),
-            inside: new,
+            inside: other,
         };
-        merge(tree, OTHER, vec![folder]);
+        merge(tree, OTHER, vec![folder], &kept);
     }
     Put {
         place: Place::Folder,
@@ -234,9 +264,12 @@ pub enum Outcome {
         is_cut: bool,
         /// How many have an address that is not a page.
         skipped: usize,
+        /// Whether one of the files of the browser could not be read.
+        is_partial: bool,
     },
     Empty {
         skipped: usize,
+        is_partial: bool,
     },
     Unread(Unread),
 }
@@ -269,6 +302,7 @@ fn line(name: &str, outcome: Outcome) -> String {
             put,
             is_cut,
             skipped,
+            is_partial,
         } => {
             let new: String = match (put.added, put.repeated) {
                 (0, _) => "ya tenías todos sus marcadores".into(),
@@ -287,9 +321,17 @@ fn line(name: &str, outcome: Outcome) -> String {
                 1 => ". Uno quedó fuera porque su dirección no es una página".into(),
                 _ => format!(". {skipped} quedaron fuera porque sus direcciones no son páginas"),
             };
-            new + cut + &skipped
+            let partial = if is_partial {
+                ". Uno de sus archivos está dañado, y lo que tenía quedó fuera"
+            } else {
+                ""
+            };
+            new + cut + &skipped + partial
         }
-        Outcome::Empty { skipped: 0 } => "no tiene marcadores".into(),
+        Outcome::Empty {
+            is_partial: true, ..
+        } => "uno de sus archivos está dañado, y en el otro no hay marcadores".into(),
+        Outcome::Empty { skipped: 0, .. } => "no tiene marcadores".into(),
         Outcome::Empty { .. } => "ninguno de sus marcadores es una página".into(),
         Outcome::Unread(Unread::Closed) => "macOS no deja que Bruma los lea".into(),
         Outcome::Unread(Unread::Strange) => {
@@ -307,6 +349,16 @@ fn count(all: &[New]) -> usize {
     all.iter().map(one).sum()
 }
 
+/// Calls `see` with the address of each page, from the top.
+fn walk<'a>(all: &'a [New], see: &mut dyn FnMut(&'a str)) {
+    for new in all {
+        match new {
+            New::Page { address, .. } => see(address),
+            New::Folder { inside, .. } => walk(inside, see),
+        }
+    }
+}
+
 fn without(all: Vec<New>, kept: &HashSet<String>) -> Vec<New> {
     let left = all.into_iter().filter_map(|new| match new {
         New::Page { ref address, .. } => (!kept.contains(address)).then_some(new),
@@ -318,24 +370,77 @@ fn without(all: Vec<New>, kept: &HashSet<String>) -> Vec<New> {
     left.collect()
 }
 
-/// A folder that is already there, with the same name, gets what the new one has.
-fn merge(tree: &mut Tree, folder: Mark, all: Vec<New>) {
-    let mut own: HashMap<String, Mark> = HashMap::new();
-    for node in tree.get(folder).map(|node| node.inside()).unwrap_or(&[]) {
-        if let Kind::Folder(_) = node.kind {
-            own.entry(node.name.clone()).or_insert(node.id);
-        }
-    }
+/// Adds what is not in `kept`. A folder that is already there gets what the new one has.
+fn merge(tree: &mut Tree, folder: Mark, all: Vec<New>, kept: &HashSet<String>) {
+    let there = tree.get(folder).map(|node| node.inside()).unwrap_or(&[]);
+    let same = already_there(there, &all);
     let mut new = Vec::new();
-    for one in all {
-        match one {
-            New::Folder { name, inside } if own.contains_key(&clean(&name)) => {
-                merge(tree, own[&clean(&name)], inside);
-            }
-            one => new.push(one),
+    for (one, same) in all.into_iter().zip(same) {
+        match (one, same) {
+            (New::Folder { inside, .. }, Some(same)) => merge(tree, same, inside, kept),
+            (one, _) => new.push(one),
         }
     }
-    tree.add_all(folder, new);
+    tree.add_all(folder, without(new, kept));
+}
+
+/// Which folder of `there` each one of `all` is. The name says it when only one has it. Two next to each other can have
+/// the same name, and then it is the one with the most pages in common, or none.
+fn already_there(there: &[Node], all: &[New]) -> Vec<Option<Mark>> {
+    /// How many folders with the same name and the same page are looked at. Nobody has as many.
+    const TWINS: usize = 16;
+    let mut named: HashMap<&str, Vec<Mark>> = HashMap::new();
+    let mut with: HashMap<(&str, &str), Vec<Mark>> = HashMap::new();
+    for node in there.iter().filter(|node| node.is_folder()) {
+        named.entry(&node.name).or_default().push(node.id);
+        node.walk(&mut |page| {
+            if let Some(address) = page.address() {
+                let twins = with.entry((&node.name, address)).or_default();
+                if twins.len() < TWINS && twins.last() != Some(&node.id) {
+                    twins.push(node.id);
+                }
+            }
+        });
+    }
+    let folders: Vec<_> = all
+        .iter()
+        .enumerate()
+        .filter_map(|(index, new)| match new {
+            New::Folder { name, inside } => Some((index, clean(name), inside)),
+            New::Page { .. } => None,
+        })
+        .collect();
+    let mut times: HashMap<&str, usize> = HashMap::new();
+    let mut pairs = Vec::new();
+    for (index, name, inside) in &folders {
+        *times.entry(name).or_default() += 1;
+        let mut common: HashMap<Mark, usize> = HashMap::new();
+        walk(inside, &mut |address| {
+            for twin in with.get(&(name.as_str(), address)).into_iter().flatten() {
+                *common.entry(*twin).or_default() += 1;
+            }
+        });
+        pairs.extend(
+            common
+                .into_iter()
+                .map(|(id, pages)| (Reverse(pages), *index, id.0)),
+        );
+    }
+    pairs.sort_unstable();
+    let (mut same, mut taken) = (vec![None; all.len()], HashSet::new());
+    for (_, index, id) in pairs {
+        if same[index].is_none() && taken.insert(id) {
+            same[index] = Some(Mark(id));
+        }
+    }
+    for (index, name, _) in &folders {
+        if let Some([only]) = named.get(name.as_str()).map(Vec::as_slice)
+            && times[name.as_str()] == 1
+        {
+            same[*index] = Some(*only);
+        }
+    }
+    same
 }
 
 #[cfg(test)]
@@ -439,6 +544,7 @@ mod tests {
             },
             is_cut: false,
             skipped: 0,
+            is_partial: false,
         };
         let said = |all: &[(&str, Outcome)]| {
             let all = all
@@ -454,7 +560,13 @@ mod tests {
             (
                 vec![
                     ("Arc", done(3, 2, Place::Folder)),
-                    ("Edge", Outcome::Empty { skipped: 0 }),
+                    (
+                        "Edge",
+                        Outcome::Empty {
+                            skipped: 0,
+                            is_partial: false,
+                        },
+                    ),
                 ],
                 "Arc: 3 nuevos y 2 que ya tenías.\nEdge: no tiene marcadores.\nEstán en la carpeta «Importado de Arc», dentro de «Otros marcadores».",
             ),
@@ -470,7 +582,13 @@ mod tests {
                 "Arc: llegó 1 marcador.\nEdge: llegaron 2 marcadores.\nCada navegador tiene su carpeta dentro de «Otros marcadores».",
             ),
             (
-                vec![("Arc", Outcome::Empty { skipped: 3 })],
+                vec![(
+                    "Arc",
+                    Outcome::Empty {
+                        skipped: 3,
+                        is_partial: false,
+                    },
+                )],
                 "Arc: ninguno de sus marcadores es una página.",
             ),
             (
@@ -484,9 +602,20 @@ mod tests {
                         },
                         is_cut: false,
                         skipped: 2,
+                        is_partial: true,
                     },
                 )],
-                "Arc: llegó 1 marcador. 2 quedaron fuera porque sus direcciones no son páginas.\nConservan las carpetas que tenían.",
+                "Arc: llegó 1 marcador. 2 quedaron fuera porque sus direcciones no son páginas. Uno de sus archivos está dañado, y lo que tenía quedó fuera.\nConservan las carpetas que tenían.",
+            ),
+            (
+                vec![(
+                    "Chrome",
+                    Outcome::Empty {
+                        skipped: 0,
+                        is_partial: true,
+                    },
+                )],
+                "Chrome: uno de sus archivos está dañado, y en el otro no hay marcadores.",
             ),
             (
                 vec![("Safari", Outcome::Unread(Unread::Closed))],
@@ -512,6 +641,29 @@ mod tests {
         assert_eq!((done.added, done.repeated), (2, 1));
         let own = "own | Importado de Chrome [Barra de marcadores [f [a, b], c]]";
         assert_eq!(names(&tree), own);
+    }
+
+    #[test]
+    fn two_folders_with_the_same_name_never_get_mixed() {
+        let mut tree = Tree::default();
+        tree.add_all(BAR, vec![page("own")]);
+        let mut bring = |all: Vec<Vec<&str>>| {
+            let inside = |all: Vec<&str>| all.into_iter().map(page).collect();
+            let all = all.into_iter().map(|all| folder("f", inside(all)));
+            put(imported(vec![], all.collect()), "Chrome", true, &mut tree);
+            names(&tree)
+        };
+        let own = |all: &str| format!("own | Importado de Chrome [{all}]");
+        assert_eq!(bring(vec![vec!["a"], vec!["b"]]), own("f [a], f [b]"));
+        let more = vec![vec!["a", "c"], vec!["b", "d"]];
+        assert_eq!(bring(more), own("f [a, c], f [b, d]"));
+        // In another order, with one that was not there, and with one that lost what it had.
+        let more = vec![vec!["z"], vec!["b", "e"], vec!["a", "f"]];
+        assert_eq!(bring(more), own("f [a, c, f], f [b, d, e], f [z]"));
+        assert_eq!(
+            bring(vec![vec!["y"]]),
+            own("f [a, c, f], f [b, d, e], f [z], f [y]")
+        );
     }
 
     #[test]

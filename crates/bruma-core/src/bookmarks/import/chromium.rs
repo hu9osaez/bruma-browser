@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
-use super::{Found, Gathering, PHONE, Profile, add_folder};
+use super::{Found, Gathering, PHONE, Profile, add_folder, json};
 use crate::bookmarks::New;
 use crate::bookmarks::file::Imported;
 
@@ -41,14 +41,15 @@ pub(super) fn is_name(folder: &str) -> bool {
 pub(super) fn read(files: &[Vec<u8>]) -> Option<Imported> {
     let mut gathering = Gathering::new();
     let (mut bar, mut other, mut phone) = (Vec::new(), Vec::new(), Vec::new());
-    let mut is_one = false;
+    let (mut is_one, mut is_partial) = (false, false);
     for file in files {
-        // The reader of JSON has a limit for how deep a value can be.
-        let Ok(value) = serde_json::from_slice::<Value>(file) else {
-            continue;
-        };
+        let value = json(file).unwrap_or_default();
         let roots = &value["roots"];
-        is_one |= roots.is_object();
+        if !roots.is_object() {
+            is_partial = true;
+            continue;
+        }
+        is_one = true;
         for (root, all) in [
             ("bookmark_bar", &mut bar),
             ("other", &mut other),
@@ -69,6 +70,7 @@ pub(super) fn read(files: &[Vec<u8>]) -> Option<Imported> {
     is_one.then_some(Imported {
         bar,
         other,
+        is_partial,
         ..gathering.all
     })
 }
@@ -90,6 +92,8 @@ fn inside(folder: &Value) -> impl Iterator<Item = Found<&Value>> {
 
 #[cfg(test)]
 mod tests {
+    use std::thread;
+
     use serde_json::json;
 
     use super::super::tests::drawn;
@@ -144,9 +148,40 @@ mod tests {
     fn the_file_of_the_account_adds_what_the_other_one_has_not() {
         let own = file(json!([page("a")]), json!([]), json!([]));
         let account = file(json!([page("a"), page("b")]), json!([page("c")]), json!([]));
-        let read = read(&[own, b"{ half".to_vec(), account]).unwrap();
+        let read = read(&[own, account]).unwrap();
+        assert!(!read.is_partial);
         assert_eq!(drawn(&read.bar), "a <https://a.test/>, b <https://b.test/>");
         assert_eq!(drawn(&read.other), "c <https://c.test/>");
+    }
+
+    #[test]
+    fn says_when_only_one_of_its_two_files_is_good() {
+        let good = || file(json!([page("a")]), json!([]), json!([]));
+        let broken = || b"{ half".to_vec();
+        for files in [
+            [broken(), good()],
+            [good(), broken()],
+            [b"{}".to_vec(), good()],
+        ] {
+            let read = read(&files).unwrap();
+            assert_eq!((read.pages, read.is_partial), (1, true));
+        }
+        assert_eq!(read(&[broken(), broken()]), None);
+    }
+
+    #[test]
+    fn a_folder_can_be_hundreds_of_folders_deep() {
+        let deep = || {
+            let mut all = page("a");
+            for _ in 0..480 {
+                all = json!({ "type": "folder", "name": "f", "children": [all] });
+            }
+            let read = read(&[file(json!([all]), json!([]), json!([]))]).unwrap();
+            assert_eq!((read.pages, read.is_cut), (1, false));
+        };
+        // Bruma reads in its first thread, which has this much for the calls. The one of a test has a quarter.
+        let first = thread::Builder::new().stack_size(8 << 20);
+        first.spawn(deep).unwrap().join().unwrap();
     }
 
     #[test]

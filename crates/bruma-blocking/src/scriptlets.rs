@@ -16,10 +16,15 @@ use objc2_web_kit::{
 };
 use serde_json::{Value, json};
 
+use crate::cost;
+
 /// The only sites with scriptlets. A page of any other never sees them, and a list cannot add one.
 const SITES: [&str; 3] = ["youtube.com", "youtube-nocookie.com", "youtubekids.com"];
 /// How many names a list can chain. Each one doubles the work when an object of the page holds itself.
 const LONGEST: usize = 8;
+/// How long a line of a list can be, and how many of them Bruma follows. The ones of today are 24, of up to 338 letters.
+const LONGEST_LINE: usize = 2000;
+const LINES: usize = 200;
 /// The ones that work without any list.
 const SHIPPED: &str = include_str!("scriptlets.txt");
 
@@ -95,7 +100,8 @@ pub fn choose(texts: &[String]) -> Vec<String> {
         // The ones that ask a site for something are not for a list.
         .filter(|line| !line.contains("bruma-"))
         .filter(|line| line.contains("+js(") && SITES.iter().any(|site| line.contains(site)))
-        .filter(|line| Filter::parse(line).is_some())
+        .filter(|line| line.len() <= LONGEST_LINE && Filter::parse(line).is_some())
+        .take(LINES)
         .map(String::from)
         .collect()
 }
@@ -133,6 +139,8 @@ fn rules(lines: &[String]) -> Vec<Value> {
         .filter_map(Filter::parse)
         .partition(|filter| filter.is_exception);
     let mut rules: Vec<Value> = Vec::new();
+    // The ones of Bruma come first, so a list only spends what they leave.
+    let mut left = cost::MOST;
     for Filter {
         on,
         mut off,
@@ -145,13 +153,15 @@ fn rules(lines: &[String]) -> Vec<Value> {
                 off.extend(undone.on.iter().cloned());
             }
         }
-        let Some(Value::Object(mut rule)) = action else {
+        let price = action.as_ref().and_then(cost::of);
+        let (Some(price), Some(Value::Object(mut rule))) = (price, action) else {
             continue;
         };
         rule.insert("on".into(), json!(on));
         rule.insert("off".into(), json!(off));
         let rule = Value::Object(rule);
-        if !rules.contains(&rule) {
+        if !rules.contains(&rule) && price <= left {
+            left -= price;
             rules.push(rule);
         }
     }
@@ -179,6 +189,9 @@ impl Filter {
         };
         let arguments = arguments(text)?;
         let action = action(&arguments);
+        if !is_exception {
+            cost::of(action.as_ref()?)?;
+        }
         if action.is_none() && !(is_exception && arguments.is_empty()) {
             return None;
         }
@@ -389,6 +402,34 @@ mod tests {
                 "{scriptlet}"
             );
         }
+    }
+
+    #[test]
+    fn a_list_cannot_make_a_page_slow() {
+        for scriptlet in [
+            r#"trusted-rpfr, /"adSlots(?:\w+)+x/, , player?"#,
+            r#"trusted-replace-xhr-response, /":.*?x/, , player?"#,
+            r#"trusted-rpfr, '"adSlots"', '"none"', /(\w+)+$/"#,
+            "json-prune, *.*.*.*.a",
+        ] {
+            let line = format!("www.youtube.com##+js({scriptlet})");
+            assert_eq!(added(&line), [] as [Value; 0], "{scriptlet}");
+        }
+        let many: Vec<_> = (0..5000)
+            .map(|n| {
+                format!(
+                    "www.youtube.com##+js(json-prune-fetch-response, a{n}, , propsToMatch, player)"
+                )
+            })
+            .collect();
+        let all = rules(&choose(&[many.join("\n")]));
+        assert_eq!(all[..rules(&[]).len()], rules(&[]));
+        assert!(all.iter().filter_map(cost::of).sum::<usize>() <= cost::MOST);
+        let long = format!(
+            "www.youtube.com,~{}.com##+js(set, a, true)",
+            "a".repeat(LONGEST_LINE)
+        );
+        assert_eq!(choose(&[long]), [] as [&str; 0]);
     }
 
     #[test]
