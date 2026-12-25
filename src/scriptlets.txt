@@ -15,7 +15,7 @@ www.youtube.com,m.youtube.com,music.youtube.com,tv.youtube.com,youtubekids.com,y
 www.youtube.com,m.youtube.com,music.youtube.com,tv.youtube.com,youtubekids.com,youtube-nocookie.com##+js(trusted-replace-xhr-response, '"playerAds"', '"none"', /\/(?:player|get_watch)(?:\?|$)|\/(?:playlist|watch)\?/)
 
 ! The next Shorts.
-www.youtube.com,m.youtube.com##+js(json-prune-fetch-response, entries.[-].command.reelWatchEndpoint.adClientParams.isAd, , , propsToMatch, /reel_watch_sequence)
+www.youtube.com,m.youtube.com##+js(json-prune-fetch-response, entries.[-].command.reelWatchEndpoint.adClientParams.isAd reelWatchSequenceResponse.entries.[-].command.reelWatchEndpoint.adClientParams.isAd, , propsToMatch, /reel_watch_sequence)
 
 ! Asks again for a video that came with ads. Only Bruma has this one.
 www.youtube.com,m.youtube.com,music.youtube.com,youtubekids.com,youtube-nocookie.com##+js(bruma-ask-again, adSlots, eAFgAQ, /\/youtubei\/v1\/(?:player|get_watch)\?/)

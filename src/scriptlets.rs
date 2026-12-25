@@ -269,13 +269,10 @@ fn action(arguments: &[String]) -> Option<Value> {
             "do": "prune", "paths": paths(argument(0)), "needs": paths(argument(1)),
         })),
         "json-prune-fetch-response" | "json-prune-xhr-response"
-            if is_short(5)
-                && !argument(0).is_empty()
-                && argument(2).is_empty()
-                && argument(3) == "propsToMatch" =>
+            if is_short(4) && !argument(0).is_empty() && argument(2) == "propsToMatch" =>
         {
             Some(json!({
-                "do": "prune", "by": asker(name), "url": address(argument(4))?,
+                "do": "prune", "by": asker(name), "url": address(argument(3))?,
                 "paths": paths(argument(0)), "needs": paths(argument(1)),
             }))
         }
@@ -358,6 +355,20 @@ mod tests {
     }
 
     #[test]
+    fn a_rule_of_ublock_for_the_next_shorts_is_followed() {
+        assert_eq!(
+            added(
+                "www.youtube.com##+js(json-prune-fetch-response, a.entries.[-].isAd entries.[-].isAd, , propsToMatch, url:/reel_watch_sequence?)"
+            ),
+            [json!({
+                "do": "prune", "by": "fetch", "url": "/reel_watch_sequence?", "needs": [],
+                "paths": [["a", "entries", "[-]", "isAd"], ["entries", "[-]", "isAd"]],
+                "on": ["www.youtube.com"], "off": [],
+            })]
+        );
+    }
+
+    #[test]
     fn a_list_cannot_bring_code_or_text_or_ask_the_site_for_something() {
         for scriptlet in [
             "trusted-rpfr, '\"ads\"', '\"x\";alert(1)//', player?",
@@ -368,7 +379,7 @@ mod tests {
             "rpnt, script, /a/, alert(1)",
             "trusted-replace-node-text, script, a, b",
             "json-prune, a, , stack",
-            "json-prune-fetch-response, a, , , propsToMatch, method:POST",
+            "json-prune-fetch-response, a, , propsToMatch, method:POST",
             "bruma-ask-again, ads, x, player?",
         ] {
             assert_eq!(

@@ -7,7 +7,7 @@ const SITE = 'http://www.youtube-nocookie.com', PREVIEW = 'eAFgAQ';
 const NEWER = `! Title: a list with scriptlets
 ||cdn.test^
 www.youtube-nocookie.com##+js(set, newAds.list, undefined)
-www.youtube-nocookie.com##+js(json-prune-fetch-response, entries.[-].command.isAd, , , propsToMatch, url:/reel_watch_sequence?)
+www.youtube-nocookie.com##+js(json-prune-fetch-response, entries.[-].command.isAd, , propsToMatch, url:/reel_watch_sequence?)
 www.youtube-nocookie.com##+js(json-prune, parsedAds)
 www.youtube-nocookie.com##+js(rpnt, script, /a/, window.broken = 1)
 news.test##+js(set, newAds.list, undefined)
