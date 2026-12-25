@@ -6,6 +6,8 @@ import { launch, sleep, temporary, until } from '../bench/app.mjs'; import { lis
 const LIST = `[Adblock Plus 2.0]
 ||ads.test^
 @@||ads.test^*/allowed/
+||ads.te^
+||shop.test/log^$domain=~accounts.test
 ##.banner
 `;
 const page = '<title>News</title><p id=text>text</p><p class=banner>banner</p>'
@@ -24,13 +26,18 @@ test('Blocking', { concurrency: 4 }, async t => {
     const open = async (names, ...urls) => { const app = await launch({ proxy: web.port, blocking: { store, lists: from(...names) } }, ...urls); apps.push(app); return app; };
     /** What a visit to `url` asked for, page included. Its icon comes when the rest is there, so it may be late for this. */
     const visit = async (app, url) => { asked.length = 0; await app.send(`do go ${url}`); await app.loaded(url); await sleep(200); return asked.filter(a => !a.endsWith('/favicon.ico')).sort(); };
-    try { await body({ open, visit, asked }); } finally { for (const app of apps) await app.kill(); web.close(); fs.rmSync(store, { recursive: true, force: true }); }
+    try { await body({ open, visit, asked, store }); } finally { for (const app of apps) await app.kill(); web.close(); fs.rmSync(store, { recursive: true, force: true }); }
   });
   await Promise.all([
     check('blocks ads, hides their boxes and leaves the rest alone', async ({ open, visit }) => {
       const app = await open(['good.txt']); await app.blocking('on');
       assert.deepEqual(await visit(app, 'http://news.test/'), ['ads.test/x/allowed/ok.js', 'cdn.test/site.js', 'news.test/']);
       assert.equal(await hidden(app), true); assert.equal(await app.js('document.getElementById("text").offsetHeight > 0'), '1');
+    }),
+    check('stops only what a rule names, not what starts like it', async ({ open, visit, asked }) => {
+      const app = await open(['good.txt']); await app.blocking('on'); await visit(app, 'http://shop.test/'); asked.length = 0;
+      await app.js('for (const a of ["/log", "/log?a", "/log/a", "/logos/a.gif", "/login.gif"]) new Image().src = a; new Image().src = "http://ads.te/a.gif"; new Image().src = "http://ads.tel/a.gif"; 0');
+      await until('the images', () => asked.length >= 3); await sleep(300); assert.deepEqual(asked.sort(), ['ads.tel/a.gif', 'shop.test/login.gif', 'shop.test/logos/a.gif']);
     }),
     check('can be turned off for one site, its subdomains included, and on again', async ({ open, visit, asked }) => {
       const app = await open(['good.txt'], 'http://www.news.test/'); await app.blocking('on'); await app.loaded('http://www.news.test/');
@@ -61,6 +68,12 @@ test('Blocking', { concurrency: 4 }, async t => {
       const first = await open(['good.txt']); await first.blocking('on'); await first.kill();
       asked.length = 0; const app = await open(['down'], 'http://news.test/'); await app.loaded('http://news.test/'); await sleep(200);
       assert.ok(asked.includes('cdn.test/site.js')); assert.ok(!asked.includes('ads.test/ad.js'));
+    }),
+    check('converts the lists again when another version of Bruma did it', async ({ open, store }) => {
+      const file = `${store}/manifest.json`, read = () => JSON.parse(fs.readFileSync(file));
+      const first = await open(['good.txt']); await first.blocking('on'); await first.kill(); const { version, ...old } = read();
+      const same = await open(['good.txt']); await same.blocking('on'); await sleep(1500); await same.kill(); assert.deepEqual(read().lists, old.lists, 'nothing changed');
+      fs.writeFileSync(file, JSON.stringify(old)); const app = await open(['good.txt']); await until('new rules', () => read().version === version && read().lists[0] !== old.lists[0]); assert.equal((await app.state()).blocking, 'on');
     }),
     check('does not take a sign-in page or a half download for a list', async ({ open }) => {
       for (const names of [['portal'], ['good.txt', 'down']]) { const app = await open(names); await sleep(2500); assert.equal((await app.state()).blocking, 'preparing'); await app.kill(); }

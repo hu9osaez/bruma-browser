@@ -124,8 +124,9 @@ impl Blocker {
 
     fn update_if_due(self: &Rc<Self>, changed: Rc<dyn Fn()>) {
         let Some(source) = &self.source else { return };
-        let is_fresh =
-            Manifest::read(&source.folder).is_some_and(|manifest| !manifest.is_older_than(EXPIRY));
+        let is_fresh = Manifest::read(&source.folder).is_some_and(|manifest| {
+            !manifest.is_older_than(EXPIRY) && manifest.is_made_from(&source.urls)
+        });
         if self.updating.get() || is_fresh && !self.lists.borrow().is_empty() {
             return;
         }

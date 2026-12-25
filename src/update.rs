@@ -32,6 +32,10 @@ pub struct Manifest {
     time: Duration,
     /// Identifiers in the store.
     pub lists: Vec<String>,
+    /// Where the filter lists came from.
+    urls: Vec<String>,
+    /// The `filters::VERSION` that converted them.
+    version: u64,
 }
 
 impl Manifest {
@@ -39,14 +43,24 @@ impl Manifest {
     pub fn read(folder: &Path) -> Option<Self> {
         let manifest: Value =
             serde_json::from_slice(&fs::read(folder.join(MANIFEST)).ok()?).ok()?;
-        let name = |name: &Value| name.as_str().map(String::from);
-        let lists: Vec<_> = manifest["lists"]
-            .as_array()?
-            .iter()
-            .map(name)
-            .collect::<Option<_>>()?;
+        let texts = |value: &Value| -> Option<Vec<String>> {
+            let text = |value: &Value| value.as_str().map(String::from);
+            value.as_array()?.iter().map(text).collect()
+        };
+        let lists = texts(&manifest["lists"])?;
         let time = Duration::from_secs(manifest["time"].as_u64()?);
-        (!lists.is_empty()).then_some(Self { time, lists })
+        (!lists.is_empty()).then(|| Self {
+            time,
+            lists,
+            // The first manifests did not have these two, so their set is due.
+            urls: texts(&manifest["urls"]).unwrap_or_default(),
+            version: manifest["version"].as_u64().unwrap_or_default(),
+        })
+    }
+
+    /// Whether this Bruma would make the same set from the same lists.
+    pub fn is_made_from(&self, urls: &[String]) -> bool {
+        self.version == filters::VERSION && self.urls == urls
     }
 
     /// A time in the future is a clock that was wrong, so it counts as old.
@@ -58,7 +72,13 @@ impl Manifest {
         let new = folder.join("manifest.new");
         fs::write(
             &new,
-            json!({ "time": self.time.as_secs(), "lists": self.lists }).to_string(),
+            json!({
+                "time": self.time.as_secs(),
+                "lists": self.lists,
+                "urls": self.urls,
+                "version": self.version,
+            })
+            .to_string(),
         )?;
         fs::rename(new, folder.join(MANIFEST))
     }
@@ -84,7 +104,13 @@ pub fn run(folder: &Path, urls: &[&str], mtm: MainThreadMarker) -> Result<()> {
         compile(&store, &name, rules)?;
         lists.push(name);
     }
-    Manifest { time, lists }.write(folder)?;
+    Manifest {
+        time,
+        lists,
+        urls: urls.iter().map(|&url| url.into()).collect(),
+        version: filters::VERSION,
+    }
+    .write(folder)?;
     remove_unused(&store, folder);
     Ok(())
 }
