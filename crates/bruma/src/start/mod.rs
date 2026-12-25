@@ -161,6 +161,10 @@ impl Browser {
         !self.start().kept().now().hidden.is_empty()
     }
 
+    fn has_room_for_sites(&self) -> bool {
+        self.start().kept().now().has_room()
+    }
+
     /// How wide the icon of a site is, for the first page that has a better one than the kept.
     pub fn needs_icon(&self, site: &str, width: usize) -> bool {
         let icons = self.start().icons.borrow();

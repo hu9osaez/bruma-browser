@@ -60,22 +60,35 @@ impl NewTab {
         fixed.chain(used).take(MOST).collect()
     }
 
+    pub fn has_room(&self) -> bool {
+        self.fixed.len() < MOST
+    }
+
     /// Puts `new` in the place of the tile with the address `old`, or at the end. Returns false when there is no room.
     pub fn fix(&mut self, old: Option<&str>, new: Fixed) -> bool {
         let place = self.place(old.unwrap_or(&new.address));
-        if place.is_none() && self.fixed.len() >= MOST {
+        if place.is_none() && !self.has_room() {
             return false;
         }
-        if place.is_none()
-            && let Some(old) = old.filter(|old| site(old) != site(&new.address))
-        {
-            // It was there for its visits, and now something else is in its place.
-            self.remove(old);
-        }
         self.hidden.retain(|hidden| hidden != site(&new.address));
-        match place {
-            Some(place) => self.fixed[place] = new,
-            None => self.fixed.push(new),
+        let address = new.address.clone();
+        let place = match place {
+            Some(place) => {
+                self.fixed[place] = new;
+                place
+            }
+            None => {
+                self.fixed.push(new);
+                self.fixed.len() - 1
+            }
+        };
+        // Two with one address would be the same tile for whoever removes one.
+        let mut at = 0..;
+        self.fixed
+            .retain(|fixed| at.next() == Some(place) || fixed.address != address);
+        if let Some(old) = old.filter(|old| site(old) != site(&address)) {
+            // Something else is in its place, and its visits do not bring it back.
+            self.remove(old);
         }
         true
     }
@@ -181,6 +194,31 @@ mod tests {
         assert_eq!((new_tab.hidden.len(), new_tab.needs()), (1, MOST + 1));
         new_tab.fix(None, Fixed::new("https://a.test/", "A"));
         assert_eq!(shown(&new_tab, &visited), ["a.test", "b.test"]);
+    }
+
+    #[test]
+    fn two_never_have_the_same_address() {
+        let mut new_tab = NewTab::default();
+        for name in ["a", "b", "c"] {
+            new_tab.fix(None, Fixed::new(&format!("https://{name}.test/"), name));
+        }
+        assert!(new_tab.fix(Some("https://c.test/"), Fixed::new("https://a.test/", "C")));
+        let names = |new_tab: &NewTab| -> Vec<String> {
+            let tiles = new_tab.tiles(&[]).into_iter();
+            tiles.map(|tile| tile.name).collect()
+        };
+        assert_eq!(names(&new_tab), ["b", "C"]);
+        new_tab.remove("https://a.test/");
+        assert_eq!(names(&new_tab), ["b"]);
+    }
+
+    #[test]
+    fn a_fixed_one_that_changes_its_site_does_not_leave_the_old_one() {
+        let mut new_tab = NewTab::default();
+        let visited = ["a.test", "b.test"].map(used);
+        new_tab.fix(None, Fixed::new("https://a.test/", "A"));
+        new_tab.fix(Some("https://a.test/"), Fixed::new("https://c.test/", "C"));
+        assert_eq!(shown(&new_tab, &visited), ["c.test", "b.test"]);
     }
 
     #[test]

@@ -179,11 +179,10 @@ impl TileButton {
             ("Fijar", Action::Fix { old, address, name })
         };
         let mut offered = vec![Some(fix), Some(("Editar…", Action::Edit(Some(address()))))];
-        offered.extend([
-            Some(("Quitar", Action::Remove(address()))),
-            None,
-            Some(("Agregar un sitio…", Action::Edit(None))),
-        ]);
+        offered.extend([Some(("Quitar", Action::Remove(address()))), None]);
+        if self.ivars().browser.has_room_for_sites() {
+            offered.push(Some(("Agregar un sitio…", Action::Edit(None))));
+        }
         if self.ivars().browser.has_hidden_sites() {
             offered.push(Some(("Volver a mostrar los que quitaste", Action::Restore)));
         }
