@@ -47,7 +47,6 @@ use crate::browser::dock::Dock;
 use crate::downloads::Downloads;
 use crate::downloads::list::DownloadList;
 use crate::extensions::Extensions;
-use crate::extensions::manager::Manager;
 use crate::history::visits::Visits;
 use crate::page::actions::new_clipboard;
 use crate::page::certificate::Certificates;
@@ -150,7 +149,6 @@ pub struct Ivars {
     web: Retained<WebWindow>,
     /// Without them no page can have extensions.
     extensions: Option<Extensions>,
-    manager: RefCell<Option<Retained<Manager>>>,
     site_panel: OnceCell<Retained<SitePanel>>,
     reader_panel: Retained<ReaderPanel>,
     settings_window: RefCell<Option<Retained<SettingsWindow>>>,
@@ -659,7 +657,6 @@ impl Browser {
             })),
             web,
             extensions,
-            manager: RefCell::default(),
             site_panel: OnceCell::new(),
             reader_panel: ReaderPanel::new(mtm),
             settings_window: RefCell::default(),

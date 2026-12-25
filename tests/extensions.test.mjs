@@ -71,12 +71,17 @@ const BELL = `const note = what => chrome.storage.local.get({ heard: [] }).then(
   chrome.notifications.onClicked.addListener(id => hear('clicked', id)); chrome.notifications.onButtonClicked.addListener((id, n) => hear('button', id, n)); chrome.notifications.onClosed.addListener((id, byUser) => hear('closed', id, byUser));`;
 const heard = app => popup(app, 'return (await chrome.storage.local.get({ heard: [] })).heard.join(", ")');
 const notify = (app, id, options) => popup(app, `return chrome.notifications.create("${id}", ${JSON.stringify({ type: 'basic', title: 'Hola', message: 'Llegó algo', iconUrl: 'icon.png', ...options })})`);
+const bar = app => app.send('extensions-menu');
+const buttons = panel => panel.controls.map(c => c.button);
+/** Presses something in the page of the extensions, or in the panel of their button. */
+const pick = (app, name) => app.send(`inner press ${name}`), choose = (app, name) => app.send(`extensions-menu ${name}`);
+const add = async (app, name, more = {}) => { const { length } = (await app.state()).extensions; await app.send(`do install-extension ${make(name, ['tabs'], '', more)}`); await dialog(app); await app.send('answer Instalar'); await until(name, async () => (await app.state()).extensions.length > length); return (await app.state()).extensions.at(-1).id; };
 const notices = async app => (await app.state()).notices;
 
 test('Extensions', { concurrency: 3 }, async t => {
   const check = (name, body, config = {}) => t.test(name, async () => {
-    const store = temporary('store'); let app; const open = async (...urls) => app = await launch({ proxy: web.port, extensions: store, ...config }, ...(urls.length ? urls : ['http://a.test/']));
-    try { await open(); await app.loaded('http://a.test/'); await body(app, { store, again: async () => { await app.kill(); return open(); } }); } finally { await app?.kill(); }
+    const store = temporary('store'), own = { ...config }; let app; const open = async (...urls) => app = await launch({ proxy: web.port, extensions: store, ...own }, ...(urls.length ? urls : ['http://a.test/']));
+    try { await open(); await app.loaded('http://a.test/'); await body(app, { store, profile: own.profile, again: async () => { await app.kill(); return open(); } }); } finally { await app?.kill(); }
   });
   await Promise.all([
     check('says what it will be able to do before it installs, and no means no', async (app, { store }) => {
@@ -240,6 +245,59 @@ test('Extensions', { concurrency: 3 }, async t => {
       const { id } = await install(app, crx('1.0')); assert.equal(id, 'abcdefghijklmnopabcdefghijklmnop'); await press(app, id); await popup(app, 'return chrome.storage.local.set({ mark: "kept" })'); await app.send('close-popup');
       await app.send(`do install-extension ${crx('2.0')}`); assert.match((await dialog(app)).title, /Actualizar «Control»/); await app.send('answer Actualizar'); await until('2.0', async () => (await only(app)).version === '2.0');
       await press(app, id); assert.equal(await popup(app, 'return (await chrome.storage.local.get("mark")).mark'), 'kept'); await visit(app, 'b.test'); assert.equal(await mark(app), '2.0');
+    }),
+    check('its page turns it on and off, says what it can do, opens its options and removes it', async app => {
+      await app.send('do manage-extensions'); const page = () => app.send('inner'), texts = async () => (await page()).texts.join('|'), on = async () => (await page()).controls.find(c => c.button === 'Activar Control').on;
+      assert.equal((await page()).page, 'bruma://extensions'); assert.match(await texts(), /Todavía no tienes extensiones/); assert.match(await texts(), /\.zip o \.crx/); assert.deepEqual((await page()).controls.map(c => c.button), ['Instalar extensión…'], 'only one, and nothing else to press');
+      await install(app, zip('1.0')); await until('its card', async () => /Test extension/.test(await texts())); assert.match(await texts(), /Control\|1\.0\|/); assert.doesNotMatch(await texts(), /Todavía no/);
+      assert.deepEqual((await page()).controls.map(c => c.button), ['Instalar extensión…', 'Activar Control', 'Detalles de Control', 'Opciones de Control', 'Quitar Control']); assert.equal(await on(), true);
+      assert.doesNotMatch(await texts(), /todos los sitios/); await pick(app, 'Detalles de Control'); assert.match(await texts(), /Puede:[^|]*todos los sitios[^|]*pestañas/); await pick(app, 'Detalles de Control'); assert.doesNotMatch(await texts(), /todos los sitios/);
+      await pick(app, 'Activar Control'); assert.equal((await only(app)).on, false); assert.equal(await on(), false); assert.match(await texts(), /Desactivada/); assert.ok(!(await page()).controls.some(c => /Opciones/.test(c.button)), 'one that is off has no options');
+      await pick(app, 'Activar Control'); await until('on', async () => (await only(app)).on); await until('its memory or its rest', async () => /Usa \d+ MB|En reposo/.test(await texts()));
+      await pick(app, 'Opciones de Control'); await until('options', async () => { const s = await app.state(); return s.tabs[s.active].title === 'Control page'; });
+      await app.send('do manage-extensions'); assert.equal((await app.state()).tabs.filter(t => t.url === 'bruma://extensions').length, 1, 'it goes back to the same tab');
+      await pick(app, 'Quitar Control'); assert.match((await dialog(app)).title, /Quitar «Control»/); await app.send('answer Quitar'); await until('empty', async () => /Todavía no tienes/.test(await texts()));
+    }),
+    check('its page does not show the name of what another one has in its place', async app => {
+      await app.send('do manage-extensions'); const texts = async () => (await app.send('inner')).texts.join('|');
+      await install(app, crx('1.0')); await until('1.0', async () => /Control\|1\.0/.test(await texts())); await app.send(`do install-extension ${crx('2.0')}`); await dialog(app); await app.send('answer Actualizar'); await until('2.0', async () => /Control\|2\.0/.test(await texts()));
+    }),
+    check('the button of all of them is there while there is one', async app => {
+      assert.deepEqual((await bar(app)).bar, []); await assert.rejects(app.send('do show-extensions'));
+      const { id } = await install(app, zip('1.0')); assert.deepEqual((await bar(app)).bar, ['Extensiones'], 'a new one waits in the panel');
+      await app.send('do show-extensions'); assert.deepEqual(buttons((await bar(app)).panel), ['Control', 'Fijar Control en la barra', 'Administrar extensiones']);
+      await app.send(`do toggle-extension ${id}`); const { bar: left, panel } = await bar(app); assert.deepEqual(left, ['Extensiones'], 'also while it is off'); assert.deepEqual(buttons(panel), ['Administrar extensiones']); assert.match(panel.texts[0], /desactivadas/);
+      await choose(app, 'Administrar extensiones'); assert.equal((await bar(app)).panel, null); assert.equal((await app.send('inner')).page, 'bruma://extensions');
+      await app.send(`do remove-extension ${id}`); await dialog(app); await app.send('answer Quitar'); await until('no button', async () => !(await bar(app)).bar.length);
+    }),
+    check('a pin gives it a button of its own, in the order of the person, also the next time', async (app, { again }) => {
+      for (const name of ['Uno', 'Dos', 'Tres']) await add(app, name); await app.send('do show-extensions');
+      await choose(app, 'Fijar Tres en la barra'); await choose(app, 'Fijar Uno en la barra'); let now = await bar(app); assert.deepEqual(now.bar, ['Tres', 'Uno', 'Extensiones']); assert.ok(buttons(now.panel).includes('Quitar Uno de la barra'), 'the panel stays, and has the way back');
+      await choose(app, 'Quitar Tres de la barra'); assert.deepEqual((await bar(app)).bar, ['Uno', 'Extensiones']); await choose(app, 'Fijar Tres en la barra'); await app.send('do show-extensions');
+      app = await again(); await app.loaded('http://a.test/'); await until('the same', async () => (await bar(app)).bar.join() === 'Uno,Tres,Extensiones');
+      const uno = (await app.state()).extensions[0].id; await app.send(`do remove-extension ${uno}`); await dialog(app); await app.send('answer Quitar'); await until('removed', async () => (await bar(app)).bar.join() === 'Tres,Extensiones');
+      await add(app, 'Uno'); assert.deepEqual((await bar(app)).bar, ['Tres', 'Extensiones'], 'one that comes back is a new one');
+    }, { profile: temporary('profile') }),
+    check('nobody loses a button that was there before the pins', async (app, { again, profile }) => {
+      for (const name of ['Uno', 'Dos']) await add(app, name); await app.kill(); const file = path.join(profile, 'settings.json'), kept = JSON.parse(fs.readFileSync(file)); assert.deepEqual(kept.pinned, []); delete kept.pinned; fs.writeFileSync(file, JSON.stringify(kept));
+      app = await again(); await app.loaded('http://a.test/'); await until('both', async () => (await bar(app)).bar.join() === 'Uno,Dos,Extensiones'); await add(app, 'Tres'); assert.deepEqual((await bar(app)).bar, ['Uno', 'Dos', 'Extensiones']);
+    }, { profile: temporary('profile') }),
+    check('its pop-up opens under its own button, or under the one of all', async app => {
+      const { id } = await install(app, zip('1.0')); const opened = () => until('pop-up', async () => (await bar(app)).popup); await app.send('do show-extensions'); await choose(app, 'Control');
+      assert.equal(await opened(), 'Extensiones'); assert.equal((await bar(app)).panel, null, 'the panel leaves its place'); await until('ready', async () => await popup(app, 'return document.body.innerText.trim()').catch(() => '') === 'hola');
+      await app.send(`do pin-extension ${id}`); assert.equal((await bar(app)).popup, null); await app.send(`do press-extension ${id}`); assert.equal(await opened(), 'Control');
+      await app.send('do show-extensions'); const now = await bar(app); assert.equal(now.popup, null, 'one at a time'); assert.ok(now.panel);
+      await app.send(`do press-extension ${id}`); assert.equal(await opened(), 'Control'); assert.equal((await bar(app)).panel, null, 'also when the button in the bar opens it');
+    }),
+    check('the panel shows its badge as it changes', async app => {
+      await install(app, make('Cuenta', ['tabs'], 'chrome.tabs.onCreated.addListener(() => chrome.action.setBadgeText({ text: "7" }));')); await app.send('do show-extensions'); const texts = async () => (await bar(app)).panel.texts;
+      assert.ok(!(await texts()).includes('7')); // WebKit loses an event that comes while the worker starts.
+      await until('badge', async () => { await app.send('do new-tab http://b.test/'); await sleep(500); return (await texts()).includes('7'); }); await app.send('do show-extensions'); await until('closed', async () => (await bar(app)).panel === null);
+    }),
+    check('in a private tab the button says that they do not work', async app => {
+      const { id } = await install(app, zip('1.0')); await app.send(`do pin-extension ${id}`); await app.send('do show-extensions'); assert.equal((await bar(app)).panel.controls[0].enabled, true);
+      await app.send('do new-private-tab'); const { bar: [, all], panel } = await bar(app); assert.match(all, /no funcionan en las pestañas privadas/); assert.match(panel.texts[0], /no funcionan en las pestañas privadas/); assert.equal(panel.controls.find(c => c.button === 'Control').enabled, false);
+      await app.send('do select-tab 0'); const now = await bar(app); assert.equal(now.bar[1], 'Extensiones'); assert.equal(now.panel.controls[0].enabled, true);
     }),
     check('refuses what is not an extension, and says so', async (app, { store }) => {
       const bad = path.join(work, 'bad'); fs.mkdirSync(bad); const make = script => execFileSync('python3', ['-I', '-c', `import zipfile,sys\n${script}`, bad]);

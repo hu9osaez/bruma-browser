@@ -221,8 +221,8 @@ static MENUS: &[(&str, &[Entry])] = &[
             Run("Instalar extensión…", NONE, "", Command::ChooseExtension),
             Run(
                 "Administrar extensiones",
-                NONE,
-                "",
+                CMD_OPTION,
+                "e",
                 Command::ManageExtensions,
             ),
         ],

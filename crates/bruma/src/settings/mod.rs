@@ -21,11 +21,11 @@ use bruma_core::tabs::memory::CHOICES;
 use self::start::Controls;
 use crate::browser::Browser;
 use crate::browser::command::Command;
-use crate::extensions::manager::List;
 use crate::page::tab::text;
 use crate::sites::panel::{small_text, state};
 use crate::sites::rules::{is_on, title};
 use crate::ui::button::{HandButton, HandPopUp};
+use crate::ui::layout::List;
 
 const SIZE: NSSize = NSSize::new(640.0, 560.0);
 const MARGIN: f64 = 20.0;

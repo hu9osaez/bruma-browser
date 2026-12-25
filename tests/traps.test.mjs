@@ -31,7 +31,7 @@ before(async () => {
   execFileSync('/usr/bin/openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', cert, '-days', '300', '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost'], { stdio: 'ignore' });
   router = https.createServer({ key: fs.readFileSync(key), cert: fs.readFileSync(cert) }, (q, s) => s.writeHead(200, { 'content-type': 'text/html' }).end('<title>Router</title><img src=/x>')).listen(0, 'localhost'); await once(router, 'listening');
   // Every site is the router for who goes through here, so nothing reaches the network.
-  way = http.createServer().on('connect', (q, from) => { const to = net.connect(q.url.endsWith(':443') ? router.address().port : server.port, 'localhost', () => { from.write('HTTP/1.1 200 OK\r\n\r\n'); from.pipe(to).pipe(from); }); for (const s of [from, to]) s.on('error', () => {}); }).listen(0, '127.0.0.1'); await once(way, 'listening');
+  way = http.createServer().on('connect', (q, from) => { const to = net.connect(q.url.endsWith(':443') ? router.address().port : server.port, 'localhost', () => { from.write('HTTP/1.1 200 OK\r\n\r\n'); from.pipe(to).pipe(from); }); for (const [one, other] of [[from, to], [to, from]]) one.on('error', () => {}).on('close', () => other.destroy()); }).listen(0, '127.0.0.1'); await once(way, 'listening');
   home = `https://localhost:${router.address().port}/`;
   pages['/opener'] = page('P', `let w; go.onclick = () => { w = window.open('${home}'); setInterval(() => w.location = 'bruma-certificate:', 200) }`);
 });

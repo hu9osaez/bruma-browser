@@ -6,6 +6,7 @@ use objc2_foundation::*;
 use objc2_web_kit::*;
 
 use bruma_core::address::Address;
+use bruma_core::address::inner::Inner;
 use bruma_core::article::Change;
 use bruma_core::lasting::Privacy;
 use bruma_core::settings::Settings;
@@ -253,7 +254,9 @@ impl Browser {
             Command::ActualSize => self.set_zoom(&page, 1.0),
             Command::ChooseExtension => self.choose_extension(),
             Command::InstallExtension(file) => self.install_extension(file)?,
-            Command::ManageExtensions => self.show_manager(),
+            Command::ManageExtensions => self.open_inner(Inner::Extensions),
+            Command::ShowExtensions => self.toggle_extensions_menu()?,
+            Command::PinExtension(id) => self.pin_extension(&id)?,
             Command::ToggleExtension(id) => self.toggle_extension(&id)?,
             Command::RemoveExtension(id) => self.ask_to_remove_extension(&id)?,
             Command::PressExtension(id) => self.press_extension(&id)?,

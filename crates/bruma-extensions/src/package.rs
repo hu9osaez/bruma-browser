@@ -18,6 +18,8 @@ const NOT_A_PACKAGE: &str = "El archivo no es una extensión de Chrome o está d
 const NO_ROOM: &str = "No se pudo guardar la extensión en el disco.";
 /// A name longer than this would fill the window.
 const LONGEST_NAME: usize = 75;
+/// Chrome does not take a longer one.
+const LONGEST_DESCRIPTION: usize = 132;
 const MOST_SITES: usize = 6;
 
 /// As Chrome writes it: 32 letters from `a` to `p`, one for each hexadecimal digit.
@@ -125,16 +127,8 @@ impl Package {
         };
         let default_locale = text("default_locale").unwrap_or_default();
         let default_name = translate(name, folder, default_locale).unwrap_or(name.into());
-        // `es-CL` can be in the folder `es_CL` or in `es`.
-        let wanted = languages.iter().flat_map(|language| {
-            let whole = language.replace('-', "_");
-            let short = whole.split('_').next().unwrap_or_default().to_string();
-            [whole, short]
-        });
-        let shown_name = wanted
-            .filter(|locale| is_locale(locale))
-            .find_map(|locale| translate(name, folder, &locale))
-            .unwrap_or_else(|| default_name.clone());
+        let shown_name = translate_for(languages, name, folder);
+        let shown_name = shown_name.unwrap_or_else(|| default_name.clone());
 
         let from_key = || Some(Id::from_hash_of(&decode_base64(text("key")?)?));
         let id = signed_id
@@ -156,8 +150,8 @@ impl Package {
         let offered = strings(offers).chain(files);
         Ok(Self {
             id,
-            name: one_line(&shown_name),
-            version: one_line(version),
+            name: one_line(&shown_name, LONGEST_NAME),
+            version: one_line(version, LONGEST_NAME),
             permissions,
             sites,
             icon: icon(&manifest["icons"]),
@@ -206,9 +200,9 @@ fn strings(list: &Value) -> impl Iterator<Item = String> {
     list.filter_map(|text| text.as_str().map(String::from))
 }
 
-fn one_line(text: &str) -> String {
+fn one_line(text: &str, longest: usize) -> String {
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    text.chars().take(LONGEST_NAME).collect()
+    text.chars().take(longest).collect()
 }
 
 /// Files that Windows editors made start with a byte order mark.
@@ -234,6 +228,27 @@ fn translate(text: &str, folder: &Path, locale: &str) -> Option<String> {
         .iter()
         .find(|(key, _)| key.eq_ignore_ascii_case(name))?;
     message["message"].as_str().map(String::from)
+}
+
+/// In the best of `languages` that has it. `es-CL` can be in the folder `es_CL` or in `es`.
+fn translate_for(languages: &[String], text: &str, folder: &Path) -> Option<String> {
+    let mut wanted = languages.iter().flat_map(|language| {
+        let whole = language.replace('-', "_");
+        let short = whole.split('_').next().unwrap_or_default().to_string();
+        [whole, short]
+    });
+    wanted.find_map(|locale| translate(text, folder, &locale))
+}
+
+/// What the extension of that folder says about itself, in one line.
+pub fn description(folder: &Path, languages: &[String]) -> Option<String> {
+    let manifest = read_json(&folder.join(MANIFEST))?;
+    let text = manifest["description"].as_str()?;
+    let shown = translate_for(languages, text, folder)
+        .or_else(|| translate(text, folder, manifest["default_locale"].as_str()?))
+        .or_else(|| (!text.starts_with("__MSG_")).then(|| text.into()))?;
+    let line = one_line(&shown, LONGEST_DESCRIPTION);
+    (!line.is_empty()).then_some(line)
 }
 
 fn decode_base64(text: &str) -> Option<Vec<u8>> {
@@ -555,8 +570,17 @@ const MEANINGS: &[(&str, Meaning)] = &[
     ),
 ];
 
-/// What these permissions and sites let an extension do, in plain Spanish.
+/// What these permissions and sites will let an extension do, in plain Spanish.
 pub fn explain(permissions: &[String], sites: &[String]) -> String {
+    tell("Podrá", permissions, sites)
+}
+
+/// The same for one that has them.
+pub fn explain_granted(permissions: &[String], sites: &[String]) -> String {
+    tell("Puede", permissions, sites)
+}
+
+fn tell(verb: &str, permissions: &[String], sites: &[String]) -> String {
     let sites = name_sites(sites).map(|sites| format!("Leer y cambiar lo que ves en {sites}"));
     let (mut can, mut missing) = (Vec::from_iter(sites), Vec::new());
     for permission in permissions {
@@ -573,7 +597,7 @@ pub fn explain(permissions: &[String], sites: &[String]) -> String {
     let mut text = if can.is_empty() {
         "No pide acceso a tus páginas ni a tus datos.".into()
     } else {
-        format!("Podrá:\n• {}", can.join("\n• "))
+        format!("{verb}:\n• {}", can.join("\n• "))
     };
     if !missing.is_empty() {
         text += "\n\nTambién pide algo que Bruma todavía no ofrece: ";
@@ -673,6 +697,39 @@ mod tests {
         assert_eq!(default.id, spanish.id);
         // printf Control | shasum -a 256 | head -c 32 | tr 0-9a-f a-p
         assert_eq!(default.id.as_str(), "dcnhoicaicehjlimlfegbihppakpbboe");
+    }
+
+    #[test]
+    fn describes_itself_in_the_language_of_the_person() {
+        let described = |text: &str, languages: &[&str]| {
+            let manifest = format!(r#"{{ "default_locale": "en", "description": "{text}" }}"#);
+            let folder = Folder::new(
+                "description",
+                &[
+                    ("manifest.json", &manifest),
+                    (
+                        "_locales/en/messages.json",
+                        r#"{ "what": { "message": "Blocks  ads" } }"#,
+                    ),
+                    (
+                        "_locales/es/messages.json",
+                        r#"{ "what": { "message": "Bloquea anuncios" } }"#,
+                    ),
+                ],
+            );
+            description(&folder.0.join("in"), &list(languages))
+        };
+        assert_eq!(
+            described("__MSG_what__", &["es-CL"]).as_deref(),
+            Some("Bloquea anuncios")
+        );
+        assert_eq!(
+            described("__MSG_what__", &["fr"]).as_deref(),
+            Some("Blocks ads")
+        );
+        assert_eq!(described("Plain", &["es"]).as_deref(), Some("Plain"));
+        assert_eq!(described("__MSG_other__", &["es"]), None);
+        assert_eq!(described(" ", &["es"]), None);
     }
 
     #[test]
@@ -923,6 +980,10 @@ mod tests {
         assert_eq!(
             explain(&[], &[]),
             "No pide acceso a tus páginas ni a tus datos."
+        );
+        assert_eq!(
+            explain_granted(&list(&["tabs"]), &[]),
+            "Puede:\n• Ver el título y la dirección de tus pestañas"
         );
     }
 

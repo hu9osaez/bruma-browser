@@ -37,6 +37,7 @@ use crate::extensions;
 use crate::page::find::Finder;
 use crate::page::tab::Page;
 use crate::sites::blocker::{Source, Status};
+use crate::window::bar::BarButton;
 use crate::window::suggestions::Suggested;
 
 /// What `--automation` takes.
@@ -209,6 +210,7 @@ fn answer_line(browser: &Browser, line: &str, reply: mpsc::Sender<Value>) {
                 Err(error) => json!({ "error": error }),
             }
         }
+        Ok(Request::ExtensionsMenu(name)) => extensions_menu(browser, name.as_deref()),
         Ok(Request::Bookmarks(text)) => bookmarks::answer(browser, &text),
         Ok(Request::SiteData) => {
             return browser.find_data_sites(move |sites| {
@@ -586,6 +588,31 @@ fn state(browser: &Browser) -> Value {
         "covered": browser.window().attachedSheet().is_some(),
         "finding": browser.used_finder().is_some_and(Finder::is_open),
         "foundNothing": browser.used_finder().is_some_and(Finder::found_nothing),
+    })
+}
+
+/// `panel` is null while it is closed, and `popup` says at which button the pop-up of an extension points.
+fn extensions_menu(browser: &Browser, press: Option<&str>) -> Value {
+    if let Some(name) = press {
+        let panel = browser.open_in_bar().0;
+        let done = panel
+            .ok_or("the panel is closed")
+            .and_then(|panel| inner::press_in(&panel, name));
+        if let Err(error) = done {
+            return json!({ "error": error });
+        }
+    }
+    let label = |button: &BarButton| button.accessibilityLabel().map(|it| it.to_string());
+    let (panel, popup) = browser.open_in_bar();
+    let buttons = browser.extension_buttons();
+    let buttons = buttons.iter().filter(|button| button.window().is_some());
+    json!({
+        "bar": buttons.map(|button| label(button)).collect::<Value>(),
+        "popup": popup.and_then(|button| label(&button)),
+        "panel": panel.map(|panel| {
+            let (texts, controls) = inner::look(&panel);
+            json!({ "texts": texts, "controls": controls })
+        }),
     })
 }
 
