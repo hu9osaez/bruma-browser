@@ -264,9 +264,12 @@ pub enum Outcome {
         is_cut: bool,
         /// How many have an address that is not a page.
         skipped: usize,
+        /// Whether one of the files of the browser could not be read.
+        is_partial: bool,
     },
     Empty {
         skipped: usize,
+        is_partial: bool,
     },
     Unread(Unread),
 }
@@ -299,6 +302,7 @@ fn line(name: &str, outcome: Outcome) -> String {
             put,
             is_cut,
             skipped,
+            is_partial,
         } => {
             let new: String = match (put.added, put.repeated) {
                 (0, _) => "ya tenías todos sus marcadores".into(),
@@ -317,9 +321,17 @@ fn line(name: &str, outcome: Outcome) -> String {
                 1 => ". Uno quedó fuera porque su dirección no es una página".into(),
                 _ => format!(". {skipped} quedaron fuera porque sus direcciones no son páginas"),
             };
-            new + cut + &skipped
+            let partial = if is_partial {
+                ". Uno de sus archivos está dañado, y lo que tenía quedó fuera"
+            } else {
+                ""
+            };
+            new + cut + &skipped + partial
         }
-        Outcome::Empty { skipped: 0 } => "no tiene marcadores".into(),
+        Outcome::Empty {
+            is_partial: true, ..
+        } => "uno de sus archivos está dañado, y en el otro no hay marcadores".into(),
+        Outcome::Empty { skipped: 0, .. } => "no tiene marcadores".into(),
         Outcome::Empty { .. } => "ninguno de sus marcadores es una página".into(),
         Outcome::Unread(Unread::Closed) => "macOS no deja que Bruma los lea".into(),
         Outcome::Unread(Unread::Strange) => {
@@ -532,6 +544,7 @@ mod tests {
             },
             is_cut: false,
             skipped: 0,
+            is_partial: false,
         };
         let said = |all: &[(&str, Outcome)]| {
             let all = all
@@ -547,7 +560,13 @@ mod tests {
             (
                 vec![
                     ("Arc", done(3, 2, Place::Folder)),
-                    ("Edge", Outcome::Empty { skipped: 0 }),
+                    (
+                        "Edge",
+                        Outcome::Empty {
+                            skipped: 0,
+                            is_partial: false,
+                        },
+                    ),
                 ],
                 "Arc: 3 nuevos y 2 que ya tenías.\nEdge: no tiene marcadores.\nEstán en la carpeta «Importado de Arc», dentro de «Otros marcadores».",
             ),
@@ -563,7 +582,13 @@ mod tests {
                 "Arc: llegó 1 marcador.\nEdge: llegaron 2 marcadores.\nCada navegador tiene su carpeta dentro de «Otros marcadores».",
             ),
             (
-                vec![("Arc", Outcome::Empty { skipped: 3 })],
+                vec![(
+                    "Arc",
+                    Outcome::Empty {
+                        skipped: 3,
+                        is_partial: false,
+                    },
+                )],
                 "Arc: ninguno de sus marcadores es una página.",
             ),
             (
@@ -577,9 +602,20 @@ mod tests {
                         },
                         is_cut: false,
                         skipped: 2,
+                        is_partial: true,
                     },
                 )],
-                "Arc: llegó 1 marcador. 2 quedaron fuera porque sus direcciones no son páginas.\nConservan las carpetas que tenían.",
+                "Arc: llegó 1 marcador. 2 quedaron fuera porque sus direcciones no son páginas. Uno de sus archivos está dañado, y lo que tenía quedó fuera.\nConservan las carpetas que tenían.",
+            ),
+            (
+                vec![(
+                    "Chrome",
+                    Outcome::Empty {
+                        skipped: 0,
+                        is_partial: true,
+                    },
+                )],
+                "Chrome: uno de sus archivos está dañado, y en el otro no hay marcadores.",
             ),
             (
                 vec![("Safari", Outcome::Unread(Unread::Closed))],

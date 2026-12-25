@@ -25,6 +25,8 @@ pub struct Imported {
     pub skipped: usize,
     /// Whether there was more than what a person can have, and it was left out.
     pub is_cut: bool,
+    /// Whether one of the files of the other browser could not be read, and what it had is not here.
+    pub is_partial: bool,
 }
 
 /// A folder that is still open.

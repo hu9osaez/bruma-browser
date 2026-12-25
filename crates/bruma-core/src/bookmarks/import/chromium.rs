@@ -41,13 +41,15 @@ pub(super) fn is_name(folder: &str) -> bool {
 pub(super) fn read(files: &[Vec<u8>]) -> Option<Imported> {
     let mut gathering = Gathering::new();
     let (mut bar, mut other, mut phone) = (Vec::new(), Vec::new(), Vec::new());
-    let mut is_one = false;
+    let (mut is_one, mut is_partial) = (false, false);
     for file in files {
-        let Some(value) = json(file) else {
-            continue;
-        };
+        let value = json(file).unwrap_or_default();
         let roots = &value["roots"];
-        is_one |= roots.is_object();
+        if !roots.is_object() {
+            is_partial = true;
+            continue;
+        }
+        is_one = true;
         for (root, all) in [
             ("bookmark_bar", &mut bar),
             ("other", &mut other),
@@ -68,6 +70,7 @@ pub(super) fn read(files: &[Vec<u8>]) -> Option<Imported> {
     is_one.then_some(Imported {
         bar,
         other,
+        is_partial,
         ..gathering.all
     })
 }
@@ -145,9 +148,25 @@ mod tests {
     fn the_file_of_the_account_adds_what_the_other_one_has_not() {
         let own = file(json!([page("a")]), json!([]), json!([]));
         let account = file(json!([page("a"), page("b")]), json!([page("c")]), json!([]));
-        let read = read(&[own, b"{ half".to_vec(), account]).unwrap();
+        let read = read(&[own, account]).unwrap();
+        assert!(!read.is_partial);
         assert_eq!(drawn(&read.bar), "a <https://a.test/>, b <https://b.test/>");
         assert_eq!(drawn(&read.other), "c <https://c.test/>");
+    }
+
+    #[test]
+    fn says_when_only_one_of_its_two_files_is_good() {
+        let good = || file(json!([page("a")]), json!([]), json!([]));
+        let broken = || b"{ half".to_vec();
+        for files in [
+            [broken(), good()],
+            [good(), broken()],
+            [b"{}".to_vec(), good()],
+        ] {
+            let read = read(&files).unwrap();
+            assert_eq!((read.pages, read.is_partial), (1, true));
+        }
+        assert_eq!(read(&[broken(), broken()]), None);
     }
 
     #[test]

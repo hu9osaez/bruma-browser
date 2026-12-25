@@ -94,11 +94,15 @@ impl Browser {
                 bar,
                 other,
                 skipped,
+                is_partial,
                 ..
-            }) if bar.is_empty() && other.is_empty() => Outcome::Empty { skipped },
+            }) if bar.is_empty() && other.is_empty() => Outcome::Empty {
+                skipped,
+                is_partial,
+            },
             Ok(imported) => {
                 let (has_bar, is_cut) = (!imported.bar.is_empty(), imported.is_cut);
-                let skipped = imported.skipped;
+                let (skipped, is_partial) = (imported.skipped, imported.is_partial);
                 let mut done = None;
                 kept.change(|tree| {
                     let put = import::put(imported, &source.label, is_alone, tree);
@@ -111,6 +115,7 @@ impl Browser {
                     put,
                     is_cut,
                     skipped,
+                    is_partial,
                 }
             }
             Err(unread) => Outcome::Unread(unread),
