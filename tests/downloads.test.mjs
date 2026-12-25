@@ -1,0 +1,156 @@
+// What happens to the files that a person downloads. Needs bench/setup.sh and bundle.sh. Run: node --test 'tests/*.test.mjs'
+import { test, before, after } from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs'; import path from 'node:path'; import { execFileSync } from 'node:child_process';
+import { launch, sleep, temporary, until } from '../bench/app.mjs'; import { listen } from '../bench/server.mjs';
+
+process.env.CFFIXED_USER_HOME = temporary('home');
+const big = Buffer.alloc(2_000_000, 'Bruma downloads this. ');
+const pdf = Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R>>\n');
+const links = [
+  '<a id=file href=/a.zip>file</a>', '<a id=attached href=/attached>attached</a>', '<a id=named download="named.txt" href=/plain>named</a>', '<a id=data download="data.txt" href="data:text/plain,some%20data">data</a>', '<a id=blob>blob</a>',
+  '<a id=blank target=_blank href=/a.zip>blank</a>', '<a id=missing download href=/missing.zip>missing</a>', '<a id=plain href=/plain>plain</a>',
+].join('<br>');
+const pages = {
+  '/links': `<title>Links</title>${links}<script>blob.href = URL.createObjectURL(new Blob(['a blob'])); blob.download = 'blob.txt'</script>`,
+  '/other': '<title>Other</title>other',
+  '/many': `<title>Many</title><button id=go>go</button><script>let n = 0; go.onclick = () => { const t = setInterval(() => { const a = document.createElement('a'); a.download = 'many' + ++n + '.txt'; a.href = 'data:text/plain,' + n; a.click(); if (n % 4 === 0) clearInterval(t); }, 300) }</script>`,
+  '/buy': '<title>Buy</title><form id=f method=post action=/bought></form>',
+};
+const served = { '/plain': ['text/plain', 'plain text'], '/a.zip': ['application/zip', 'a zip'], '/doc.pdf': ['application/pdf', pdf] };
+let server; const posts = {}; const held = [], ranges = [];
+before(async () => {
+  server = await listen((q, s) => {
+    const url = new URL(q.url, 'http://x'), attached = name => ({ 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename="${name}"` });
+    if (q.method === 'POST') { posts[q.url] = (posts[q.url] ?? 0) + 1; if (q.url === '/receipt') return s.writeHead(500, attached('receipt.zip')).end(); return q.url === '/ticket' ? s.writeHead(200, { 'content-type': 'application/pdf' }).end(pdf) : s.writeHead(200, { 'content-type': 'text/html' }).end('<title>Bought</title>thanks'); }
+    if (pages[url.pathname]) return s.writeHead(200, { 'content-type': 'text/html' }).end(pages[url.pathname]);
+    if (served[url.pathname]) return s.writeHead(200, { 'content-type': served[url.pathname][0] }).end(served[url.pathname][1]);
+    if (url.pathname === '/attached') return s.writeHead(200, { ...attached('attached.txt'), 'content-type': 'text/plain' }).end('attached text');
+    if (url.pathname === '/called') return s.writeHead(200, { 'content-type': 'application/zip', 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(url.searchParams.get('name'))}` }).end('called');
+    // The first half comes at once. The rest waits for `release`, or never comes from a server that dies.
+    if (['/slow', '/plainslow', '/dies'].includes(url.pathname)) {
+      const from = +(q.headers.range?.match(/bytes=(\d+)-/)?.[1] ?? 0), resumes = url.pathname !== '/plainslow'; if (from) ranges.push(from);
+      const headers = { ...attached('big.bin'), ...resumes && { 'accept-ranges': 'bytes', etag: '"one"' } };
+      if (from && resumes) return s.writeHead(206, { ...headers, 'content-length': big.length - from, 'content-range': `bytes ${from}-${big.length - 1}/${big.length}` }).end(big.subarray(from));
+      s.writeHead(200, { ...headers, 'content-length': big.length }).write(big.subarray(0, 1_000_000));
+      if (url.pathname === '/dies') return setTimeout(() => s.destroy(), 300);
+      return held.push({ run: url.searchParams.get('run'), end: () => s.end(big.subarray(1_000_000)) });
+    }
+    s.writeHead(404, { 'content-type': 'text/html' }).end('<title>No</title>no');
+  });
+});
+after(() => server.close());
+const at = p => `http://localhost:${server.port}${p}`;
+/** Sends the form to `p`, and says how many times it was sent. */
+const submit = async (app, p) => { await app.send(`do go ${at('/buy')}`); await app.loaded(at('/buy')); await app.js(`f.action = '${p}'; f.submit(); 0`); await app.loaded(at(p)); return posts[p]; };
+
+test('Downloads', { concurrency: 4 }, async t => {
+  const check = (name, first, body, config = {}) => t.test(name, async () => {
+    const profile = temporary('profile'), folder = path.join(profile, 'Downloads'), app = await launch({ profile, ...config }, at(first));
+    /** The address of a download that waits half way for `release`. */
+    const slow = at(`/slow?run=${profile}`), release = () => held.filter(one => one.run === profile).forEach(one => one.end());
+    const files = () => fs.existsSync(folder) ? fs.readdirSync(folder).sort() : [], read = name => fs.readFileSync(path.join(folder, name));
+    /** Waits until the newest downloads are in these states, and gives them. */
+    const are = (...states) => until(`downloads ${states}`, async () => { const d = (await app.state()).downloads; return d.length === states.length && d.every((one, i) => one.state === states[i]) && d; })
+      .catch(async e => { throw Error(`${e.message}, and they are ${JSON.stringify((await app.state()).downloads)}`); });
+    /** Waits until half of the newest one is there. */
+    const half = () => until('half a file', async () => (await app.state()).downloads[0]?.received >= 1_000_000);
+    try { await app.loaded(at(first)); await body({ app, folder, files, read, are, half, slow, release }); } finally { await app.kill(); }
+  });
+  const slowly = [
+    check('while it runs only an unfinished file is there; cancelled it goes away, and it continues where it was', '/links', async ({ app, files, read, are, half, slow }) => {
+      await app.send(`do go ${slow}`); await half(); assert.deepEqual(files(), ['big.bin.download']); const [{ id, total }] = await are('running'); assert.equal(total, big.length);
+      await app.send(`do cancel-download ${id}`); const [stopped] = await are('cancelled'); assert.equal(stopped.line, 'Cancelada'); assert.deepEqual(files(), []);
+      const before = ranges.length; await app.send(`do resume-download ${id}`); await are('done'); assert.deepEqual(files(), ['big.bin']); assert.ok(read('big.bin').equals(big)); assert.ok(ranges.length > before);
+    }),
+    check('a server without ranges starts again', '/links', async ({ app, files, read, are, half, slow, release }) => {
+      await app.send(`do go ${slow.replace('slow', 'plainslow')}`); await half(); const [{ id }] = await are('running');
+      await app.send(`do cancel-download ${id}`); await are('cancelled'); assert.deepEqual(files(), []);
+      await app.send(`do resume-download ${id}`); await until('half again', () => files()[0] === 'big.bin.download'); await half(); release(); await are('done'); assert.deepEqual(files(), ['big.bin']); assert.ok(read('big.bin').equals(big));
+    }),
+    check('a server that dies half way says so, and the download can continue', '/links', async ({ app, files, read, are }) => {
+      await app.send(`do go ${at('/dies')}`); const [one] = await are('failed'); assert.equal(one.line, 'Se cortó la conexión'); assert.deepEqual(files(), []);
+      await app.send(`do resume-download ${one.id}`); await are('done'); assert.ok(read('big.bin').equals(big));
+    }),
+    check('closing the tab of a download does not break it', '/links', async ({ app, read, are, half, slow, release }) => {
+      await app.send(`do new-tab ${at('/links')}`); await app.loaded(at('/links')); await app.send(`do go ${slow}`); await half();
+      await app.send('do close-tab'); await sleep(500); release(); await are('done'); assert.ok(read('big.bin').equals(big));
+    }),
+    check('a tab that sleeps does not break its download', '/links', async ({ app, read, are, half, slow, release }) => {
+      await app.send(`do go ${slow}`); await half(); await app.send(`do new-tab ${at('/other')}`); await app.loaded(at('/other'));
+      await until('sleep', async () => (await app.state()).tabs[0].asleep); await sleep(500); release(); await are('done'); assert.ok(read('big.bin').equals(big));
+    }, { memory: { awake: 0, idle_ms: 300 } }),
+    check('closing Bruma in the middle asks first, and leaves no unfinished file', '/links', async ({ app, files, half, slow }) => {
+      await app.send(`do go ${slow}`); await half(); await app.send('do close-tab');
+      const { dialog, tabs } = await app.state(); assert.equal(dialog.title, 'Hay una descarga en curso. ¿Salir igual?'); assert.equal(tabs.length, 1);
+      await app.send('answer Cancelar'); assert.equal((await app.state()).downloads[0].state, 'running'); assert.deepEqual(files(), ['big.bin.download']);
+      await app.send('do close-tab'); await app.send('answer Salir').catch(() => {}); assert.equal(await app.exited, 0); assert.deepEqual(files(), []);
+    }),
+    check('an automated run ends without a question, and leaves no unfinished file', '/links', async ({ app, files, half, slow }) => {
+      await app.send(`do go ${slow}`); await half(); await app.quit(); assert.deepEqual(files(), []);
+    }),
+  ];
+  await Promise.all(slowly);
+  await Promise.all([
+    check('files, attachments and links with a name end in the folder, and the page stays', '/links', async ({ app, files, read, are }) => {
+      const wanted = { file: ['a.zip', 'a zip'], attached: ['attached.txt', 'attached text'], named: ['named.txt', 'plain text'], data: ['data.txt', 'some data'], blob: ['blob.txt', 'a blob'] }, done = [];
+      for (const [id, [name, text]] of Object.entries(wanted)) { await app.click(`#${id}`); done.push('done'); const [one] = await are(...done); assert.equal(one.name, name); assert.equal(read(name).toString(), text); }
+      assert.equal(files().length, 5); const { tabs, address, dialog } = await app.state(); assert.deepEqual([tabs.length, tabs[0].title, address, dialog], [1, 'Links', at('/links'), null]);
+    }),
+    check('a file never takes the place of another', '/links', async ({ app, folder, files, read, are }) => {
+      fs.mkdirSync(folder, { recursive: true }); fs.writeFileSync(path.join(folder, 'a.zip'), 'mine');
+      await app.click('#file'); await are('done'); await app.click('#file'); await are('done', 'done');
+      assert.deepEqual(files(), ['a (1).zip', 'a (2).zip', 'a.zip']); assert.equal(read('a.zip').toString(), 'mine');
+    }),
+    check('two files with the same name can come at once, and one that appears meanwhile stays', '/links', async ({ app, folder, files, read, are, half, slow, release }) => {
+      await app.send(`do go ${slow}`); await half(); await app.send(`do go ${slow}`); await are('running', 'running'); await half(); assert.deepEqual(files(), ['big (1).bin.download', 'big.bin.download']);
+      fs.writeFileSync(path.join(folder, 'big.bin'), 'mine'); release(); await are('done', 'done');
+      assert.deepEqual(files(), ['big (1).bin', 'big (2).bin', 'big.bin']); assert.equal(read('big.bin').toString(), 'mine'); for (const n of [1, 2]) assert.ok(read(`big (${n}).bin`).equals(big));
+    }),
+    check('a server cannot choose a name that hides, leaves the folder or does not fit', '/links', async ({ app, folder, files, are }) => {
+      const done = []; for (const name of ['.hidden.zip', '../../up.zip', 'x'.repeat(300) + '.zip']) { await app.send(`do go ${at(`/called?name=${encodeURIComponent(name)}`)}`); done.push('done'); await are(...done); }
+      const names = files(); assert.equal(names.length, 3); assert.ok(names.every(n => !n.startsWith('.') && n.endsWith('.zip')), names.join()); assert.deepEqual(fs.readdirSync(path.dirname(folder)).filter(n => n.includes('up')), []);
+    }),
+    check('macOS knows that the file comes from the web, and from where', '/links', async ({ app, folder, are }) => {
+      await app.click('#file'); await are('done');
+      const file = path.join(folder, 'a.zip'), url = `$.NSURL.fileURLWithPath(${JSON.stringify(file)})`;
+      const code = `ObjC.import('Foundation'); const v = Ref(); ${url}.getResourceValueForKeyError(v, $.NSURLQuarantinePropertiesKey, null); ['Type', 'AgentName'].map(k => v[0].objectForKey('LSQuarantine' + k).js).join(' ')`;
+      assert.equal(execFileSync('osascript', ['-l', 'JavaScript', '-e', code]).toString().trim(), 'LSQuarantineTypeWebDownload Bruma');
+      const hex = execFileSync('xattr', ['-px', 'com.apple.metadata:kMDItemWhereFroms', file]).toString().replace(/\s/g, '');
+      assert.deepEqual(JSON.parse(execFileSync('plutil', ['-convert', 'json', '-o', '-', '-'], { input: Buffer.from(hex, 'hex') })), [at('/a.zip'), at('/links')]);
+    }),
+    check('a page that downloads on its own has to ask once, and a no is for all', '/many', async ({ app, files, are }) => {
+      const asked = () => until('question', async () => (await app.state()).dialog);
+      await app.click('#go'); const dialog = await asked(); assert.equal(dialog.title, `¿Permitir que localhost:${server.port} descargue más archivos?`);
+      await sleep(700); await app.send('answer Cancelar'); await sleep(300); assert.equal((await app.state()).dialog, null); await are('done'); assert.deepEqual(files(), ['many1.txt']);
+      await app.click('#go'); await asked(); await sleep(700); await app.send('answer Permitir'); await are('done', 'done', 'done', 'done', 'done'); assert.deepEqual(files(), ['many1.txt', 'many5.txt', 'many6.txt', 'many7.txt', 'many8.txt']);
+    }),
+    check('a tab that only opened for a file goes away, and the page that opened it is in front', '/links', async ({ app, are }) => {
+      await app.send(`do new-tab ${at('/other')}`); await app.loaded(at('/other')); await app.send('do select-tab 0');
+      await app.click('#blank'); await are('done'); const { tabs, active } = await app.state(); assert.deepEqual(tabs.map(t => t.title), ['Links', 'Other']); assert.equal(active, 0);
+    }),
+    check('an error of the server is not a file', '/links', async ({ app, files, are }) => {
+      await app.click('#missing'); const [one] = await are('failed'); assert.equal(one.line, 'El archivo ya no está en el servidor'); assert.deepEqual(files(), []);
+    }),
+    check('a PDF is saved as it is', '/doc.pdf', async ({ app, files, read, are }) => {
+      await app.send('do save-page'); await are('done'); assert.deepEqual(files(), ['doc.pdf']); assert.ok(read('doc.pdf').equals(pdf));
+    }),
+    check('the answer to a form is saved without sending it again', '/buy', async ({ app, files, read, are }) => {
+      const sent = await submit(app, '/bought'); await app.send('do save-page'); await are('done'); assert.deepEqual(files(), ['bought.html']); assert.match(read('bought.html').toString(), /thanks/); assert.equal(posts['/bought'], sent);
+      const again = await submit(app, '/ticket'); await app.send('do save-page'); await until('explanation', async () => (await app.state()).dialog?.title === 'No se puede guardar esta página'); assert.equal(posts['/ticket'], again);
+    }),
+    check('a failed file that a form asked for does not send the form again', '/buy', async ({ app, are }) => {
+      await app.js("f.action = '/receipt'; f.submit(); 0"); const [one] = await are('failed'); await assert.rejects(app.send(`do resume-download ${one.id}`), /cannot go on/); await are('failed'); assert.equal(posts['/receipt'], 1);
+    }),
+    check('the list forgets what ended, and the files stay', '/links', async ({ app, files, are }) => {
+      await app.click('#file'); await are('done'); await app.send('do clear-downloads'); await are(); assert.deepEqual(files(), ['a.zip']);
+    }),
+  ]);
+  // WebKit only makes the buttons of a PDF in a window that is on the screen, so no other one may be there.
+  await check('the button of a PDF saves it, also when it is the answer to a form', '/buy', async ({ app, files, read, are }) => {
+    await app.send('do show-downloads'); await app.send('do show-downloads'); const sent = await submit(app, '/ticket'); await sleep(500);
+    const [w, h] = (await app.js('innerWidth + " " + innerHeight')).split(' '); await until('the button', async () => { await app.send(`click ${w / 2 + 70} ${h - 71}`); await sleep(300); return files().length; });
+    assert.ok(read('ticket.pdf').equals(pdf)); assert.equal(posts['/ticket'], sent);
+  });
+  await t.test('without a profile an automated run downloads nothing', async () => {
+    const app = await launch({}, at('/links')); try { await app.loaded(at('/links')); await app.click('#file'); await sleep(1000); const s = await app.state(); assert.deepEqual([s.downloads, s.tabs[0].title], [[], 'Links']); } finally { await app.kill(); }
+  });
+});
