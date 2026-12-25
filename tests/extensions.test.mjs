@@ -182,6 +182,12 @@ test('Extensions', { concurrency: 3 }, async t => {
       await app.send('do clear-data'); await until('nothing', async () => !(await sites()).length); await app.send('close-popup'); await visit(app, 'a.test'); assert.equal(await app.js('localStorage.getItem("mark") + document.cookie'), 'null');
       await press(app, id); assert.equal(await popup(app, databases), 'notes'); assert.equal(await popup(app, 'return localStorage.getItem("mark")'), 'kept');
     }, { keeps_data: true }),
+    check('removing one deletes what its pages kept too, and installing it again starts from nothing', async app => {
+      const kept = 'return localStorage.getItem("mark") + " " + (await indexedDB.databases()).length';
+      const { id } = await install(app, zip('1.0')); await press(app, id); await popup(app, 'await new Promise(ok => { const q = indexedDB.open("notes"); q.onsuccess = () => { q.result.close(); ok(); }; }); localStorage.setItem("mark", "kept"); return 1');
+      assert.equal(await popup(app, kept), 'kept 1'); await app.send('close-popup'); await app.send(`do remove-extension ${id}`); await dialog(app); await app.send('answer Quitar'); await until('removed', async () => !(await app.state()).extensions.length);
+      await sleep(1500); await install(app, zip('1.0')); await press(app, id); assert.equal(await popup(app, kept), 'null 0');
+    }, { keeps_data: true }),
     check('the data that a site wrote just before the person deletes it goes away too', async app => {
       const left = [];
       for (let i = 0; i < 4; i++) { await visit(app, 'a.test'); await app.js('localStorage.setItem("mark", "gone"); document.cookie = "a=1; max-age=999"; 0'); await app.send('do clear-data'); await sleep(2500); left.push(...(await app.send('site-data')).sites); }

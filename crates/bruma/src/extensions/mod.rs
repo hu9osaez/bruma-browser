@@ -1,6 +1,7 @@
 //! Chrome extensions: what is installed, the WebKit controller that runs it, and what a person can do with it.
 
 pub mod bridge;
+mod leftovers;
 pub mod menu;
 pub mod notices;
 pub mod offscreen;
@@ -361,9 +362,9 @@ impl Extensions {
     /// Removes what WebKit keeps for an extension that is not loaded.
     fn remove_data(&self, id: &Id) {
         let mtm = self.window.mtm();
-        let id = NSString::from_str(id.as_str());
+        let wanted = NSString::from_str(id.as_str());
         let types = unsafe { WKWebExtensionController::allExtensionDataTypes(mtm) };
-        let (controller, wanted, all) = (self.controller.clone(), id.clone(), types.clone());
+        let (controller, all) = (self.controller.clone(), types.clone());
         let found = RcBlock::new(move |records: std::ptr::NonNull<NSArray<_>>| {
             // SAFETY: WebKit passes a valid array.
             let records: &NSArray<WKWebExtensionDataRecord> = unsafe { records.as_ref() };
@@ -382,22 +383,9 @@ impl Extensions {
         }
 
         let store = unsafe { self.controller.configuration().defaultWebsiteDataStore() };
-        let Some(store) = store else { return };
-        let types = unsafe { WKWebsiteDataStore::allWebsiteDataTypes(mtm) };
-        let (kept_by, all) = (store.clone(), types.clone());
-        let found = RcBlock::new(move |records: std::ptr::NonNull<NSArray<_>>| {
-            // SAFETY: WebKit passes a valid array.
-            let records: &NSArray<WKWebsiteDataRecord> = unsafe { records.as_ref() };
-            let own = records
-                .iter()
-                .filter(|record| unsafe { record.displayName() } == id);
-            let own: Retained<NSArray<_>> = own.collect();
-            let done = RcBlock::new(|| ());
-            unsafe {
-                kept_by.removeDataOfTypes_forDataRecords_completionHandler(&types, &own, &done);
-            }
-        });
-        unsafe { store.fetchDataRecordsOfTypes_completionHandler(&all, &found) };
+        if let Some(store) = store {
+            leftovers::delete(id, &store, mtm);
+        }
     }
 }
 
