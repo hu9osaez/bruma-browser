@@ -26,6 +26,7 @@ use crate::blocker::{self, Blocker, Source, Status};
 use crate::command::Command;
 use crate::dialogs::{Question, site};
 use crate::extensions::Extensions;
+use crate::find::{Finder, Step};
 use crate::manager::Manager;
 use crate::memory::Policy;
 use crate::package::Id;
@@ -89,6 +90,7 @@ pub struct Ivars {
     items: Vec<Retained<NSToolbarItem>>,
     address: Retained<AddressField>,
     progress: Retained<NSBox>,
+    finder: Retained<Finder>,
     strip: Retained<Strip>,
     strip_holder: Retained<NSTitlebarAccessoryViewController>,
     /// Every page of the web starts from it. WebKit makes its own copy.
@@ -164,6 +166,16 @@ define_class!(
         #[unsafe(method(observeValueForKeyPath:ofObject:change:context:))]
         fn page_changed(&self, _key: *mut NSString, _page: *mut AnyObject, _change: *mut AnyObject, _context: *mut c_void) {
             self.sync();
+        }
+    }
+
+    unsafe impl NSApplicationDelegate for Browser {
+        /// Links from other apps.
+        #[unsafe(method(application:openURLs:))]
+        fn open_links(&self, _app: &NSApplication, urls: &NSArray<NSURL>) {
+            self.open_from_outside(urls.to_vec());
+            // It may be minimized.
+            self.window().makeKeyAndOrderFront(None);
         }
     }
 
@@ -375,6 +387,7 @@ impl Browser {
         let window = new_window(mtm);
         let content = window.contentView().expect("a window has a content view");
         let progress = new_progress(&content, mtm);
+        let finder = Finder::new(&content);
         let address = AddressField::new(mtm);
         let strip = Strip::new(mtm);
         let strip_holder = NSTitlebarAccessoryViewController::new(mtm);
@@ -386,6 +399,7 @@ impl Browser {
             window,
             address,
             progress,
+            finder,
             strip,
             strip_holder,
             configuration,
@@ -409,9 +423,10 @@ impl Browser {
         let urls = addresses
             .into_iter()
             .filter_map(|a| request(&a).ok()?.URL());
-        let (browser, urls) = (this.clone(), urls.collect::<Vec<_>>());
+        this.open_from_outside(urls.collect());
+        let browser = this.clone();
         // The window does not wait for the extensions, but the first pages do, or they could not act on them.
-        this.start_extensions(move || browser.open_first_tabs(profile.as_deref(), &urls));
+        this.start_extensions(move || browser.open_first_tabs(profile.as_deref()));
         if !ephemeral {
             let name = ns_string!("Bruma");
             this.window().setFrameUsingName(name);
@@ -432,6 +447,7 @@ impl Browser {
         let iv = self.ivars();
         iv.web.connect(self);
         menu::install(app, self);
+        app.setDelegate(Some(ProtocolObject::from_ref(self)));
         for item in &iv.items {
             // SAFETY: `Browser` implements the action.
             unsafe {
@@ -465,6 +481,10 @@ impl Browser {
 
     pub fn page_sheet(&self) -> &RefCell<Weak<NSWindow>> {
         &self.ivars().page_sheet
+    }
+
+    pub fn finder(&self) -> &Finder {
+        &self.ivars().finder
     }
 
     pub fn kept(&self) -> &Kept {
@@ -635,6 +655,7 @@ impl Browser {
                 Command::Forward => page.canGoForward(),
                 Command::Reload => page.URL().is_some(),
                 Command::Stop => page.isLoading(),
+                Command::Find | Command::FindNext | Command::FindPrevious => page.URL().is_some(),
                 Command::ReopenTab => self.can_reopen(),
                 Command::ToggleBlocking => self.ivars().blocker.can_toggle(page.URL().as_deref()),
                 _ => true,
@@ -682,6 +703,9 @@ impl Browser {
                 self.blocking_changed();
                 unsafe { page.reload() };
             }
+            Command::Find => self.open_finder()?,
+            Command::FindNext => self.find(Step::Next)?,
+            Command::FindPrevious => self.find(Step::Previous)?,
             Command::ZoomIn => zoom(&page, ZOOM_STEP),
             Command::ZoomOut => zoom(&page, 1.0 / ZOOM_STEP),
             Command::ActualSize => unsafe { page.setPageZoom(1.0) },
@@ -694,6 +718,23 @@ impl Browser {
             Command::ShowExtensionOptions(id) => self.show_extension_options(&id)?,
         }
         self.sync();
+        Ok(())
+    }
+
+    fn open_finder(&self) -> Result<(), &'static str> {
+        if !self.can_run(&Command::Find) {
+            return Err("no page to look in");
+        }
+        self.finder().open(&self.page());
+        Ok(())
+    }
+
+    /// With the bar closed it opens, with the text of the last time.
+    fn find(&self, step: Step) -> Result<(), &'static str> {
+        if !self.finder().is_open() {
+            self.open_finder()?;
+        }
+        self.finder().search(step);
         Ok(())
     }
 
@@ -1018,11 +1059,12 @@ impl Browser {
             return;
         }
         self.dismiss_sheet();
+        self.finder().close();
         let tabs = self.tabs().0;
         for other in tabs.iter().filter_map(Tab::page).filter(|p| is_here(p)) {
             other.removeFromSuperview();
         }
-        page.setFrame(content.bounds());
+        page.setFrame(self.finder().page_area());
         content.addSubview_positioned_relativeTo(
             page,
             NSWindowOrderingMode::Below,

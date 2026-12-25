@@ -24,6 +24,10 @@ pub enum Command {
     Stop,
     /// For the site of the page in front.
     ToggleBlocking,
+    /// Opens the bar that looks for a text in the page.
+    Find,
+    FindNext,
+    FindPrevious,
     ZoomIn,
     ZoomOut,
     ActualSize,
@@ -52,6 +56,10 @@ pub enum Request {
     /// The body of an async function for the open pop-up of an extension.
     Popup(String),
     ClosePopup,
+    /// Writes a text in the bar that looks for it in the page.
+    Find(String),
+    /// What macOS does when somebody presses a link in another app.
+    Open(String),
     /// Presses the button of the open sheet that has this title.
     Answer(String),
     /// A real mouse click, in CSS pixels of the page in front. Clicks made by scripts carry no modifier keys.
@@ -72,6 +80,8 @@ impl Request {
             "js" => Ok(Self::Js(rest.into())),
             "popup" => Ok(Self::Popup(rest.into())),
             "close-popup" => Ok(Self::ClosePopup),
+            "find" => Ok(Self::Find(rest.into())),
+            "open" => Ok(Self::Open(rest.into())),
             "answer" => Ok(Self::Answer(rest.into())),
             "click" => parse_click(rest).ok_or("click <x> <y> [command]".into()),
             _ => Err(format!("unknown request: {verb}")),
@@ -107,6 +117,9 @@ fn parse_command(text: &str) -> Result<Command, String> {
         "reload" => Command::Reload,
         "stop" => Command::Stop,
         "toggle-blocking" => Command::ToggleBlocking,
+        "find" => Command::Find,
+        "find-next" => Command::FindNext,
+        "find-previous" => Command::FindPrevious,
         "zoom-in" => Command::ZoomIn,
         "install-extension" if !argument.is_empty() => Command::InstallExtension(argument.into()),
         "manage-extensions" => Command::ManageExtensions,

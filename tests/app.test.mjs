@@ -6,6 +6,7 @@ const pages = {
   '/a': '<title>A</title><a id=blank target=_blank href=/b>new tab</a> <a id=plain href=/b>same tab</a>',
   '/b': '<title>B</title>b',
   '/late': '<title>one</title><script>onclick = () => { history.pushState(0, "", "/pushed"); document.title = "two" }</script>',
+  '/words': '<!doctype html><title>Words</title><p>Niebla<p style="margin:4000px 0">otra cosa<p>Niebla',
   '/intruder': '<title>Intruder</title><script>addEventListener("load", () => setTimeout(() => window.open("/b"), 50))</script>',
 };
 let server, at;
@@ -79,6 +80,20 @@ test('Bruma', { concurrency: 4 }, async t => {
     check('a tab whose process dies comes back', '/a', async app => {
       const web = usage(app.pid).procs.filter(p => p.name.includes('WebContent')); execFileSync('kill', ['-9', ...web.map(p => String(p.pid))]);
       await until('page alive', () => Promise.race([app.js('document.title').then(x => x === 'A', () => false), sleep(1000)]));
+    }),
+    check('a link from another app opens in front, and takes the place of an empty tab', '/a', async app => {
+      await app.send(`open ${at('/b')}`); await app.loaded(at('/b')); assert.deepEqual(await titles(app), ['A', 'B']);
+      await app.send('do new-tab'); await app.send(`open ${at('/a')}`); await app.loaded(at('/a')); assert.deepEqual(await titles(app), ['A', 'B', 'A']); assert.equal((await app.state()).active, 2);
+    }),
+    check('the find bar goes from one match to the next, and closes when another page is in front', '/words', async app => {
+      const finding = async () => (await app.state()).finding;
+      assert.equal(await finding(), false); const height = +await app.js('innerHeight'); await app.send('do find'); assert.equal(await finding(), true);
+      await until('room for the bar', async () => +await app.js('innerHeight') < height);
+      const press = async (command, below) => { await app.send(command); await until(`${command} ${below ? 'below' : 'above'}`, async () => +await app.js('scrollY') > 4000 === below); };
+      await press('find niebla', false); await sleep(300); await press('do find-next', true); await press('do find-next', false); await press('do find-previous', true); await app.send('find otra'); await until('otra', async () => await app.js('String(getSelection())') === 'otra');
+      await app.send('find ausente'); await until('nothing', async () => (await app.state()).foundNothing); await app.send('find niebla'); await until('something', async () => !(await app.state()).foundNothing);
+      await app.send(`do new-tab ${at('/b')}`); await app.loaded(at('/b')); assert.equal(await finding(), false); 
+      await app.send('do close-tab'); await until('all the room', async () => +await app.js('innerHeight') >= height); await app.send('do new-tab'); await assert.rejects(app.send('do find'), /no page/);
     }),
     check('sites see Safari', '/a', async app => assert.match(await app.js('navigator.userAgent'), /Version\/\d+[\d.]* Safari\/[\d.]+$/)),
   ]);

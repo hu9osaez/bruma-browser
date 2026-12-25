@@ -191,7 +191,8 @@ pub fn watch_edits(controller: &WKUserContentController) {
     }
 }
 
-fn world(mtm: MainThreadMarker) -> Retained<WKContentWorld> {
+/// Where the scripts of Bruma run. Pages do not see it.
+pub fn world(mtm: MainThreadMarker) -> Retained<WKContentWorld> {
     unsafe { WKContentWorld::worldWithName(ns_string!("bruma"), mtm) }
 }
 

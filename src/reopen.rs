@@ -21,20 +21,57 @@ const DELAY: f64 = 5.0;
 const CLOSED: usize = 10;
 
 /// What `Browser` keeps for the tabs that may come back.
-#[derive(Default)]
 pub struct Kept {
     /// `None` when nothing goes to the disk.
     session: RefCell<Option<Session>>,
     /// Whether a timer is going to save the tabs.
     saving: Cell<bool>,
+    /// Addresses that wait for the first tabs. `None` once those are open.
+    waiting: RefCell<Option<Vec<Retained<NSURL>>>>,
     /// The last one closed is the last.
     closed: RefCell<Vec<Asleep>>,
 }
 
+impl Default for Kept {
+    fn default() -> Self {
+        Self {
+            session: RefCell::default(),
+            saving: Cell::default(),
+            waiting: RefCell::new(Some(Vec::new())),
+            closed: RefCell::default(),
+        }
+    }
+}
+
 impl Browser {
-    /// Opens the tabs of the last time, asleep, and after them one per address. `profile` is where they are kept.
+    /// A tab for each address, the first one in front. An empty tab in front takes one.
+    /// During the start they wait for the tabs of the last time.
+    pub fn open_from_outside(&self, urls: Vec<Retained<NSURL>>) {
+        if let Some(waiting) = &mut *self.kept().waiting.borrow_mut() {
+            return waiting.extend(urls);
+        }
+        let mut urls = urls.as_slice();
+        if let [first, rest @ ..] = urls
+            && self.tabs().0[self.tabs().1].url().is_empty()
+        {
+            self.load_in(&self.page(), &NSURLRequest::requestWithURL(first));
+            urls = rest;
+        }
+        for (index, url) in urls.iter().enumerate().rev() {
+            let placement = if index == 0 {
+                Placement::Front
+            } else {
+                Placement::Behind
+            };
+            self.open_url(Some(url), placement);
+        }
+        self.sync();
+    }
+
+    /// Opens the tabs of the last time, asleep, and after them one per address that waits. `profile` is where they are kept.
     /// Nothing is saved before, or a quit in the middle of the start would lose them.
-    pub fn open_first_tabs(&self, profile: Option<&Path>, urls: &[Retained<NSURL>]) {
+    pub fn open_first_tabs(&self, profile: Option<&Path>) {
+        let urls = self.kept().waiting.take().unwrap_or_default();
         let session = profile.map(Session::new);
         let saved = session.as_ref().map(Session::read).unwrap_or_default();
         // The page in front may be what ended the last run. It waits asleep until somebody asks for it.

@@ -8,6 +8,7 @@ mod dialogs;
 mod error_page;
 mod extensions;
 mod filters;
+mod find;
 mod library;
 mod manager;
 mod memory;

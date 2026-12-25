@@ -14,8 +14,10 @@ use dispatch2::{DispatchQueue, MainThreadBound};
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{MainThreadMarker, MainThreadOnly, msg_send};
-use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType};
-use objc2_foundation::{NSError, NSPoint, NSProcessInfo, NSString, ns_string};
+use objc2_app_kit::{
+    NSApplication, NSApplicationDelegate, NSEvent, NSEventModifierFlags, NSEventType,
+};
+use objc2_foundation::{NSArray, NSError, NSPoint, NSProcessInfo, NSString, NSURL, ns_string};
 use objc2_web_kit::WKContentWorld;
 use serde_json::{Value, json};
 
@@ -172,6 +174,21 @@ fn answer_line(browser: &Browser, line: &str, reply: mpsc::Sender<Value>) {
             Some(page) => return call(&page, &code, reply),
             None => json!({ "error": "no pop-up is open" }),
         },
+        Ok(Request::Find(text)) => {
+            browser.finder().write(&text);
+            json!({ "ok": true })
+        }
+        Ok(Request::Open(url)) => {
+            let app = NSApplication::sharedApplication(browser.mtm());
+            let url = NSURL::URLWithString(&NSString::from_str(&url));
+            app.delegate().zip(url).map_or_else(
+                || json!({ "error": "open <url>" }),
+                |(delegate, url)| {
+                    delegate.application_openURLs(&app, &NSArray::from_retained_slice(&[url]));
+                    json!({ "ok": true })
+                },
+            )
+        }
         Ok(Request::ClosePopup) => {
             browser.close_popup();
             json!({ "ok": true })
@@ -272,6 +289,8 @@ fn state(browser: &Browser) -> Value {
         },
         "extensions": extensions,
         "dialog": dialog,
+        "finding": browser.finder().is_open(),
+        "foundNothing": browser.finder().found_nothing(),
     })
 }
 

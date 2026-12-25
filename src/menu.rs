@@ -82,6 +82,10 @@ static MENUS: &[(&str, &[Entry])] = &[
             ),
             Send("Eliminar", NONE, "", c"delete:"),
             Send("Seleccionar todo", CMD, "a", c"selectAll:"),
+            Separator,
+            Run("Buscar en la página…", CMD, "f", Command::Find),
+            Run("Buscar siguiente", CMD, "g", Command::FindNext),
+            Run("Buscar anterior", CMD_SHIFT, "G", Command::FindPrevious),
         ],
     ),
     (
