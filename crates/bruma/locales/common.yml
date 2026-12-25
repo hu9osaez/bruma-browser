@@ -1,0 +1,44 @@
+_version: 2
+common:
+  accept:
+    es: "Aceptar"
+    en: "OK"
+  cancel:
+    es: "Cancelar"
+    en: "Cancel"
+  remove:
+    es: "Quitar"
+    en: "Remove"
+  open:
+    es: "Abrir"
+    en: "Open"
+  allow:
+    es: "Permitir"
+    en: "Allow"
+  done:
+    es: "Listo"
+    en: "Done"
+  bookmarks:
+    es: "Marcadores"
+    en: "Bookmarks"
+  downloads:
+    es: "Descargas"
+    en: "Downloads"
+  history:
+    es: "Historial"
+    en: "History"
+  new_tab:
+    es: "Nueva pestaña"
+    en: "New tab"
+  private_tab:
+    es: "Nueva pestaña privada"
+    en: "New private tab"
+  back:
+    es: "Atrás"
+    en: "Back"
+  home:
+    es: "Página de inicio"
+    en: "Home page"
+  clear:
+    es: "Borrar"
+    en: "Clear"

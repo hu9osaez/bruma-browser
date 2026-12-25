@@ -7,6 +7,7 @@ pub mod group_editor;
 pub mod menu;
 pub mod picture;
 
+use std::borrow::Cow;
 use std::cell::{Cell as Slot, OnceCell, RefCell};
 use std::ptr;
 
@@ -29,6 +30,7 @@ use crate::strip::cell::{Cell, Quiet, chip_size, is_dark};
 use crate::strip::drag::Press;
 use crate::strip::group_editor::GroupEditor;
 use crate::strip::picture::{Colors, Face, Line, Look, Mark, Picture, Plus, Symbols, Thing};
+use crate::ui::spoken::Spoken;
 
 const HEIGHT: f64 = 40.0;
 const TAB: f64 = 28.0;
@@ -111,7 +113,7 @@ pub struct Ivars {
     /// What the items of the open menu do, by their tags.
     pub offered: RefCell<Vec<Command>>,
     /// Starts with its first use.
-    editor: OnceCell<Retained<GroupEditor>>,
+    editor: Spoken<Retained<GroupEditor>>,
 }
 
 define_class!(
@@ -313,13 +315,13 @@ impl Strip {
             held: Slot::default(),
             press: RefCell::default(),
             offered: RefCell::default(),
-            editor: OnceCell::new(),
+            editor: Spoken::default(),
         });
         let frame = NSRect::new(NSPoint::ZERO, NSSize::new(0.0, HEIGHT));
         // SAFETY: the signature of NSView's designated initializer.
         let this: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: frame] };
         let iv = this.ivars();
-        let plus = Quiet::new("Nueva pestaña", &this, sel!(newTab:), mtm);
+        let plus = Quiet::new(&t!("common.new_tab"), &this, sel!(newTab:), mtm);
         this.addSubview(&iv.picture.canvas);
         this.addSubview(&iv.lane);
         this.addSubview(&iv.free);
@@ -327,7 +329,7 @@ impl Strip {
         let _ = iv.plus.set(plus);
         // SAFETY: a role that AppKit defines.
         this.setAccessibilityRole(Some(unsafe { NSAccessibilityTabGroupRole }));
-        this.setAccessibilityLabel(Some(ns_string!("Pestañas")));
+        this.setAccessibilityLabel(Some(&say!("strip.title")));
         this.setAccessibilityElement(true);
         let options = NSTrackingAreaOptions::MouseEnteredAndExited
             | NSTrackingAreaOptions::MouseMoved
@@ -367,8 +369,29 @@ impl Strip {
         if let Some((group, cell)) = group.zip(cell) {
             self.scroll_to(Item::Chip(id));
             let new = || GroupEditor::new(self.browser());
-            self.ivars().editor.get_or_init(new).open(&group, &cell);
+            self.ivars().editor.get_or_make(new).open(&group, &cell);
         }
+    }
+
+    /// Before Bruma speaks another language.
+    pub fn close_editor(&self) {
+        if let Some(editor) = self.ivars().editor.get() {
+            editor.follow(&[]);
+        }
+    }
+
+    /// Writes everything again in the language of now.
+    pub fn speak(&self) {
+        let iv = self.ivars();
+        self.setAccessibilityLabel(Some(&say!("strip.title")));
+        if let Some(plus) = iv.plus.get() {
+            plus.name(&t!("common.new_tab"));
+        }
+        for (_, cell) in iv.cells.take() {
+            cell.removeFromSuperview();
+        }
+        let shown = iv.shown.take();
+        self.show(shown);
     }
 
     pub fn show(&self, shown: Shown) {
@@ -443,7 +466,7 @@ impl Strip {
     fn new_cell(&self, key: Key) -> Retained<Cell> {
         let mtm = self.mtm();
         let close = matches!(key, Key::Tab(_))
-            .then(|| Quiet::new("Cerrar pestaña", self, sel!(closeTab:), mtm));
+            .then(|| Quiet::new(&t!("strip.close"), self, sel!(closeTab:), mtm));
         let cell = Cell::new(close, self, mtm);
         self.ivars().lane.addSubview(&cell);
         cell
@@ -809,7 +832,7 @@ impl Strip {
                 })
             });
         let button = iv.plus.get().is_some_and(|plus| plus.is_hovered());
-        let text = self.is_column().then(|| "Nueva pestaña".into());
+        let text = self.is_column().then(|| t!("common.new_tab").into());
         let look = Look {
             lane: lane.into(),
             scroll: scroll.into(),
@@ -984,15 +1007,15 @@ impl Shown {
         match self.item(key) {
             Some(Item::Tab(index)) => {
                 let title = &self.tabs[index];
+                let notes = [
+                    title.private.then(|| t!("strip.private")),
+                    title.asleep.then(|| t!("strip.asleep")),
+                    title.asks.then(|| t!("strip.asks")),
+                ];
                 let mut help = title.text.clone();
-                if title.private {
-                    help += " (privada)";
-                }
-                if title.asleep {
-                    help += " (dormida para ahorrar memoria)";
-                }
-                if title.asks {
-                    help += " (tiene una pregunta para ti)";
+                for note in notes.iter().flatten() {
+                    help += " ";
+                    help += note;
                 }
                 let group = self.own[index].and_then(|id| self.group(id));
                 let group = group.map(|group| format!(", {}", called(group)));
@@ -1000,32 +1023,32 @@ impl Shown {
             }
             Some(Item::Chip(id)) => {
                 let group = self.group(id).expect("the item exists");
-                let name = called(group);
-                let tabs = match self.count(id) {
-                    1 => "1 pestaña".into(),
-                    count => format!("{count} pestañas"),
-                };
-                let (state, help) = if group.look.collapsed {
-                    ("ocultas", "Mostrar")
+                let is_hidden = group.look.collapsed;
+                let mut label = vec![called(group).into(), many!("strip.tabs", self.count(id))];
+                label.push(if is_hidden {
+                    t!("strip.hidden").into()
                 } else {
-                    ("a la vista", "Ocultar")
+                    t!("strip.in_sight").into()
+                });
+                if self.hides_question(id) {
+                    label.push(t!("strip.with_question").into());
+                }
+                let help = match (group.look.name.trim(), is_hidden) {
+                    ("", true) => t!("strip.show_unnamed"),
+                    ("", false) => t!("strip.hide_unnamed"),
+                    (name, true) => t!("strip.show_group", name = name),
+                    (name, false) => t!("strip.hide_group", name = name),
                 };
-                let question = if self.hides_question(id) {
-                    ", con una pregunta para ti"
-                } else {
-                    ""
-                };
-                let label = format!("{name}, {tabs}, {state}{question}");
-                (label, format!("{help} las pestañas del {name}"))
+                (label.join(", "), help.into())
             }
             None => Default::default(),
         }
     }
 }
 
-fn called(group: &Group) -> String {
+fn called(group: &Group) -> Cow<'static, str> {
     match group.look.name.trim() {
-        "" => "grupo sin nombre".into(),
-        name => format!("grupo {name}"),
+        "" => t!("strip.unnamed"),
+        name => t!("strip.group", name = name),
     }
 }

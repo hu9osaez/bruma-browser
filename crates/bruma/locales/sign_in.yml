@@ -1,0 +1,20 @@
+_version: 2
+sign_in:
+  title:
+    es: "%{host} pide un usuario y una contraseña"
+    en: "%{host} asks for a user name and password"
+  not_safe:
+    es: "La conexión no es segura. Otra persona en la red podría leer lo que escribas."
+    en: "The connection is not secure. Someone else on the network could read what you type."
+  wrong:
+    es: "Ese usuario y esa contraseña no sirvieron."
+    en: "That user name and password did not work."
+  user:
+    es: "Usuario"
+    en: "User name"
+  password:
+    es: "Contraseña"
+    en: "Password"
+  enter:
+    es: "Entrar"
+    en: "Sign In"

@@ -267,8 +267,8 @@ impl Browser {
         let is_unsaved = marks.kept.is_unsaved();
         if is_unsaved && !marks.said_unsaved.get() {
             self.say_about_bookmarks(
-                "No se pudieron guardar los marcadores",
-                "Puede que el disco esté lleno. Los cambios duran hasta que cierres Bruma, o hasta que se puedan guardar.",
+                &t!("bookmarks.cannot_save"),
+                &t!("bookmarks.cannot_save_detail"),
             );
         }
         marks.said_unsaved.set(is_unsaved);
@@ -278,8 +278,8 @@ impl Browser {
     pub fn say_when_bookmarks_broke(&self) {
         if self.bookmarks().kept.was_broken {
             self.say_about_bookmarks(
-                "No se pudieron leer los marcadores",
-                "El archivo está dañado. Bruma lo guardó en su carpeta con el nombre bookmarks.broken y empezó una lista nueva.",
+                &t!("bookmarks.cannot_read"),
+                &t!("bookmarks.cannot_read_detail"),
             );
         }
     }
@@ -288,7 +288,7 @@ impl Browser {
         let question = Question {
             title: title.into(),
             detail: &NSString::from_str(detail),
-            accept: "Aceptar",
+            accept: &t!("common.accept"),
             can_refuse: false,
             field: None,
         };
@@ -398,9 +398,9 @@ impl Browser {
             return Ok(());
         }
         let question = Question {
-            title: format!("¿Abrir {} pestañas?", pages.len()),
-            detail: ns_string!("Cada una se carga cuando la miras por primera vez."),
-            accept: "Abrir",
+            title: many!("bookmarks.open_many", pages.len()),
+            detail: &say!("bookmarks.open_many_detail"),
+            accept: &t!("common.open"),
             can_refuse: true,
             field: None,
         };
@@ -435,8 +435,9 @@ impl Browser {
 
     /// Returns the new one, for whoever wants to give it another name.
     pub fn new_bookmark_folder(&self, name: &str, folder: Mark) -> Option<Mark> {
+        let unnamed = t!("bookmarks.unnamed_folder");
         let name = match name.trim() {
-            "" => "Carpeta nueva",
+            "" => &unnamed,
             name => name,
         };
         let mut added = None;
@@ -449,7 +450,7 @@ impl Browser {
         added
     }
 
-    fn show_bookmarks(&self) {
+    pub fn show_bookmarks(&self) {
         let marks = self.bookmarks();
         let window = marks.window.borrow().clone();
         let window = window.unwrap_or_else(|| {
@@ -462,17 +463,15 @@ impl Browser {
 
     fn choose_bookmarks_to_import(&self) {
         let panel = NSOpenPanel::openPanel(self.mtm());
-        panel.setMessage(Some(ns_string!(
-            "Elige el archivo HTML con los marcadores que exportaste de Chrome, Brave, Safari o Firefox."
-        )));
-        panel.setPrompt(Some(ns_string!("Importar")));
+        panel.setMessage(Some(&say!("bookmarks.choose_file")));
+        panel.setPrompt(Some(&say!("bookmarks.import")));
         self.choose_file(&panel, Action::Import);
     }
 
     fn choose_where_to_export_bookmarks(&self) {
         let panel = NSSavePanel::savePanel(self.mtm());
-        panel.setNameFieldStringValue(ns_string!("Marcadores.html"));
-        panel.setPrompt(Some(ns_string!("Exportar")));
+        panel.setNameFieldStringValue(&say!("bookmarks.file_name"));
+        panel.setPrompt(Some(&say!("bookmarks.export")));
         self.choose_file(&panel, Action::Export);
     }
 
@@ -491,18 +490,15 @@ impl Browser {
 
     fn import_bookmarks(&self, file: &Path) -> Result<(), &'static str> {
         let Ok(bytes) = read_start(file) else {
-            self.say_about_bookmarks(
-                "No se pudo leer el archivo",
-                "Los marcadores siguen como estaban.",
-            );
+            self.say_about_bookmarks(&t!("bookmarks.cannot_open"), &t!("bookmarks.unchanged"));
             return Ok(());
         };
         let imported = file::read(&bytes);
         let Some(imported) = imported.filter(|one| !one.bar.is_empty() || !one.other.is_empty())
         else {
             self.say_about_bookmarks(
-                "Ese archivo no tiene marcadores",
-                "Expórtalos desde el otro navegador como un archivo HTML, y elige ese archivo.",
+                &t!("bookmarks.no_bookmarks"),
+                &t!("bookmarks.no_bookmarks_detail"),
             );
             return Ok(());
         };
@@ -512,22 +508,18 @@ impl Browser {
             place = Some(file::put(imported, tree));
             true
         });
-        let title = match pages {
-            1 => "Se importó 1 marcador".into(),
-            _ => format!("Se importaron {pages} marcadores"),
-        };
+        let title = many!("bookmarks.imported", pages);
         let place = match place {
             Some(file::Place::Folder) => {
-                "Están en la carpeta «Importados», dentro de «Otros marcadores»."
+                t!("bookmarks.in_folder")
             }
-            _ => "Están en las mismas carpetas que tenían.",
+            _ => t!("bookmarks.in_same_folders"),
         };
-        let skipped = match skipped {
-            0 => String::new(),
-            1 => " Uno quedó fuera porque su dirección no es una página.".into(),
-            _ => format!(" {skipped} quedaron fuera porque sus direcciones no son páginas."),
-        };
-        self.say_about_bookmarks(&title, &format!("{place}{skipped}"));
+        let mut detail = place.into_owned();
+        if skipped > 0 {
+            detail = format!("{detail} {}", many!("bookmarks.skipped", skipped));
+        }
+        self.say_about_bookmarks(&title, &detail);
         Ok(())
     }
 
@@ -538,8 +530,8 @@ impl Browser {
             .writeToURL_options_error(&url, NSDataWritingOptions::Atomic);
         if written.is_err() {
             self.say_about_bookmarks(
-                "No se pudieron exportar los marcadores",
-                "Puede que el disco esté lleno o que no tengas permiso para escribir en esa carpeta.",
+                &t!("bookmarks.cannot_export"),
+                &t!("bookmarks.cannot_export_detail"),
             );
         }
         Ok(())

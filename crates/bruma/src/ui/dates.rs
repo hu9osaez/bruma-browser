@@ -3,6 +3,8 @@
 use objc2::rc::Retained;
 use objc2_foundation::*;
 
+use bruma_core::language::Language;
+
 pub struct Dates {
     calendar: Retained<NSCalendar>,
     day: Retained<NSDateFormatter>,
@@ -22,15 +24,15 @@ impl Dates {
     pub fn new() -> Self {
         let formatter = |format: &str| {
             let formatter = NSDateFormatter::new();
-            let spanish = NSLocale::localeWithLocaleIdentifier(ns_string!("es"));
-            formatter.setLocale(Some(&spanish));
+            let code = NSString::from_str(Language::now().code());
+            formatter.setLocale(Some(&NSLocale::localeWithLocaleIdentifier(&code)));
             formatter.setDateFormat(Some(&NSString::from_str(format)));
             formatter
         };
         Self {
             calendar: NSCalendar::currentCalendar(),
-            day: formatter("EEEE d 'de' MMMM"),
-            day_of_a_year: formatter("EEEE d 'de' MMMM 'de' yyyy"),
+            day: formatter(&t!("dates.day")),
+            day_of_a_year: formatter(&t!("dates.day_of_a_year")),
             time: formatter(if has_twelve_hours() { "h:mm a" } else { "H:mm" }),
         }
     }
@@ -45,10 +47,10 @@ impl Dates {
     pub fn day(&self, time: i64) -> String {
         let date = date(time);
         if self.calendar.isDateInToday(&date) {
-            return "Hoy".into();
+            return t!("dates.today").into();
         }
         if self.calendar.isDateInYesterday(&date) {
-            return "Ayer".into();
+            return t!("dates.yesterday").into();
         }
         let year = NSCalendarUnit::Year;
         let this_year =

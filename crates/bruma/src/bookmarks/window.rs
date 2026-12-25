@@ -324,7 +324,7 @@ impl BookmarkWindow {
             window.setReleasedWhenClosed(false);
             window
         };
-        window.setTitle(ns_string!("Marcadores"));
+        window.setTitle(&say!("common.bookmarks"));
         window.setContentMinSize(NSSize::new(460.0, 260.0));
         window.setRestorable(false);
         window.center();
@@ -332,8 +332,7 @@ impl BookmarkWindow {
         // SAFETY: the signature of NSView's designated initializer.
         let outline: Retained<Outline> =
             unsafe { msg_send![Outline::alloc(mtm), initWithFrame: NSRect::ZERO] };
-        let nothing =
-            NSTextField::labelWithString(ns_string!("Ningún marcador tiene esas palabras."), mtm);
+        let nothing = NSTextField::labelWithString(&say!("bookmarks.none_found"), mtm);
         nothing.setTextColor(Some(&NSColor::secondaryLabelColor()));
         let this = Self::alloc(mtm).set_ivars(Ivars {
             browser: browser.retain(),
@@ -365,14 +364,17 @@ impl BookmarkWindow {
     fn prepare_outline(&self) {
         let iv = self.ivars();
         let (outline, mtm) = (&iv.outline, self.mtm());
-        for (name, title, width) in [(NAME, "Nombre", 380.0), (ADDRESS, "Dirección", 290.0)] {
+        for (name, title, width) in [
+            (NAME, "bookmarks.name", 380.0),
+            (ADDRESS, "bookmarks.address", 290.0),
+        ] {
             let name = NSString::from_str(name);
             let column = NSTableColumn::initWithIdentifier(NSTableColumn::alloc(mtm), &name);
             // Nobody sees it, but VoiceOver says it.
-            column.setTitle(&NSString::from_str(title));
+            column.setTitle(&say!(title));
             column.setWidth(width);
             outline.addTableColumn(&column);
-            if title == "Nombre" {
+            if title == "bookmarks.name" {
                 // SAFETY: the outline has the column.
                 unsafe { outline.setOutlineTableColumn(Some(&column)) };
             }
@@ -384,7 +386,7 @@ impl BookmarkWindow {
         outline.setRowHeight(ROW_HEIGHT);
         outline.setAllowsMultipleSelection(true);
         outline.setAutoresizesOutlineColumn(false);
-        outline.setAccessibilityLabel(Some(ns_string!("Marcadores")));
+        outline.setAccessibilityLabel(Some(&say!("common.bookmarks")));
         let dragged = NSString::from_str(DRAGGED);
         outline.registerForDraggedTypes(&NSArray::from_slice(&[&*dragged]));
         outline.setDraggingSourceOperationMask_forLocal(NSDragOperation::Move, true);
@@ -405,11 +407,16 @@ impl BookmarkWindow {
         iv.window.setDelegate(Some(ProtocolObject::from_ref(self)));
         // SAFETY: `BookmarkWindow` outlives the field.
         unsafe { iv.search.setDelegate(Some(ProtocolObject::from_ref(self))) };
-        let hint = ns_string!("Buscar por nombre o dirección");
+        let hint = &say!("bookmarks.search");
         iv.search.setPlaceholderString(Some(hint));
         iv.search.setAccessibilityLabel(Some(hint));
-        let new = HandButton::new("Nueva carpeta", self, sel!(newFolder:), self.mtm());
-        iv.remove.setTitle(ns_string!("Quitar"));
+        let new = HandButton::new(
+            &t!("bookmarks.new_folder"),
+            self,
+            sel!(newFolder:),
+            self.mtm(),
+        );
+        iv.remove.setTitle(&say!("common.remove"));
         iv.remove.setBezelStyle(NSBezelStyle::Push);
         iv.remove.aim(self, sel!(removeSelected:));
         iv.remove.setEnabled(false);
@@ -830,7 +837,7 @@ impl BookmarkWindow {
 
 fn page_image() -> Option<Retained<NSImage>> {
     let name = ns_string!("globe");
-    NSImage::imageWithSystemSymbolName_accessibilityDescription(name, Some(ns_string!("Página")))
+    NSImage::imageWithSystemSymbolName_accessibilityDescription(name, Some(&say!("bookmarks.page")))
 }
 
 /// The bookmark of an item of the outline.

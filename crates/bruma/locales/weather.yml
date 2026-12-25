@@ -1,0 +1,62 @@
+_version: 2
+weather:
+  add:
+    es: "Agregar el clima"
+    en: "Add the weather"
+  in_city:
+    es: "Clima en %{city}"
+    en: "Weather in %{city}"
+  now_in_city:
+    es: "Clima en %{city}: %{degrees}°, %{words}"
+    en: "Weather in %{city}: %{degrees}°, %{words}"
+  day:
+    es: "Máxima %{most}°  ·  Mínima %{least}°"
+    en: "High %{most}°  ·  Low %{least}°"
+  unknown:
+    es: "No se pudo saber el clima. Bruma lo intenta otra vez cuando abres una pestaña."
+    en: "Could not get the weather. Bruma tries again when you open a tab."
+  not_allowed:
+    es: "macOS no deja que Bruma vea tu ubicación. Puedes cambiarlo en Ajustes del Sistema, Privacidad y seguridad, Localización, o escribir una ciudad."
+    en: "macOS does not let Bruma see your location. You can change that in System Settings, Privacy & Security, Location Services, or type a city."
+  not_located:
+    es: "No se pudo saber dónde estás. Escribe una ciudad."
+    en: "Could not find out where you are. Type a city."
+  change_city:
+    es: "Cambiar la ciudad"
+    en: "Change city"
+  remove:
+    es: "Quitar el clima"
+    en: "Remove weather"
+  source:
+    es: "Datos de Open-Meteo, CC BY 4.0"
+    en: "Data from Open-Meteo, CC BY 4.0"
+  where:
+    es: "¿Dónde quieres ver el clima?"
+    en: "Where do you want to see the weather?"
+  type_city:
+    es: "Escribe una ciudad"
+    en: "Type a city"
+  city:
+    es: "Ciudad"
+    en: "City"
+  use_location:
+    es: "Usar mi ubicación"
+    en: "Use my location"
+  privacy:
+    es: "Open-Meteo recibe la ciudad que buscas y una ubicación aproximada, con un margen de unos 11 km."
+    en: "Open-Meteo gets the city that you search for and an approximate location, within about 11 km."
+  searching:
+    es: "Buscando…"
+    en: "Searching…"
+  none_found:
+    es: "Ninguna ciudad se llama así."
+    en: "No city has that name."
+  cannot_search:
+    es: "No se pudo buscar. Revisa tu conexión."
+    en: "Could not search. Check your connection."
+  locating:
+    es: "Buscando tu ubicación…"
+    en: "Finding your location…"
+  my_location:
+    es: "Mi ubicación"
+    en: "My location"

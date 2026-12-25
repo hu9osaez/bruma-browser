@@ -7,7 +7,7 @@ pub mod notices;
 pub mod offscreen;
 pub mod page;
 
-use std::cell::{Cell, OnceCell, RefCell};
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::thread;
@@ -22,6 +22,7 @@ use objc2_foundation::*;
 use objc2_web_kit::*;
 
 use bruma_core::address::inner::Inner;
+use bruma_core::language::Language;
 use bruma_core::pins;
 use bruma_core::tabs::Placement;
 use bruma_extensions::library::{Library, Record};
@@ -35,6 +36,7 @@ use crate::page::dialogs::Question;
 use crate::page::held::wait_until_seen;
 use crate::page::tab::EXTENSION_SCHEME;
 use crate::page::web_tab::{WebTab, WebWindow};
+use crate::ui::spoken::Spoken;
 use crate::usage::{self, Pid};
 use crate::window::bar::{BarButton, open_under};
 
@@ -59,7 +61,7 @@ pub struct Extensions {
     /// In the order of their buttons.
     installed: RefCell<Vec<Installed>>,
     /// Since there is one installed.
-    menu: OnceCell<Retained<ExtensionsMenu>>,
+    menu: Spoken<Retained<ExtensionsMenu>>,
     popup: RefCell<Option<Popup>>,
     known: RefCell<Known>,
     notices: Notices,
@@ -205,7 +207,7 @@ impl Extensions {
             window: window.clone(),
             installed: RefCell::new(installed.collect()),
             library,
-            menu: OnceCell::new(),
+            menu: Spoken::default(),
             popup: RefCell::default(),
             known: RefCell::default(),
             notices: Notices::new(automated),
@@ -216,6 +218,10 @@ impl Extensions {
 
     fn all(&self) -> Vec<Installed> {
         self.installed.borrow().clone()
+    }
+
+    pub fn menu(&self) -> Option<Retained<ExtensionsMenu>> {
+        self.menu.get()
     }
 
     pub fn has_any(&self) -> bool {
@@ -294,7 +300,7 @@ impl Extensions {
     }
 
     /// Closing its window instead would keep any later pop-up from opening. Returns whose it was, if it was open.
-    fn close_popup(&self) -> Option<Context> {
+    pub fn close_popup(&self) -> Option<Context> {
         let popup = self.popup.take()?;
         let was_open = popup.popover.isShown();
         unsafe {
@@ -511,7 +517,7 @@ impl Browser {
             Ok(package) => package,
             Err(reason) => {
                 extensions.library.discard(&folder);
-                return self.say_not_installed(reason);
+                return self.say_not_installed(&package::why(reason));
             }
         };
         // It gets what the old one has, and nobody checks that both come from the same people.
@@ -522,29 +528,30 @@ impl Browser {
             add_missing(&mut sites, &old.sites);
         }
         let powers = package::explain(&permissions, &sites);
-        let detail = format!("Versión {}\n\n{powers}", package.version);
+        let version = t!("extensions.version", version = package.version);
+        let detail = format!("{version}\n\n{powers}");
         let old = old.map(|old| old.name);
         let (accept, title, detail) = match old {
-            None => ("Instalar", format!("¿Instalar «{}»?", package.name), detail),
+            None => (
+                t!("extensions.install"),
+                t!("extensions.ask_install", name = package.name),
+                detail,
+            ),
             Some(old) if old == package.name => (
-                "Actualizar",
-                format!("¿Actualizar «{old}»?"),
-                format!(
-                    "{detail}\n\nRecibe los datos y los permisos de la que ya tienes. Bruma no puede comprobar quién hizo el archivo."
-                ),
+                t!("extensions.update"),
+                t!("extensions.ask_update", name = old),
+                format!("{detail}\n\n{}", t!("extensions.update_detail")),
             ),
             Some(old) => (
-                "Reemplazar",
-                format!("¿Reemplazar «{old}» por «{}»?", package.name),
-                format!(
-                    "{detail}\n\nEste archivo dice ser «{old}» con otro nombre. Si aceptas, recibe sus datos y sus permisos, y «{old}» desaparece."
-                ),
+                t!("extensions.replace"),
+                t!("extensions.ask_replace", old = old, new = package.name),
+                format!("{detail}\n\n{}", t!("extensions.replace_detail", old = old)),
             ),
         };
         let question = Question {
-            title,
+            title: title.into(),
             detail: &NSString::from_str(&detail),
-            accept,
+            accept: &accept,
             can_refuse: true,
             field: None,
         };
@@ -561,7 +568,7 @@ impl Browser {
                 let done = extension.and_then(|e| this.put_extension(&package, &folder, &e));
                 if done.is_none() {
                     this.discard_package(&folder);
-                    this.say_not_installed("WebKit no pudo cargar la extensión.");
+                    this.say_not_installed(&t!("extensions.cannot_load"));
                 }
             });
         });
@@ -575,9 +582,9 @@ impl Browser {
 
     fn say_not_installed(&self, reason: &str) {
         let question = Question {
-            title: "No se pudo instalar la extensión".into(),
+            title: t!("extensions.not_installed").into(),
             detail: &NSString::from_str(reason),
-            accept: "Aceptar",
+            accept: &t!("common.accept"),
             can_refuse: false,
             field: None,
         };
@@ -712,9 +719,9 @@ impl Browser {
     pub fn ask_to_remove_extension(&self, id: &Id) -> Result<(), &'static str> {
         let one = self.extensions()?.find(id).ok_or(NOT_INSTALLED)?;
         let question = Question {
-            title: format!("¿Quitar «{}»?", one.record.package.name),
-            detail: ns_string!("También se borran los datos que guardó en este equipo."),
-            accept: "Quitar",
+            title: t!("extensions.ask_remove", name = one.record.package.name).into(),
+            detail: &say!("extensions.remove_detail"),
+            accept: &t!("common.remove"),
             can_refuse: true,
             field: None,
         };
@@ -879,9 +886,9 @@ impl Browser {
             Ask::Sites(names) => package::explain(&[], &names),
         };
         let question = Question {
-            title: format!("«{}» pide permiso", asking.record.package.name),
+            title: t!("extensions.asks", name = asking.record.package.name).into(),
             detail: &NSString::from_str(&powers),
-            accept: "Permitir",
+            accept: &t!("common.allow"),
             can_refuse: true,
             field: None,
         };
@@ -1068,8 +1075,8 @@ impl Browser {
         }
     }
 
-    fn extensions_menu<'a>(&self, extensions: &'a Extensions) -> &'a ExtensionsMenu {
-        extensions.menu.get_or_init(|| ExtensionsMenu::new(self))
+    fn extensions_menu(&self, extensions: &Extensions) -> Retained<ExtensionsMenu> {
+        extensions.menu.get_or_make(|| ExtensionsMenu::new(self))
     }
 
     /// The ones in the bar, and after them the one with all: it stays in its place when another one comes or goes.
@@ -1155,7 +1162,8 @@ impl Browser {
         let Some(extensions) = self.installed_extensions() else {
             return (None, None);
         };
-        let panel = extensions.menu.get().and_then(|menu| menu.content());
+        let menu = extensions.menu.get();
+        let panel = menu.as_ref().and_then(|menu| menu.content());
         let popup = extensions.popup.borrow();
         let popup = popup.as_ref().filter(|popup| popup.popover.isShown());
         (
@@ -1248,10 +1256,17 @@ fn default_icon() -> Option<Retained<NSImage>> {
     NSImage::imageWithSystemSymbolName_accessibilityDescription(&name, None)
 }
 
-/// The ones of the person, best first.
+/// The ones of the person, best first. An extension says something next to what Bruma says, so its language goes before.
 fn languages() -> Vec<String> {
     let languages = NSLocale::preferredLanguages().into_iter();
-    languages.map(|language| language.to_string()).collect()
+    let mut languages: Vec<_> = languages.map(|language| language.to_string()).collect();
+    let now = Language::now().code();
+    let is_now = |language: &String| language.split('-').next() == Some(now);
+    if !languages.iter().any(is_now) {
+        languages.push(now.into());
+    }
+    languages.sort_by_key(|language| !is_now(language));
+    languages
 }
 
 fn add_missing(to: &mut Vec<String>, from: &[String]) {

@@ -1,0 +1,38 @@
+_version: 2
+newtab:
+  greeting:
+    morning:
+      es: "Buenos días"
+      en: "Good morning"
+    afternoon:
+      es: "Buenas tardes"
+      en: "Good afternoon"
+    night:
+      es: "Buenas noches"
+      en: "Good evening"
+  blocked:
+    one:
+      es: "1 anuncio o rastreador bloqueado"
+      en: "1 ad or tracker blocked"
+    other:
+      es: "%{number} anuncios y rastreadores bloqueados"
+      en: "%{number} ads and trackers blocked"
+  background:
+    none:
+      es: "Ninguno"
+      en: "None"
+    mist:
+      es: "Bruma"
+      en: "Mist"
+    dawn:
+      es: "Alba"
+      en: "Dawn"
+    forest:
+      es: "Bosque"
+      en: "Forest"
+    dusk:
+      es: "Ocaso"
+      en: "Dusk"
+    picture:
+      es: "Tu imagen"
+      en: "Your Image"

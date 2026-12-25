@@ -1,0 +1,110 @@
+_version: 2
+powers:
+  will:
+    es: "Podrá:\n• %{list}"
+    en: "It will be able to:\n• %{list}"
+  has:
+    es: "Puede:\n• %{list}"
+    en: "It can:\n• %{list}"
+  nothing:
+    es: "No pide acceso a tus páginas ni a tus datos."
+    en: "It doesn’t ask for access to your pages or your data."
+  not_yet:
+    es: "También pide algo que Bruma todavía no ofrece: %{list}."
+    en: "It also asks for something Bruma doesn’t offer yet: %{list}."
+  files:
+    es: "los archivos de este equipo"
+    en: "the files on this Mac"
+  all_sites:
+    es: "Leer y cambiar lo que ves en todos los sitios"
+    en: "Read and change what you see on every site"
+  sites:
+    es: "Leer y cambiar lo que ves en %{sites}"
+    en: "Read and change what you see on %{sites}"
+  more_sites:
+    one:
+      es: "Leer y cambiar lo que ves en %{sites} y %{count} sitio más"
+      en: "Read and change what you see on %{sites} and %{count} more site"
+    other:
+      es: "Leer y cambiar lo que ves en %{sites} y %{count} sitios más"
+      en: "Read and change what you see on %{sites} and %{count} more sites"
+  can:
+    tabs:
+      es: "Ver el título y la dirección de tus pestañas"
+      en: "See the title and address of your tabs"
+    navigation:
+      es: "Ver por qué páginas navegas"
+      en: "See which pages you visit"
+    requests:
+      es: "Ver lo que piden las páginas a la red"
+      en: "See what pages request from the network"
+    cookies:
+      es: "Leer y cambiar las cookies de esos sitios"
+      en: "Read and change the cookies of those sites"
+    active_tab:
+      es: "Leer y cambiar la página que ves cuando uses su botón"
+      en: "Read and change the page you see when you use its button"
+    block:
+      es: "Bloquear o desviar lo que piden las páginas"
+      en: "Block or redirect what pages request"
+    blocked:
+      es: "Ver qué bloqueó en cada página"
+      en: "See what it blocked on each page"
+    storage:
+      es: "Guardar datos en este equipo"
+      en: "Store data on this Mac"
+    write_clipboard:
+      es: "Escribir en el portapapeles"
+      en: "Write to the clipboard"
+    menus:
+      es: "Agregar opciones al menú contextual"
+      en: "Add items to the shortcut menu"
+    notices:
+      es: "Mostrarte notificaciones"
+      en: "Show you notifications"
+  missing:
+    apps:
+      es: "hablar con otras apps"
+      en: "communicate with other apps"
+    read_clipboard:
+      es: "leer el portapapeles"
+      en: "read the clipboard"
+    side_panel:
+      es: "panel lateral"
+      en: "side panel"
+    user_scripts:
+      es: "scripts del usuario"
+      en: "user scripts"
+    fonts:
+      es: "lista de tipos de letra"
+      en: "list of fonts"
+    idle:
+      es: "saber si estás usando el equipo"
+      en: "know if you are using the Mac"
+    privacy:
+      es: "ajustes de privacidad"
+      en: "privacy settings"
+    history:
+      es: "historial"
+      en: "history"
+    bookmarks:
+      es: "marcadores"
+      en: "bookmarks"
+    downloads:
+      es: "descargas"
+      en: "downloads"
+    identity:
+      es: "cuentas del navegador"
+      en: "browser accounts"
+    management:
+      es: "ver otras extensiones"
+      en: "see other extensions"
+    proxy:
+      es: "ajustes de proxy"
+      en: "proxy settings"
+    decide:
+      es: "decidir sobre cada petición de una página"
+      en: "decide on every request of a page"
+    sign_in:
+      es: "responder a sitios que piden contraseña"
+      en: "answer sites that ask for a password"

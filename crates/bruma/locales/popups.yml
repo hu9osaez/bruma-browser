@@ -1,0 +1,18 @@
+_version: 2
+popups:
+  always_allow:
+    es: "Permitir siempre en %{site}"
+    en: "Always Allow on %{site}"
+  blocked:
+    one:
+      es: "Ventana bloqueada"
+      en: "Pop-up blocked"
+    other:
+      es: "%{count} ventanas bloqueadas"
+      en: "%{count} pop-ups blocked"
+  open:
+    es: "Abrir %{address}"
+    en: "Open %{address}"
+  help:
+    es: "La página quiso abrir una ventana sin que hicieras nada"
+    en: "The page tried to open a window without you doing anything"

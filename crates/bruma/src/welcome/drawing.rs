@@ -169,7 +169,7 @@ pub fn dots(step: usize, steps: usize, mtm: MainThreadMarker) -> Retained<NSStac
             dot.heightAnchor().constraintEqualToConstant(DOT),
         ]);
     }
-    let label = format!("Paso {} de {steps}", step + 1);
+    let label = t!("welcome.step", step = step + 1, steps = steps);
     all.setAccessibilityElement(true);
     // SAFETY: the name is the one of AppKit.
     all.setAccessibilityRole(Some(unsafe { NSAccessibilityImageRole }));

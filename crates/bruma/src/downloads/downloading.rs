@@ -211,9 +211,9 @@ impl Browser {
         let frame = unsafe { download.originatingFrame() };
         let site = site(&frame);
         let question = Question {
-            title: format!("¿Permitir que {site} descargue más archivos?"),
-            detail: ns_string!("La página empezó otra descarga sin que hicieras nada."),
-            accept: "Permitir",
+            title: t!("downloads.more", site = site).into(),
+            detail: &say!("downloads.more_detail"),
+            accept: &t!("common.allow"),
             can_refuse: true,
             field: None,
         };
@@ -402,11 +402,9 @@ impl Browser {
 
     fn say_not_saved(&self, page: &WKWebView) {
         let question = Question {
-            title: "No se puede guardar esta página".into(),
-            detail: ns_string!(
-                "No tiene una dirección para volver a pedirla sin enviar un formulario otra vez. Si es un PDF, usa el botón de descargar que aparece al mover el puntero sobre él."
-            ),
-            accept: "Aceptar",
+            title: t!("downloads.cannot_save_page").into(),
+            detail: &say!("downloads.cannot_save_page_detail"),
+            accept: &t!("common.accept"),
             can_refuse: false,
             field: None,
         };
@@ -487,14 +485,12 @@ impl Browser {
             _ => return NSApplicationTerminateReply::TerminateNow,
         }
         let question = Question {
-            title: match (running, stopped) {
-                (0, 1) => "Hay una descarga sin terminar. ¿Salir igual?".into(),
-                (0, n) => format!("Hay {n} descargas sin terminar. ¿Salir igual?"),
-                (1, _) => "Hay una descarga en curso. ¿Salir igual?".into(),
-                (n, _) => format!("Hay {n} descargas en curso. ¿Salir igual?"),
+            title: match running {
+                0 => many!("downloads.leave_stopped", stopped),
+                _ => many!("downloads.leave_running", running),
             },
-            detail: ns_string!("Si sales ahora, lo que falta no se descarga."),
-            accept: "Salir",
+            detail: &say!("downloads.leave_detail"),
+            accept: &t!("downloads.leave"),
             can_refuse: true,
             field: None,
         };

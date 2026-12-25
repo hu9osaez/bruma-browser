@@ -1,5 +1,9 @@
 //! The pages that Bruma draws on its own. Their addresses are only names: no page of the web can go to one.
 
+use std::borrow::Cow;
+
+use rust_i18n::t;
+
 /// How the addresses of the pages of Bruma begin.
 pub const SCHEME: &str = "bruma";
 
@@ -31,13 +35,13 @@ impl Inner {
         }
     }
 
-    pub fn title(self) -> &'static str {
+    pub fn title(self) -> Cow<'static, str> {
         match self {
-            Self::NewTab => "Nueva pestaña",
-            Self::Welcome => "Te damos la bienvenida",
-            Self::History => "Historial",
-            Self::Downloads => "Descargas",
-            Self::Extensions => "Extensiones",
+            Self::NewTab => t!("pages.new_tab"),
+            Self::Welcome => t!("pages.welcome"),
+            Self::History => t!("pages.history"),
+            Self::Downloads => t!("pages.downloads"),
+            Self::Extensions => t!("pages.extensions"),
         }
     }
 

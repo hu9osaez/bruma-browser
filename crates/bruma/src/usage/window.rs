@@ -31,9 +31,9 @@ const READ_EVERY: f64 = 2.0;
 
 /// Identifier, title and width. The first one takes the space that is left.
 const COLUMNS: [(&str, &str, f64, Column); 3] = [
-    ("name", "Nombre", 300.0, Column::Name),
-    ("memory", "Memoria", 100.0, Column::Memory),
-    ("cpu", "Procesador", 100.0, Column::Cpu),
+    ("name", "usage.name", 300.0, Column::Name),
+    ("memory", "usage.memory", 100.0, Column::Memory),
+    ("cpu", "usage.cpu", 100.0, Column::Cpu),
 ];
 const NAME: &str = COLUMNS[0].0;
 
@@ -235,7 +235,7 @@ impl UsageWindow {
             window.setReleasedWhenClosed(false);
             window
         };
-        window.setTitle(ns_string!("Consumo"));
+        window.setTitle(&say!("usage.title"));
         window.setContentMinSize(NSSize::new(440.0, 280.0));
         window.setRestorable(false);
         window.center();
@@ -275,7 +275,7 @@ impl UsageWindow {
         for (name, title, width, by) in COLUMNS {
             let name = NSString::from_str(name);
             let column = NSTableColumn::initWithIdentifier(NSTableColumn::alloc(mtm), &name);
-            column.setTitle(&NSString::from_str(title));
+            column.setTitle(&say!(title));
             column.setWidth(width);
             // The first click on a figure asks for the biggest one.
             let ascending = by == Column::Name;
@@ -285,7 +285,7 @@ impl UsageWindow {
                 column.headerCell().setAlignment(NSTextAlignment::Right);
             }
             if by == Column::Cpu {
-                column.setHeaderToolTip(Some(ns_string!("100 % es un núcleo entero.")));
+                column.setHeaderToolTip(Some(&say!("usage.cpu_help")));
             }
             if by == Column::Memory {
                 table.setSortDescriptors(&NSArray::from_retained_slice(&[order]));
@@ -297,7 +297,7 @@ impl UsageWindow {
         );
         table.setAllowsColumnReordering(false);
         table.setRowHeight(ROW_HEIGHT);
-        table.setAccessibilityLabel(Some(ns_string!("Consumo de cada pestaña")));
+        table.setAccessibilityLabel(Some(&say!("usage.table")));
         // SAFETY: `UsageWindow` implements the actions, and lives as long as the table.
         unsafe {
             table.setDataSource(Some(ProtocolObject::from_ref(self)));
@@ -315,11 +315,8 @@ impl UsageWindow {
             NSFontWeightSemibold
         });
         iv.total.setFont(Some(&big));
-        iv.total
-            .setAccessibilityLabel(Some(ns_string!("Memoria total")));
-        iv.missing.setStringValue(ns_string!(
-            "Falta parte de lo que usan la red y los gráficos, porque macOS no dice cuánto es."
-        ));
+        iv.total.setAccessibilityLabel(Some(&say!("usage.total")));
+        iv.missing.setStringValue(&say!("usage.missing"));
         iv.missing.setHidden(true);
         for label in [&iv.summary, &iv.missing, &iv.message] {
             label.setTextColor(Some(&NSColor::secondaryLabelColor()));
@@ -337,10 +334,10 @@ impl UsageWindow {
         for label in [&iv.total, &iv.summary, &iv.missing] {
             top.addArrangedSubview(label);
         }
-        iv.sleep.setTitle(ns_string!("Dormir"));
+        iv.sleep.setTitle(&say!("usage.sleep"));
         iv.sleep.setBezelStyle(NSBezelStyle::Push);
         iv.sleep.setEnabled(false);
-        let hint = "Libera la memoria de la pestaña. Vuelve a cargarse cuando la abres.";
+        let hint = &t!("usage.sleep_help");
         iv.sleep.setToolTip(Some(&NSString::from_str(hint)));
         // SAFETY: `UsageWindow` implements the action.
         unsafe {
@@ -641,15 +638,15 @@ impl Browser {
         let name = tab.ok_or(NO_TAB)?.label().to_string();
         if let Some(window) = &window {
             // It stays there when the page does not answer.
-            window.write("Comprobando que no se pierda nada…");
+            window.write(&t!("usage.checking"));
         }
         self.sleep_tab(
             index,
             Rc::new(move |result: Result<(), Stays>| {
                 let Some(window) = &window else { return };
                 window.say(&match result {
-                    Ok(()) => format!("«{name}» duerme."),
-                    Err(why) => format!("«{name}» sigue despierta: {}.", why.text()),
+                    Ok(()) => t!("usage.sleeps", name = name),
+                    Err(why) => t!("usage.stays_awake", name = name, why = why.text()),
                 });
                 window.refresh();
             }),
@@ -661,7 +658,12 @@ impl Browser {
         let running = self.running_extensions().into_iter();
         let mut owners: Vec<_> = running
             .map(|(id, name, process)| {
-                Owner::new(Who::Extension(id), &name, "Extensión", vec![process])
+                Owner::new(
+                    Who::Extension(id),
+                    &name,
+                    &t!("usage.extension"),
+                    vec![process],
+                )
             })
             .collect();
         let (tabs, front) = self.tabs();
@@ -674,13 +676,13 @@ impl Browser {
                 details.push(site(&url).into());
             }
             if tab.is_private() {
-                details.push("Privada".into());
+                details.push(t!("usage.private").into());
             }
             if index == front {
-                details.push("Al frente".into());
+                details.push(t!("usage.in_front").into());
             }
             if tab.page().is_none() {
-                details.push("Dormida".into());
+                details.push(t!("usage.is_asleep").into());
             }
             owners.push(Owner {
                 who: Who::Tab(tab.web.clone()),
@@ -693,7 +695,7 @@ impl Browser {
             });
         }
         let own = vec![std::process::id() as Pid];
-        owners.push(Owner::new(Who::Bruma, "Bruma", "El navegador", own));
+        owners.push(Owner::new(Who::Bruma, "Bruma", &t!("usage.browser"), own));
         let (engine, helpers) = (usage::engine(), usage::helpers());
         // They include the ones that WebKit knows.
         let is_whole = helpers.is_some();
@@ -705,11 +707,11 @@ impl Browser {
                 shared.push(helper);
             }
         }
-        let what = "Para todas las pestañas";
-        owners.push(Owner::new(Who::Shared, "Red y gráficos", what, shared));
+        let (name, what) = (t!("usage.shared"), t!("usage.shared_detail"));
+        owners.push(Owner::new(Who::Shared, &name, &what, shared));
         if !spare.is_empty() {
-            let what = "Para abrir páginas y volver más rápido";
-            owners.push(Owner::new(Who::Spare, "Reserva", what, spare));
+            let (name, what) = (t!("usage.spare"), t!("usage.spare_detail"));
+            owners.push(Owner::new(Who::Spare, &name, &what, spare));
         }
         (owners, is_whole)
     }
@@ -728,15 +730,17 @@ fn lines(owners: Vec<Owner>, uses: &HashMap<Pid, Use>) -> Vec<Line<Who>> {
         let (uses, counts) = match shares[index] {
             Share::Own(uses) => (uses, true),
             Share::With(first) => {
-                details.push(format!("Se cuenta en «{}»", names[first]));
+                details.push(t!("usage.counts_in", name = names[first]).into());
                 (own(first), false)
             }
         };
         let guests = shares.iter().zip(&names);
         let guests = guests.filter(|(share, _)| **share == Share::With(index));
-        let guests: Vec<_> = guests.map(|(_, name)| format!("«{name}»")).collect();
+        let guests: Vec<_> = guests
+            .map(|(_, name)| t!("usage.quoted", name = name))
+            .collect();
         if !guests.is_empty() {
-            details.push(format!("Incluye {}", guests.join(", ")));
+            details.push(t!("usage.includes", names = guests.join(", ")).into());
         }
         Line {
             who: owner.who,
@@ -751,19 +755,15 @@ fn lines(owners: Vec<Owner>, uses: &HashMap<Pid, Use>) -> Vec<Line<Who>> {
 
 fn summary(tabs: &[Tab], cpu: Option<f64>) -> String {
     let asleep = tabs.iter().filter(|tab| tab.page().is_none()).count();
-    let tabs = match tabs.len() {
-        1 => "1 pestaña".into(),
-        count => format!("{count} pestañas"),
-    };
-    let asleep = match asleep {
-        0 => String::new(),
-        1 => ", 1 dormida".into(),
-        count => format!(", {count} dormidas"),
-    };
-    let cpu = cpu.map_or_else(String::new, |cpu| {
-        format!(" · {} de un núcleo", usage::cpu_text(Some(cpu)))
-    });
-    format!("Memoria de Bruma con {tabs}{asleep}{cpu}")
+    let mut text = many!("usage.summary", tabs.len());
+    if asleep > 0 {
+        text = format!("{text}, {}", many!("usage.asleep", asleep));
+    }
+    if cpu.is_some() {
+        let share = t!("usage.of_a_core", percent = usage::cpu_text(cpu));
+        text = format!("{text} · {share}");
+    }
+    text
 }
 
 /// Name, detail, memory and share of a core. The figures of a line that counts in another one are there.

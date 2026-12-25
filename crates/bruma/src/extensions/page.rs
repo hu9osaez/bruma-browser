@@ -1,5 +1,6 @@
 //! The page with the installed extensions. It only shows them: what its controls do are commands of the browser.
 
+use std::borrow::Cow;
 use std::cell::{OnceCell, RefCell};
 
 use block2::RcBlock;
@@ -25,8 +26,6 @@ const ICON_SIZE: f64 = 36.0;
 const GAP: f64 = 12.0;
 /// In seconds, and only while the page is in front.
 const REFRESH_EVERY: f64 = 2.0;
-const WHAT_THEY_ARE: &str = "Las extensiones agregan funciones a Bruma, como guardar contraseñas u oscurecer las páginas. Son las mismas de Chrome, aunque no todas funcionan aquí.";
-const HOW_TO_GET_ONE: &str = "Bruma las instala desde un archivo .zip o .crx, o desde su carpeta. Muchos autores publican ese archivo en el sitio de su proyecto. En la Chrome Web Store puedes ver las que hay, pero su botón para agregarlas solo funciona en Chrome.";
 
 pub struct Ivars {
     browser: Retained<Browser>,
@@ -102,7 +101,7 @@ define_class!(
             if let Some(card) = cards.iter().find(|card| Some(card.id.as_str()) == id.as_deref()) {
                 let hides = !card.powers.isHidden();
                 card.powers.setHidden(hides);
-                card.details.setTitle(details_title(hides));
+                card.details.setTitle(&NSString::from_str(&details_title(hides)));
             }
         }
     }
@@ -134,8 +133,8 @@ impl ExtensionsPage {
             NSAutoresizingMaskOptions::ViewWidthSizable
                 | NSAutoresizingMaskOptions::ViewHeightSizable,
         );
-        let install = HandButton::new("Instalar extensión…", &this, sel!(install:), mtm);
-        let layout = Layout::new(Inner::Extensions.title(), &[&install], mtm);
+        let install = HandButton::new(&t!("extensions.install_file"), &this, sel!(install:), mtm);
+        let layout = Layout::new(&Inner::Extensions.title(), &[&install], mtm);
         this.addSubview(layout.view());
         let _ = this.ivars().install.set(install);
         let _ = this.ivars().layout.set(layout);
@@ -216,13 +215,16 @@ impl ExtensionsPage {
         let mtm = self.mtm();
         let size = NSFont::systemFontSize();
         let title = label(
-            "Todavía no tienes extensiones",
+            &t!("extensions.empty"),
             &NSFont::boldSystemFontOfSize(size + 2.0),
             mtm,
         );
-        let install = HandButton::main("Instalar extensión…", self, sel!(install:), mtm);
+        let install = HandButton::main(&t!("extensions.install_file"), self, sel!(install:), mtm);
         let all = column(10.0, mtm);
-        let texts = [note(WHAT_THEY_ARE, mtm), note(HOW_TO_GET_ONE, mtm)];
+        let texts = [
+            note(&t!("extensions.what"), mtm),
+            note(&t!("extensions.how"), mtm),
+        ];
         let views: [&NSView; 4] = [&title, &texts[0], &texts[1], &install];
         for view in views {
             all.addArrangedSubview(view);
@@ -268,7 +270,7 @@ impl ExtensionsPage {
         }
         let is_on = one.status != Status::Off;
         let switch = HandSwitch::new(
-            &format!("Activar {}", one.name),
+            &t!("extensions.turn_on", name = one.name),
             is_on,
             self,
             sel!(toggle:),
@@ -282,13 +284,23 @@ impl ExtensionsPage {
         top.addView_inGravity(&switch, NSStackViewGravity::Trailing);
 
         let details = self.action(
-            &details_title(true).to_string(),
+            &details_title(true),
             sel!(showDetails:),
             one,
-            "Detalles de",
+            "extensions.details_of",
         );
-        let options = self.action("Opciones", sel!(showOptions:), one, "Opciones de");
-        let remove = self.action("Quitar…", sel!(remove:), one, "Quitar");
+        let options = self.action(
+            &t!("extensions.options"),
+            sel!(showOptions:),
+            one,
+            "extensions.options_of",
+        );
+        let remove = self.action(
+            &t!("extensions.remove"),
+            sel!(remove:),
+            one,
+            "extensions.remove_it",
+        );
         let status = label("", &small, mtm);
         status.setTextColor(Some(&NSColor::secondaryLabelColor()));
         let bottom = NSStackView::new(mtm);
@@ -331,7 +343,7 @@ impl ExtensionsPage {
         (card, layout::card(&[&inside], mtm))
     }
 
-    /// `label` and the name of the extension say what it does to who cannot see where it is.
+    /// The text of `label`, which has the name of the extension, says what it does to who cannot see where it is.
     fn action(&self, title: &str, action: Sel, one: &Summary, label: &str) -> Retained<HandButton> {
         let button = HandButton::new(title, self, action, self.mtm());
         button.setControlSize(NSControlSize::Small);
@@ -355,26 +367,25 @@ impl ExtensionsPage {
 fn name_for(control: &NSControl, one: &Summary, label: Option<&str>) {
     control.setIdentifier(Some(&NSString::from_str(one.id.as_str())));
     if let Some(label) = label {
-        let label = NSString::from_str(&format!("{label} {}", one.name));
-        control.setAccessibilityLabel(Some(&label));
+        control.setAccessibilityLabel(Some(&say!(label, name = one.name)));
     }
 }
 
-fn details_title(are_hidden: bool) -> &'static NSString {
+fn details_title(are_hidden: bool) -> Cow<'static, str> {
     if are_hidden {
-        ns_string!("Detalles")
+        t!("extensions.details")
     } else {
-        ns_string!("Ocultar detalles")
+        t!("extensions.hide_details")
     }
 }
 
 fn describe(one: &Summary) -> Retained<NSString> {
     let text = match (one.status, one.memory_mb) {
-        (Status::Off, _) => "Desactivada".into(),
-        (Status::Loading, _) => "Cargando…".into(),
-        (Status::Broken, _) => "No se pudo cargar".into(),
-        (Status::On, None) => "En reposo".into(),
-        (Status::On, Some(mb)) => format!("Usa {mb:.0} MB"),
+        (Status::Off, _) => t!("extensions.off"),
+        (Status::Loading, _) => t!("extensions.loading"),
+        (Status::Broken, _) => t!("extensions.broken"),
+        (Status::On, None) => t!("extensions.idle"),
+        (Status::On, Some(mb)) => t!("extensions.uses", mb = format!("{mb:.0}")),
     };
     NSString::from_str(&text)
 }

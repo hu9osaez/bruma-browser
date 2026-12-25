@@ -5,6 +5,8 @@ use std::path::Path;
 
 use rusqlite::{Connection, OpenFlags, Row};
 
+use rust_i18n::t;
+
 use super::{Found, Gathering, MOST, PHONE, Profile, TEXT, Table, add_folder};
 use crate::bookmarks::file::Imported;
 
@@ -107,7 +109,7 @@ fn read_file(file: &Path) -> rusqlite::Result<Option<Imported>> {
         None => Vec::new(),
     });
     other.extend(rest);
-    add_folder(&mut other, PHONE, phone);
+    add_folder(&mut other, &t!(PHONE), phone);
     let is_cut = gathering.all.is_cut || rows == MOST;
     Ok(Some(Imported {
         bar,

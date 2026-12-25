@@ -12,6 +12,7 @@ use objc2_app_kit::*;
 use objc2_foundation::*;
 
 use bruma_core::address::without_password;
+use bruma_core::language;
 use bruma_core::search::Engine;
 use bruma_core::settings::Side;
 use bruma_core::sites::Rule;
@@ -32,11 +33,9 @@ const MARGIN: f64 = 20.0;
 /// Between two sections.
 const SECTION: f64 = 32.0;
 /// Where the tabs can be, the column last.
-const PLACES: [&str; 2] = ["Arriba, sobre la dirección", "A un costado de la página"];
-const SLEEP_DETAIL: &str = "Una pestaña dormida no usa memoria y se vuelve a cargar al mostrarla. La que estás usando no se duerme, ni las que suenan o tienen texto sin enviar.";
+const PLACES: [&str; 2] = ["settings.tabs_top", "settings.tabs_side"];
 /// The tag of the choice that has no time.
 const NEVER: u64 = 0;
-const NO_SITES: &str = "Ningún sitio tiene ajustes propios. Para agregar uno, ábrelo y presiona el escudo que está junto a la dirección.";
 
 pub struct Ivars {
     browser: Retained<Browser>,
@@ -138,6 +137,11 @@ define_class!(
             }
         }
 
+        #[unsafe(method(speak:))]
+        fn speak(&self, choices: &NSPopUpButton) {
+            self.run(Command::Speak(Self::language_at(choices.indexOfSelectedItem())));
+        }
+
         #[unsafe(method(toggleSuggestions:))]
         fn toggle_suggestions(&self, _button: &NSButton) {
             self.run(Command::ToggleSuggestions);
@@ -176,7 +180,7 @@ impl SettingsWindow {
             window.setReleasedWhenClosed(false);
             window
         };
-        window.setTitle(ns_string!("Configuración"));
+        window.setTitle(&say!("settings.title"));
         window.setContentMinSize(NSSize::new(SIZE.width, 260.0));
         window.setRestorable(false);
         window.center();
@@ -241,7 +245,7 @@ impl SettingsWindow {
             for (item, seconds) in sleep.itemArray().iter().zip(choices) {
                 item.setTag(seconds as NSInteger);
             }
-            sleep.setAccessibilityLabel(Some(ns_string!("Dormir una pestaña sin uso")));
+            sleep.setAccessibilityLabel(Some(&say!("settings.sleep")));
             sleep
         })
     }
@@ -322,7 +326,10 @@ impl SettingsWindow {
             }
             let size = self.ivars().browser.settings().now().zooms.of(site);
             zoom.setHidden(size == 1.0);
-            let size = format!("Tamaño: {:.0} %", size * 100.0);
+            let size = t!(
+                "settings.size",
+                percent = language::percent(format!("{:.0}", size * 100.0))
+            );
             zoom.setStringValue(&NSString::from_str(&size));
         }
     }
@@ -337,11 +344,11 @@ impl SettingsWindow {
         let mut names = self.names();
         names.extend(iv.rows.take().into_iter().map(|row| row.site));
         self.add_heading(
-            "Sitios",
-            if names.is_empty() {
-                NO_SITES
+            &t!("settings.sites"),
+            &if names.is_empty() {
+                t!("settings.no_sites")
             } else {
-                "Lo que decidiste para cada sitio y sus subdominios."
+                t!("settings.sites_detail")
             },
         );
         let rows = names.into_iter().map(|site| self.add_site(site));
@@ -352,22 +359,16 @@ impl SettingsWindow {
         self.add_data();
         if !QUIRKS.is_empty() {
             self.end_section();
-            self.add_heading(
-                "Ajustes que trae Bruma",
-                "Sitios que solo funcionan si Bruma se presenta como Chrome. Lo que decidas para ellos va primero.",
-            );
+            self.add_heading(&t!("settings.quirks"), &t!("settings.quirks_detail"));
             let today = today();
             QUIRKS.iter().for_each(|quirk| self.add_quirk(quirk, today));
         }
     }
 
     fn add_places(&self) {
-        self.add_heading(
-            "Pestañas",
-            "También puedes cambiarlas desde el menú Visualización.",
-        );
+        self.add_heading(&t!("settings.tabs"), &t!("settings.tabs_detail"));
         let buttons = PLACES.iter().enumerate().map(|(index, title)| {
-            let button = HandButton::radio(title, self, sel!(placeTabs:), self.mtm());
+            let button = HandButton::radio(&t!(*title), self, sel!(placeTabs:), self.mtm());
             button.setTag(index as NSInteger);
             button
         });
@@ -375,8 +376,8 @@ impl SettingsWindow {
         self.add(&column(&[&buttons[0], &buttons[1]], self));
         self.ivars().places.replace(buttons);
         self.end_section();
-        self.add_heading("Memoria", SLEEP_DETAIL);
-        self.add_named("Dormir una pestaña sin uso", &[self.sleep()]);
+        self.add_heading(&t!("settings.memory"), &t!("settings.sleep_detail"));
+        self.add_named(&t!("settings.sleep"), &[self.sleep()]);
         self.end_section();
     }
 
@@ -394,21 +395,18 @@ impl SettingsWindow {
 
     fn add_data(&self) {
         let iv = self.ivars();
-        self.add_heading(
-            "Datos de los sitios",
-            "Las cookies, lo que cada sitio guarda en este Mac y las copias de sus archivos.",
-        );
+        self.add_heading(&t!("settings.data"), &t!("settings.data_detail"));
         let clear = iv.clear.get_or_init(|| {
             let button = |title: &str, action| HandButton::new(title, self, action, self.mtm());
-            let label = ns_string!("Sitio con datos en este Mac");
+            let label = &say!("settings.data_site");
             iv.data.setAccessibilityLabel(Some(label));
             iv.data
                 .widthAnchor()
                 .constraintEqualToConstant(230.0)
                 .setActive(true);
             [
-                button("Borrar sus datos…", sel!(clearOne:)),
-                button("Borrar los de todos…", sel!(clearAll:)),
+                button(&t!("settings.clear_one"), sel!(clearOne:)),
+                button(&t!("settings.clear_all"), sel!(clearAll:)),
             ]
         });
         let row = NSStackView::new(self.mtm());
@@ -447,7 +445,7 @@ impl SettingsWindow {
         }
         let has_any = !sites.is_empty();
         if !has_any {
-            data.addItemWithTitle(ns_string!("Ningún sitio tiene datos"));
+            data.addItemWithTitle(&say!("settings.no_data"));
         }
         data.setEnabled(has_any);
         for button in self.ivars().clear.get().into_iter().flatten() {
@@ -491,23 +489,23 @@ impl SettingsWindow {
         let line = NSStackView::new(mtm);
         line.setSpacing(14.0);
         let boxes = Rule::SWITCHES.iter().enumerate().map(|(index, rule)| {
-            let one = HandButton::checkbox(title(*rule), self, sel!(toggle:), mtm);
+            let one = HandButton::checkbox(&title(*rule), self, sel!(toggle:), mtm);
             one.setControlSize(NSControlSize::Small);
             one.setFont(Some(&NSFont::systemFontOfSize(
                 NSFont::smallSystemFontSize(),
             )));
             one.setTag(index as NSInteger);
             one.setIdentifier(Some(&id));
-            let label = format!("{} en {site}", title(*rule));
+            let label = t!("settings.rule_on", rule = title(*rule), site = site);
             one.setAccessibilityLabel(Some(&NSString::from_str(&label)));
             line.addArrangedSubview(&one);
             one
         });
         let boxes = boxes.collect();
 
-        let remove = HandButton::new("Quitar", self, sel!(forget:), mtm);
+        let remove = HandButton::new(&t!("common.remove"), self, sel!(forget:), mtm);
         remove.setIdentifier(Some(&id));
-        let label = format!("Quitar {site}");
+        let label = t!("settings.forget", site = site);
         remove.setAccessibilityLabel(Some(&NSString::from_str(&label)));
         let row = NSStackView::new(mtm);
         row.addView_inGravity(&column(&[&first, &line], self), NSStackViewGravity::Leading);
@@ -555,21 +553,20 @@ fn column(views: &[&NSView], window: &SettingsWindow) -> Retained<NSStackView> {
 /// "después de 5 minutos"
 fn wait_name(seconds: u64) -> String {
     match seconds {
-        NEVER => "solo si falta memoria".into(),
-        60 => "después de 1 minuto".into(),
-        3600 => "después de 1 hora".into(),
-        _ => format!("después de {} minutos", seconds / 60),
+        NEVER => t!("settings.only_if_needed").into(),
+        3600 => t!("settings.after_hour").into(),
+        _ => many!("settings.after", seconds / 60),
     }
 }
 
 fn describe(quirk: &Quirk, today: Date) -> String {
     let date = quirk.review.text();
     let review = if quirk.review < today {
-        format!("Había que revisarlo antes del {date}: puede que ya no haga falta.")
+        t!("settings.review_late", date = date)
     } else {
-        format!("Se revisa antes del {date}.")
+        t!("settings.review", date = date)
     };
-    format!("{} {review}", quirk.reason)
+    format!("{} {review}", quirk.reason())
 }
 
 fn today() -> Date {
@@ -588,11 +585,11 @@ mod tests {
     fn a_quirk_says_when_its_date_has_passed() {
         let quirk = Quirk {
             site: "chat.test",
-            reason: "Pide otro navegador.",
+            reason: "settings.review",
             review: Date(2027, 6, 25),
         };
-        let on_time = "Pide otro navegador. Se revisa antes del 25 de junio de 2027.";
-        assert_eq!(describe(&quirk, Date(2027, 6, 25)), on_time);
+        let on_time = "Se revisa antes del 25 de junio de 2027.";
+        assert!(describe(&quirk, Date(2027, 6, 25)).ends_with(on_time));
         assert!(describe(&quirk, Date(2027, 6, 26)).contains("Había que revisarlo"));
     }
 }

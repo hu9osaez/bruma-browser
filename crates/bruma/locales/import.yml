@@ -1,0 +1,44 @@
+_version: 2
+import:
+  allow_for:
+    es: "Dar permiso para %{name}"
+    en: "Allow access to %{name}"
+  choose_folder:
+    es: "macOS protege los marcadores de %{browser}. Para que Bruma pueda leerlos, elige la carpeta «%{folder}», que ya está abierta."
+    en: "macOS protects the bookmarks of %{browser}. To let Bruma read them, choose the “%{folder}” folder, which is already open."
+  none_there:
+    es: "En esa carpeta no hay marcadores de %{browser}."
+    en: "There are no %{browser} bookmarks in that folder."
+  still_closed:
+    es: "macOS sigue sin dejar leerlos. Exporta tus marcadores desde %{browser} como archivo HTML y elígelo aquí."
+    en: "macOS still does not allow it. Export your bookmarks from %{browser} as an HTML file and choose it here."
+  start:
+    es: "Traer marcadores"
+    en: "Import bookmarks"
+  protected:
+    es: "macOS protege sus marcadores."
+    en: "macOS protects its bookmarks."
+  no_browser:
+    es: "No encontramos otro navegador"
+    en: "No other browser found"
+  no_browser_detail:
+    es: "Si exportaste tus marcadores como archivo HTML, elígelo aquí."
+    en: "If you exported your bookmarks as an HTML file, choose it here."
+  from_file:
+    es: "Desde un archivo"
+    en: "From a file"
+  from_file_detail:
+    es: "El HTML que exportan todos los navegadores."
+    en: "The HTML file that every browser exports."
+  allow:
+    es: "Dar permiso…"
+    en: "Allow access…"
+  choose_file:
+    es: "Elegir archivo…"
+    en: "Choose file…"
+  title:
+    es: "Importar de otro navegador"
+    en: "Import from Another Browser"
+  from_where:
+    es: "Elige de dónde traer tus marcadores. Bruma solo los lee: en el otro navegador no cambia nada."
+    en: "Choose where to import your bookmarks from. Bruma only reads them: nothing changes in the other browser."

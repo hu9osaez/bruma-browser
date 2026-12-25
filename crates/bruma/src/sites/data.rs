@@ -46,25 +46,15 @@ impl Browser {
 
     /// `None` is every site.
     pub fn ask_to_clear_data(&self, site: Option<String>) {
-        let title = match &site {
-            Some(site) => format!("¿Borrar los datos de {site}?"),
-            None => "¿Borrar los datos de todos los sitios?".into(),
+        let (title, detail) = match &site {
+            Some(site) => (t!("sites.ask_clear", site = site), t!("sites.clear_detail")),
+            None => (t!("sites.ask_clear_all"), t!("sites.clear_all_detail")),
         };
-        let detail = match &site {
-            Some(_) => {
-                "Se borran sus cookies, lo que guardó en este Mac y las copias de sus archivos. Si iniciaste sesión ahí, se cierra."
-            }
-            None => {
-                "Se borran las cookies, lo que los sitios guardaron en este Mac y las copias de sus archivos. Se cierran las sesiones que hayas iniciado."
-            }
-        };
-        let detail = format!(
-            "{detail} No se puede deshacer.\n\nSe quedan el historial, los ajustes de los sitios, tus descargas y los datos de las extensiones. Las páginas abiertas siguen igual hasta que las recargues."
-        );
+        let detail = format!("{detail}\n\n{}", t!("sites.clear_keeps"));
         let question = Question {
-            title,
+            title: title.into(),
             detail: &NSString::from_str(&detail),
-            accept: "Borrar",
+            accept: &t!("common.clear"),
             can_refuse: true,
             field: None,
         };

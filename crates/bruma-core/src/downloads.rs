@@ -4,9 +4,11 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use rust_i18n::t;
 use serde_json::{Value, json};
 
 use crate::disk;
+use crate::language::Language;
 use crate::lasting::Lasting;
 
 const FILE: &str = "downloads.json";
@@ -67,24 +69,21 @@ pub fn size(bytes: u64) -> String {
         unit = units.next().unwrap_or_default();
     }
     if bytes < 1000 {
-        format!("{bytes} bytes")
+        t!("downloads.bytes", number = bytes).into()
     } else if unit == "KB" || amount >= 99.95 {
         format!("{amount:.0} {unit}")
     } else {
-        let amount = format!("{amount:.1}").replace('.', ",");
-        format!("{} {unit}", amount.trim_end_matches(",0"))
+        format!("{} {unit}", Language::now().decimal(amount))
     }
 }
 
 pub fn left(time: Duration) -> String {
     let seconds = time.as_secs_f64().ceil() as u64;
-    let (n, unit) = match seconds {
-        0..60 => (seconds.max(1), "s"),
-        60..3600 => (seconds.div_ceil(60), "min"),
-        _ => (seconds.div_ceil(3600), "h"),
-    };
-    let verb = if n == 1 { "queda" } else { "quedan" };
-    format!("{verb} {n} {unit}")
+    match seconds {
+        0..60 => many!("downloads.left.seconds", seconds.max(1)),
+        60..3600 => many!("downloads.left.minutes", seconds.div_ceil(60)),
+        _ => many!("downloads.left.hours", seconds.div_ceil(3600)),
+    }
 }
 
 #[cfg(test)]

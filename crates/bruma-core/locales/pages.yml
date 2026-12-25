@@ -1,0 +1,17 @@
+_version: 2
+pages:
+  new_tab:
+    es: "Nueva pestaña"
+    en: "New Tab"
+  welcome:
+    es: "Te damos la bienvenida"
+    en: "Welcome"
+  history:
+    es: "Historial"
+    en: "History"
+  downloads:
+    es: "Descargas"
+    en: "Downloads"
+  extensions:
+    es: "Extensiones"
+    en: "Extensions"

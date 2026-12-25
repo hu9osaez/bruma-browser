@@ -64,8 +64,8 @@ impl Browser {
             NSTextField::textFieldWithString(ns_string!(""), self.mtm()),
             NSSecureTextField::new(self.mtm()),
         );
-        user.setPlaceholderString(Some(ns_string!("Usuario")));
-        password.setPlaceholderString(Some(ns_string!("Contraseña")));
+        user.setPlaceholderString(Some(&say!("sign_in.user")));
+        password.setPlaceholderString(Some(&say!("sign_in.password")));
         let fields = NSStackView::new(self.mtm());
         fields.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
         for field in [&*user, &*password] {
@@ -82,16 +82,14 @@ impl Browser {
             challenge.previousFailureCount(),
             space.receivesCredentialSecurely(),
         ) {
-            (0, true) => "",
-            (0, false) => {
-                "La conexión no es segura. Otra persona en la red podría leer lo que escribas."
-            }
-            _ => "Ese usuario y esa contraseña no sirvieron.",
+            (0, true) => "".into(),
+            (0, false) => t!("sign_in.not_safe"),
+            _ => t!("sign_in.wrong"),
         };
         let question = Question {
-            title: format!("{} pide un usuario y una contraseña", space.host()),
-            detail: &NSString::from_str(detail),
-            accept: "Entrar",
+            title: t!("sign_in.title", host = space.host()).into(),
+            detail: &NSString::from_str(&detail),
+            accept: &t!("sign_in.enter"),
             can_refuse: true,
             field: None,
         };

@@ -1,14 +1,25 @@
 //! What Bruma ships for sites that do not work without it. What the person decided for a site goes first.
 
+use std::borrow::Cow;
+
+use rust_i18n::t;
+
+use crate::newtab::moment::month_name;
 use crate::sites::{Rule, Sites, covers};
 
 /// A site that has to see Chrome.
 pub struct Quirk {
     pub site: &'static str,
-    /// What it does without this, for the person.
+    /// What it does without this. It is the name of a text in `locales`.
     pub reason: &'static str,
     /// When to find out whether it still needs it.
     pub review: Date,
+}
+
+impl Quirk {
+    pub fn reason(&self) -> Cow<'static, str> {
+        t!(self.reason)
+    }
 }
 
 /// Year, month and day.
@@ -59,22 +70,9 @@ fn toggle_with(quirks: &[Quirk], sites: &mut Sites, host: &str, rule: Rule) {
 impl Date {
     /// `25 de junio de 2027`
     pub fn text(self) -> String {
-        const MONTHS: [&str; 12] = [
-            "enero",
-            "febrero",
-            "marzo",
-            "abril",
-            "mayo",
-            "junio",
-            "julio",
-            "agosto",
-            "septiembre",
-            "octubre",
-            "noviembre",
-            "diciembre",
-        ];
         let Self(year, month, day) = self;
-        format!("{day} de {} de {year}", MONTHS[usize::from(month) - 1])
+        let month = month_name(month.into());
+        t!("calendar.date", day = day, month = month, year = year).into()
     }
 }
 

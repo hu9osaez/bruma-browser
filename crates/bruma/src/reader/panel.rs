@@ -14,16 +14,18 @@ use bruma_core::article::{Change, Look};
 use crate::browser::Browser;
 use crate::browser::command::Command;
 use crate::ui::button::HandSegments;
+use crate::ui::spoken::Spoken;
 use crate::window::bar::{BarButton, closes_with, open_under};
 
 const MARGIN: f64 = 16.0;
 
 pub struct Ivars {
     browser: OnceCell<Retained<Browser>>,
-    buttons: OnceCell<Buttons>,
+    buttons: Spoken<Buttons>,
     panel: RefCell<Option<Panel>>,
 }
 
+#[derive(Clone)]
 struct Buttons {
     read: Retained<BarButton>,
     look: Retained<BarButton>,
@@ -88,7 +90,7 @@ impl ReaderPanel {
     pub fn new(mtm: MainThreadMarker) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(Ivars {
             browser: OnceCell::new(),
-            buttons: OnceCell::new(),
+            buttons: Spoken::default(),
             panel: RefCell::default(),
         });
         // SAFETY: the signature of NSObject's initializer.
@@ -119,19 +121,19 @@ impl ReaderPanel {
         if self.ivars().buttons.get().is_none() && !has_article {
             return;
         }
-        let buttons = self.ivars().buttons.get_or_init(|| {
+        let buttons = self.ivars().buttons.get_or_make(|| {
             let button = |action| BarButton::new(Some(self), action, self.mtm());
             let buttons = Buttons {
                 read: button(sel!(read:)),
                 look: button(sel!(showLook:)),
             };
-            dress(&buttons.look, "textformat.size", "Aspecto de la lectura");
+            dress(&buttons.look, "textformat.size", &t!("reader.look"));
             buttons
         });
         if reading {
-            dress(&buttons.read, "book.fill", "Salir del modo lectura");
+            dress(&buttons.read, "book.fill", &t!("reader.leave"));
         } else {
-            dress(&buttons.read, "book", "Modo lectura");
+            dress(&buttons.read, "book", &t!("reader.enter"));
         }
         buttons
             .read
@@ -151,7 +153,9 @@ impl ReaderPanel {
             return Ok(());
         }
         let buttons = self.ivars().buttons.get();
-        let button = buttons.filter(|buttons| buttons.look.window().is_some());
+        let button = buttons
+            .as_ref()
+            .filter(|buttons| buttons.look.window().is_some());
         let button = &button.ok_or("nobody is reading")?.look;
         let panel = self.new_panel();
         if self.browser().is_automated() {
@@ -166,7 +170,7 @@ impl ReaderPanel {
         Ok(())
     }
 
-    fn close(&self) -> bool {
+    pub fn close(&self) -> bool {
         let panel = self.ivars().panel.borrow().clone();
         // Not `performClose:`, because an automated run has it open for whoever does not own the keyboard.
         panel.inspect(|panel| panel.popover.close()).is_some()
@@ -186,7 +190,7 @@ impl ReaderPanel {
             .setSelectedSegment(if style.serif { 0 } else { 1 });
         panel
             .size
-            .setStringValue(&NSString::from_str(&format!("{} puntos", style.size)));
+            .setStringValue(&NSString::from_str(&t!("reader.size", size = style.size)));
     }
 
     fn new_panel(&self) -> Panel {
@@ -197,18 +201,27 @@ impl ReaderPanel {
             control
         };
         let look = choices(
-            &["Sistema", "Claro", "Sepia", "Oscuro"],
+            &[
+                &t!("reader.system"),
+                &t!("reader.light"),
+                &t!("reader.sepia"),
+                &t!("reader.dark"),
+            ],
             sel!(changeLook:),
-            "Colores",
+            &t!("reader.colors"),
         );
-        let letter = choices(&["Con serifa", "Sin serifa"], sel!(changeLetter:), "Letra");
-        let steps = choices(&["A−", "A+"], sel!(changeSize:), "Tamaño de la letra");
+        let letter = choices(
+            &[&t!("reader.serif"), &t!("reader.sans")],
+            sel!(changeLetter:),
+            &t!("reader.font"),
+        );
+        let steps = choices(&["A−", "A+"], sel!(changeSize:), &t!("reader.text_size"));
         steps.setTrackingMode(NSSegmentSwitchTracking::Momentary);
-        for (segment, label) in ["Letra más pequeña", "Letra más grande"]
+        for (segment, label) in [t!("reader.smaller"), t!("reader.bigger")]
             .into_iter()
             .enumerate()
         {
-            steps.setToolTip_forSegment(Some(&NSString::from_str(label)), segment as NSInteger);
+            steps.setToolTip_forSegment(Some(&NSString::from_str(&label)), segment as NSInteger);
         }
         let size = NSTextField::labelWithString(ns_string!(""), mtm);
         size.setTextColor(Some(&NSColor::secondaryLabelColor()));
@@ -224,9 +237,9 @@ impl ReaderPanel {
         let row =
             |name: &str, view: &NSView| NSArray::from_retained_slice(&[label(name), view.retain()]);
         let rows = [
-            row("Colores", &look),
-            row("Letra", &letter),
-            row("Tamaño", &sizes),
+            row(&t!("reader.colors"), &look),
+            row(&t!("reader.font"), &letter),
+            row(&t!("reader.size_name"), &sizes),
         ];
         let grid = NSGridView::gridViewWithViews(&NSArray::from_retained_slice(&rows), mtm);
         grid.setRowSpacing(12.0);

@@ -2,8 +2,10 @@
 
 pub mod actions;
 pub mod certificate;
+pub mod context_menu;
 pub mod dialogs;
 pub mod error_page;
+pub mod failure;
 pub mod find;
 pub mod floating;
 pub mod held;

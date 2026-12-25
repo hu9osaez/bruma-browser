@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use serde_json::{Value, json};
 
 use crate::disk;
+use crate::language::Language;
 use crate::lasting::Lasting;
 
 use self::background::Background;
@@ -128,27 +129,8 @@ fn from_json(value: &Value) -> Option<(NewTab, u64)> {
 
 /// How many ads and trackers were stopped, for a person. `None` when there is nothing to say yet.
 pub fn blocked_text(count: u64) -> Option<String> {
-    match count {
-        0 => None,
-        1 => Some("1 anuncio o rastreador bloqueado".into()),
-        _ => Some(format!(
-            "{} anuncios y rastreadores bloqueados",
-            with_points(count)
-        )),
-    }
-}
-
-/// `12.345`
-fn with_points(number: u64) -> String {
-    let digits = number.to_string();
-    let mut text = String::new();
-    for (index, digit) in digits.chars().enumerate() {
-        if index > 0 && (digits.len() - index).is_multiple_of(3) {
-            text.push('.');
-        }
-        text.push(digit);
-    }
-    text
+    let number = Language::now().grouped(count);
+    (count > 0).then(|| many!("newtab.blocked", count, number = number))
 }
 
 #[cfg(test)]

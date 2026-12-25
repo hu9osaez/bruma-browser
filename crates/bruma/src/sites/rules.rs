@@ -1,9 +1,9 @@
 //! What happens in the browser when the person decides something for a site.
 
+use std::borrow::Cow;
 use std::rc::Rc;
 
 use objc2::Message;
-use objc2_foundation::ns_string;
 use objc2_web_kit::WKWebView;
 
 use bruma_core::lasting::Privacy;
@@ -17,12 +17,12 @@ use crate::page::tab::{Page, State, Tab, extension_of};
 use crate::sites::blocker::{self, Status};
 
 /// What the switch of `rule` says next to it.
-pub fn title(rule: Rule) -> &'static str {
+pub fn title(rule: Rule) -> Cow<'static, str> {
     match rule {
-        Rule::ShowsAds => "Bloquear anuncios",
-        Rule::StaysAwake => "Mantener despierto",
-        Rule::SeesChrome | Rule::SeesBruma => "Presentarse como Chrome",
-        Rule::OpensWindows => "Permitir ventanas",
+        Rule::ShowsAds => t!("sites.block_ads"),
+        Rule::StaysAwake => t!("sites.keep_awake"),
+        Rule::SeesChrome | Rule::SeesBruma => t!("sites.as_chrome"),
+        Rule::OpensWindows => t!("sites.allow_windows"),
     }
 }
 
@@ -32,7 +32,7 @@ pub fn is_on(sites: &Sites, site: &str, rule: Rule) -> bool {
 }
 
 impl Browser {
-    /// The site of `page`, or why it has none.
+    /// The site of `page`, or the name of the text that says why it has none.
     pub fn site_of(&self, page: &WKWebView) -> Result<String, &'static str> {
         let url = self.url_of(page);
         let is_error = self.awake(page, |awake| {
@@ -40,13 +40,13 @@ impl Browser {
             document.is_some_and(|document| document.is_error)
         });
         if url.is_none() {
-            Err("Abre un sitio para ver y cambiar lo que Bruma hace en él.")
+            Err("sites.no_page")
         } else if is_error == Some(true) {
-            Err("Esta página no se pudo abrir.")
+            Err("sites.is_error")
         } else if extension_of(url.as_deref()).is_some() {
-            Err("Esta página es de una extensión.")
+            Err("sites.is_extension")
         } else {
-            blocker::site(url.as_deref()).ok_or("Esta página no es de ningún sitio.")
+            blocker::site(url.as_deref()).ok_or("sites.is_none")
         }
     }
 
@@ -130,11 +130,9 @@ impl Browser {
                 return;
             }
             let question = Question {
-                title: "¿Cargar la página otra vez?".into(),
-                detail: ns_string!(
-                    "Lo que escribiste en ella se perdería. Si cancelas, el cambio se nota la próxima vez que cargue."
-                ),
-                accept: "Cargar otra vez",
+                title: t!("sites.ask_reload").into(),
+                detail: &say!("sites.ask_reload_detail"),
+                accept: &t!("sites.reload"),
                 can_refuse: true,
                 field: None,
             };

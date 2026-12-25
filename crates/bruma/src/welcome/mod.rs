@@ -38,19 +38,11 @@ const GAP: f64 = 16.0;
 const ALREADY: [(&str, &str, &str); 3] = [
     (
         "shield.lefthalf.filled",
-        "Bloquea anuncios",
-        "Y a quienes te siguen de un sitio a otro.",
+        "welcome.blocks",
+        "welcome.blocks_detail",
     ),
-    (
-        "moon.zzz",
-        "Duerme pestañas",
-        "Las que no usas dejan de gastar memoria.",
-    ),
-    (
-        "eyeglasses",
-        "Pestañas privadas",
-        "No dejan historial. Ábrelas con ⇧⌘N.",
-    ),
+    ("moon.zzz", "welcome.sleeps", "welcome.sleeps_detail"),
+    ("eyeglasses", "welcome.private", "welcome.private_detail"),
 ];
 
 /// Whether nobody used this folder yet. It has to be asked before anything is made there.
@@ -93,7 +85,7 @@ pub struct Ivars {
     sky: Retained<Gradient>,
     /// What the step has.
     column: Retained<NSStackView>,
-    /// "Omitir", "Atrás" and the one that goes on. The dots are between the last two.
+    /// The one that leaves, the one that goes back and the one that goes on. The dots are between the last two.
     skip: RefCell<Option<Retained<HandButton>>>,
     footer: Retained<NSView>,
     step: Cell<usize>,
@@ -113,7 +105,10 @@ struct Choices {
     detail: Retained<NSTextField>,
 }
 
-const SIDES: [(Side, &str); 2] = [(Side::Top, "Arriba"), (Side::Left, "Al costado")];
+const SIDES: [(Side, &str, &str); 2] = [
+    (Side::Top, "welcome.top", "welcome.tabs_top"),
+    (Side::Left, "welcome.side", "welcome.tabs_side"),
+];
 
 define_class!(
     // SAFETY: NSObject has no subclassing requirements, and `Welcome` does not implement `Drop`.
@@ -146,7 +141,7 @@ define_class!(
         #[unsafe(method(placeTabs:))]
         fn place_tabs(&self, button: &NSButton) {
             let browser = &self.ivars().browser;
-            let (side, _) = SIDES[button.tag() as usize];
+            let (side, ..) = SIDES[button.tag() as usize];
             let is_new = browser.settings().now().side != side;
             if is_new {
                 browser.run_from_window(Command::ToggleColumn);
@@ -217,6 +212,16 @@ impl InnerPage for Page {
         }
     }
 
+    /// A person who chooses the language here goes on in the same step.
+    fn speak(&self) -> bool {
+        let iv = self.0.ivars();
+        if let Some(skip) = &*iv.skip.borrow() {
+            skip.setTitle(&say!("welcome.skip"));
+        }
+        self.0.show(iv.step.get());
+        true
+    }
+
     fn state(&self) -> Value {
         json!({ "step": self.0.ivars().step.get() + 1, "steps": STEPS })
     }
@@ -239,7 +244,7 @@ impl Welcome {
         scroll.setAutohidesScrollers(true);
         scroll.setDrawsBackground(false);
         scroll.setDocumentView(Some(&inside));
-        let skip = HandButton::link("Omitir", self, sel!(skip:), mtm);
+        let skip = HandButton::link(&t!("welcome.skip"), self, sel!(skip:), mtm);
         skip.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
         for view in [&*scroll as &NSView, &iv.footer, &skip] {
             view.setTranslatesAutoresizingMaskIntoConstraints(false);
@@ -340,15 +345,15 @@ impl Welcome {
             skip.setHidden(is_last);
         }
         let title = if is_last {
-            "Empezar a navegar"
+            t!("welcome.start")
         } else {
-            "Siguiente"
+            t!("welcome.next")
         };
-        let next = HandButton::main(title, self, sel!(next:), mtm);
+        let next = HandButton::main(&title, self, sel!(next:), mtm);
         next.setControlSize(NSControlSize::Large);
         let dots = dots(step, STEPS, mtm);
         let mut views: Vec<&NSView> = vec![&next, &dots];
-        let back = HandButton::link("Atrás", self, sel!(back:), mtm);
+        let back = HandButton::link(&t!("common.back"), self, sel!(back:), mtm);
         back.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
         if step > 0 {
             views.push(&back);
@@ -391,11 +396,8 @@ impl Welcome {
     }
 
     fn greet(&self) {
-        let title = self.title("Hola. Esto es Bruma.", 40.0);
-        let text = note(
-            "Un navegador liviano, que casi no se nota en tu Mac.",
-            self.mtm(),
-        );
+        let title = self.title(&t!("welcome.hello"), 40.0);
+        let text = note(&t!("welcome.hello_detail"), self.mtm());
         text.setFont(Some(&NSFont::systemFontOfSize(18.0)));
         for one in [&title, &text] {
             one.setAlignment(NSTextAlignment::Center);
@@ -408,36 +410,29 @@ impl Welcome {
 
     fn offer_choices(&self) {
         let mtm = self.mtm();
-        let title = self.title("A tu manera", 28.0);
-        let text = note("Puedes cambiarlo cuando quieras en Configuración.", mtm);
+        let title = self.title(&t!("welcome.your_way"), 28.0);
+        let text = note(&t!("welcome.your_way_detail"), mtm);
         let places =
-            SIDES.map(|(side, name)| place_choice(side, name, self, sel!(placeTabs:), mtm));
+            SIDES.map(|(side, name, _)| place_choice(side, &t!(name), self, sel!(placeTabs:), mtm));
         for (index, (_, button)) in places.iter().enumerate() {
             button.setTag(index as NSInteger);
-            let label = format!("Pestañas {}", SIDES[index].1.to_lowercase());
-            button.setAccessibilityLabel(Some(&NSString::from_str(&label)));
+            button.setAccessibilityLabel(Some(&say!(SIDES[index].2)));
         }
         let both = self.side_by_side(&[&places[0].0, &places[1].0]);
 
         let titles = Engine::ALL.map(Engine::title);
         let engine = HandPopUp::new(titles, self, sel!(chooseEngine:), mtm);
-        engine.setAccessibilityLabel(Some(ns_string!("Buscador")));
-        let suggests = HandSwitch::new(
-            "Completar lo que escribes",
-            false,
-            self,
-            sel!(suggest:),
-            mtm,
-        );
+        engine.setAccessibilityLabel(Some(&say!("settings.search")));
+        let suggests = HandSwitch::new(&t!("welcome.completes"), false, self, sel!(suggest:), mtm);
         let detail = label(
             "",
             &NSFont::systemFontOfSize(NSFont::systemFontSize() - 2.0),
             mtm,
         );
         detail.setTextColor(Some(&NSColor::secondaryLabelColor()));
-        let first = row(None, "Buscador", "", &[&engine], mtm);
+        let first = row(None, &t!("settings.search"), "", &[&engine], mtm);
         let name = label(
-            "Completar lo que escribes",
+            &t!("welcome.completes"),
             &NSFont::systemFontOfSize(NSFont::systemFontSize()),
             mtm,
         );
@@ -449,9 +444,9 @@ impl Welcome {
         self.fill(&[
             (&title, 6.0),
             (&text, 24.0),
-            (&heading("Pestañas", mtm), 8.0),
+            (&heading(&t!("settings.tabs"), mtm), 8.0),
             (&both, 24.0),
-            (&heading("Búsqueda", mtm), 8.0),
+            (&heading(&t!("welcome.search"), mtm), 8.0),
             (&search, 0.0),
         ]);
         self.ivars().choices.replace(Some(Choices {
@@ -472,7 +467,7 @@ impl Welcome {
             let now = self.ivars().browser.settings().now();
             (now.side, now.search)
         };
-        for ((border, button), (own, _)) in choices.places.iter().zip(SIDES) {
+        for ((border, button), (own, ..)) in choices.places.iter().zip(SIDES) {
             show_place(border, button, own == side);
         }
         let index = Engine::ALL.iter().position(|one| *one == search.engine);
@@ -485,41 +480,37 @@ impl Welcome {
             NSControlStateValueOff
         });
         let detail = if search.suggests {
-            format!(
-                "{} recibe lo que escribes en la dirección.",
-                search.engine.title()
-            )
+            t!("welcome.engine_gets", engine = search.engine.title())
         } else {
-            "Nadie recibe lo que escribes hasta que presionas Intro.".into()
+            t!("welcome.nobody_gets")
         };
         choices.detail.setStringValue(&NSString::from_str(&detail));
     }
 
     fn offer_bookmarks(&self) {
         let (iv, mtm) = (self.ivars(), self.mtm());
-        let title = self.title("Trae tus marcadores", 28.0);
-        let text = note(
-            "Elige de dónde. Bruma solo los lee: en el otro navegador no cambia nada.",
-            mtm,
-        );
+        let title = self.title(&t!("welcome.bookmarks"), 28.0);
+        let text = note(&t!("welcome.bookmarks_detail"), mtm);
         let kept = iv.chooser.take();
         let chooser = kept.unwrap_or_else(|| Chooser::new(&iv.browser, false));
-        let already = ALREADY.map(|(symbol, name, detail)| self.already(symbol, name, detail));
+        let already =
+            ALREADY.map(|(symbol, name, detail)| self.already(symbol, &t!(name), &t!(detail)));
         let already = self.side_by_side(&[&already[0], &already[1], &already[2]]);
         let own = if iv.browser.is_default() {
             row(
                 None,
-                "Bruma es tu navegador predeterminado",
-                "Los enlaces de otras apps se abren aquí.",
+                &t!("welcome.is_default"),
+                &t!("welcome.is_default_detail"),
                 &[],
                 mtm,
             )
         } else {
-            let button = HandButton::new("Hacer predeterminado", self, sel!(makeDefault:), mtm);
+            let button =
+                HandButton::new(&t!("welcome.make_default"), self, sel!(makeDefault:), mtm);
             row(
                 None,
-                "Navegador predeterminado",
-                "Los enlaces de otras apps se abrirán en Bruma.",
+                &t!("welcome.default"),
+                &t!("welcome.default_detail"),
                 &[&button],
                 mtm,
             )
@@ -528,7 +519,7 @@ impl Welcome {
             (&title, 6.0),
             (&text, 20.0),
             (chooser.view(), 28.0),
-            (&heading("Bruma ya hace esto por ti", mtm), 8.0),
+            (&heading(&t!("welcome.already"), mtm), 8.0),
             (&already, GAP),
             (&card(&[&own], mtm), 0.0),
         ]);

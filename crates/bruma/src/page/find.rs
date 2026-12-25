@@ -95,7 +95,7 @@ define_class!(
 impl Finder {
     pub fn new(content: &NSView) -> Retained<Self> {
         let mtm = content.mtm();
-        let nothing = NSTextField::labelWithString(ns_string!("Sin resultados"), mtm);
+        let nothing = NSTextField::labelWithString(&say!("find.nothing"), mtm);
         nothing.setTextColor(Some(&NSColor::secondaryLabelColor()));
         let this = Self::alloc(mtm).set_ivars(Ivars {
             content: content.retain(),
@@ -113,8 +113,7 @@ impl Finder {
 
     fn fill_bar(&self) {
         let iv = self.ivars();
-        iv.field
-            .setPlaceholderString(Some(ns_string!("Buscar en la página")));
+        iv.field.setPlaceholderString(Some(&say!("find.title")));
         // SAFETY: both last as long as the window.
         unsafe {
             iv.field.setDelegate(Some(ProtocolObject::from_ref(self)));
@@ -132,14 +131,14 @@ impl Finder {
             button.setToolTip(Some(&label));
             button
         };
-        let done = HandButton::new("Listo", self, sel!(done:), self.mtm());
+        let done = HandButton::new(&t!("common.done"), self, sel!(done:), self.mtm());
         let row = NSStackView::new(self.mtm());
         row.setSpacing(8.0);
         let views: [&NSView; 5] = [
             &iv.nothing,
             &iv.field,
-            &button("chevron.left", "Anterior", sel!(previous:)),
-            &button("chevron.right", "Siguiente", sel!(next:)),
+            &button("chevron.left", &t!("find.previous"), sel!(previous:)),
+            &button("chevron.right", &t!("find.next"), sel!(next:)),
             &done,
         ];
         for view in views {

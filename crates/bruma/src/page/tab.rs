@@ -212,12 +212,11 @@ fn address_of(inner: Inner) -> Option<Retained<NSURL>> {
 
 /// The new tab has none, as any other empty tab.
 fn title_of(inner: Inner) -> Retained<NSString> {
-    let title = if inner == Inner::NewTab {
-        ""
+    if inner == Inner::NewTab {
+        NSString::new()
     } else {
-        inner.title()
-    };
-    NSString::from_str(title)
+        NSString::from_str(&inner.title())
+    }
 }
 
 /// The page of Bruma that is at `url`.
@@ -326,9 +325,9 @@ impl Tab {
         }
         let url = self.url();
         if url.is_empty() && self.is_private() {
-            ns_string!("Nueva pestaña privada").into()
+            say!("common.private_tab")
         } else if url.is_empty() {
-            ns_string!("Nueva pestaña").into()
+            say!("common.new_tab")
         } else {
             url
         }

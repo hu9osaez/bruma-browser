@@ -1,5 +1,9 @@
 //! What is behind the new tab.
 
+use std::borrow::Cow;
+
+use rust_i18n::t;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Background {
     /// The color of the window.
@@ -37,14 +41,14 @@ impl Background {
         all.into_iter().find(|background| background.name() == name)
     }
 
-    pub fn title(self) -> &'static str {
+    pub fn title(self) -> Cow<'static, str> {
         match self {
-            Self::None => "Ninguno",
-            Self::Mist => "Bruma",
-            Self::Dawn => "Alba",
-            Self::Forest => "Bosque",
-            Self::Dusk => "Ocaso",
-            Self::Picture => "Tu imagen",
+            Self::None => t!("newtab.background.none"),
+            Self::Mist => t!("newtab.background.mist"),
+            Self::Dawn => t!("newtab.background.dawn"),
+            Self::Forest => t!("newtab.background.forest"),
+            Self::Dusk => t!("newtab.background.dusk"),
+            Self::Picture => t!("newtab.background.picture"),
         }
     }
 

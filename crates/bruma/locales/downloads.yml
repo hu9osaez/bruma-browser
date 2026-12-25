@@ -1,0 +1,109 @@
+_version: 2
+downloads:
+  more:
+    es: "¿Permitir que %{site} descargue más archivos?"
+    en: "Allow %{site} to download more files?"
+  leave_stopped:
+    one:
+      es: "Hay una descarga sin terminar. ¿Salir igual?"
+      en: "There is an unfinished download. Quit anyway?"
+    other:
+      es: "Hay %{count} descargas sin terminar. ¿Salir igual?"
+      en: "There are %{count} unfinished downloads. Quit anyway?"
+  leave_running:
+    one:
+      es: "Hay una descarga en curso. ¿Salir igual?"
+      en: "There is a download in progress. Quit anyway?"
+    other:
+      es: "Hay %{count} descargas en curso. ¿Salir igual?"
+      en: "There are %{count} downloads in progress. Quit anyway?"
+  more_detail:
+    es: "La página empezó otra descarga sin que hicieras nada."
+    en: "The page started another download without you doing anything."
+  cannot_save_page:
+    es: "No se puede guardar esta página"
+    en: "This page cannot be saved"
+  cannot_save_page_detail:
+    es: "No tiene una dirección para volver a pedirla sin enviar un formulario otra vez. Si es un PDF, usa el botón de descargar que aparece al mover el puntero sobre él."
+    en: "It has no address to request it again without sending a form once more. If it is a PDF, use the download button that appears when you move the pointer over it."
+  leave_detail:
+    es: "Si sales ahora, lo que falta no se descarga."
+    en: "If you quit now, the rest will not be downloaded."
+  leave:
+    es: "Salir"
+    en: "Quit"
+  running:
+    es: "en curso"
+    en: "in progress"
+  button_one:
+    es: "Descargas: %{how_far}"
+    en: "Downloads: %{how_far}"
+  button_many:
+    es: "Descargas: %{count}, %{how_far}"
+    en: "Downloads: %{count}, %{how_far}"
+  button_failed:
+    es: "Descargas: una falló"
+    en: "Downloads: one failed"
+  show_all:
+    es: "Ver todas"
+    en: "Show all"
+  clear:
+    es: "Vaciar la lista"
+    en: "Clear list"
+  clear_help:
+    es: "Los archivos se quedan donde están"
+    en: "The files stay where they are"
+  search:
+    es: "Buscar por nombre o sitio"
+    en: "Search by name or site"
+  empty:
+    es: "Aquí aparecen los archivos que descargas."
+    en: "The files that you download appear here."
+  none_found:
+    es: "Ninguna descarga tiene esas palabras."
+    en: "No download has those words."
+  cancelled:
+    es: "Cancelada"
+    en: "Cancelled"
+  part:
+    es: "%{received} de %{total}"
+    en: "%{received} of %{total}"
+  reveal:
+    es: "Mostrar en el Finder"
+    en: "Show in Finder"
+  resume:
+    es: "Continuar"
+    en: "Resume"
+  retry:
+    es: "Volver a intentar"
+    en: "Try again"
+  forget:
+    es: "Quitar de la lista"
+    en: "Remove from list"
+  gone:
+    es: "Ya no está en la carpeta donde se guardó"
+    en: "No longer in the folder where it was saved"
+  connecting:
+    es: "Conectando…"
+    en: "Connecting…"
+  not_asked_for:
+    es: "La página la empezó sin que hicieras nada"
+    en: "The page started it without you doing anything"
+  cannot_save:
+    es: "No se pudo guardar el archivo"
+    en: "Could not save the file"
+  status:
+    es: "El servidor respondió con el error %{status}"
+    en: "The server answered with error %{status}"
+  not_on_server:
+    es: "El archivo ya no está en el servidor"
+    en: "The file is no longer on the server"
+  offline:
+    es: "Sin conexión"
+    en: "No connection"
+  cut:
+    es: "Se cortó la conexión"
+    en: "The connection was lost"
+  no_server:
+    es: "No se pudo conectar con el servidor"
+    en: "Could not connect to the server"

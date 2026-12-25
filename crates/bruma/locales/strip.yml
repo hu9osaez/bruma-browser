@@ -1,0 +1,81 @@
+_version: 2
+strip:
+  group_name:
+    es: "Nombre del grupo"
+    en: "Group name"
+  gray:
+    es: "Gris"
+    en: "Gray"
+  blue:
+    es: "Azul"
+    en: "Blue"
+  red:
+    es: "Rojo"
+    en: "Red"
+  yellow:
+    es: "Amarillo"
+    en: "Yellow"
+  green:
+    es: "Verde"
+    en: "Green"
+  pink:
+    es: "Rosa"
+    en: "Pink"
+  purple:
+    es: "Morado"
+    en: "Purple"
+  cyan:
+    es: "Celeste"
+    en: "Cyan"
+  orange:
+    es: "Naranja"
+    en: "Orange"
+  private:
+    es: "(privada)"
+    en: "(private)"
+  asleep:
+    es: "(dormida para ahorrar memoria)"
+    en: "(asleep to save memory)"
+  asks:
+    es: "(tiene una pregunta para ti)"
+    en: "(has a question for you)"
+  tabs:
+    one:
+      es: "%{count} pestaña"
+      en: "%{count} tab"
+    other:
+      es: "%{count} pestañas"
+      en: "%{count} tabs"
+  hidden:
+    es: "ocultas"
+    en: "hidden"
+  in_sight:
+    es: "a la vista"
+    en: "visible"
+  with_question:
+    es: "con una pregunta para ti"
+    en: "with a question for you"
+  show_unnamed:
+    es: "Mostrar las pestañas del grupo sin nombre"
+    en: "Show the tabs of the unnamed group"
+  hide_unnamed:
+    es: "Ocultar las pestañas del grupo sin nombre"
+    en: "Hide the tabs of the unnamed group"
+  show_group:
+    es: "Mostrar las pestañas del grupo %{name}"
+    en: "Show the tabs of group %{name}"
+  hide_group:
+    es: "Ocultar las pestañas del grupo %{name}"
+    en: "Hide the tabs of group %{name}"
+  unnamed:
+    es: "grupo sin nombre"
+    en: "unnamed group"
+  group:
+    es: "grupo %{name}"
+    en: "group %{name}"
+  title:
+    es: "Pestañas"
+    en: "Tabs"
+  close:
+    es: "Cerrar pestaña"
+    en: "Close tab"

@@ -1,3 +1,15 @@
+#[macro_use]
+extern crate bruma_core;
+#[macro_use]
+extern crate rust_i18n;
+
+/// The text of a name as AppKit takes it. The places of the text go after the name, as in `t!`.
+macro_rules! say {
+    ($($text:tt)+) => {
+        objc2_foundation::NSString::from_str(&t!($($text)+))
+    };
+}
+
 mod ask;
 mod automation;
 mod bookmarks;
@@ -6,6 +18,7 @@ mod downloads;
 mod extensions;
 mod history;
 mod inner;
+mod language;
 mod page;
 mod private;
 mod reader;
@@ -17,6 +30,9 @@ mod ui;
 mod usage;
 mod welcome;
 mod window;
+
+rust_i18n::i18n!("locales", fallback = "en");
+test_in_spanish!();
 
 use std::path::Path;
 use std::process::ExitCode;
@@ -52,7 +68,7 @@ fn main() -> ExitCode {
             Some(config) => (Some(config), addresses),
             None => {
                 eprintln!(
-                    "--automation takes {{ proxy?: port, blocking?: {{ store, lists, scriptlets? }}, memory?: {{ idle_ms }}, extensions?: folder, profile?: folder, keeps_data?: bool, in_sight?: bool, answers?: port, welcome?: bool, downloads?: {{ stays_ms }} }}, and extensions need CFFIXED_USER_HOME"
+                    "--automation takes {{ proxy?: port, blocking?: {{ store, lists, scriptlets? }}, memory?: {{ idle_ms }}, extensions?: folder, profile?: folder, keeps_data?: bool, in_sight?: bool, answers?: port, welcome?: bool, downloads?: {{ stays_ms }}, language?: \"es\"|\"en\" }}, and extensions need CFFIXED_USER_HOME"
                 );
                 return ExitCode::FAILURE;
             }

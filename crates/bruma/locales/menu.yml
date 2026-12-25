@@ -1,0 +1,328 @@
+_version: 2
+menu:
+  app:
+    title:
+      es: "Bruma"
+      en: "Bruma"
+    about:
+      es: "Acerca de Bruma"
+      en: "About Bruma"
+    welcome:
+      es: "Ver la bienvenida"
+      en: "Show Welcome"
+    settings:
+      es: "Configuración…"
+      en: "Settings…"
+    hide:
+      es: "Ocultar Bruma"
+      en: "Hide Bruma"
+    hide_others:
+      es: "Ocultar otros"
+      en: "Hide Others"
+    show_all:
+      es: "Mostrar todo"
+      en: "Show All"
+    quit:
+      es: "Salir de Bruma"
+      en: "Quit Bruma"
+  file:
+    title:
+      es: "Archivo"
+      en: "File"
+    new_tab:
+      es: "Nueva pestaña"
+      en: "New Tab"
+    new_private_tab:
+      es: "Nueva pestaña privada"
+      en: "New Private Tab"
+    open_address:
+      es: "Abrir dirección…"
+      en: "Open Address…"
+    duplicate_tab:
+      es: "Duplicar pestaña"
+      en: "Duplicate Tab"
+    close_tab:
+      es: "Cerrar pestaña"
+      en: "Close Tab"
+    reopen_tab:
+      es: "Reabrir pestaña cerrada"
+      en: "Reopen Closed Tab"
+    close_window:
+      es: "Cerrar ventana"
+      en: "Close Window"
+    save_page:
+      es: "Guardar página…"
+      en: "Save Page…"
+    export_pdf:
+      es: "Exportar como PDF"
+      en: "Export as PDF"
+    share:
+      es: "Compartir…"
+      en: "Share…"
+    print:
+      es: "Imprimir…"
+      en: "Print…"
+  edit:
+    title:
+      es: "Edición"
+      en: "Edit"
+    undo:
+      es: "Deshacer"
+      en: "Undo"
+    redo:
+      es: "Rehacer"
+      en: "Redo"
+    cut:
+      es: "Cortar"
+      en: "Cut"
+    copy:
+      es: "Copiar"
+      en: "Copy"
+    copy_address:
+      es: "Copiar dirección"
+      en: "Copy Address"
+    paste:
+      es: "Pegar"
+      en: "Paste"
+    paste_and_go:
+      es: "Pegar e ir"
+      en: "Paste and Go"
+    paste_plain:
+      es: "Pegar con el mismo estilo"
+      en: "Paste and Match Style"
+    delete:
+      es: "Eliminar"
+      en: "Delete"
+    select_all:
+      es: "Seleccionar todo"
+      en: "Select All"
+    find:
+      es: "Buscar en la página…"
+      en: "Find on Page…"
+    find_next:
+      es: "Buscar siguiente"
+      en: "Find Next"
+    find_previous:
+      es: "Buscar anterior"
+      en: "Find Previous"
+  view:
+    title:
+      es: "Visualización"
+      en: "View"
+    reload:
+      es: "Recargar"
+      en: "Reload"
+    reload_fresh:
+      es: "Recargar sin caché"
+      en: "Reload Without Cache"
+    stop:
+      es: "Detener"
+      en: "Stop"
+    reader:
+      es: "Modo lectura"
+      en: "Reader"
+    block_ads:
+      es: "Bloquear anuncios en este sitio"
+      en: "Block Ads on This Site"
+    keep_awake:
+      es: "Mantener despierto este sitio"
+      en: "Keep This Site Awake"
+    as_chrome:
+      es: "Presentarse como Chrome en este sitio"
+      en: "Identify as Chrome on This Site"
+    allow_windows:
+      es: "Permitir ventanas en este sitio"
+      en: "Allow Pop-Up Windows on This Site"
+    tabs_on_side:
+      es: "Pestañas al costado"
+      en: "Tabs on the Side"
+    floating_video:
+      es: "Video flotante"
+      en: "Picture in Picture"
+    stop_sound:
+      es: "Detener sonido y video"
+      en: "Stop Audio and Video"
+    inspector:
+      es: "Inspector web"
+      en: "Web Inspector"
+    actual_size:
+      es: "Tamaño real"
+      en: "Actual Size"
+    zoom_in:
+      es: "Ampliar"
+      en: "Zoom In"
+    zoom_out:
+      es: "Reducir"
+      en: "Zoom Out"
+    full_screen:
+      es: "Pantalla completa"
+      en: "Full Screen"
+  history:
+    title:
+      es: "Historial"
+      en: "History"
+    back:
+      es: "Atrás"
+      en: "Back"
+    forward:
+      es: "Adelante"
+      en: "Forward"
+    home:
+      es: "Página de inicio"
+      en: "Home Page"
+    show_all:
+      es: "Mostrar todo el historial"
+      en: "Show All History"
+    clear:
+      es: "Borrar historial…"
+      en: "Clear History…"
+    clear_data:
+      es: "Borrar datos de los sitios…"
+      en: "Clear Website Data…"
+  bookmarks:
+    title:
+      es: "Marcadores"
+      en: "Bookmarks"
+    save_page:
+      es: "Guardar esta página…"
+      en: "Bookmark This Page…"
+    show_all:
+      es: "Mostrar todos los marcadores"
+      en: "Show All Bookmarks"
+    bar:
+      es: "Barra de marcadores"
+      en: "Bookmarks Bar"
+    import_browser:
+      es: "Importar de otro navegador…"
+      en: "Import from Another Browser…"
+    import_file:
+      es: "Importar desde un archivo…"
+      en: "Import from a File…"
+    export:
+      es: "Exportar marcadores…"
+      en: "Export Bookmarks…"
+  extensions:
+    title:
+      es: "Extensiones"
+      en: "Extensions"
+    install:
+      es: "Instalar extensión…"
+      en: "Install Extension…"
+    manage:
+      es: "Administrar extensiones"
+      en: "Manage Extensions"
+  window:
+    title:
+      es: "Ventana"
+      en: "Window"
+    minimize:
+      es: "Minimizar"
+      en: "Minimize"
+    zoom:
+      es: "Zoom"
+      en: "Zoom"
+    next_tab:
+      es: "Pestaña siguiente"
+      en: "Next Tab"
+    previous_tab:
+      es: "Pestaña anterior"
+      en: "Previous Tab"
+    search_tabs:
+      es: "Buscar pestaña…"
+      en: "Search Tabs…"
+    downloads:
+      es: "Descargas"
+      en: "Downloads"
+    usage:
+      es: "Consumo"
+      en: "Resource Usage"
+    all_to_front:
+      es: "Traer todo al frente"
+      en: "Bring All to Front"
+  bookmark:
+    empty:
+      es: "Vacía"
+      en: "Empty"
+    open_all:
+      es: "Abrir todas en pestañas"
+      en: "Open All in Tabs"
+    open_new_tab:
+      es: "Abrir en una pestaña nueva"
+      en: "Open in New Tab"
+    edit:
+      es: "Editar…"
+      en: "Edit…"
+    remove:
+      es: "Quitar"
+      en: "Remove"
+    new_folder:
+      es: "Nueva carpeta"
+      en: "New Folder"
+    show_all:
+      es: "Mostrar todos los marcadores"
+      en: "Show All Bookmarks"
+    hide_bar:
+      es: "Ocultar la barra de marcadores"
+      en: "Hide Bookmarks Bar"
+    open:
+      es: "Abrir"
+      en: "Open"
+    rename:
+      es: "Cambiar el nombre"
+      en: "Rename"
+    edit_address:
+      es: "Cambiar la dirección"
+      en: "Edit Address"
+  tile:
+    release:
+      es: "Dejar de fijar"
+      en: "Unpin"
+    fix:
+      es: "Fijar"
+      en: "Pin"
+    edit:
+      es: "Editar…"
+      en: "Edit…"
+    remove:
+      es: "Quitar"
+      en: "Remove"
+    add:
+      es: "Agregar un sitio…"
+      en: "Add a Site…"
+    restore:
+      es: "Volver a mostrar los que quitaste"
+      en: "Show Removed Sites Again"
+    open:
+      es: "Abrir en una pestaña nueva"
+      en: "Open in New Tab"
+  tab:
+    unnamed_group:
+      es: "Grupo sin nombre"
+      en: "Unnamed Group"
+    show_tabs:
+      es: "Mostrar pestañas"
+      en: "Show Tabs"
+    hide_tabs:
+      es: "Ocultar pestañas"
+      en: "Hide Tabs"
+    new_in_group:
+      es: "Nueva pestaña en el grupo"
+      en: "New Tab in Group"
+    edit_group:
+      es: "Cambiar nombre y color…"
+      en: "Change Name and Color…"
+    new_group:
+      es: "Agregar a un grupo nuevo"
+      en: "Add to New Group"
+    join_group:
+      es: "Agregar al grupo"
+      en: "Add to Group"
+    leave_group:
+      es: "Quitar del grupo"
+      en: "Remove from Group"
+    ungroup:
+      es: "Desagrupar"
+      en: "Ungroup"
+    close_group:
+      es: "Cerrar grupo"
+      en: "Close Group"

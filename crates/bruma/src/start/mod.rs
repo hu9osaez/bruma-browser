@@ -35,6 +35,7 @@ use crate::browser::Browser;
 use crate::browser::command::Command;
 use crate::page::dialogs::Question;
 use crate::ui::dates::has_twelve_hours;
+use crate::ui::spoken::Spoken;
 
 /// What `Browser` keeps for the new tabs. Everything starts with the first one.
 pub struct Start {
@@ -54,7 +55,7 @@ pub struct Start {
     asked_at: Cell<i64>,
     asked: RefCell<Option<Asked>>,
     /// The one of all the new tabs, from the first one.
-    view: OnceCell<Retained<page::NewTabView>>,
+    view: Spoken<Retained<page::NewTabView>>,
     /// Only while some tab shows it.
     picture: RefCell<Weak<picture::Picture>>,
     has_twelve_hours: OnceCell<bool>,
@@ -124,7 +125,7 @@ impl Start {
             weather: Cell::default(),
             asked_at: Cell::new(i64::MIN),
             asked: RefCell::default(),
-            view: OnceCell::new(),
+            view: Spoken::default(),
             picture: RefCell::default(),
             has_twelve_hours: OnceCell::new(),
             place: place.map(|(latitude, longitude)| location::Place {
@@ -325,7 +326,7 @@ impl Browser {
     }
 
     /// `old` is the tile that changes. `detail` says why it asks again.
-    fn ask_for_tile(&self, old: Option<String>, address: &str, name: &str, detail: &'static str) {
+    fn ask_for_tile(&self, old: Option<String>, address: &str, name: &str, detail: &str) {
         let mtm = self.mtm();
         let field = |text: &str, hint: &str| {
             let field = NSTextField::textFieldWithString(&NSString::from_str(text), mtm);
@@ -333,8 +334,8 @@ impl Browser {
             field.setAccessibilityLabel(Some(&NSString::from_str(hint)));
             field
         };
-        let address = field(address, "Dirección");
-        let name = field(name, "Nombre (opcional)");
+        let address = field(address, &t!("start.address"));
+        let name = field(name, &t!("start.name"));
         let fields = NSStackView::new(mtm);
         fields.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
         for field in [&address, &name] {
@@ -348,14 +349,14 @@ impl Browser {
         // SAFETY: both live in the same window.
         unsafe { address.setNextKeyView(Some(&name)) };
         let title = if old.is_some() {
-            "Editar el sitio"
+            t!("start.edit_site")
         } else {
-            "Agregar un sitio"
+            t!("start.add_site")
         };
         let alert = self.new_alert(&Question {
             title: title.into(),
             detail: &NSString::from_str(detail),
-            accept: "Guardar",
+            accept: &t!("start.save"),
             can_refuse: true,
             field: None,
         });
@@ -372,8 +373,8 @@ impl Browser {
                 let old = old.clone();
                 this.run_from_window(Command::Start(Action::Fix { old, address, name }));
             } else {
-                let detail = "Escribe una dirección, como ejemplo.com.";
-                this.ask_for_tile(old.clone(), &address, &name, detail);
+                let detail = t!("start.needs_address");
+                this.ask_for_tile(old.clone(), &address, &name, &detail);
             }
         });
     }
@@ -381,8 +382,8 @@ impl Browser {
     fn choose_picture(&self) {
         let panel = NSOpenPanel::openPanel(self.mtm());
         picture::only_pictures(&panel);
-        panel.setMessage(Some(ns_string!("Elige una imagen para la nueva pestaña.")));
-        panel.setPrompt(Some(ns_string!("Elegir")));
+        panel.setMessage(Some(&say!("start.choose_picture_for")));
+        panel.setPrompt(Some(&say!("start.choose")));
         let (this, chosen) = (self.retain(), panel.clone());
         let done = RcBlock::new(move |response| {
             let file = chosen.URL().and_then(|url| url.to_file_path());

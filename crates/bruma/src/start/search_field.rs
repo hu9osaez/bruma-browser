@@ -141,7 +141,7 @@ impl SearchField {
     /// The engine that the person has now.
     pub fn refresh(&self) {
         let engine = self.ivars().browser.settings().now().search.engine;
-        let hint = format!("Buscar con {} o escribir una dirección", engine.title());
+        let hint = t!("start.search", engine = engine.title());
         let hint = NSString::from_str(&hint);
         self.setPlaceholderString(Some(&hint));
         self.setAccessibilityLabel(Some(&hint));

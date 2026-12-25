@@ -22,4 +22,5 @@ objc2-quartz-core.workspace = true
 objc2-user-notifications.workspace = true
 objc2-web-kit.workspace = true
 objc2.workspace = true
+rust-i18n.workspace = true
 serde_json.workspace = true

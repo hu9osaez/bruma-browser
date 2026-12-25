@@ -1,0 +1,71 @@
+_version: 2
+sites:
+  ask_clear:
+    es: "¿Borrar los datos de %{site}?"
+    en: "Clear the data of %{site}?"
+  ask_clear_all:
+    es: "¿Borrar los datos de todos los sitios?"
+    en: "Clear the data of all sites?"
+  clear_detail:
+    es: "Se borran sus cookies, lo que guardó en este Mac y las copias de sus archivos. Si iniciaste sesión ahí, se cierra. No se puede deshacer."
+    en: "This deletes its cookies, what it kept on this Mac and the copies of its files. If you are signed in there, you will be signed out. This cannot be undone."
+  clear_all_detail:
+    es: "Se borran las cookies, lo que los sitios guardaron en este Mac y las copias de sus archivos. Se cierran las sesiones que hayas iniciado. No se puede deshacer."
+    en: "This deletes cookies, what the sites kept on this Mac and the copies of their files. You will be signed out everywhere. This cannot be undone."
+  clear_keeps:
+    es: "Se quedan el historial, los ajustes de los sitios, tus descargas y los datos de las extensiones. Las páginas abiertas siguen igual hasta que las recargues."
+    en: "History, site settings, your downloads and the data of extensions stay. Open pages do not change until you reload them."
+  block_ads:
+    es: "Bloquear anuncios"
+    en: "Block ads"
+  keep_awake:
+    es: "Mantener despierto"
+    en: "Keep awake"
+  as_chrome:
+    es: "Presentarse como Chrome"
+    en: "Identify as Chrome"
+  allow_windows:
+    es: "Permitir ventanas"
+    en: "Allow pop-ups"
+  no_page:
+    es: "Abre un sitio para ver y cambiar lo que Bruma hace en él."
+    en: "Open a site to see and change what Bruma does on it."
+  is_error:
+    es: "Esta página no se pudo abrir."
+    en: "This page could not be opened."
+  is_extension:
+    es: "Esta página es de una extensión."
+    en: "This page belongs to an extension."
+  is_none:
+    es: "Esta página no es de ningún sitio."
+    en: "This page does not belong to any site."
+  ask_reload:
+    es: "¿Cargar la página otra vez?"
+    en: "Load the page again?"
+  ask_reload_detail:
+    es: "Lo que escribiste en ella se perdería. Si cancelas, el cambio se nota la próxima vez que cargue."
+    en: "What you typed in it would be lost. If you cancel, the change shows the next time that it loads."
+  reload:
+    es: "Cargar otra vez"
+    en: "Load Again"
+  none:
+    es: "Sin sitio"
+    en: "No site"
+  private_detail:
+    es: "Lo que cambies aquí dura hasta que cierres la última pestaña privada."
+    en: "What you change here lasts until you close the last private tab."
+  preparing:
+    es: "Preparando las listas de bloqueo…"
+    en: "Preparing the blocking lists…"
+  keep_awake_detail:
+    es: "Sus páginas nunca se duermen."
+    en: "Its pages never go to sleep."
+  allow_windows_detail:
+    es: "Las que abre sin que hagas nada."
+    en: "The ones that it opens without you doing anything."
+  as_chrome_detail:
+    es: "Para sitios que rechazan a Bruma."
+    en: "For sites that refuse Bruma."
+  all:
+    es: "Todos los sitios…"
+    en: "All sites…"

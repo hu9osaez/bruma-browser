@@ -1,0 +1,67 @@
+_version: 2
+calendar:
+  weekday:
+    sunday:
+      es: "domingo"
+      en: "Sunday"
+    monday:
+      es: "lunes"
+      en: "Monday"
+    tuesday:
+      es: "martes"
+      en: "Tuesday"
+    wednesday:
+      es: "miércoles"
+      en: "Wednesday"
+    thursday:
+      es: "jueves"
+      en: "Thursday"
+    friday:
+      es: "viernes"
+      en: "Friday"
+    saturday:
+      es: "sábado"
+      en: "Saturday"
+  month:
+    january:
+      es: "enero"
+      en: "January"
+    february:
+      es: "febrero"
+      en: "February"
+    march:
+      es: "marzo"
+      en: "March"
+    april:
+      es: "abril"
+      en: "April"
+    may:
+      es: "mayo"
+      en: "May"
+    june:
+      es: "junio"
+      en: "June"
+    july:
+      es: "julio"
+      en: "July"
+    august:
+      es: "agosto"
+      en: "August"
+    september:
+      es: "septiembre"
+      en: "September"
+    october:
+      es: "octubre"
+      en: "October"
+    november:
+      es: "noviembre"
+      en: "November"
+    december:
+      es: "diciembre"
+      en: "December"
+  day:
+    es: "%{weekday}, %{day} de %{month}"
+    en: "%{weekday}, %{month} %{day}"
+  date:
+    es: "%{day} de %{month} de %{year}"
+    en: "%{month} %{day}, %{year}"

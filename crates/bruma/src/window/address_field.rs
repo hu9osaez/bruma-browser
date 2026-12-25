@@ -6,9 +6,7 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::*;
-use objc2_foundation::{
-    NSDictionary, NSPoint, NSRange, NSRect, NSSize, NSString, NSUInteger, ns_string,
-};
+use objc2_foundation::{NSDictionary, NSPoint, NSRange, NSRect, NSSize, NSString, NSUInteger};
 
 use bruma_core::address::{with_end_of_host, without_password};
 
@@ -101,8 +99,8 @@ impl AddressField {
         // SAFETY: the signature of NSView's designated initializer.
         let field = Self::alloc(mtm).set_ivars(Ivars::default());
         let field: Retained<Self> = unsafe { msg_send![super(field), initWithFrame: NSRect::ZERO] };
-        field.setPlaceholderString(Some(ns_string!("Busca o escribe una dirección")));
-        field.setAccessibilityLabel(Some(ns_string!("Dirección")));
+        field.setPlaceholderString(Some(&say!("address.hint")));
+        field.setAccessibilityLabel(Some(&say!("address.title")));
         field.setBezeled(false);
         field.setDrawsBackground(false);
         field.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
@@ -151,6 +149,14 @@ impl AddressField {
         size.width + 4.0 <= self.frame().size.width
     }
 
+    /// Writes its texts in the language of now. What is before the address comes back with the next look at the tab.
+    pub fn speak(&self) {
+        self.setPlaceholderString(Some(&say!("address.hint")));
+        self.setAccessibilityLabel(Some(&say!("address.title")));
+        self.swap(&self.ivars().mark, None);
+        self.swap(&self.ivars().warning, None);
+    }
+
     /// Says before the address that the tab in front is private.
     pub fn set_private(&self, private: bool) {
         let mark = &self.ivars().mark;
@@ -158,10 +164,10 @@ impl AddressField {
             return;
         }
         self.swap(mark, private.then(|| private_mark(self.mtm())));
-        self.setAccessibilityLabel(Some(if private {
-            ns_string!("Dirección, pestaña privada")
+        self.setAccessibilityLabel(Some(&*if private {
+            say!("address.private_title")
         } else {
-            ns_string!("Dirección")
+            say!("address.title")
         }));
     }
 
@@ -276,7 +282,7 @@ impl AddressField {
 }
 
 fn private_mark(mtm: MainThreadMarker) -> View {
-    let text = NSTextField::labelWithString(ns_string!("Privada"), mtm);
+    let text = NSTextField::labelWithString(&say!("address.private"), mtm);
     text.setFont(Some(&NSFont::boldSystemFontOfSize(
         NSFont::smallSystemFontSize(),
     )));
@@ -296,11 +302,9 @@ fn private_mark(mtm: MainThreadMarker) -> View {
 }
 
 fn unsafe_mark(mtm: MainThreadMarker) -> View {
-    let mark = NSTextField::labelWithString(ns_string!("No es segura"), mtm);
+    let mark = NSTextField::labelWithString(&say!("address.not_safe"), mtm);
     mark.setTextColor(Some(&NSColor::systemRedColor()));
-    mark.setToolTip(Some(ns_string!(
-        "Entraste aunque su certificado no es de confianza. Alguien podría leer lo que escribas."
-    )));
+    mark.setToolTip(Some(&say!("address.not_safe_help")));
     mark.sizeToFit();
     // As tall as the field, so that both texts sit on one line.
     mark.setFrameSize(NSSize::new(mark.frame().size.width, TEXT_HEIGHT));

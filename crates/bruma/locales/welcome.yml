@@ -1,0 +1,92 @@
+_version: 2
+welcome:
+  blocks:
+    es: "Bloquea anuncios"
+    en: "Blocks ads"
+  blocks_detail:
+    es: "Y a quienes te siguen de un sitio a otro."
+    en: "And those who follow you from site to site."
+  sleeps:
+    es: "Duerme pestañas"
+    en: "Puts tabs to sleep"
+  sleeps_detail:
+    es: "Las que no usas dejan de gastar memoria."
+    en: "The ones that you do not use stop using memory."
+  private:
+    es: "Pestañas privadas"
+    en: "Private tabs"
+  private_detail:
+    es: "No dejan historial. Ábrelas con ⇧⌘N."
+    en: "They leave no history. Open them with ⇧⌘N."
+  top:
+    es: "Arriba"
+    en: "At the top"
+  side:
+    es: "Al costado"
+    en: "On the side"
+  tabs_top:
+    es: "Pestañas arriba"
+    en: "Tabs at the top"
+  tabs_side:
+    es: "Pestañas al costado"
+    en: "Tabs on the side"
+  start:
+    es: "Empezar a navegar"
+    en: "Start browsing"
+  next:
+    es: "Siguiente"
+    en: "Next"
+  engine_gets:
+    es: "%{engine} recibe lo que escribes en la dirección."
+    en: "%{engine} gets what you type in the address."
+  nobody_gets:
+    es: "Nadie recibe lo que escribes hasta que presionas Intro."
+    en: "Nobody gets what you type until you press Return."
+  skip:
+    es: "Omitir"
+    en: "Skip"
+  hello:
+    es: "Hola. Esto es Bruma."
+    en: "Hello. This is Bruma."
+  hello_detail:
+    es: "Un navegador liviano, que casi no se nota en tu Mac."
+    en: "A light browser that your Mac hardly notices."
+  your_way:
+    es: "A tu manera"
+    en: "Your way"
+  your_way_detail:
+    es: "Puedes cambiarlo cuando quieras en Configuración."
+    en: "You can change this at any time in Settings."
+  completes:
+    es: "Completar lo que escribes"
+    en: "Complete what you type"
+  search:
+    es: "Búsqueda"
+    en: "Search"
+  bookmarks:
+    es: "Trae tus marcadores"
+    en: "Import your bookmarks"
+  bookmarks_detail:
+    es: "Elige de dónde. Bruma solo los lee: en el otro navegador no cambia nada."
+    en: "Choose from where. Bruma only reads them: nothing changes in the other browser."
+  is_default:
+    es: "Bruma es tu navegador predeterminado"
+    en: "Bruma is your default browser"
+  is_default_detail:
+    es: "Los enlaces de otras apps se abren aquí."
+    en: "Links from other apps open here."
+  make_default:
+    es: "Hacer predeterminado"
+    en: "Make default"
+  default:
+    es: "Navegador predeterminado"
+    en: "Default browser"
+  default_detail:
+    es: "Los enlaces de otras apps se abrirán en Bruma."
+    en: "Links from other apps will open in Bruma."
+  already:
+    es: "Bruma ya hace esto por ti"
+    en: "Bruma already does this for you"
+  step:
+    es: "Paso %{step} de %{steps}"
+    en: "Step %{step} of %{steps}"

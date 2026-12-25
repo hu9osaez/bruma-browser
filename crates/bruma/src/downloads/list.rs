@@ -11,6 +11,8 @@ use objc2_app_kit::*;
 use objc2_foundation::*;
 use serde_json::{Value, json};
 
+use bruma_core::language;
+
 use crate::browser::Browser;
 use crate::browser::command::Command;
 use crate::browser::dock::Shown;
@@ -161,8 +163,8 @@ impl DownloadList {
     fn fill(&self) {
         let iv = self.ivars();
         let mtm = self.mtm();
-        let label = ns_string!("Descargas");
-        let column = NSTableColumn::initWithIdentifier(NSTableColumn::alloc(mtm), label);
+        let name = ns_string!("downloads");
+        let column = NSTableColumn::initWithIdentifier(NSTableColumn::alloc(mtm), name);
         column.setWidth(WIDTH);
         iv.table.addTableColumn(&column);
         iv.table.setHeaderView(None);
@@ -170,7 +172,8 @@ impl DownloadList {
         iv.table.setRowHeight(ROW);
         iv.table.setIntercellSpacing(NSSize::ZERO);
         iv.table.setBackgroundColor(&NSColor::clearColor());
-        iv.table.setAccessibilityLabel(Some(label));
+        iv.table
+            .setAccessibilityLabel(Some(&say!("common.downloads")));
         // SAFETY: `DownloadList` implements the actions, and lives as long as the app.
         unsafe {
             iv.table.setDataSource(Some(ProtocolObject::from_ref(self)));
@@ -202,7 +205,7 @@ impl DownloadList {
         scroll.setAutohidesScrollers(true);
         scroll.setDocumentView(Some(&iv.table));
 
-        let all = HandButton::new("Ver todas", self, sel!(showAll:), mtm);
+        let all = HandButton::new(&t!("downloads.show_all"), self, sel!(showAll:), mtm);
         all.sizeToFit();
         center(&all, FOOTER / 2.0);
         content.addSubview(&scroll);
@@ -246,7 +249,7 @@ impl DownloadList {
         Ok(())
     }
 
-    fn close(&self) {
+    pub fn close(&self) {
         // SAFETY: the popover takes any sender.
         unsafe { self.ivars().popover.performClose(None) };
     }
@@ -305,16 +308,17 @@ impl DownloadList {
         let has_failed = self.browser().downloads().has_failed();
         let label = match shown {
             Some(Shown { running, percent }) => {
-                let how_many = match running {
-                    1 => String::new(),
-                    n => format!("{n}, "),
-                };
-                let how_far = percent.map_or("en curso".into(), |percent| format!("{percent} %"));
-                format!("Descargas: {how_many}{how_far}")
+                let how_far =
+                    percent.map_or_else(|| t!("downloads.running").into(), language::percent);
+                match running {
+                    1 => t!("downloads.button_one", how_far = how_far),
+                    n => t!("downloads.button_many", count = n, how_far = how_far),
+                }
             }
-            None if has_failed => "Descargas: una falló".into(),
-            None => "Descargas".into(),
+            None if has_failed => t!("downloads.button_failed"),
+            None => t!("common.downloads"),
         };
+        let label = label.into_owned();
         let is_running = shown.is_some();
         if iv.label.replace(label.clone()) != label {
             let label = NSString::from_str(&label);

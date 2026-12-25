@@ -135,13 +135,15 @@ impl Hands {
             row.setDistribution(NSStackViewDistribution::Fill);
         }
         let main = match &one.state {
-            State::Running(..) => Some(("xmark.circle", "Cancelar", sel!(cancel:))),
+            State::Running(..) => Some(("xmark.circle", &t!("common.cancel"), sel!(cancel:))),
             State::Done if one.is_there() => {
-                Some(("magnifyingglass", "Mostrar en el Finder", sel!(reveal:)))
+                Some(("magnifyingglass", &t!("downloads.reveal"), sel!(reveal:)))
             }
-            State::Stopped(_, Some(_)) => Some(("arrow.clockwise", "Continuar", sel!(resume:))),
+            State::Stopped(_, Some(_)) => {
+                Some(("arrow.clockwise", &t!("downloads.resume"), sel!(resume:)))
+            }
             State::Stopped(_, None) if one.can_go_on() => {
-                Some(("arrow.clockwise", "Volver a intentar", sel!(resume:)))
+                Some(("arrow.clockwise", &t!("downloads.retry"), sel!(resume:)))
             }
             _ => None,
         };
@@ -151,7 +153,7 @@ impl Hands {
         }
         let mut quiet = Vec::new();
         if is_whole && one.is_over() {
-            let button = self.button("xmark", "Quitar de la lista", sel!(forget:), one);
+            let button = self.button("xmark", &t!("downloads.forget"), sel!(forget:), one);
             row.addView_inGravity(&button, NSStackViewGravity::Trailing);
             quiet.push(button);
         }
@@ -215,24 +217,28 @@ fn icon_of(name: &str) -> Retained<NSImage> {
     NSWorkspace::sharedWorkspace().iconForFileType(&NSString::from_str(extension))
 }
 
+fn part_of(received: &str, total: u64) -> String {
+    t!("downloads.part", received = received, total = size(total)).into()
+}
+
 /// The line under the name.
 pub fn describe(one: &Download) -> String {
     match &one.state {
-        State::Stopped(Reason::Cancelled, _) => "Cancelada".into(),
-        State::Stopped(Reason::Failed(reason), _) => reason.clone(),
-        State::Done if !one.is_there() => "Ya no está en la carpeta donde se guardó".into(),
+        State::Stopped(Reason::Cancelled, _) => t!("downloads.cancelled").into(),
+        State::Stopped(Reason::Failed(reason), _) => reason.text(),
+        State::Done if !one.is_there() => t!("downloads.gone").into(),
         State::Done => match one.site() {
             Some(site) => format!("{} · {site}", size(one.received())),
             None => size(one.received()),
         },
-        _ if one.path.is_none() => "Conectando…".into(),
+        _ if one.path.is_none() => t!("downloads.connecting").into(),
         _ => {
             let received = size(one.received());
             match (one.total(), one.time_left()) {
                 (Some(total), Some(time)) => {
-                    format!("{received} de {} · {}", size(total), left(time))
+                    format!("{} · {}", part_of(&received, total), left(time))
                 }
-                (Some(total), None) => format!("{received} de {}", size(total)),
+                (Some(total), None) => part_of(&received, total),
                 (None, _) => received,
             }
         }

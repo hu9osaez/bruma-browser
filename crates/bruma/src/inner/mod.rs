@@ -40,6 +40,11 @@ pub trait InnerPage {
         false
     }
 
+    /// Writes its texts again in the language of now. Returns false when nobody loses anything if it is drawn again.
+    fn speak(&self) -> bool {
+        false
+    }
+
     /// What a test wants to know and nobody reads on the screen.
     fn state(&self) -> Value {
         Value::Null
@@ -325,6 +330,26 @@ impl Browser {
             Place::Behind => None,
         });
         self.put_back(page, next.flatten())
+    }
+
+    /// The pages of Bruma have the texts of another language. Each one is drawn again when somebody sees it.
+    pub fn draw_inner_again(&self) {
+        for tab in self.tabs().0 {
+            let Some(page) = tab.page() else {
+                continue;
+            };
+            let drawn = self.awake(page, |awake| awake.drawn()).flatten();
+            if drawn.is_none_or(|drawn| drawn.speak()) {
+                continue;
+            }
+            let old = self.awake(page, |awake| match &mut awake.beginning.as_mut()?.place {
+                Place::Front { drawn, .. } => drawn.take(),
+                Place::Behind => None,
+            });
+            if let Some(old) = old.flatten().filter(|old| is_in(old.view(), page)) {
+                old.view().removeFromSuperview();
+            }
+        }
     }
 
     /// Every tab with that page of Bruma shows what there is now.

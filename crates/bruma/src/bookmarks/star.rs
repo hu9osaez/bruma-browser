@@ -54,18 +54,18 @@ impl Star {
         }
     }
 
-    fn dress(&self, is_full: bool) {
+    pub fn dress(&self, is_full: bool) {
         let (symbol, label, color, state) = if is_full {
             (
                 ns_string!("star.fill"),
-                ns_string!("Editar marcador"),
+                &say!("bookmarks.edit"),
                 NSColor::controlAccentColor(),
                 NSControlStateValueOn,
             )
         } else {
             (
                 ns_string!("star"),
-                ns_string!("Guardar en marcadores"),
+                &say!("bookmarks.save"),
                 NSColor::secondaryLabelColor(),
                 NSControlStateValueOff,
             )

@@ -1,0 +1,35 @@
+_version: 2
+refused:
+  not_a_package:
+    es: "El archivo no es una extensión de Chrome o está dañado."
+    en: "The file is not a Chrome extension, or it is damaged."
+  no_room:
+    es: "No se pudo guardar la extensión en el disco."
+    en: "The extension couldn’t be saved to disk."
+  gone:
+    es: "El archivo ya no está o no se puede leer."
+    en: "The file is no longer there, or it can’t be read."
+  no_manifest:
+    es: "La carpeta no tiene un manifest.json."
+    en: "The folder doesn’t have a manifest.json."
+  bad_manifest:
+    es: "El archivo no tiene un manifest.json que se pueda leer."
+    en: "The file doesn’t have a manifest.json that can be read."
+  strange_version:
+    es: "La extensión usa una versión de manifiesto que Bruma no conoce."
+    en: "The extension uses a manifest version that Bruma doesn’t know."
+  no_name:
+    es: "La extensión no dice su nombre o su versión."
+    en: "The extension doesn’t give its name or its version."
+  unreadable:
+    es: "No se pudo leer el archivo."
+    en: "The file couldn’t be read."
+  old_crx:
+    es: "El archivo .crx usa un formato antiguo que Bruma no conoce."
+    en: "The .crx file uses an old format that Bruma doesn’t know."
+  not_plain:
+    es: "La extensión contiene enlaces u otros archivos que no son normales."
+    en: "The extension contains links or other files that are not regular files."
+  part_unreadable:
+    es: "Hay una parte de la extensión que no se puede leer."
+    en: "Part of the extension can’t be read."

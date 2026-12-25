@@ -14,7 +14,7 @@ mod tabs;
 
 pub use setup::{new_configuration, profile, safari_version, use_proxy};
 
-use std::cell::{Cell, OnceCell, RefCell};
+use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::mem;
 use std::ptr;
@@ -31,6 +31,7 @@ use objc2_web_kit::*;
 
 use bruma_core::address::Address;
 use bruma_core::address::inner::Inner;
+use bruma_core::language::Language;
 use bruma_core::lasting::{Lasting, Privacy};
 use bruma_core::settings;
 use bruma_core::settings::Settings;
@@ -49,6 +50,7 @@ use crate::downloads::Downloads;
 use crate::downloads::list::DownloadList;
 use crate::extensions::Extensions;
 use crate::history::visits::Visits;
+use crate::language;
 use crate::page::actions::new_clipboard;
 use crate::page::certificate::Certificates;
 use crate::page::dialogs::Question;
@@ -60,9 +62,9 @@ use crate::page::print::Printing;
 use crate::page::reopen::Kept;
 use crate::page::site_icon::Taker;
 use crate::page::sleep::Clock;
-use crate::page::tab::{self, Asleep, Document, Page, State, Tab};
+use crate::page::tab::{self, Asleep, Awake, Document, Page, State, Tab};
 use crate::page::web_tab::{WebTab, WebWindow};
-use crate::page::{inspector, sign_in};
+use crate::page::{context_menu, inspector, sign_in};
 use crate::private::Private;
 use crate::reader::Probe;
 use crate::reader::panel::ReaderPanel;
@@ -71,6 +73,7 @@ use crate::sites::blocker::{self, Blocker, Source, Status};
 use crate::sites::panel::SitePanel;
 use crate::start::Start;
 use crate::strip::Strip;
+use crate::ui::spoken::Spoken;
 use crate::usage::window::UsageWindow;
 use crate::welcome::is_for_somebody_new;
 use crate::window::address_field::AddressField;
@@ -90,29 +93,21 @@ const OBSERVED: [&str; 6] = [
     "canGoForward",
 ];
 
-/// Symbol, label and command of the buttons next to the address, in their order. The tag of a button is its position here.
+/// Symbol, name of the text and command of the buttons next to the address, in their order. The tag of a button is its position here.
 const BUTTONS: [(&str, &str, Command); 8] = [
-    ("chevron.left", "Atrás", Command::Back),
-    ("chevron.right", "Adelante", Command::Forward),
-    ("arrow.clockwise", "Recargar", Command::Reload),
-    ("house", "Página de inicio", Command::GoHome),
+    ("chevron.left", "bar.back", Command::Back),
+    ("chevron.right", "bar.forward", Command::Forward),
+    ("arrow.clockwise", "bar.reload", Command::Reload),
+    ("house", "bar.home", Command::GoHome),
     (
         "shield.lefthalf.filled",
-        "Bloqueo de anuncios activado",
+        "bar.blocking_on",
         Command::ShowSite,
     ),
     // The ones below take the place of one above.
-    ("xmark", "Detener", Command::Stop),
-    (
-        "shield.slash",
-        "Bloqueo de anuncios desactivado",
-        Command::ShowSite,
-    ),
-    (
-        "shield",
-        "Preparando el bloqueo de anuncios",
-        Command::ShowSite,
-    ),
+    ("xmark", "bar.stop", Command::Stop),
+    ("shield.slash", "bar.blocking_off", Command::ShowSite),
+    ("shield", "bar.blocking_waits", Command::ShowSite),
 ];
 const RELOAD: usize = 2;
 const HOME: usize = 3;
@@ -141,7 +136,7 @@ pub struct Ivars {
     address: Retained<AddressField>,
     progress: Retained<NSBox>,
     /// This one, the panel and the list start with their first use.
-    finder: OnceCell<Retained<Finder>>,
+    finder: Spoken<Retained<Finder>>,
     strip: Retained<Strip>,
     /// Every page of the web starts from it, but the private ones. WebKit makes its own copy.
     configuration: Retained<WKWebViewConfiguration>,
@@ -152,7 +147,7 @@ pub struct Ivars {
     web: Retained<WebWindow>,
     /// Without them no page can have extensions.
     extensions: Option<Extensions>,
-    site_panel: OnceCell<Retained<SitePanel>>,
+    site_panel: Spoken<Retained<SitePanel>>,
     reader_panel: Retained<ReaderPanel>,
     settings_window: RefCell<Option<Retained<SettingsWindow>>>,
     usage: RefCell<Option<Retained<UsageWindow>>>,
@@ -160,6 +155,8 @@ pub struct Ivars {
     alerts: RefCell<Vec<Retained<NSAlert>>>,
     /// The last question of a page.
     page_sheet: RefCell<Weak<NSWindow>>,
+    /// The texts of the last menu of a page, which an automated run does not open.
+    last_page_menu: RefCell<Vec<String>>,
     clock: Clock,
     held: Held,
     popups: Popups,
@@ -175,7 +172,7 @@ pub struct Ivars {
     /// `None` while it is closed.
     switcher: RefCell<Option<Retained<Switcher>>>,
     downloads: Retained<Downloads>,
-    download_list: OnceCell<Retained<DownloadList>>,
+    download_list: Spoken<Retained<DownloadList>>,
     clipboard: Retained<NSPasteboard>,
     asker: Asker,
     start: Start,
@@ -185,6 +182,8 @@ pub struct Ivars {
     in_sight: bool,
     /// Whether this run begins with the welcome, when nobody asks for something else.
     takes_welcome: bool,
+    /// What a test has in the place of the language of the system.
+    system_language: Option<Language>,
 }
 
 define_class!(
@@ -242,6 +241,12 @@ define_class!(
         #[unsafe(method(_webView:contextMenuDidCreateDownload:))]
         fn menu_downloads(&self, page: &WKWebView, download: &WKDownload) {
             self.person_downloads(page, download);
+        }
+
+        /// The name is private: without it the menu is in the language of the system.
+        #[unsafe(method(_webView:getContextMenuFromProposedMenu:forElement:userInfo:completionHandler:))]
+        fn page_menu(&self, _page: &WKWebView, menu: &NSMenu, _element: &AnyObject, _info: Option<&AnyObject>, done: &DynBlock<dyn Fn(*mut NSMenu)>) {
+            self.show_page_menu(menu, done);
         }
 
         /// The button of a PDF. The name is private: without it the button does nothing.
@@ -472,7 +477,7 @@ define_class!(
                 let item = unsafe { page.backForwardList().currentItem() };
                 if let Some(item) = item {
                     let url = unsafe { item.URL() };
-                    self.show_error(page, &url, "La página dejó de funcionar.");
+                    self.show_error(page, &url, &t!("error.stopped"));
                 }
             } else {
                 unsafe { page.reload() };
@@ -526,14 +531,14 @@ define_class!(
         #[unsafe(method(webView:runJavaScriptAlertPanelWithMessage:initiatedByFrame:completionHandler:))]
         fn alert(&self, page: &WKWebView, message: &NSString, frame: &WKFrameInfo, done: &DynBlock<dyn Fn()>) {
             let done = done.copy();
-            let question = Question { title: String::new(), detail: message, accept: "Aceptar", can_refuse: false, field: None };
+            let question = Question { title: String::new(), detail: message, accept: &t!("common.accept"), can_refuse: false, field: None };
             self.ask_from(page, frame, question, move |_| done.call(()));
         }
 
         #[unsafe(method(webView:runJavaScriptConfirmPanelWithMessage:initiatedByFrame:completionHandler:))]
         fn confirm(&self, page: &WKWebView, message: &NSString, frame: &WKFrameInfo, done: &DynBlock<dyn Fn(Bool)>) {
             let done = done.copy();
-            let question = Question { title: String::new(), detail: message, accept: "Aceptar", can_refuse: true, field: None };
+            let question = Question { title: String::new(), detail: message, accept: &t!("common.accept"), can_refuse: true, field: None };
             self.ask_from(page, frame, question, move |answer| done.call((answer.is_some().into(),)));
         }
 
@@ -541,7 +546,7 @@ define_class!(
         fn prompt(&self, page: &WKWebView, message: &NSString, text: Option<&NSString>, frame: &WKFrameInfo, done: &DynBlock<dyn Fn(*mut NSString)>) {
             let done = done.copy();
             let field = Some(text.unwrap_or(ns_string!("")));
-            let question = Question { title: String::new(), detail: message, accept: "Aceptar", can_refuse: true, field };
+            let question = Question { title: String::new(), detail: message, accept: &t!("common.accept"), can_refuse: true, field };
             self.ask_from(page, frame, question, move |answer| {
                 done.call((answer.as_ref().map_or(ptr::null_mut(), |text| Retained::as_ptr(text).cast_mut()),));
             });
@@ -597,6 +602,29 @@ impl Browser {
         let mtm = app.mtm();
         let ephemeral = config.is_some();
         let in_sight = config.as_ref().is_some_and(|config| config.in_sight);
+        let profile = profile(config.as_ref());
+        // Before anything is made in that folder.
+        let wants_welcome = config.as_ref().is_none_or(|config| config.welcome);
+        let takes_welcome = wants_welcome
+            && profile.as_deref().is_some_and(is_for_somebody_new)
+            && (ephemeral || old_sites() == Sites::default());
+        let settings = profile.as_deref().and_then(settings::Kept::read);
+        let settings = settings.unwrap_or_else(|| {
+            let old = if ephemeral {
+                Sites::default()
+            } else {
+                old_sites()
+            };
+            let first = Settings {
+                sites: Lasting::was_kept(old),
+                ..Settings::default()
+            };
+            settings::Kept::new(profile.as_deref(), first)
+        });
+        let settings = Rc::new(settings);
+        // Before the first text, and before WebKit starts.
+        let system_language = config.as_ref().map(|config| config.language);
+        language::start(settings.now().language, system_language);
         let configuration = new_configuration(mtm);
         let proxy = config.as_ref().and_then(|config| config.proxy);
         if let Some(config) = &config {
@@ -622,7 +650,6 @@ impl Browser {
             use_proxy(&store, proxy);
             Extensions::new(folder, &web, &configuration, &store, ephemeral)
         });
-        let profile = profile(config.as_ref());
         let idle = config.as_ref().and_then(|config| config.idle);
         let downloads = match &config {
             Some(_) => profile.as_ref().map(|profile| profile.join("Downloads")),
@@ -630,25 +657,6 @@ impl Browser {
         };
         let stays = config.as_ref().and_then(|config| config.stays);
         let stays = stays.unwrap_or(crate::downloads::STAYS);
-        // Before anything is made in that folder.
-        let wants_welcome = config.as_ref().is_none_or(|config| config.welcome);
-        let takes_welcome = wants_welcome
-            && profile.as_deref().is_some_and(is_for_somebody_new)
-            && (ephemeral || old_sites() == Sites::default());
-        let settings = profile.as_deref().and_then(settings::Kept::read);
-        let settings = settings.unwrap_or_else(|| {
-            let old = if ephemeral {
-                Sites::default()
-            } else {
-                old_sites()
-            };
-            let first = Settings {
-                sites: Lasting::was_kept(old),
-                ..Settings::default()
-            };
-            settings::Kept::new(profile.as_deref(), first)
-        });
-        let settings = Rc::new(settings);
         let answers = match config.as_ref().map(|config| config.answers) {
             Some(Some(port)) => ask::From::Port(port),
             Some(None) => ask::From::Nobody,
@@ -681,7 +689,7 @@ impl Browser {
             window,
             address,
             progress,
-            finder: OnceCell::new(),
+            finder: Spoken::default(),
             strip,
             configuration,
             private: Private::new(proxy),
@@ -696,12 +704,13 @@ impl Browser {
             })),
             web,
             extensions,
-            site_panel: OnceCell::new(),
+            site_panel: Spoken::default(),
             reader_panel: ReaderPanel::new(mtm),
             settings_window: RefCell::default(),
             usage: RefCell::default(),
             alerts: RefCell::default(),
             page_sheet: RefCell::default(),
+            last_page_menu: RefCell::default(),
             clock: Clock::new(idle),
             held: Held::default(),
             popups: Popups::default(),
@@ -715,7 +724,7 @@ impl Browser {
             suggestions: Suggestions::default(),
             switcher: RefCell::default(),
             downloads: Downloads::new(downloads, profile.clone(), stays, mtm),
-            download_list: OnceCell::new(),
+            download_list: Spoken::default(),
             clipboard: new_clipboard(ephemeral),
             asker: Asker::new(answers),
             start: Start::new(profile.as_deref(), place),
@@ -723,6 +732,7 @@ impl Browser {
             is_automated: ephemeral,
             in_sight,
             takes_welcome,
+            system_language,
         });
         // SAFETY: the signature of NSObject's initializer.
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
@@ -762,10 +772,8 @@ impl Browser {
         let iv = self.ivars();
         iv.web.connect(self);
         iv.downloads.connect(self);
-        menu::install(app, self);
+        self.fill_menu_bar(app);
         app.setDelegate(Some(ProtocolObject::from_ref(self)));
-        self.show_visits_in_menu(app);
-        self.connect_bookmarks(app);
         for button in &iv.buttons {
             // SAFETY: `Browser` implements the action.
             unsafe { button.setTarget(Some(self)) };
@@ -774,6 +782,76 @@ impl Browser {
         // SAFETY: the browser outlives its window, which does not retain it.
         unsafe { iv.address.setDelegate(Some(ProtocolObject::from_ref(self))) };
         iv.window.setDelegate(Some(ProtocolObject::from_ref(self)));
+    }
+
+    pub fn fill_menu_bar(&self, app: &NSApplication) {
+        menu::install(app, self);
+        self.show_visits_in_menu(app);
+        self.connect_bookmarks(app);
+    }
+
+    /// Everything that opens over the window and closes with the next click.
+    pub fn close_panels(&self) {
+        let iv = self.ivars();
+        self.close_suggestions();
+        self.close_switcher();
+        if let Some(finder) = self.used_finder() {
+            finder.close();
+        }
+        if let Some(panel) = iv.site_panel.get() {
+            panel.close();
+        }
+        if let Some(list) = iv.download_list.get().filter(|it| it.open_view().is_some()) {
+            list.close();
+        }
+        if let Some(extensions) = self.installed_extensions() {
+            extensions.close_popup();
+            if let Some(menu) = extensions.menu() {
+                menu.close_at_once();
+            }
+        }
+        iv.reader_panel.close();
+        iv.strip.close_editor();
+        if let Some(editor) = iv.bookmarks.editor.take() {
+            editor.close();
+        }
+    }
+
+    /// Writes the texts of the buttons of the bar again.
+    pub fn dress_buttons(&self) {
+        for (index, button) in self.ivars().buttons.iter().enumerate() {
+            dress(button, index, None);
+        }
+        if let Some(star) = self.bookmarks().star.get() {
+            star.dress(star.is_full());
+        }
+        // The next look at the page makes it again, if there is still something in it.
+        self.notice().take();
+        // It only has a button once it is made.
+        if self.downloads().are_recent() {
+            self.download_list().refresh();
+        }
+        self.place_buttons();
+    }
+
+    /// The pages that say why another one did not open.
+    pub fn reload_errors(&self) {
+        for tab in self.tabs().0 {
+            let is_error = |awake: &mut Awake| {
+                let document = awake.document.as_ref();
+                document.is_some_and(|document| document.is_error)
+            };
+            if let Some(page) = tab
+                .page()
+                .filter(|page| self.awake(page, is_error) == Some(true))
+            {
+                unsafe { page.reload() };
+            }
+        }
+    }
+
+    pub fn system_language(&self) -> Option<Language> {
+        self.ivars().system_language
     }
 
     pub fn window(&self) -> &NSWindow {
@@ -815,6 +893,22 @@ impl Browser {
 
     pub fn page_sheet(&self) -> &RefCell<Weak<NSWindow>> {
         &self.ivars().page_sheet
+    }
+
+    pub fn last_page_menu(&self) -> &RefCell<Vec<String>> {
+        &self.ivars().last_page_menu
+    }
+
+    /// Answers WebKit with the menu of a right click.
+    pub fn show_page_menu(&self, menu: &NSMenu, done: &DynBlock<dyn Fn(*mut NSMenu)>) {
+        context_menu::translate(menu);
+        if self.is_automated() {
+            let mut texts = Vec::new();
+            automation::texts::read_menu(menu, &mut texts);
+            self.last_page_menu().replace(texts);
+            return done.call((std::ptr::null_mut(),));
+        }
+        done.call((Retained::as_ptr(&menu.retain()).cast_mut(),));
     }
 
     pub fn held(&self) -> &Held {
@@ -861,19 +955,19 @@ impl Browser {
         self.ivars().is_automated
     }
 
-    pub fn finder(&self) -> &Finder {
+    pub fn finder(&self) -> Retained<Finder> {
         let new = || Finder::new(self.content());
-        self.ivars().finder.get_or_init(new)
+        self.ivars().finder.get_or_make(new)
     }
 
     /// `None` while nobody has looked for anything.
-    pub fn used_finder(&self) -> Option<&Finder> {
-        self.ivars().finder.get().map(|finder| &**finder)
+    pub fn used_finder(&self) -> Option<Retained<Finder>> {
+        self.ivars().finder.get()
     }
 
-    fn site_panel(&self) -> &SitePanel {
+    fn site_panel(&self) -> Retained<SitePanel> {
         let new = || SitePanel::new(self);
-        self.ivars().site_panel.get_or_init(new)
+        self.ivars().site_panel.get_or_make(new)
     }
 
     pub fn kept(&self) -> &Kept {
@@ -904,9 +998,9 @@ impl Browser {
         &self.ivars().downloads
     }
 
-    pub fn download_list(&self) -> &DownloadList {
+    pub fn download_list(&self) -> Retained<DownloadList> {
         let new = || DownloadList::new(self);
-        self.ivars().download_list.get_or_init(new)
+        self.ivars().download_list.get_or_make(new)
     }
 
     /// Where the pages keep their data. In a person's run the extensions have theirs there too.

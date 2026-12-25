@@ -1,0 +1,119 @@
+_version: 2
+bookmarks:
+  bar_empty:
+    es: "Los marcadores de esta barra aparecen aquí. Guarda una página con la estrella."
+    en: "Bookmarks in this bar appear here. Save a page with the star."
+  more:
+    es: "Más marcadores"
+    en: "More bookmarks"
+  bar:
+    es: "Barra de marcadores"
+    en: "Bookmarks bar"
+  saved:
+    es: "Marcador guardado"
+    en: "Bookmark saved"
+  edit:
+    es: "Editar marcador"
+    en: "Edit bookmark"
+  edit_folder:
+    es: "Editar carpeta"
+    en: "Edit folder"
+  name:
+    es: "Nombre"
+    en: "Name"
+  folder:
+    es: "Carpeta"
+    en: "Folder"
+  save:
+    es: "Guardar en marcadores"
+    en: "Add to bookmarks"
+  none_found:
+    es: "Ningún marcador tiene esas palabras."
+    en: "No bookmark has those words."
+  search:
+    es: "Buscar por nombre o dirección"
+    en: "Search by name or address"
+  new_folder:
+    es: "Nueva carpeta"
+    en: "New folder"
+  page:
+    es: "Página"
+    en: "Page"
+  address:
+    es: "Dirección"
+    en: "Address"
+  open_many:
+    one:
+      es: "¿Abrir %{count} pestaña?"
+      en: "Open %{count} tab?"
+    other:
+      es: "¿Abrir %{count} pestañas?"
+      en: "Open %{count} tabs?"
+  imported:
+    one:
+      es: "Se importó %{count} marcador"
+      en: "%{count} bookmark imported"
+    other:
+      es: "Se importaron %{count} marcadores"
+      en: "%{count} bookmarks imported"
+  skipped:
+    one:
+      es: "Uno quedó fuera porque su dirección no es una página."
+      en: "One was left out because its address is not a page."
+    other:
+      es: "%{count} quedaron fuera porque sus direcciones no son páginas."
+      en: "%{count} were left out because their addresses are not pages."
+  in_folder:
+    es: "Están en la carpeta «Importados», dentro de «Otros marcadores»."
+    en: "They are in the “Imported” folder, inside “Other Bookmarks”."
+  in_same_folders:
+    es: "Están en las mismas carpetas que tenían."
+    en: "They are in the same folders as before."
+  unnamed_folder:
+    es: "Carpeta nueva"
+    en: "New folder"
+  cannot_save:
+    es: "No se pudieron guardar los marcadores"
+    en: "Could not save the bookmarks"
+  cannot_save_detail:
+    es: "Puede que el disco esté lleno. Los cambios duran hasta que cierres Bruma, o hasta que se puedan guardar."
+    en: "The disk may be full. Changes last until you quit Bruma, or until they can be saved."
+  cannot_read:
+    es: "No se pudieron leer los marcadores"
+    en: "Could not read the bookmarks"
+  cannot_read_detail:
+    es: "El archivo está dañado. Bruma lo guardó en su carpeta con el nombre bookmarks.broken y empezó una lista nueva."
+    en: "The file is damaged. Bruma kept it in its folder as bookmarks.broken and started a new list."
+  open_many_detail:
+    es: "Cada una se carga cuando la miras por primera vez."
+    en: "Each one loads when you first look at it."
+  choose_file:
+    es: "Elige el archivo HTML con los marcadores que exportaste de Chrome, Brave, Safari o Firefox."
+    en: "Choose the HTML file with the bookmarks that you exported from Chrome, Brave, Safari or Firefox."
+  import:
+    es: "Importar"
+    en: "Import"
+  file_name:
+    es: "Marcadores.html"
+    en: "Bookmarks.html"
+  export:
+    es: "Exportar"
+    en: "Export"
+  cannot_open:
+    es: "No se pudo leer el archivo"
+    en: "Could not read the file"
+  unchanged:
+    es: "Los marcadores siguen como estaban."
+    en: "Your bookmarks did not change."
+  no_bookmarks:
+    es: "Ese archivo no tiene marcadores"
+    en: "That file has no bookmarks"
+  no_bookmarks_detail:
+    es: "Expórtalos desde el otro navegador como un archivo HTML, y elige ese archivo."
+    en: "Export them from the other browser as an HTML file, then choose that file."
+  cannot_export:
+    es: "No se pudieron exportar los marcadores"
+    en: "Could not export the bookmarks"
+  cannot_export_detail:
+    es: "Puede que el disco esté lleno o que no tengas permiso para escribir en esa carpeta."
+    en: "The disk may be full, or you may not have permission to write in that folder."

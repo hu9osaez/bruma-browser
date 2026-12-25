@@ -4,6 +4,8 @@ use std::collections::HashSet;
 
 use serde_json::Value;
 
+use rust_i18n::t;
+
 use super::{Found, Gathering, PHONE, Profile, add_folder};
 use crate::bookmarks::New;
 use crate::bookmarks::file::Imported;
@@ -65,7 +67,7 @@ pub(super) fn read(files: &[Vec<u8>]) -> Option<Imported> {
             other.extend(gathering.gather(inside(folder), inside));
         }
     }
-    add_folder(&mut other, PHONE, phone);
+    add_folder(&mut other, &t!(PHONE), phone);
     is_one.then_some(Imported {
         bar,
         other,

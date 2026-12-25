@@ -206,6 +206,7 @@ impl Browser {
             }
             Command::StartWith(start) => self.change_settings(|now| now.home.start = start),
             Command::SearchWith(engine) => self.change_settings(|now| now.search.engine = engine),
+            Command::Speak(language) => self.choose_language(language),
             Command::ToggleSuggestions => {
                 self.change_settings(|now| now.search.suggests = !now.search.suggests)
             }

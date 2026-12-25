@@ -3,6 +3,8 @@
 //! Nobody closes the tags of that file, so this is not HTML but a list of marks: a folder is an `H3` and the `DL` after it,
 //! and a page is an `A`. Whatever else the file has is not read, and nothing in a name is read as a tag again.
 
+use rust_i18n::t;
+
 use crate::bookmarks::{BAR, DEEPEST, New, Node, OTHER, Tree, address_to_keep};
 
 /// Larger files are not of a person.
@@ -160,7 +162,7 @@ impl Reader {
             return self.imported.bar.extend(folder.inside);
         }
         let name = match folder.name.trim() {
-            "" => "Carpeta sin nombre".into(),
+            "" => t!("bookmarks.no_name").into(),
             _ => folder.name,
         };
         let inside = folder.inside;
@@ -316,7 +318,7 @@ pub fn put(imported: Imported, tree: &mut Tree) -> Place {
             other.insert(0, New::Folder { name, inside: bar });
         }
         let folder = New::Folder {
-            name: "Importados".into(),
+            name: t!("bookmarks.imported").into(),
             inside: other,
         };
         ([(BAR, Vec::new()), (OTHER, vec![folder])], Place::Folder)

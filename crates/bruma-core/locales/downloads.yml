@@ -1,0 +1,27 @@
+_version: 2
+downloads:
+  left:
+    seconds:
+      one:
+        es: "queda %{count} s"
+        en: "%{count} s left"
+      other:
+        es: "quedan %{count} s"
+        en: "%{count} s left"
+    minutes:
+      one:
+        es: "queda %{count} min"
+        en: "%{count} min left"
+      other:
+        es: "quedan %{count} min"
+        en: "%{count} min left"
+    hours:
+      one:
+        es: "queda %{count} h"
+        en: "%{count} h left"
+      other:
+        es: "quedan %{count} h"
+        en: "%{count} h left"
+  bytes:
+    es: "%{number} bytes"
+    en: "%{number} bytes"

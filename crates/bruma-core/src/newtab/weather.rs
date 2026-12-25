@@ -1,8 +1,12 @@
 //! The weather of a place: what to ask Open-Meteo and what its answers say. Without a key, for a use that is not commercial.
 
+use std::borrow::Cow;
+
+use rust_i18n::t;
 use serde_json::Value;
 
 use crate::address::percent_encode;
+use crate::language::Language;
 use crate::settings::City;
 
 /// Where the data comes from, which its license (CC BY 4.0) asks to say.
@@ -53,8 +57,9 @@ pub fn address(city: &City) -> String {
 
 pub fn address_of_places(name: &str) -> String {
     format!(
-        "https://geocoding-api.open-meteo.com/v1/search?name={}&count={PLACES}&language=es&format=json",
-        percent_encode(name)
+        "https://geocoding-api.open-meteo.com/v1/search?name={}&count={PLACES}&language={}&format=json",
+        percent_encode(name),
+        Language::now().code()
     )
 }
 
@@ -109,20 +114,20 @@ impl Weather {
         }
     }
 
-    pub fn words(&self) -> &'static str {
+    pub fn words(&self) -> Cow<'static, str> {
         match self.code {
-            0 => "Despejado",
-            1 => "Casi despejado",
-            2 => "Parcialmente nublado",
-            3 => "Nublado",
-            45 | 48 => "Niebla",
-            51..=57 => "Llovizna",
-            61..=67 => "Lluvia",
-            71..=77 => "Nieve",
-            80..=82 => "Chubascos",
-            85 | 86 => "Chubascos de nieve",
-            95..=99 => "Tormenta",
-            _ => "Sin descripción",
+            0 => t!("weather.clear"),
+            1 => t!("weather.mostly_clear"),
+            2 => t!("weather.partly_cloudy"),
+            3 => t!("weather.cloudy"),
+            45 | 48 => t!("weather.fog"),
+            51..=57 => t!("weather.drizzle"),
+            61..=67 => t!("weather.rain"),
+            71..=77 => t!("weather.snow"),
+            80..=82 => t!("weather.showers"),
+            85 | 86 => t!("weather.snow_showers"),
+            95..=99 => t!("weather.storm"),
+            _ => t!("weather.unknown"),
         }
     }
 }
@@ -145,7 +150,7 @@ mod tests {
         let weather = read(ANSWER).unwrap();
         assert_eq!((weather.now, weather.most, weather.least), (23, 24, 0));
         assert_eq!(
-            (weather.symbol(), weather.words()),
+            (weather.symbol(), &*weather.words()),
             ("sun.max.fill", "Casi despejado")
         );
         for bad in [&b"{"[..], b"{}", br#"{"reason":"no","error":true}"#] {
