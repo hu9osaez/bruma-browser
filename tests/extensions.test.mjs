@@ -188,6 +188,17 @@ test('Extensions', { concurrency: 3 }, async t => {
       assert.equal(await popup(app, kept), 'kept 1'); await app.send('close-popup'); await app.send(`do remove-extension ${id}`); await dialog(app); await app.send('answer Quitar'); await until('removed', async () => !(await app.state()).extensions.length);
       await sleep(1500); await install(app, zip('1.0')); await press(app, id); assert.equal(await popup(app, kept), 'null 0');
     }, { keeps_data: true }),
+    check('what its pages kept is not in any file after it is removed, not even what WebKit had deleted', async (app, { store }) => {
+      const { id } = await install(app, zip('1.0')); await press(app, id);
+      await popup(app, `const all = kind => (kind + "-mark! ").repeat(300); localStorage.setItem("a", all("text")); localStorage.setItem("b", all("text")); localStorage.removeItem("b"); await chrome.storage.local.set({ a: all("own") });
+        const db = await new Promise(ok => { const q = indexedDB.open("notes"); q.onupgradeneeded = () => q.result.createObjectStore("all"); q.onsuccess = () => ok(q.result); }), t = db.transaction("all", "readwrite"); t.objectStore("all").put(all("base"), "a"); await new Promise(ok => { t.oncomplete = ok; }); db.close();
+        await (await caches.open("kept")).put("https://a.test/", new Response(all("cache"))); return 1`.replaceAll('\n', ' '));
+      const kinds = ['text', 'own', 'base', 'cache'], has = (bytes, kind) => ['utf8', 'utf16le'].some(as => bytes.includes(Buffer.from(`${kind}-mark!`, as)));
+      const left = () => { const found = new Set(); for (const f of fs.readdirSync(store, { recursive: true, withFileTypes: true })) if (f.isFile()) try { const bytes = fs.readFileSync(path.join(f.parentPath, f.name)); kinds.filter(kind => has(bytes, kind)).forEach(kind => found.add(kind)); } catch (e) { if (e.code !== 'ENOENT') throw e; /* WebKit is removing it */ } return [...found].sort(); };
+      await until('the marks', () => left().length === kinds.length); await app.send('close-popup'); await app.send(`do remove-extension ${id}`); await dialog(app); await app.send('answer Quitar'); await until('removed', async () => !(await app.state()).extensions.length);
+      // Less than what the page that cleans can live, and then as a person who closes Bruma.
+      await sleep(3000); await app.quit(); assert.deepEqual(left(), []);
+    }, { keeps_data: true }),
     check('the data that a site wrote just before the person deletes it goes away too', async app => {
       const left = [];
       for (let i = 0; i < 4; i++) { await visit(app, 'a.test'); await app.js('localStorage.setItem("mark", "gone"); document.cookie = "a=1; max-age=999"; 0'); await app.send('do clear-data'); await sleep(2500); left.push(...(await app.send('site-data')).sites); }
