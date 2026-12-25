@@ -13,7 +13,7 @@ Los scripts y resultados están en [`research/`](../research/README.md).
 |---|---|---|
 | Motor | WebKit del sistema (`WKWebView`) | Que un sitio intocable falle en WebKit sin arreglo, o que Linux o Windows pasen a ser requisito |
 | Lenguaje | Rust | Que Blood permita crear objetos de macOS de forma segura y salga de pre-alpha |
-| Anuncios | Listas convertidas a reglas de WebKit con `adblock-rust` | Que los anuncios de video sean prioridad: necesitan inyectar scripts |
+| Anuncios | Listas convertidas a reglas de WebKit con `adblock-rust` | Que las reglas de WebKit dejen de alcanzar. Para YouTube ya no alcanzan, y Bruma agrega un script propio, sección 2.14 |
 | Extensiones | `WKWebExtension`, con una lista de extensiones probadas | Que una extensión intocable dependa de una API que WebKit no tiene |
 | Pestañas inactivas | Descartarlas, no solo congelarlas | Que perder el estado de JavaScript moleste en el uso diario |
 
@@ -175,7 +175,7 @@ Comando: `node bench/blocking.mjs`. Visita cada página dentro de Bruma, con y s
 - **Separadores mal convertidos.** `adblock-rust` 0.14 trata como texto el `^` que va en medio de un filtro, y unos 390 filtros no servían. Bruma lo corrige al convertir. La coincidencia subió a 100%.
 - **Memoria mal medida.** Convertir las listas dentro de la app deja hasta 140 MB ocupados, y compilarlas otros 27 MB. Bruma lo hace en un proceso aparte que termina.
 
-La prueba compara peticiones de red. No mide si quedan espacios vacíos en la página ni los anuncios dentro de videos.
+La prueba compara peticiones de red. No mide si quedan espacios vacíos en la página ni los anuncios dentro de videos. Los de YouTube están en la sección 2.14.
 
 **Se sumó EasyList Spanish el 24-12-2026.** Con las dos listas originales quedaba en `emol.com` un anuncio que sirve el propio sitio, y con la tercera desaparece. La coincidencia sigue en 100% de 3.497 peticiones. En disco ocupa 55 MB.
 
@@ -276,6 +276,48 @@ Comando: `node research/fingerprint/compare.mjs <paquete de npm> <plain>`.
 | GPUI con el pintor propio, animando | 22 MB (22-24) |
 
 Son prototipos con la misma tira, 5 repeticiones. **Bruma usa GPUI solo para la tira de pestañas y con un pintor propio en la CPU.** AppKit conserva la ventana, los menús, el teclado y VoiceOver. Pasar toda la ventana a GPUI costaba más: 53 MB (52-54) contra 29 (28-29) de AppKit, con una página abierta.
+
+### 2.14 Páginas propias, YouTube y revisión, 25-12-2026 [M]
+
+**El consumo casi no cambió con las funciones nuevas.** Una pestaña mide 2,3 MB más, menos que la diferencia que da el estado del equipo. Comando: `node bench/gate.mjs`, versión final, macOS 26.6.2. Mediana y rango.
+
+| Medida | Antes, `6c65534` | Ahora | Repeticiones | Límite |
+|---|---|---|---|---|
+| Inicio | 231 ms | 236,8 ms (228,7-240,0) | 10 | 400 |
+| Una pestaña | 142,3 MB | 144,6 MB (143,7-145,6) | 5 | 150 |
+| Lo que agrega el bloqueo | sin comparar | 2,5 MB (0,6-2,8) | 5 | 10 |
+| 10 pestañas | 353,8 MB | 355,4 MB (354,2-372,6) | 5 | 400 |
+| Procesador en reposo | 0,02% | 0,02% (0-0,02) | 5 | 1% |
+| 15 pestañas dormidas | sin comparar | 102,8 MB (102,4-121,1) | 3 | 200 |
+| 30 pestañas | sin comparar | 124,4 MB (124,2-144,6) | 3 | 200 |
+| Volver a una dormida | sin comparar | 126 ms (59,5-203,6) | 15 | 300 |
+
+La pestaña del límite es una página web. La pestaña nueva, el historial, las descargas y las extensiones son vistas nativas, sin HTML.
+
+**Los anuncios de YouTube**, sin cuenta y con la red real:
+
+| Medida | Antes | Después |
+|---|---|---|
+| Cargas con anuncio | 6 de 6 | 0 de 30 |
+| El video empieza | A los 16 s o después de 22 s | Entre 2,2 y 6,8 s |
+
+Con una versión casi final repetí 4 videos: ninguno mostró anuncios y empezaron entre 1,3 y 1,7 s.
+
+**Las imágenes de Google no cargaban por un error del bloqueo.** `adblock-rust` borra el separador final de una regla, así que la que bloquea `google.com/log` también bloqueaba `google.com/logos/`. Bruma ahora lo conserva. En una búsqueda se vieron las 13 que estaban en pantalla. En Google Imágenes el script contó 1 vacía de 22, y en la captura no se ve ninguna. Una corrida de cada una.
+
+**Tres revisiones independientes** leyeron los cambios y encontraron 18 fallas. Corregí 14, con una prueba o repitiendo el script de quien la encontró. Dos que se midieron:
+
+| Falla | Antes | Después |
+|---|---|---|
+| Borrar los datos de un sitio recién cargado dejaba algo | 270 de 300 | 0 de 300 |
+| Una dirección se perdía si la anterior fallaba en ese momento | 10 de 1000 | 0 de 1500 |
+
+**Quedan sin corregir, con los detalles menores:**
+- Si YouTube tarda en dar el video sin anuncios, su página se detiene hasta 10 s.
+- Una lista de filtros maliciosa podría poner lento YouTube. No puede ejecutar código.
+- Traer marcadores dos veces puede mezclar dos carpetas vecinas con el mismo nombre. Las carpetas con más de unos 60 niveles fallan, y faltan los iconos fijos de Arc.
+- Si el archivo principal de marcadores de Chrome está roto y el de la cuenta no, Bruma no avisa.
+- Al quitar una extensión se borran sus datos, pero quedan bytes sueltos dentro de un archivo de WebKit. Ninguna página puede leerlos.
 
 ## 3. Arquitectura propuesta
 
@@ -408,6 +450,8 @@ Cada etapa termina con una prueba, no con una fecha.
    **Construida, falta tu semana.** También suma lo que esa semana necesita: enlaces desde otras apps, buscar en la página, recuperar pestañas cerradas, sugerencias, imprimir y entrar a sitios que piden contraseña antes de abrir.
 6. **Después de la alfa:** `notifications` y `offscreen`, y más extensiones.
    **Hecha.** También entraron marcadores, pestañas privadas, modo lectura, GPUI en la tira de pestañas e iconos de los sitios.
+7. **Uso diario, segunda parte:** lo que pediste después de instalarla.
+   **Hecha.** Pestaña nueva con clima, bienvenida, página de inicio, Google con sugerencias, YouTube sin anuncios, marcadores de otros navegadores, e historial, descargas y extensiones en pestañas. El código quedó en cinco paquetes.
 
 **Lo que falta te necesita a ti:** la semana de uso, entrar a Google con una cuenta, y la cuenta de organización de Apple para las passkeys.
 
@@ -445,6 +489,23 @@ Emblem es un browser hecho con GPUI sobre `WKWebView`, con licencia MIT. Leí su
 | Rechazar descargas desde marcos | Descartada. Hay sitios que bajan archivos así [I] |
 | Espacios con sesiones separadas, dos páginas a la vez, fijar pestañas | Pendientes. Son funciones nuevas y ninguna ahorra memoria |
 
+### Ideas para la pestaña nueva y las páginas propias
+
+Leídas el 25-12-2026 en el código de cada proyecto.
+
+| Idea | De dónde | Qué hizo Bruma |
+|---|---|---|
+| Dibujar la pestaña nueva, el historial y las demás sin HTML | Emblem | Tomada |
+| Contar anuncios bloqueados | Brave | Tomada sin el «tiempo ahorrado», que Brave calcula con un número fijo |
+| Buscador, sitios y fondo propio | Emblem, Chromium | Tomada, con hora y clima como en tus capturas |
+| Sugerencias del buscador, nunca en privado ni con una dirección | Chromium | Tomada. Brave y Ladybird las traen apagadas y Bruma encendidas, porque lo pediste |
+| Botón de inicio y «Al abrir» como ajustes separados | Chromium | Tomada |
+| Bienvenida de tres pasos que no aparece a quien ya tiene datos | Emblem | Tomada |
+| El botón de descargas se va a los 5 minutos y espera si algo falló | DuckDuckGo, Ladybird | Tomada |
+| Clima | Ninguna lo tiene | Propio, con [Open-Meteo](https://open-meteo.com) |
+
+Obscura, Lightpanda y FingerprintJS no tienen ventana, así que no aportan aquí.
+
 ## 9. Decisiones que son tuyas
 
 **Resuelta el 24-12-2026:** solo macOS por ahora. Si más adelante quieres Linux o Windows, habrá que rehacer la capa del motor, porque `WKWebView` solo existe en plataformas de Apple.
@@ -460,10 +521,11 @@ Quedan abiertas:
 - Una sola máquina y 3 rondas por browser. No medí Safari, para no tocar tu perfil, ni Orion, porque no está instalado.
 - Chrome 150 es más antiguo que Brave 159 y CEF 156.
 - WPT usa Safari 259 preview y Chrome en Linux, no las versiones de este equipo.
-- No probé entrar a una cuenta de Google, Netflix, anuncios de YouTube ni uso prolongado.
+- No probé entrar a una cuenta de Google, Netflix ni uso prolongado. YouTube se probó sin cuenta: falta con sesión, con Premium y al pasar de un Short al siguiente.
 - La memoria de las reglas y la de las extensiones del prototipo a los 75 s se midieron una sola vez.
 - Las pestañas en llamada se probaron con cámara y micrófono simulados, no con una llamada real.
 - El modo lectura, las páginas anteriores y las extensiones nuevas se midieron con sitios reales en una o dos corridas. Sirven como orden de magnitud.
 - Etapa 5: no probé Bruma como browser predeterminado, porque cambia un ajuste del sistema, ni imprimir en papel. Los inicios con contraseña se probaron contra servidores locales.
 - El texto que escribes en campos comunes queda en el archivo de la sesión, como parte de las páginas anteriores de cada pestaña. Las contraseñas no.
 - Las extensiones se probaron con los paquetes del 24-12-2026. Una versión nueva puede pedir algo que WebKit no tiene.
+- Etapa 7: no probé el cursor de mano con un mouse real, la pregunta de ubicación de macOS, el clima real desde la app, «Hacer predeterminado», el permiso para leer Safari ni marcadores de un perfil real. La importación se probó con archivos de ejemplo. La carpeta de Opera la escribí de memoria y falta verla en un equipo que lo tenga.
