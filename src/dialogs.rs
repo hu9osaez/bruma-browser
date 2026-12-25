@@ -181,9 +181,10 @@ impl Browser {
     /// Answers no to the page that is asking.
     pub fn dismiss_sheet(&self) {
         let sheet = self.page_sheet().borrow().load();
-        if let Some(sheet) = sheet.filter(|sheet| sheet.sheetParent().is_some()) {
-            self.window()
-                .endSheet_returnCode(&sheet, NSModalResponseCancel);
+        if let Some(sheet) = sheet
+            && let Some(window) = sheet.sheetParent()
+        {
+            window.endSheet_returnCode(&sheet, NSModalResponseCancel);
         }
     }
 }

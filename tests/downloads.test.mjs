@@ -122,10 +122,11 @@ test('Downloads', { concurrency: 4 }, async t => {
       assert.deepEqual(JSON.parse(execFileSync('plutil', ['-convert', 'json', '-o', '-', '-'], { input: Buffer.from(hex, 'hex') })), [at('/a.zip'), at('/links')]);
     }),
     check('a page that downloads on its own has to ask once, and a no is for all', '/many', async ({ app, files, are }) => {
-      const asked = () => until('question', async () => (await app.state()).dialog);
+      // The page asks for four files, one every 300 ms, and the answer is about all of them.
+      const asked = () => until('question', async () => (await app.state()).dialog), requested = async n => { await until(`${n} files`, async () => await app.js('String(n)') === String(n)); await sleep(200); };
       await app.click('#go'); const dialog = await asked(); assert.equal(dialog.title, `¿Permitir que localhost:${server.port} descargue más archivos?`);
-      await sleep(700); await app.send('answer Cancelar'); await sleep(300); assert.equal((await app.state()).dialog, null); await are('done'); assert.deepEqual(files(), ['many1.txt']);
-      await app.click('#go'); await asked(); await sleep(700); await app.send('answer Permitir'); await are('done', 'done', 'done', 'done', 'done'); assert.deepEqual(files(), ['many1.txt', 'many5.txt', 'many6.txt', 'many7.txt', 'many8.txt']);
+      await requested(4); await app.send('answer Cancelar'); await sleep(300); assert.equal((await app.state()).dialog, null); await are('done'); assert.deepEqual(files(), ['many1.txt']);
+      await app.click('#go'); await asked(); await requested(8); await app.send('answer Permitir'); await are('done', 'done', 'done', 'done', 'done'); assert.deepEqual(files(), ['many1.txt', 'many5.txt', 'many6.txt', 'many7.txt', 'many8.txt']);
     }),
     check('a tab that only opened for a file goes away, and the page that opened it is in front', '/links', async ({ app, are }) => {
       await app.send(`do new-tab ${at('/other')}`); await app.loaded(at('/other')); await app.send('do select-tab 0');

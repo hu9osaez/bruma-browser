@@ -706,6 +706,10 @@ impl Browser {
         (tabs.groups().to_vec(), own.collect())
     }
 
+    pub fn is_hidden(&self, index: usize) -> bool {
+        self.ivars().tabs.borrow().is_hidden(index)
+    }
+
     pub fn front_tab(&self) -> Retained<WebTab> {
         self.ivars().tabs.borrow().active().web.clone()
     }
@@ -1015,6 +1019,10 @@ impl Browser {
 
     fn close_group(&self, id: GroupId) -> Result<(), &'static str> {
         let range = self.ivars().tabs.borrow().range(id).ok_or(NO_GROUP)?;
+        // Whoever closes a group wants to go on. Without this the last tab would take the window with it.
+        if range.len() == self.tabs().0.len() {
+            self.open_url(None, Placement::Last);
+        }
         for index in range.rev() {
             self.close(index)?;
         }
@@ -1399,15 +1407,11 @@ impl Browser {
 
     /// Any window of Bruma but the one with the tabs, when a person is using it.
     pub fn other_window_in_use(&self) -> Option<Retained<NSWindow>> {
-        let manager = self.manager().map(|manager| manager.window().retain());
-        let settings = self.settings_window();
-        let settings = settings.map(|settings| settings.window().retain());
-        let usage = self.usage_window().borrow().clone();
-        let usage = usage.map(|usage| usage.window().retain());
-        let mut others = [manager, settings, usage, self.history_window()]
-            .into_iter()
-            .flatten();
-        others.find(|window| window.isKeyWindow())
+        let window = NSApplication::sharedApplication(self.mtm()).keyWindow()?;
+        let can_close = window.styleMask().contains(NSWindowStyleMask::Closable);
+        // In full screen WebKit takes the page to a window that can close too.
+        let has_page = self.page().window().is_some_and(|own| own == window);
+        (can_close && !has_page && *window != *self.window()).then_some(window)
     }
 
     fn show_manager(&self) {

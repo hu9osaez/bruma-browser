@@ -2,13 +2,16 @@
 
 use std::rc::Rc;
 
+use objc2::Message;
+use objc2_foundation::ns_string;
 use objc2_web_kit::WKWebView;
 
 use crate::blocker::{self, Status};
 use crate::browser::Browser;
+use crate::dialogs::Question;
 use crate::quirks;
 use crate::sites::{Rule, Sites};
-use crate::tab::{State, extension_of};
+use crate::tab::{Page, State, extension_of};
 
 /// What the switch of `rule` says next to it.
 pub fn title(rule: Rule) -> &'static str {
@@ -75,12 +78,40 @@ impl Browser {
             }
             self.treat(page);
             if index == active {
-                unsafe { page.reload() };
+                self.load_again(page);
             } else if !self.site_has(page, Rule::StaysAwake) {
                 self.sleep_if_safe(page.clone(), awake.used, Rc::new(|_| ()));
             }
         }
         self.settings_changed();
+    }
+
+    /// Asks first when that would lose what somebody wrote.
+    fn load_again(&self, page: &Page) {
+        let (this, page) = (self.retain(), page.clone());
+        let asked = page.clone();
+        let answer = move |unsent| {
+            let page = page.clone();
+            if !unsent {
+                unsafe { page.reload() };
+                return;
+            }
+            let question = Question {
+                title: "¿Cargar la página otra vez?".into(),
+                detail: ns_string!(
+                    "Lo que escribiste en ella se perdería. Si no, el cambio se nota la próxima vez que cargue."
+                ),
+                accept: "Cargar otra vez",
+                can_refuse: true,
+                field: None,
+            };
+            this.ask(&page.clone(), question, move |answer| {
+                if answer.is_some() {
+                    unsafe { page.reload() };
+                }
+            });
+        };
+        self.find_unsent(&asked, Rc::new(answer));
     }
 
     /// What a page has to load again for.

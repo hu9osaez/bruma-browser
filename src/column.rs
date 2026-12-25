@@ -10,7 +10,6 @@ use objc2_foundation::*;
 use crate::browser::Browser;
 use crate::settings::Side;
 
-const WIDTH: f64 = 220.0;
 const LEAST: f64 = 140.0;
 const MOST: f64 = 400.0;
 /// In a narrow window the column gives its room to the page before the page is narrower than this.
@@ -112,9 +111,9 @@ impl Column {
 impl Browser {
     pub fn toggle_column(&self) {
         self.settings().change(|now| {
-            now.tabs = match now.tabs {
-                Side::Top => Side::Left(WIDTH),
-                Side::Left(_) => Side::Top,
+            now.side = match now.side {
+                Side::Top => Side::Left,
+                Side::Left => Side::Top,
             }
         });
         self.arrange();
@@ -125,7 +124,7 @@ impl Browser {
     pub fn arrange(&self) {
         let (window, strip) = (self.window(), self.strip());
         let bar = self.bar().view();
-        let is_column = matches!(self.settings().now().tabs, Side::Left(_));
+        let is_column = self.settings().now().side == Side::Left;
         if is_column {
             self.rows().show(window, bar, None);
             strip.set_column(true);
@@ -145,10 +144,13 @@ impl Browser {
 
     /// The window has another size.
     pub fn place_column(&self) {
-        let tabs = self.settings().now().tabs;
-        match tabs {
+        let (side, width) = {
+            let now = self.settings().now();
+            (now.side, now.width)
+        };
+        match side {
             Side::Top => self.lay(0.0),
-            Side::Left(width) => self.lay(self.possible(width)),
+            Side::Left => self.lay(self.possible(width)),
         }
         self.rows().fit(self.window());
     }
@@ -158,10 +160,13 @@ impl Browser {
         self.lay(self.possible(width));
     }
 
-    /// When they let go.
+    /// When they let go. A click that does not move the edge keeps the width that a narrow window has no room for.
     fn keep_column(&self) {
         let width = self.strip().frame().size.width;
-        self.settings().change(|now| now.tabs = Side::Left(width));
+        let own = self.settings().now().width;
+        if width != self.possible(own) {
+            self.settings().change(|now| now.width = width);
+        }
     }
 
     fn possible(&self, width: f64) -> f64 {

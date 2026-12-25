@@ -9,11 +9,24 @@ use crate::disk;
 use crate::sites::{Rule, Sites};
 
 const FILE: &str = "settings.json";
+const WIDTH: f64 = 220.0;
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
-    pub tabs: Side,
+    pub side: Side,
+    /// Of the column, that keeps it while the tabs are at the top.
+    pub width: f64,
     pub sites: Sites,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            side: Side::default(),
+            width: WIDTH,
+            sites: Sites::default(),
+        }
+    }
 }
 
 /// Where the tabs are.
@@ -22,8 +35,8 @@ pub enum Side {
     /// Over the address.
     #[default]
     Top,
-    /// In a column of this width.
-    Left(f64),
+    /// In a column.
+    Left,
 }
 
 /// The settings and the file that has them.
@@ -70,7 +83,7 @@ impl Kept {
     }
 }
 
-/// `{"tabs": {"side": "top"}, "sites": {"news.test": ["shows-ads"]}}`
+/// `{"tabs": {"side": "top", "width": 220.0}, "sites": {"news.test": ["shows-ads"]}}`
 fn to_json(settings: &Settings) -> Value {
     let mut sites = Map::new();
     for (site, rule) in settings.sites.pairs() {
@@ -78,17 +91,18 @@ fn to_json(settings: &Settings) -> Value {
         let rules = rules.as_array_mut().expect("every site has a list");
         rules.push(rule.name().into());
     }
-    let tabs = match settings.tabs {
-        Side::Top => json!({ "side": "top" }),
-        Side::Left(width) => json!({ "side": "left", "width": width }),
+    let side = match settings.side {
+        Side::Top => "top",
+        Side::Left => "left",
     };
-    json!({ "tabs": tabs, "sites": sites })
+    json!({ "tabs": { "side": side, "width": settings.width }, "sites": sites })
 }
 
 fn from_json(value: &Value) -> Option<Settings> {
-    let tabs = match value["tabs"]["side"].as_str()? {
+    let tabs = &value["tabs"];
+    let side = match tabs["side"].as_str()? {
         "top" => Side::Top,
-        "left" => Side::Left(value["tabs"]["width"].as_f64()?),
+        "left" => Side::Left,
         _ => return None,
     };
     let mut pairs = Vec::new();
@@ -101,8 +115,11 @@ fn from_json(value: &Value) -> Option<Settings> {
                 .map(|rule| (site.clone(), rule)),
         );
     }
-    let sites = Sites::new(pairs);
-    Some(Settings { tabs, sites })
+    Some(Settings {
+        side,
+        width: tabs["width"].as_f64().unwrap_or(WIDTH),
+        sites: Sites::new(pairs),
+    })
 }
 
 #[cfg(test)]
@@ -118,13 +135,13 @@ mod tests {
         assert!(Kept::read(&folder).is_none());
         let kept = Kept::new(Some(&folder), Settings::default());
         kept.change(|now| {
-            now.tabs = Side::Left(230.0);
+            (now.side, now.width) = (Side::Left, 230.0);
             now.sites.toggle("a.test", Rule::ShowsAds);
             now.sites.toggle("b.test", Rule::StaysAwake);
             now.sites.toggle("a.test", Rule::StaysAwake);
         });
         let again = Kept::read(&folder).unwrap();
-        assert_eq!(again.now().tabs, Side::Left(230.0));
+        assert_eq!((again.now().side, again.now().width), (Side::Left, 230.0));
         for (host, rule, has) in [
             ("a.test", Rule::ShowsAds, true),
             ("a.test", Rule::StaysAwake, true),

@@ -51,6 +51,10 @@ test('The strip', { concurrency: 4 }, async t => {
       await mouse(app, 'leave', 0); await arrive(); assert.ok((await find(app, 'a')).width > width);
       const last = await find(app, 'h'); await mouse(app, 'move', last.middle); const end = (await find(app, 'h')).close; await click(app, end.x + end.width / 2, end.y + end.height / 2); await shows(app, 'a e f g*'); assert.equal((await find(app, 'a')).width, 220);
     }),
+    check('a tab closed in the column leaves nothing behind for the row', async app => {
+      await open(app, 'b', 'c'); await app.send('do toggle-column'); const { x, width, y, height } = await find(app, 'b'); await mouse(app, 'move', x + width / 2, y + height / 2);
+      const { close } = await find(app, 'b'); await click(app, close.x + close.width / 2, close.y + close.height / 2); await shows(app, 'a c*'); await app.send('do toggle-column'); assert.equal((await find(app, 'a')).width, 220);
+    }),
     check('a click selects a tab, and the buttons close one and open one', async app => {
       await open(app, 'b', 'c'); await click(app, (await find(app, 'a')).middle); await shows(app, 'a* b c');
       assert.equal((await find(app, 'c')).close, null); const { close } = await find(app, 'a'); await click(app, close.x + close.width / 2, close.y + close.height / 2); await shows(app, 'b* c');
@@ -118,6 +122,14 @@ test('The strip', { concurrency: 4 }, async t => {
         await app.loaded(at('a')); const width = +await app.js('innerWidth'); await app.send('do toggle-column'); for (const [what, x] of [['down', 217], ['drag', 260], ['up', 260]]) await mouse(app, what, x, 400);
         await until('260', async () => +await app.js('innerWidth') === width - 260);
         await until('the release', () => JSON.parse(fs.readFileSync(path.join(profile, 'settings.json'))).tabs.width === 260); await app.quit(); app = await launch({ profile }); await app.loaded(at('a')); assert.equal((await app.state()).side, 'left'); assert.equal(+await app.js('innerWidth'), width - 260);
+      } finally { await app.kill(); }
+    }),
+    t.test('the column keeps its width while the tabs are at the top', async () => {
+      const profile = temporary('profile'), saved = () => JSON.parse(fs.readFileSync(path.join(profile, 'settings.json'))).tabs; let app = await launch({ profile }, at('a'));
+      try {
+        await app.loaded(at('a')); const width = +await app.js('innerWidth'); await app.send('do toggle-column'); for (const [what, x] of [['down', 217], ['drag', 260], ['up', 260]]) await mouse(app, what, x, 400);
+        await until('the release', () => saved().width === 260); await app.send('do toggle-column'); assert.deepEqual(saved(), { side: 'top', width: 260 }); await app.quit();
+        app = await launch({ profile }); await app.loaded(at('a')); await app.send('do toggle-column'); await until('260', async () => +await app.js('innerWidth') === width - 260);
       } finally { await app.kill(); }
     }),
     ...['top', 'left'].map(side => check(`nothing runs while nobody does anything, with the tabs at the ${side}`, async app => {

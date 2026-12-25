@@ -96,5 +96,11 @@ test('Rules of a site', { concurrency: 4 }, async t => {
       const app = await at.start(); for (const rule of ['stays-awake', 'sees-chrome', 'shows-ads']) await assert.rejects(app.send(`do toggle-rule ${rule}`), /no site/);
       await app.send('do go https://closed.test/'); await until('error page', async () => (await app.js('document.body?.innerText ?? ""')).includes('closed.test')); await assert.rejects(app.send('do toggle-rule sees-chrome'), /no site/);
     }),
+    check('a change that loads the page again asks before it loses what somebody wrote', async at => {
+      const app = await at.start(`${CHAT}/`), written = () => app.js('document.getElementById("text").value'), asked = async () => (await until('question', async () => (await app.state()).dialog)).title;
+      await app.js('document.getElementById("text").focus(); document.execCommand("insertText", false, "hola"); 0'); await at.said(app); await app.send('do toggle-rule sees-chrome'); assert.equal(await asked(), '¿Cargar la página otra vez?');
+      await app.send('answer Cancelar'); assert.equal(await written(), 'hola'); assert.deepEqual((await at.said(app)).asked, []);
+      await app.send('do toggle-rule sees-chrome'); await asked(); await app.send('answer Cargar otra vez'); await until('load again', () => at.asked.length === 2); await app.loaded(); assert.equal(await written(), '');
+    }),
   ]);
 });

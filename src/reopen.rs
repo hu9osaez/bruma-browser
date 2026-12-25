@@ -18,7 +18,7 @@ use crate::tabs::{Group, Placement};
 /// Seconds that a change waits for others, so that all of them go to the disk at once.
 const DELAY: f64 = 5.0;
 /// How many closed tabs can come back.
-const CLOSED: usize = 10;
+const CLOSED: usize = 25;
 
 /// What `Browser` keeps for the tabs that may come back.
 pub struct Kept {
@@ -98,7 +98,9 @@ impl Browser {
                 .address_editor()
                 .is_some_and(|editor| editor.string().length() > 0);
             let is_empty = |tab: Tab| tab.url().is_empty() && !is_typing;
-            let has_front = !failed || !urls.is_empty();
+            // An empty tab was in front, next to a hidden group. Coming back does not show it.
+            let is_hidden = self.is_hidden(active);
+            let has_front = !is_hidden && (!failed || !urls.is_empty());
             if has_front && self.tab(&first).is_some_and(is_empty) {
                 self.change_tabs(|all| all.select(active));
                 self.close_but_not_the_window(&first);

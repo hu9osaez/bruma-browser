@@ -180,7 +180,7 @@ impl SettingsWindow {
 
     fn has_column(&self) -> bool {
         let settings = self.ivars().browser.settings();
-        matches!(settings.now().tabs, Side::Left(_))
+        settings.now().side == Side::Left
     }
 
     fn show_choices(&self) {

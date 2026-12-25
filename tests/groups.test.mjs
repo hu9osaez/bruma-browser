@@ -49,6 +49,10 @@ test('Groups', { concurrency: 4 }, async t => {
       await open(app, 'b', 'c'); await app.send('do group-tab 1'); const id = await group(app, 1); await app.send(`do name-group ${id} x`); await app.send(`do join-group 2 ${id}`); await shows(app, 'a x(b c*)');
       await app.send(`do close-group ${id}`); await shows(app, 'a*'); await app.send('do reopen-tab'); await app.send('do reopen-tab'); await until('both', async () => /^a x\(\S+ \S+\)$/.test(await strip(app))); assert.match(await strip(app), /b/); assert.match(await strip(app), /c/);
     }),
+    check('closing the group that has every tab leaves an empty one', async app => {
+      await open(app, 'b'); await app.send('do group-tab 0'); const id = await group(app, 0); await app.send(`do join-group 1 ${id}`); await shows(app, '(a b*)'); await app.send(`do close-group ${id}`);
+      await until('an empty tab', async () => { const { tabs, groups } = await app.state(); return tabs.length === 1 && !tabs[0].url && !groups.length; }); await app.send('do reopen-tab'); await until('one back', async () => (await app.state()).tabs.length === 2);
+    }),
     check('the tabs of a collapsed group sleep even when there is room for them', async app => {
       await open(app, 'b', 'c'); await app.send('do group-tab 0'); await app.send(`do toggle-group ${await group(app, 0)}`); await shows(app, '[~a] b c*'); await sleep(900); await shows(app, '[~a] b c*');
     }, { memory: { awake: 10, idle_ms: 400 } }),
@@ -57,6 +61,14 @@ test('Groups', { concurrency: 4 }, async t => {
       try {
         await app.loaded(at('a')); await open(app, 'b', 'c'); await app.send('do group-tab 0'); const id = await group(app, 0); await app.send(`do name-group ${id} «Ñ» 1`); await app.send(`do paint-group ${id} cyan`); await app.send(`do toggle-group ${id}`); await shows(app, '«Ñ» 1[a] b c*');
         await app.quit(); app = await launch({ profile }); await shows(app, '«Ñ» 1[~a] ~b c*'); assert.equal((await app.state()).groups[0].color, 'cyan');
+      } finally { await app.kill(); }
+    }),
+    t.test('a hidden group stays hidden the next time, with an empty tab in front', async () => {
+      const profile = temporary('profile'); let app = await launch({ profile }, at('a'));
+      try {
+        await app.loaded(at('a')); await open(app, 'b'); await app.send('do group-tab 0'); const id = await group(app, 0); await app.send(`do join-group 1 ${id}`); await app.send(`do name-group ${id} x`); await app.send(`do toggle-group ${id}`);
+        const hidden = async () => { const { tabs, groups, active } = await app.state(); return tabs.length === 3 && active === 2 && !tabs[2].url && groups[0].collapsed; };
+        await until('an empty tab', hidden); await app.quit(); app = await launch({ profile }); await until('the same', hidden, 10_000);
       } finally { await app.kill(); }
     }),
   ]);

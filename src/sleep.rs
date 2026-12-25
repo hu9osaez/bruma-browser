@@ -92,19 +92,16 @@ impl Browser {
 
     fn sleep_unused(&self, policy: Policy) {
         let (tabs, active) = self.tabs();
-        let (groups, own) = self.groups();
         let stays_awake = |page: &WKWebView| self.site_has(page, Rule::StaysAwake);
-        let is_collapsed = |id| groups.iter().any(|g| Some(g.id) == id && g.look.collapsed);
         let behind = tabs
             .into_iter()
-            .zip(own)
             .enumerate()
-            .filter_map(|(index, (tab, group))| match tab.state {
+            .filter_map(|(index, tab)| match tab.state {
                 State::Awake(awake) if index != active && !stays_awake(&awake.page) => {
                     Some(Behind {
                         tab: awake.page,
                         used: awake.used,
-                        hidden: is_collapsed(group),
+                        hidden: self.is_hidden(index),
                     })
                 }
                 _ => None,
@@ -133,11 +130,19 @@ impl Browser {
         if let Some(why) = self.stays(&page, used) {
             return done(Err(why));
         }
-        let edited = self.awake(&page, |awake| {
-            awake.document.as_ref().map(|d| d.edited.clone())
-        });
-        let edited = edited.flatten().unwrap_or_default();
-        self.sleep_unless_unsent(page, used, edited, done);
+        let (this, asked) = (self.retain(), page.clone());
+        let answer = move |unsent| {
+            let stays = if unsent {
+                Some(Stays::Unsent)
+            } else {
+                this.stays(&page, used)
+            };
+            if stays.is_none() {
+                this.put_to_sleep(&page);
+            }
+            done(stays.map_or(Ok(()), Err));
+        };
+        self.find_unsent(&asked, Rc::new(answer));
     }
 
     /// `None` when nobody used the page after `used` and it can come back the same.
@@ -165,46 +170,17 @@ impl Browser {
         }
     }
 
-    /// Asks the `edited` frames one after the other.
-    fn sleep_unless_unsent(
-        &self,
-        page: Page,
-        used: Instant,
-        mut edited: Vec<Retained<WKFrameInfo>>,
-        done: Done,
-    ) {
-        let Some(frame) = edited.pop() else {
-            let stays = self.stays(&page, used);
-            if stays.is_none() {
-                self.put_to_sleep(&page);
-            }
-            return done(stays.map_or(Ok(()), Err));
-        };
-        let this = self.retain();
-        let asked = page.clone();
-        let answered = RcBlock::new(move |unsent: *mut AnyObject, error: *mut NSError| {
-            // SAFETY: WebKit passes valid objects or null.
-            let (unsent, error) = unsafe { (unsent.as_ref(), error.as_ref()) };
-            let nothing = match error {
-                Some(error) => is_gone(error),
-                None => unsent
-                    .and_then(|unsent| unsent.downcast_ref::<NSNumber>())
-                    .is_some_and(|unsent| !unsent.as_bool()),
-            };
-            if nothing {
-                this.sleep_unless_unsent(page.clone(), used, edited.clone(), Rc::clone(&done));
-            } else {
-                done(Err(Stays::Unsent));
-            }
+    /// `answer` learns whether `page` has text that somebody wrote and did not send. A page that does not answer never calls it.
+    pub fn find_unsent(&self, page: &Page, answer: Rc<dyn Fn(bool)>) {
+        let edited = self.awake(page, |awake| {
+            awake.document.as_ref().map(|d| d.edited.clone())
         });
-        unsafe {
-            asked.evaluateJavaScript_inFrame_inContentWorld_completionHandler(
-                ns_string!("brumaUnsent()"),
-                Some(&frame),
-                &world(self.mtm()),
-                Some(&answered),
-            );
-        }
+        find_unsent_in(
+            page.clone(),
+            edited.flatten().unwrap_or_default(),
+            world(self.mtm()),
+            answer,
+        );
     }
 
     /// Without any check. Does nothing to a page that is not in a tab any more.
@@ -231,6 +207,42 @@ impl Browser {
                 &NSString::from_str(EDITED),
             );
         }
+    }
+}
+
+/// Asks the `edited` frames one after the other.
+fn find_unsent_in(
+    page: Page,
+    mut edited: Vec<Retained<WKFrameInfo>>,
+    world: Retained<WKContentWorld>,
+    answer: Rc<dyn Fn(bool)>,
+) {
+    let Some(frame) = edited.pop() else {
+        return answer(false);
+    };
+    let (asked, asked_world) = (page.clone(), world.clone());
+    let answered = RcBlock::new(move |unsent: *mut AnyObject, error: *mut NSError| {
+        // SAFETY: WebKit passes valid objects or null.
+        let (unsent, error) = unsafe { (unsent.as_ref(), error.as_ref()) };
+        let nothing = match error {
+            Some(error) => is_gone(error),
+            None => unsent
+                .and_then(|unsent| unsent.downcast_ref::<NSNumber>())
+                .is_some_and(|unsent| !unsent.as_bool()),
+        };
+        if nothing {
+            find_unsent_in(page.clone(), edited.clone(), world.clone(), answer.clone());
+        } else {
+            answer(true);
+        }
+    });
+    unsafe {
+        asked.evaluateJavaScript_inFrame_inContentWorld_completionHandler(
+            ns_string!("brumaUnsent()"),
+            Some(&frame),
+            &asked_world,
+            Some(&answered),
+        );
     }
 }
 

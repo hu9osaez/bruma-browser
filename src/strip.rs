@@ -354,8 +354,9 @@ impl Strip {
         };
         let old = iv.shown.replace(shown.clone());
         if !shown.has_the_order_of(&old) {
-            // What moves is not where it was any more.
+            // What moves is not where it was any more, and neither is the tab of an open menu.
             self.forget_press();
+            iv.offered.take();
         }
         self.keep_cells(&shown);
         for (key, cell) in self.cells() {
@@ -453,8 +454,8 @@ impl Strip {
 
     fn close(&self, index: usize) {
         let tab = Item::Tab(index);
-        // Without the pointer it is VoiceOver. After the last tab there is none to bring, and the others may take its room.
-        if self.ivars().hovered.get().is_some() {
+        // Without the pointer it is VoiceOver, and the tabs of a column always measure the same. After the last tab there is none to bring, and the others may take its room.
+        if !self.is_column() && self.ivars().hovered.get().is_some() {
             let layout = self.layout_now();
             let is_last = layout.placed.last().is_some_and(|one| one.item == tab);
             let len = layout.find(tab).map(|one| one.len);
@@ -498,6 +499,7 @@ impl Strip {
             return;
         }
         self.forget_press();
+        self.ivars().held.take();
         self.ivars().scroll.set(0.0);
         if let Some(plus) = self.ivars().plus.get() {
             plus.set_text(is_column.then_some("Nueva pestaña"));

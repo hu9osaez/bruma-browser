@@ -167,6 +167,12 @@ impl<P> Tabs<P> {
         self.slots.get(index)?.group
     }
 
+    /// Whether the tab is in a collapsed group.
+    pub fn is_hidden(&self, index: usize) -> bool {
+        let group = self.group_of(index).and_then(|id| self.group(id));
+        group.is_some_and(|group| group.look.collapsed)
+    }
+
     /// The positions of its tabs.
     pub fn range(&self, id: GroupId) -> Option<Range<usize>> {
         let is_in = |slot: &Slot<P>| slot.group == Some(id);
@@ -439,10 +445,7 @@ impl<P> Tabs<P> {
     }
 
     fn first_in_sight(&self, mut order: impl Iterator<Item = usize>) -> Option<usize> {
-        order.find(|index| {
-            let group = self.group_of(*index).and_then(|id| self.group(id));
-            group.is_none_or(|group| !group.look.collapsed)
-        })
+        order.find(|index| !self.is_hidden(*index))
     }
 }
 
