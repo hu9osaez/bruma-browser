@@ -35,10 +35,10 @@ export async function until(what, check, ms = 30_000) {
  *  `keeps_data` keeps the data of the pages next to the one of the extensions, as in a person's run. Only with `extensions`.
  *  `extensions` is a folder for the installed extensions. WebKit keeps their data under the home folder, so such a run gets a home of its own inside it. */
 export async function launch(config, ...urls) {
-  const p = start(config, urls, ['pipe', 'pipe', 'inherit']), waiting = [];
-  const exited = once(p, 'exit').then(([code, signal]) => { waiting.splice(0).forEach(w => w.no(Error(`Bruma exited: ${code ?? signal}`))); return code; });
+  const p = start(config, urls, ['pipe', 'pipe', 'inherit']), waiting = []; let end;
+  const exited = once(p, 'exit').then(([code, signal]) => { end = Error(`Bruma exited: ${code ?? signal}`); waiting.splice(0).forEach(w => w.no(end)); return code; });
   createInterface({ input: p.stdout }).on('line', l => waiting.shift()?.ok(JSON.parse(l)));
-  const answer = () => new Promise((ok, no) => waiting.push({ ok, no }));
+  const answer = () => new Promise((ok, no) => end ? no(end) : waiting.push({ ok, no }));
   const send = async line => { const a = answer(); p.stdin.write(line + '\n'); const r = await a; if (r.error) throw Error(`${line}: ${r.error}`); return r; };
   await answer();
   const state = () => send('state');

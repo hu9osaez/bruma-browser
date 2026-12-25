@@ -38,7 +38,7 @@ async function memory() {
     await app.loaded(url(0, port)); const one = await settle(app.pid);
     for (let n = 1; n < 10; n++) { await app.send(`do new-tab ${url(n, port)}`); await app.loaded(url(n, port)); await sleep(300); }
     const before = await settle(app.pid); await sleep(5000); const ten = usage(app.pid);
-    const contents = ten.procs.filter(p => p.name.includes('WebContent')).length, failed = served.filter(r => r.status !== 200);
+    const contents = ten.procs.filter(p => p.name.includes('WebContent')).length, failed = served.filter(r => r.status !== 200 && r.path !== '/favicon.ico');
     if (contents < 10 || new Set(served.map(r => r.host)).size !== 10) throw Error(`only ${contents} of 10 pages are live`);
     if (failed.length) throw Error(`pages asked for missing files: ${JSON.stringify(failed.slice(0, 3))}`);
     return { one_tab_mb: one.mb, ten_tabs_mb: ten.mb, idle_cpu_pct: 20 * (ten.cpu_s - before.cpu_s) };
