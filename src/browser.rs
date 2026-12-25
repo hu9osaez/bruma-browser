@@ -43,6 +43,7 @@ use crate::site_panel::SitePanel;
 use crate::sites::{Rule, Sites};
 use crate::strip::{Shown, Strip, Title};
 use crate::suggestions::Suggestions;
+use crate::switcher::Switcher;
 use crate::tab::{self, Asleep, Awake, Document, EXTENSION_SCHEME, Page, State, Tab, extension_of};
 use crate::tabs::{Closed, Group, GroupId, Placement, Tabs};
 use crate::usage_window::UsageWindow;
@@ -130,6 +131,8 @@ pub struct Ivars {
     printing: Printing,
     visits: Visits,
     suggestions: Suggestions,
+    /// `None` while it is closed.
+    switcher: RefCell<Option<Retained<Switcher>>>,
     downloads: Retained<Downloads>,
     download_list: Retained<DownloadList>,
 }
@@ -237,6 +240,7 @@ define_class!(
         fn window_did_resize(&self, _notification: &NSNotification) {
             self.place_column();
             self.close_suggestions();
+            self.close_switcher();
         }
 
         #[unsafe(method(windowDidResignKey:))]
@@ -529,6 +533,7 @@ impl Browser {
             tabs: RefCell::new(Tabs::new(Tab {
                 web: WebTab::new(&web),
                 state: State::Asleep(Asleep::at(None)),
+                seen: None,
             })),
             web,
             extensions,
@@ -543,6 +548,7 @@ impl Browser {
             kept: Kept::default(),
             visits: Visits::open(profile.as_deref()),
             suggestions: Suggestions::default(),
+            switcher: RefCell::default(),
             downloads: Downloads::new(downloads, mtm),
             download_list: DownloadList::new(mtm),
         });
@@ -659,6 +665,10 @@ impl Browser {
         &self.ivars().suggestions
     }
 
+    pub fn switcher(&self) -> &RefCell<Option<Retained<Switcher>>> {
+        &self.ivars().switcher
+    }
+
     pub fn address_field(&self) -> &AddressField {
         &self.ivars().address
     }
@@ -772,7 +782,9 @@ impl Browser {
     /// Every change of order or of the tab in front goes through here: the one in front was in use until now.
     pub fn change_tabs<T>(&self, change: impl FnOnce(&mut Tabs<Tab>) -> T) -> T {
         let mut tabs = self.ivars().tabs.borrow_mut();
-        if let State::Awake(awake) = &mut tabs.active_mut().state {
+        let front = tabs.active_mut();
+        front.seen = Some(Instant::now());
+        if let State::Awake(awake) = &mut front.state {
             awake.used = Instant::now();
         }
         change(&mut tabs)
@@ -866,6 +878,9 @@ impl Browser {
     pub fn run(&self, command: Command) -> Result<(), &'static str> {
         self.dismiss_sheet();
         self.close_suggestions();
+        if command != Command::SearchTabs {
+            self.close_switcher();
+        }
         let page = self.page();
         self.person_acted();
         let select = |index| {
@@ -888,6 +903,7 @@ impl Browser {
             Command::SelectLastTab => select(self.tabs().0.len() - 1)?,
             Command::NextTab => self.change_tabs(Tabs::select_next),
             Command::PreviousTab => self.change_tabs(Tabs::select_previous),
+            Command::SearchTabs => self.toggle_switcher()?,
             Command::MoveTab(index, to) => change(
                 &|tabs| tabs.move_tab(index, to),
                 "the tab does not go there",
@@ -1122,7 +1138,8 @@ impl Browser {
     /// Not in the window yet.
     pub fn new_tab(&self, state: State) -> Tab {
         let web = WebTab::new(&self.ivars().web);
-        Tab { web, state }
+        let seen = matches!(state, State::Awake(_)).then(Instant::now);
+        Tab { web, state, seen }
     }
 
     /// In the tab of `page`, which gets another page when this one cannot show it.
@@ -1356,6 +1373,7 @@ impl Browser {
             self.tell_extensions();
         }
         iv.site_panel.refresh();
+        self.refresh_switcher();
         self.save_soon();
     }
 
@@ -1395,6 +1413,12 @@ impl Browser {
 
     fn focus_page(&self) {
         self.window().makeFirstResponder(Some(&self.page()));
+    }
+
+    pub fn page_on_screen(&self) -> NSRect {
+        let area = self.content();
+        let area = area.convertRect_toView(area.bounds(), None);
+        self.window().convertRectToScreen(area)
     }
 
     pub fn page_size(&self) -> NSSize {

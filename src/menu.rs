@@ -166,6 +166,7 @@ static MENUS: &[(&str, &[Entry])] = &[
                 "\u{19}",
                 Command::PreviousTab,
             ),
+            Run("Buscar pestaña…", CMD, "k", Command::SearchTabs),
             Run("Descargas", CMD_OPTION, "l", Command::ShowDownloads),
             Run("Consumo", CMD_CTRL, "u", Command::ShowUsage),
             Hidden(CMD, "1", Command::SelectTab(0)),

@@ -324,7 +324,7 @@ fn press(browser: &Browser, key: Key, command: bool) {
     let usage = browser.usage_window().borrow().clone();
     let usage = usage.map(|usage| usage.window().retain());
     let usage = usage.filter(|window| window.isVisible());
-    let window = history.or(usage);
+    let window = browser.switcher_window().or(history).or(usage);
     let window = window.unwrap_or_else(|| browser.window().retain());
     let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
         NSEventType::KeyDown,
@@ -352,10 +352,13 @@ fn press(browser: &Browser, key: Key, command: bool) {
 }
 
 fn type_text(browser: &Browser, text: &str) {
-    if browser.address_editor().is_none() {
+    let switcher = browser.switcher_window();
+    let editor = switcher.and_then(|window| window.firstResponder()?.downcast().ok());
+    if editor.is_none() && browser.address_editor().is_none() {
         browser.address_field().edit();
     }
-    let editor = browser.address_editor().expect("the address has the focus");
+    let editor = editor.or_else(|| browser.address_editor());
+    let editor = editor.expect("the panel or the address has the focus");
     let here = NSRange::new(NSNotFound as usize, 0);
     for letter in text.chars() {
         // SAFETY: the method takes a string.
@@ -379,6 +382,16 @@ fn typing(browser: &Browser) -> Value {
         "selected": selected.to_string(),
         "suggestions": pages.collect::<Value>(),
         "row": row,
+    })
+}
+
+/// The panel that looks for a tab. Null while it is closed.
+fn switcher(browser: &Browser) -> Value {
+    let shown = browser.switcher().borrow().as_ref().map(|it| it.shown());
+    shown.map_or(Value::Null, |(rows, row)| {
+        let rows = rows.into_iter();
+        let rows = rows.map(|row| json!({ "title": row.title, "url": row.address }));
+        json!({ "tabs": rows.collect::<Value>(), "row": row })
     })
 }
 
@@ -459,6 +472,7 @@ fn state(browser: &Browser) -> Value {
         "downloads": downloads,
         "dialog": dialog,
         "fullScreen": browser.window().styleMask().contains(NSWindowStyleMask::FullScreen),
+        "switcher": switcher(browser),
         "covered": browser.window().attachedSheet().is_some(),
         "finding": browser.finder().is_open(),
         "foundNothing": browser.finder().found_nothing(),

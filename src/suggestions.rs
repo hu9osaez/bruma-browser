@@ -203,7 +203,7 @@ define_class!(
     // SAFETY: NSTableView has no subclassing requirements, and `List` does not implement `Drop`.
     #[unsafe(super(NSTableView))]
     #[thread_kind = MainThreadOnly]
-    struct List;
+    pub struct List;
 
     impl List {
         #[unsafe(method(acceptsFirstMouse:))]
@@ -218,7 +218,7 @@ define_class!(
     // SAFETY: NSTableRowView has no subclassing requirements, and `Row` does not implement `Drop`.
     #[unsafe(super(NSTableRowView))]
     #[thread_kind = MainThreadOnly]
-    struct Row;
+    pub struct Row;
 
     impl Row {
         #[unsafe(method(isEmphasized))]
@@ -377,7 +377,9 @@ impl Panel {
         let rows = selected.map_or_else(NSIndexSet::new, NSIndexSet::indexSetWithIndex);
         table.selectRowIndexes_byExtendingSelection(&rows, false);
         if let Some(row) = selected {
-            say(&pages[row], browser.window());
+            let page = &pages[row];
+            let text = format!("{}, {}", page.name(), short(&page.address));
+            say(&text, browser.window());
         }
     }
 
@@ -433,14 +435,14 @@ impl Panel {
 }
 
 /// The address as people read it.
-fn short(address: &str) -> &str {
+pub fn short(address: &str) -> &str {
     let rest = history::without_start(address);
     rest.strip_suffix('/').unwrap_or(rest)
 }
 
 /// VoiceOver follows the keyboard, which stays in the field.
-fn say(page: &Visited, window: &NSWindow) {
-    let text = NSString::from_str(&format!("{}, {}", page.name(), short(&page.address)));
+pub fn say(text: &str, window: &NSWindow) {
+    let text = NSString::from_str(text);
     // SAFETY: the keys and the notification are constants of AppKit, and the value of the key is a string.
     unsafe {
         let text: &AnyObject = &text;
@@ -454,7 +456,7 @@ fn say(page: &Visited, window: &NSWindow) {
 }
 
 /// An image that stretches from its middle to any size.
-fn rounded_mask() -> Retained<NSImage> {
+pub fn rounded_mask() -> Retained<NSImage> {
     let side = 2.0 * RADIUS + 1.0;
     let size = NSSize::new(side, side);
     let draw = block2::RcBlock::new(|rect: NSRect| {

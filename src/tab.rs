@@ -24,6 +24,8 @@ pub struct Tab {
     /// Who the tab is for extensions, whatever it holds.
     pub web: Retained<WebTab>,
     pub state: State,
+    /// When it was last in front, or opened. `None` for one of the last time that nobody has seen yet.
+    pub seen: Option<Instant>,
 }
 
 #[derive(Clone)]

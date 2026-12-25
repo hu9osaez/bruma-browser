@@ -18,6 +18,8 @@ pub enum Command {
     SelectLastTab,
     NextTab,
     PreviousTab,
+    /// Opens the panel that looks for an open tab, or closes it.
+    SearchTabs,
     MoveTab(usize, Place),
     /// Puts the tab in a new group.
     GroupTab(usize),
@@ -156,9 +158,9 @@ pub enum Request {
     },
     /// Enters full screen, or leaves it.
     FullScreen,
-    /// Each letter in the address bar, where the cursor is or in the place of the address.
+    /// Each letter in the panel that looks for a tab. Without it in the address bar, where the cursor is or in the place of the address.
     Type(String),
-    /// A key pressed in the window with the history or the consumption, or in the one of the browser when they are closed.
+    /// A key pressed in the window with the history or the consumption or in the panel that looks for a tab, or in the window of the browser when they are closed.
     Key {
         key: Key,
         command: bool,
@@ -291,6 +293,7 @@ fn parse_command(text: &str) -> Result<Command, String> {
         "select-tab" => Command::SelectTab(tab()?),
         "next-tab" => Command::NextTab,
         "previous-tab" => Command::PreviousTab,
+        "search-tabs" => Command::SearchTabs,
         "move-tab" => Command::MoveTab(
             tab()?,
             Place {

@@ -349,14 +349,15 @@ pub fn without_start(address: &str) -> &str {
     rest.strip_prefix("www.").unwrap_or(rest)
 }
 
-fn searchable(address: &str, title: &str) -> String {
+/// What `words` looks in.
+pub fn searchable(address: &str, title: &str) -> String {
     let address = without_start(address);
     let readable = NSString::from_str(address).stringByRemovingPercentEncoding();
     let address = readable.map_or_else(|| address.into(), |readable| readable.to_string());
     fold(&format!("{address}\n{title}"))
 }
 
-fn words(text: &str) -> Vec<String> {
+pub fn words(text: &str) -> Vec<String> {
     fold(text).split_whitespace().map(String::from).collect()
 }
 
