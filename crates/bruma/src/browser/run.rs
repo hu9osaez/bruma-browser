@@ -182,7 +182,7 @@ impl Browser {
             Command::Go(address) => {
                 let request = self.request(&address)?;
                 let navigation = unsafe { page.loadRequest(&request) };
-                self.go(&page, navigation);
+                self.go(&page, navigation, Some(request));
                 self.focus_page();
             }
             Command::EditAddress => self.ivars().address.edit(),
@@ -193,8 +193,8 @@ impl Browser {
             Command::CopyAddress => self.copy_address()?,
             Command::PasteAndGo => self.paste_and_go()?,
             Command::Share => self.share()?,
-            Command::Back => self.go(&page, unsafe { page.goBack() }),
-            Command::Forward => self.go(&page, unsafe { page.goForward() }),
+            Command::Back => self.go(&page, unsafe { page.goBack() }, None),
+            Command::Forward => self.go(&page, unsafe { page.goForward() }, None),
             Command::GoHome => return self.go_home(&page).map(|()| self.sync()),
             Command::SetHome(address) => {
                 let is_good = self.change_settings(|now| now.home.go_to(&address));

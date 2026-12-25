@@ -407,7 +407,7 @@ define_class!(
             let url = unsafe { page.URL() };
             let written_by_another = tab::is_written_by_another(url.as_deref());
             let has_password = tab::has_password(url.as_deref());
-            self.awake(page, |awake| {
+            let forgotten = self.awake(page, |awake| {
                 awake.secret_in_history |= mem::take(&mut awake.form_on_its_way) || has_password;
                 let can_return = !awake.sending_form && !written_by_another;
                 awake.downloads.leave();
@@ -422,11 +422,16 @@ define_class!(
                 }
                 awake.document = Some(Document { can_return, is_error, edited: Vec::new(), blocked: Blocked::default(), icon: 0 });
                 awake.probe = Probe::default();
+                awake.going.as_ref()?.request.clone()
             });
             self.leave_inner(page);
             self.zoom_as_its_site(page);
             self.leave_reader(page);
             self.count_visit(page);
+            // WebKit forgets what was asked for while the page of the error was on its way.
+            if let Some(request) = forgotten.flatten() {
+                self.go(page, unsafe { page.loadRequest(&request) }, Some(request));
+            }
         }
 
         /// The usual answer to a login sends the browser somewhere else, and then the form is not in the history.

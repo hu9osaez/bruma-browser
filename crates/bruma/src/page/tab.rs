@@ -57,6 +57,8 @@ pub enum State {
 #[derive(Clone)]
 pub struct Going {
     pub navigation: Retained<WKNavigation>,
+    /// To ask again when WebKit forgets it. `None` for a place in the history.
+    pub request: Option<Retained<NSURLRequest>>,
     /// What begins before it was asked for before it.
     pub has_begun: bool,
 }
@@ -177,8 +179,11 @@ impl Awake {
     /// own is still on the screen, for as long as the other server wants.
     pub fn url(&self) -> Option<Retained<NSURL>> {
         let next = || unsafe { self.page.URL() };
-        if self.going.is_some() {
-            return next();
+        if let Some(going) = &self.going {
+            // WebKit can take a while to say it, and the page on the screen is not it.
+            let asked = || going.request.as_ref()?.URL();
+            let is_there = |url: &Retained<NSURL>| Some(url) != url_on_screen(&self.page).as_ref();
+            return next().filter(is_there).or_else(asked).or_else(next);
         }
         if let Some(inner) = self.inner_at_rest() {
             return address_of(inner);

@@ -141,9 +141,15 @@ impl Browser {
     }
 
     /// The person takes `page` somewhere, so its address can say it at once.
-    pub fn go(&self, page: &WKWebView, navigation: Option<Retained<WKNavigation>>) {
+    pub fn go(
+        &self,
+        page: &WKWebView,
+        navigation: Option<Retained<WKNavigation>>,
+        request: Option<Retained<NSURLRequest>>,
+    ) {
         let going = navigation.map(|navigation| Going {
             navigation,
+            request,
             has_begun: false,
         });
         self.awake(page, |awake| awake.going = going);

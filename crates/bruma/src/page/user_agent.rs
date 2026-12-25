@@ -85,8 +85,9 @@ impl Browser {
         });
         let navigation = unsafe { page.loadRequest(&again) };
         // It still goes where the person said.
-        if self.awake(page, |awake| awake.going.is_some()) == Some(true) {
-            self.go(page, navigation);
+        let going = self.awake(page, |awake| awake.going.take()).flatten();
+        if let Some(going) = going {
+            self.go(page, navigation, going.request);
         }
         true
     }
