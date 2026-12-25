@@ -15,7 +15,6 @@ use super::{
     BUTTONS, Browser, PROGRESS_HEIGHT, RELOAD, SHIELD, SHIELD_OFF, SHIELD_PREPARING, STOP,
 };
 use crate::extensions::Extensions;
-use crate::extensions::manager::Manager;
 use crate::page::tab::{self, Page, Tab};
 use crate::settings::SettingsWindow;
 use crate::sites::blocker::{self, Status};
@@ -33,8 +32,7 @@ impl Browser {
         let mut views: Vec<_> = iv.buttons.iter().cloned().map(view).collect();
         views.push(iv.capsule.clone());
         views.extend(self.notice_button());
-        let extensions = self.installed_extensions().map(Extensions::buttons);
-        let extensions = extensions.unwrap_or_default().into_iter();
+        let extensions = self.extension_buttons().into_iter();
         let downloads = iv.download_list.get().and_then(|list| list.button());
         views.extend(extensions.chain(downloads).map(view));
         views
@@ -188,10 +186,6 @@ impl Browser {
         self.content().bounds().size
     }
 
-    pub(super) fn manager(&self) -> Option<Retained<Manager>> {
-        self.ivars().manager.borrow().clone()
-    }
-
     pub fn usage_window(&self) -> &RefCell<Option<Retained<UsageWindow>>> {
         &self.ivars().usage
     }
@@ -203,16 +197,6 @@ impl Browser {
         // In full screen WebKit takes the page to a window that can close too.
         let has_page = self.page().window().is_some_and(|own| own == window);
         (can_close && !has_page && *window != *self.window()).then_some(window)
-    }
-
-    pub(super) fn show_manager(&self) {
-        let manager = self.manager();
-        let manager = manager.unwrap_or_else(|| {
-            let manager = Manager::new(self);
-            self.ivars().manager.replace(Some(manager.clone()));
-            manager
-        });
-        manager.show();
     }
 
     pub fn settings_window(&self) -> Option<Retained<SettingsWindow>> {
@@ -239,13 +223,6 @@ impl Browser {
     pub fn site_data_changed(&self) {
         if let Some(window) = self.settings_window() {
             window.find_data();
-        }
-    }
-
-    /// What the window with the extensions shows is not true any more.
-    pub fn extensions_changed(&self) {
-        if let Some(manager) = self.manager() {
-            manager.refresh();
         }
     }
 

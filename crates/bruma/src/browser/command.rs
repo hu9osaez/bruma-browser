@@ -102,11 +102,15 @@ pub enum Command {
     /// Asks before it installs or updates anything.
     InstallExtension(PathBuf),
     ManageExtensions,
+    /// Opens the panel with all of them, or closes it.
+    ShowExtensions,
+    /// Gives it a button of its own in the toolbar, or takes it away.
+    PinExtension(Id),
     /// Turns it on or off.
     ToggleExtension(Id),
     /// Asks first.
     RemoveExtension(Id),
-    /// Its button in the toolbar.
+    /// The same as its button in the toolbar.
     PressExtension(Id),
     ShowExtensionOptions(Id),
     ShowHistory,
@@ -156,6 +160,8 @@ pub enum Request {
     History(String),
     /// What the page of Bruma in front shows, after doing something in it.
     Inner(Act),
+    /// What the bar and the panel have of the extensions, after pressing something in the panel.
+    ExtensionsMenu(Option<String>),
     /// What there is of the bookmarks, after doing something with them.
     Bookmarks(String),
     /// The sites that keep something on this Mac.
@@ -269,6 +275,9 @@ impl Request {
             "close-usage" => Ok(Self::CloseUsage),
             "history" => Ok(Self::History(rest.into())),
             "inner" => parse_act(rest).ok_or("inner [press <name>|write <text>|accept]".into()),
+            "extensions-menu" => Ok(Self::ExtensionsMenu(
+                (!rest.is_empty()).then(|| rest.into()),
+            )),
             "bookmarks" => Ok(Self::Bookmarks(rest.into())),
             "site-data" => Ok(Self::SiteData),
             "clipboard" => Ok(Self::Clipboard(rest.into())),
@@ -482,6 +491,8 @@ fn parse_command(text: &str) -> Result<Command, String> {
         }),
         "install-extension" if !argument.is_empty() => Command::InstallExtension(argument.into()),
         "manage-extensions" => Command::ManageExtensions,
+        "show-extensions" => Command::ShowExtensions,
+        "pin-extension" => Command::PinExtension(extension()?),
         "toggle-extension" => Command::ToggleExtension(extension()?),
         "remove-extension" => Command::RemoveExtension(extension()?),
         "press-extension" => Command::PressExtension(extension()?),
@@ -524,8 +535,8 @@ mod tests {
     fn parses_automation_lines() {
         let address = Address::from_typed("a.com/x y");
         let id = "abcdefghijklmnopabcdefghijklmnop";
-        let [toggle, remove, press] =
-            ["toggle", "remove", "press"].map(|name| format!("do {name}-extension {id}"));
+        let [toggle, remove, press, pin] =
+            ["toggle", "remove", "press", "pin"].map(|name| format!("do {name}-extension {id}"));
         let extension = || Id::parse(id).unwrap();
         for (line, request) in [
             ("state", Request::State),
@@ -561,6 +572,13 @@ mod tests {
             (
                 "do manage-extensions",
                 Request::Do(Command::ManageExtensions),
+            ),
+            ("do show-extensions", Request::Do(Command::ShowExtensions)),
+            (&pin, Request::Do(Command::PinExtension(extension()))),
+            ("extensions-menu", Request::ExtensionsMenu(None)),
+            (
+                "extensions-menu Fijar A en la barra",
+                Request::ExtensionsMenu(Some("Fijar A en la barra".into())),
             ),
             (&toggle, Request::Do(Command::ToggleExtension(extension()))),
             (&remove, Request::Do(Command::RemoveExtension(extension()))),

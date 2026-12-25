@@ -12,7 +12,7 @@ pub const MARGIN: f64 = 32.0;
 const HEADER: f64 = 44.0;
 const ROW: f64 = 44.0;
 /// Inside a card, at both sides.
-const INSET: f64 = 14.0;
+pub const INSET: f64 = 14.0;
 
 define_class!(
     /// What is under everything else in a page. No click goes through it to the page of the web.
@@ -61,6 +61,21 @@ define_class!(
     pub struct Flipped;
 
     impl Flipped {
+        #[unsafe(method(isFlipped))]
+        fn is_flipped(&self) -> bool {
+            true
+        }
+    }
+);
+
+define_class!(
+    /// A stack that starts at the top of its scroll view.
+    // SAFETY: NSStackView has no subclassing requirements, and `List` does not implement `Drop`.
+    #[unsafe(super(NSStackView))]
+    #[thread_kind = MainThreadOnly]
+    pub struct List;
+
+    impl List {
         #[unsafe(method(isFlipped))]
         fn is_flipped(&self) -> bool {
             true

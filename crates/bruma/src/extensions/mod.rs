@@ -1,11 +1,12 @@
 //! Chrome extensions: what is installed, the WebKit controller that runs it, and what a person can do with it.
 
 pub mod bridge;
-pub mod manager;
+pub mod menu;
 pub mod notices;
 pub mod offscreen;
+pub mod page;
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::thread;
@@ -19,11 +20,14 @@ use objc2_app_kit::*;
 use objc2_foundation::*;
 use objc2_web_kit::*;
 
+use bruma_core::address::inner::Inner;
+use bruma_core::pins;
 use bruma_core::tabs::Placement;
 use bruma_extensions::library::{Library, Record};
 use bruma_extensions::package::{self, Id, Package};
 
 use crate::browser::Browser;
+use crate::extensions::menu::{ExtensionsMenu, Row};
 use crate::extensions::notices::Notices;
 use crate::extensions::offscreen::Hidden;
 use crate::page::dialogs::Question;
@@ -53,6 +57,8 @@ pub struct Extensions {
     library: Library,
     /// In the order of their buttons.
     installed: RefCell<Vec<Installed>>,
+    /// Since there is one installed.
+    menu: OnceCell<Retained<ExtensionsMenu>>,
     popup: RefCell<Option<Popup>>,
     known: RefCell<Known>,
     notices: Notices,
@@ -83,6 +89,8 @@ struct Popup {
     action: Retained<WKWebExtensionAction>,
     popover: Retained<NSPopover>,
     page: Retained<WKWebView>,
+    /// What it points at.
+    under: Retained<BarButton>,
 }
 
 /// The tabs as WebKit was told that they are.
@@ -196,6 +204,7 @@ impl Extensions {
             window: window.clone(),
             installed: RefCell::new(installed.collect()),
             library,
+            menu: OnceCell::new(),
             popup: RefCell::default(),
             known: RefCell::default(),
             notices: Notices::new(automated),
@@ -243,14 +252,10 @@ impl Extensions {
         }
     }
 
-    /// The buttons of the extensions that are on.
-    pub fn buttons(&self) -> Vec<Retained<BarButton>> {
-        let all = self.all().into_iter();
-        all.filter_map(|one| match one.state {
-            State::On(_, item) => Some(item),
-            _ => None,
-        })
-        .collect()
+    fn ids(&self) -> Vec<String> {
+        let installed = self.installed.borrow();
+        let ids = installed.iter().map(|one| &one.record.package.id);
+        ids.map(|id| id.as_str().into()).collect()
     }
 
     /// Whether a page of the web can open `path`, a file of the extension.
@@ -498,11 +503,7 @@ impl Browser {
         let extensions = self.extensions()?;
         let folder = extensions.library.new_folder();
         let into = extensions.library.path(&folder);
-        let languages = NSLocale::preferredLanguages();
-        let languages: Vec<_> = languages
-            .iter()
-            .map(|language| language.to_string())
-            .collect();
+        let languages = languages();
         let back = MainThreadBound::new(self.retain(), self.mtm());
         thread::spawn(move || {
             let package = Package::unpack(&file, &into, &languages);
@@ -627,8 +628,9 @@ impl Browser {
             extensions.save().ok()
         });
         if saved.is_some() {
-            if let Some(old) = old {
-                extensions.library.discard(&old.record.folder);
+            match old {
+                Some(old) => extensions.library.discard(&old.record.folder),
+                None => self.start_out_of_bar(extensions, &package.id),
             }
             self.show_extensions();
             return saved;
@@ -746,6 +748,11 @@ impl Browser {
             return;
         };
         extensions.save_or_beep();
+        self.settings().change(|settings| {
+            if let Some(pinned) = &mut settings.pinned {
+                pinned.retain(|pin| pin != id.as_str());
+            }
+        });
         extensions.library.discard(&one.record.folder);
         extensions.remove_data(id);
         self.show_extensions();
@@ -798,6 +805,13 @@ impl Browser {
         let (Some(item), Some(popover), Some(page)) = (item, popover, page) else {
             return;
         };
+        let menu = self.extensions_menu(extensions);
+        menu.close_at_once();
+        // The one of an extension without a button in the bar opens where the person pressed.
+        let item = match item.window() {
+            Some(_) => item,
+            None => menu.button().clone(),
+        };
         // WebKit closes the next pop-up when the animation of this one ends.
         popover.setAnimates(false);
         if extensions.automated {
@@ -810,6 +824,7 @@ impl Browser {
             action: action.retain(),
             popover,
             page,
+            under: item,
         }));
     }
 
@@ -931,6 +946,7 @@ impl Browser {
         };
         if changed {
             extensions.save_or_beep();
+            self.inner_changed(Inner::Extensions);
         }
     }
 
@@ -1030,7 +1046,7 @@ impl Browser {
     fn show_extensions(&self) {
         self.place_buttons();
         self.show_buttons();
-        self.extensions_changed();
+        self.inner_changed(Inner::Extensions);
         self.sync();
     }
 
@@ -1058,6 +1074,120 @@ impl Browser {
             item.set_badge(&badge.to_string());
             item.setEnabled(front.is_some() && unsafe { action.isEnabled() });
         }
+        if extensions.has_any() {
+            let menu = self.extensions_menu(extensions);
+            menu.refresh(self.extension_rows(extensions), front.is_none());
+        }
+    }
+
+    fn extensions_menu<'a>(&self, extensions: &'a Extensions) -> &'a ExtensionsMenu {
+        extensions.menu.get_or_init(|| ExtensionsMenu::new(self))
+    }
+
+    /// The ones in the bar, and after them the one with all: it stays in its place when another one comes or goes.
+    pub fn extension_buttons(&self) -> Vec<Retained<BarButton>> {
+        let extensions = self.installed_extensions().filter(|all| all.has_any());
+        let Some(extensions) = extensions else {
+            return Vec::new();
+        };
+        let mut buttons = Vec::new();
+        for id in self.extensions_in_bar(extensions) {
+            let one = Id::parse(&id).and_then(|id| extensions.find(&id));
+            if let Some(State::On(_, item)) = one.map(|one| one.state) {
+                buttons.push(item);
+            }
+        }
+        buttons.push(self.extensions_menu(extensions).button().clone());
+        buttons
+    }
+
+    fn extensions_in_bar(&self, extensions: &Extensions) -> Vec<String> {
+        let settings = self.settings().now();
+        pins::in_bar(settings.pinned.as_deref(), &extensions.ids())
+    }
+
+    /// The panel shows the ones that are on as their buttons do, also the buttons that are not in the bar.
+    fn extension_rows(&self, extensions: &Extensions) -> Vec<Row> {
+        let in_bar = self.extensions_in_bar(extensions);
+        let on = extensions.all().into_iter().filter_map(|one| {
+            let State::On(_, item) = one.state else {
+                return None;
+            };
+            let package = one.record.package;
+            Some(Row {
+                is_pinned: in_bar.iter().any(|pin| pin == package.id.as_str()),
+                id: package.id,
+                name: package.name,
+                icon: item.image(),
+                badge: item.badge(),
+                is_enabled: item.isEnabled(),
+            })
+        });
+        on.collect()
+    }
+
+    pub fn toggle_extensions_menu(&self) -> Result<(), &'static str> {
+        let extensions = self.extensions()?;
+        if !extensions.has_any() {
+            return Err(NOT_INSTALLED);
+        }
+        extensions.close_popup();
+        let is_private = self.front_known_tab().is_none();
+        let menu = self.extensions_menu(extensions);
+        menu.toggle(self.extension_rows(extensions), is_private);
+        Ok(())
+    }
+
+    pub fn pin_extension(&self, id: &Id) -> Result<(), &'static str> {
+        let extensions = self.extensions()?;
+        extensions.find(id).ok_or(NOT_INSTALLED)?;
+        // It would point at a button that goes away.
+        extensions.close_popup();
+        let installed = extensions.ids();
+        self.settings().change(|settings| {
+            let pinned = settings.pinned.as_deref();
+            settings.pinned = Some(pins::toggled(pinned, &installed, id.as_str()));
+        });
+        self.place_buttons();
+        self.show_buttons();
+        Ok(())
+    }
+
+    /// Most extensions work without being pressed, so a new one waits in the panel, as in Chrome. The ones that were in the
+    /// bar because nobody had chosen stay there.
+    fn start_out_of_bar(&self, extensions: &Extensions, new: &Id) {
+        let mut before = self.extensions_in_bar(extensions);
+        before.retain(|id| id != new.as_str());
+        self.settings()
+            .change(|settings| settings.pinned = Some(before));
+    }
+
+    /// The panel while it is open, and the button that an open pop-up points at.
+    pub fn open_in_bar(&self) -> (Option<Retained<NSView>>, Option<Retained<BarButton>>) {
+        let Some(extensions) = self.installed_extensions() else {
+            return (None, None);
+        };
+        let panel = extensions.menu.get().and_then(|menu| menu.content());
+        let popup = extensions.popup.borrow();
+        let popup = popup.as_ref().filter(|popup| popup.popover.isShown());
+        (
+            panel.map(Message::retain),
+            popup.map(|popup| popup.under.clone()),
+        )
+    }
+
+    /// What it says about itself. It is read from its package every time.
+    pub fn extension_description(&self, id: &Id) -> Option<String> {
+        let (_, folder) = self.installed_extensions()?.package(id)?;
+        package::description(&folder, &languages())
+    }
+
+    pub fn extension_powers(&self, id: &Id) -> String {
+        let one = self.installed_extensions().and_then(|all| all.find(id));
+        one.map_or_else(String::new, |one| {
+            let package = one.record.package;
+            package::explain_granted(&package.permissions, &package.sites)
+        })
     }
 
     pub fn extension_summaries(&self) -> Vec<Summary> {
@@ -1128,6 +1258,12 @@ impl Browser {
 fn default_icon() -> Option<Retained<NSImage>> {
     let name = NSString::from_str(DEFAULT_ICON);
     NSImage::imageWithSystemSymbolName_accessibilityDescription(&name, None)
+}
+
+/// The ones of the person, best first.
+fn languages() -> Vec<String> {
+    let languages = NSLocale::preferredLanguages().into_iter();
+    languages.map(|language| language.to_string()).collect()
 }
 
 fn add_missing(to: &mut Vec<String>, from: &[String]) {

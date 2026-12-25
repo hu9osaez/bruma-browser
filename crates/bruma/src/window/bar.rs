@@ -131,6 +131,10 @@ impl BarButton {
         }
     }
 
+    pub fn badge(&self) -> String {
+        self.ivars().badge.borrow().clone()
+    }
+
     fn draw_badge(&self) {
         let text = self.ivars().badge.borrow();
         if text.is_empty() {

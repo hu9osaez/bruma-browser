@@ -16,9 +16,9 @@ use bruma_core::tabs::memory::CHOICES;
 
 use crate::browser::Browser;
 use crate::browser::command::Command;
-use crate::extensions::manager::List;
 use crate::sites::panel::{small_text, state};
 use crate::sites::rules::{is_on, title};
+use crate::ui::layout::List;
 
 const SIZE: NSSize = NSSize::new(600.0, 440.0);
 const MARGIN: f64 = 20.0;

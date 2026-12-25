@@ -94,6 +94,35 @@ impl HandButton {
         button
     }
 
+    /// As a line of a menu: the text at the left, and a border while the mouse is over it.
+    pub fn wide(
+        title: &str,
+        image: Option<&NSImage>,
+        target: &AnyObject,
+        action: Sel,
+        mtm: MainThreadMarker,
+    ) -> Retained<Self> {
+        let button = Self::new(title, target, action, mtm);
+        button.setBezelStyle(NSBezelStyle::Toolbar);
+        button.setShowsBorderOnlyWhileMouseInside(true);
+        button.setAlignment(NSTextAlignment::Left);
+        button.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+        // The one of this border is for symbols, and is too weak for text.
+        button.setContentTintColor(Some(&NSColor::labelColor()));
+        if let Some(image) = image {
+            button.setImage(Some(image));
+            button.setImagePosition(NSCellImagePosition::ImageLeading);
+            button.setImageHugsTitle(true);
+        }
+        for (priority, set) in [NSLayoutPriorityDefaultLow; 2].into_iter().zip([
+            NSView::setContentHuggingPriority_forOrientation,
+            NSView::setContentCompressionResistancePriority_forOrientation,
+        ]) {
+            set(&button, priority, NSLayoutConstraintOrientation::Horizontal);
+        }
+        button
+    }
+
     /// Only a symbol, which `label` names for who does not see it.
     pub fn symbol(
         symbol: &str,

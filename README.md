@@ -33,6 +33,7 @@ Para que los enlaces de otras apps lleguen a Bruma, elígelo en Ajustes del Sist
 | ⌘R, ⌥⌘R | Recarga la página, o la recarga sin usar copias guardadas |
 | ⇧⌘P | Deja el video flotando sobre las otras ventanas. No ve los videos de un marco de otro sitio |
 | ⌘, | Abre la configuración |
+| ⌥⌘E | Abre la página de las extensiones |
 | ⌃⌘U | Muestra cuánta memoria y procesador usa cada pestaña |
 | ⌥⌘I | Abre el inspector web de la página |
 
@@ -121,7 +122,9 @@ Bruma puede traer ajustes propios para sitios que no funcionan sin ellos, cada u
 
 ## Extensiones
 
-El menú Extensiones instala una extensión de Chrome desde un archivo `.zip` o `.crx`, o desde su carpeta. Antes de instalarla, Bruma dice qué va a poder hacer. Su botón aparece en la barra. La ventana Extensiones muestra la memoria que usa cada una y permite apagarla o quitarla. Una extensión apagada no gasta memoria. Quitarla borra también sus datos. Para actualizarla, instala el archivo nuevo encima.
+**La página `bruma://extensions` (⌥⌘E) instala, apaga y quita las extensiones de Chrome**, y muestra lo que puede hacer cada una y la memoria que usa. Se instalan desde un archivo `.zip` o `.crx`, o desde su carpeta. Antes de instalar, Bruma dice qué va a poder hacer la extensión. Una apagada no gasta memoria. Quitarla borra también sus datos. Para actualizarla, instala el archivo nuevo encima. La Chrome Web Store se puede ver, pero su botón para agregarlas solo funciona en Chrome.
+
+**La pieza de puzle de la barra tiene todas las que están activas.** Aparece cuando instalas la primera. Desde ahí las usas o fijas su botón en la barra. Una nueva empieza sin fijar. En una pestaña privada no funcionan, y el botón lo dice.
 
 | Extensión | ¿Sirve? |
 |---|---|
