@@ -51,6 +51,8 @@ pub enum Command {
     /// Opens the panel with the rules of the site in front, or closes it.
     ShowSite,
     ShowSettings,
+    /// Puts the tabs in a column at the side of the page, or back over the address.
+    ToggleColumn,
     Print,
     /// Opens the bar that looks for a text in the page.
     Find,
@@ -146,7 +148,7 @@ pub enum Request {
         y: f64,
         title: Option<String>,
     },
-    /// Light or dark, whatever the system has.
+    /// Light or dark, whatever the system has, and over the other windows: a page that nobody sees is not drawn.
     Look {
         dark: bool,
     },
@@ -327,6 +329,7 @@ fn parse_command(text: &str) -> Result<Command, String> {
         "forget-site" if !argument.is_empty() => Command::ForgetSite(argument.into()),
         "show-site" => Command::ShowSite,
         "show-settings" => Command::ShowSettings,
+        "toggle-column" => Command::ToggleColumn,
         "print" => Command::Print,
         "find" => Command::Find,
         "find-next" => Command::FindNext,

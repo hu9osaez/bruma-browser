@@ -67,14 +67,16 @@ pub fn act(strip: &Strip, mouse: Mouse, point: NSPoint) {
         // The real ones come from the tracking area, which only works in the app that a person uses.
         Mouse::Move => strip.mouseMoved(&event),
         // An event made like this one has no button number.
-        Mouse::Middle => strip.close_at(point.x),
+        Mouse::Middle => strip.close_at(strip.along_point(point)),
         _ => NSApplication::sharedApplication(strip.mtm()).postEvent_atStart(&event, false),
     }
 }
 
 /// The titles of the menu at a point. With one of them, it does what that item does.
 pub fn menu(strip: &Strip, point: NSPoint, title: Option<&str>) -> Value {
-    let Some(menu) = strip.item_at(point.x).and_then(|item| strip.menu_of(item)) else {
+    let item = strip.item_at(strip.along_point(point));
+    let menu = item.map_or_else(|| Some(strip.empty_menu()), |item| strip.menu_of(item));
+    let Some(menu) = menu else {
         return json!({ "error": "no menu there" });
     };
     let mut titles = Vec::new();

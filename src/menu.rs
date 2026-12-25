@@ -120,6 +120,8 @@ static MENUS: &[(&str, &[Entry])] = &[
                 Command::ToggleRule(Rule::SeesChrome),
             ),
             Separator,
+            Run("Pestañas al costado", NONE, "", Command::ToggleColumn),
+            Separator,
             Run("Tamaño real", CMD, "0", Command::ActualSize),
             Run("Ampliar", CMD, "+", Command::ZoomIn),
             Hidden(CMD, "=", Command::ZoomIn),

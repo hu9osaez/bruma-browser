@@ -2,7 +2,10 @@
 
 use objc2::rc::Retained;
 use objc2::{DefinedClass, MainThreadOnly, sel};
-use objc2_app_kit::{NSImage, NSImageSymbolConfiguration, NSMenu, NSMenuItem};
+use objc2_app_kit::{
+    NSControlStateValueOff, NSControlStateValueOn, NSImage, NSImageSymbolConfiguration, NSMenu,
+    NSMenuItem,
+};
 use objc2_foundation::{NSArray, NSInteger, NSString, ns_string};
 
 use crate::command::Command;
@@ -18,6 +21,21 @@ impl Strip {
             Item::Tab(index) => Some(self.tab_menu(index)),
             Item::Chip(id) => self.group(id).map(|group| self.group_menu(&group)),
         }
+    }
+
+    /// For the part without tabs.
+    pub fn empty_menu(&self) -> Retained<NSMenu> {
+        self.ivars().offered.take();
+        let menu = NSMenu::new(self.mtm());
+        self.offer(&menu, "Nueva pestaña", Command::NewTab(None));
+        menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
+        let side = self.offer(&menu, "Pestañas al costado", Command::ToggleColumn);
+        side.setState(if self.is_column() {
+            NSControlStateValueOn
+        } else {
+            NSControlStateValueOff
+        });
+        menu
     }
 
     fn tab_menu(&self, index: usize) -> Retained<NSMenu> {

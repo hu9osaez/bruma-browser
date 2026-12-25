@@ -1,7 +1,7 @@
 // What a person can observe of the strip of tabs with a mouse, in the real app.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
-import { launch, sleep, until, usage } from '../bench/app.mjs';
+import { launch, sleep, temporary, until, usage } from '../bench/app.mjs';
 import { listen } from '../bench/server.mjs';
 
 let web;
@@ -87,10 +87,33 @@ test('The strip', { concurrency: 4 }, async t => {
       // At the edge a drag scrolls, and goes on without more movement.
       await mouse(app, 'down', 40); await mouse(app, 'drag', 60); await mouse(app, 'drag', end - 5); const first = async () => (await app.state()).strip.items[0].x; await until('some scroll', async () => await first() < -300); await mouse(app, 'up', end - 5); await until('its place', async () => (await app.state()).active > 14);
     }, { memory: { awake: 3, idle_ms: 600_000 } }),
-    check('nothing runs while nobody does anything', async app => {
-      await open(app, 'b', 'c'); await group(app, 'x', 0, 1); await drag(app, 'c', 0); await shows(app, 'c* x(a b)'); await sleep(2500);
+    check('a column at the side does the same as the row', async app => {
+      await app.send('do toggle-column'); assert.equal((await app.state()).side, 'left'); await open(app, 'b', 'c'); await group(app, 'x', 0, 1);
+      const place = async name => { const one = await find(app, name); return { x: one.x + one.width / 2, y: one.y + one.height / 2 }; };
+      const go = async (name, to, by = 0) => { const a = await place(name), b = await place(to); await mouse(app, 'down', a.x, a.y); for (const part of [0.3, 0.7, 1]) await mouse(app, 'drag', a.x, a.y + (b.y + by - a.y) * part); await mouse(app, 'up', a.x, b.y + by); };
+      const b = await place('b'); await click(app, b.x, b.y); await shows(app, 'x(a b*) c'); await go('c', 'b', 4); await shows(app, 'x(a c* b)'); await go('c', 'b', 3); await shows(app, 'x(a b c*)'); await go('c', 'c', 15); await shows(app, 'x(a b) c*');
+      await go('x', 'c', 10); await shows(app, 'c* x(a b)'); const chip = await place('x'); await click(app, chip.x, chip.y); await shows(app, 'c* x[a b]');
+      const { plus } = (await app.state()).strip; await click(app, plus.x + plus.width / 2, plus.y + 5); await until('a new tab', async () => (await app.state()).tabs.length === 4);
+      assert.deepEqual((await app.send('menu 50 700')).menu, ['Nueva pestaña', 'Pestañas al costado']); await app.send('menu 50 700 Pestañas al costado'); assert.equal((await app.state()).side, 'top');
+    }),
+    check('the page has the size that is left in both ways, and never loads again', async app => {
+      const size = async () => (await app.js('innerWidth + " " + innerHeight')).split(' ').map(Number), is = (what, check) => until(what, async () => check(await size()), 10_000).catch(async () => assert.fail(`${what}: ${await size()}`));
+      await app.js('window.mark = 1; 0'); const [width, height] = await size(); await app.send('do toggle-column'); await is('room for a column', ([w, h]) => w === width - 220 && h > height);
+      for (const [what, x] of [['down', 217], ['drag', 250], ['drag', 300], ['up', 300]]) await mouse(app, what, x, 400); await is('a wider column', ([w]) => w === width - 300);
+      for (const [x, wanted] of [[20, 140], [900, 400]]) { const edge = width - (await size())[0] - 3; await mouse(app, 'down', edge, 400); await mouse(app, 'drag', x, 400); await mouse(app, 'up', x, 400); await is(`a column of ${wanted}`, ([w]) => w === width - wanted); }
+      await app.send('do find'); await is('the bar over the page', ([w, h]) => w === width - 400 && h < height + 36); await app.send('do toggle-column'); await is('all the width', ([w]) => w === width); assert.equal(await app.js('String(window.mark)'), '1');
+    }),
+    t.test('the column is there the next time, as wide as it was', async () => {
+      const profile = temporary('profile'); let app = await launch({ profile }, at('a'));
+      try {
+        await app.loaded(at('a')); const width = +await app.js('innerWidth'); await app.send('do toggle-column'); for (const [what, x] of [['down', 217], ['drag', 260], ['up', 260]]) await mouse(app, what, x, 400);
+        await until('260', async () => +await app.js('innerWidth') === width - 260); await app.quit(); app = await launch({ profile }); await app.loaded(at('a')); assert.equal((await app.state()).side, 'left'); assert.equal(+await app.js('innerWidth'), width - 260);
+      } finally { await app.kill(); }
+    }),
+    ...['top', 'left'].map(side => check(`nothing runs while nobody does anything, with the tabs at the ${side}`, async app => {
+      await open(app, 'b', 'c'); await group(app, 'x', 0, 1); await drag(app, 'c', 0); await shows(app, 'c* x(a b)'); if (side === 'left') await app.send('do toggle-column'); assert.equal((await app.state()).side, side); await sleep(2500);
       const spent = async () => usage(app.pid).procs.find(p => p.pid === app.pid); const one = await spent(); await sleep(3000); const other = await spent(); assert.ok(other, 'the app runs');
       assert.ok(other.cpu_s - one.cpu_s < 0.02, `${other.cpu_s - one.cpu_s} s in 3 s`);
-    }),
+    })),
   ]);
 });

@@ -359,7 +359,15 @@ define_class!(
                 let bounds = self.bounds();
                 fill(bounds, RADIUS.min(bounds.size.height / 2.0));
             }
+            NSGraphicsContext::saveGraphicsState_class();
+            if !self.title().is_empty() {
+                // The symbol starts where the text of a tab does.
+                let inset = NSAffineTransform::transform();
+                inset.translateXBy_yBy(PADDING, 0.0);
+                inset.concat();
+            }
             let _: () = unsafe { msg_send![super(self), drawRect: dirty] };
+            NSGraphicsContext::restoreGraphicsState_class();
         }
 
         /// Like a tab, it works in a window that is not the one in use.
@@ -420,7 +428,7 @@ impl Quiet {
                 NSFontWeightSemibold
             }),
         ));
-        this.setImagePosition(NSCellImagePosition::ImageOnly);
+        this.set_text(None);
         this.setBordered(false);
         this.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
         this.setToolTip(Some(&label));
@@ -440,6 +448,19 @@ impl Quiet {
         };
         this.addTrackingArea(&area);
         this
+    }
+
+    /// With a text after the symbol, from the left edge, or only with the symbol.
+    pub fn set_text(&self, text: Option<&str>) {
+        self.setTitle(&NSString::from_str(text.unwrap_or_default()));
+        self.setFont(Some(&tab_font()));
+        self.setImageHugsTitle(true);
+        let (place, side) = match text {
+            Some(_) => (NSCellImagePosition::ImageLeading, NSTextAlignment::Left),
+            None => (NSCellImagePosition::ImageOnly, NSTextAlignment::Center),
+        };
+        self.setImagePosition(place);
+        self.setAlignment(side);
     }
 
     fn hover(&self, hovered: bool) {

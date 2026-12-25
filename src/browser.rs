@@ -24,6 +24,7 @@ use crate::address_field::AddressField;
 use crate::automation::{self, Config};
 use crate::bar::{Bar, BarButton};
 use crate::blocker::{self, Blocker, Source, Status};
+use crate::column::Column;
 use crate::command::Command;
 use crate::dialogs::{Question, site};
 use crate::download_list::DownloadList;
@@ -100,6 +101,7 @@ pub struct Ivars {
     window: Retained<NSWindow>,
     rows: Rows,
     bar: Bar,
+    column: Column,
     /// The first ones of `BUTTONS`.
     buttons: Vec<Retained<BarButton>>,
     capsule: Retained<NSView>,
@@ -158,6 +160,7 @@ define_class!(
                 let on = match command {
                     Command::ToggleRule(Rule::ShowsAds) => self.blocking(&self.page()) == Status::On,
                     Command::ToggleRule(rule) => self.site_has(&self.page(), *rule),
+                    Command::ToggleColumn => self.strip().is_column(),
                     _ => false,
                 };
                 item.setState(if on { NSControlStateValueOn } else { NSControlStateValueOff });
@@ -231,7 +234,7 @@ define_class!(
 
         #[unsafe(method(windowDidResize:))]
         fn window_did_resize(&self, _notification: &NSNotification) {
-            self.ivars().rows.fit(self.window());
+            self.place_column();
             self.close_suggestions();
         }
 
@@ -496,9 +499,9 @@ impl Browser {
         };
         let blocker = Blocker::new(source, Rc::clone(&settings), mtm);
         let window = new_window(mtm);
-        let content = window.contentView().expect("a window has a content view");
-        let progress = new_progress(&content, mtm);
-        let finder = Finder::new(&content);
+        let column = Column::new(&window);
+        let progress = new_progress(column.page_area(), mtm);
+        let finder = Finder::new(column.page_area());
         let address = AddressField::new(mtm);
         let strip = Strip::new(mtm);
         let bar = Bar::new(mtm);
@@ -509,8 +512,9 @@ impl Browser {
         };
 
         let this = Self::alloc(mtm).set_ivars(Ivars {
-            rows: Rows::new(&window, &strip, bar.view()),
+            rows: Rows::new(&window),
             bar,
+            column,
             buttons: (0..=SHIELD).map(button).collect(),
             capsule: address.capsule(),
             window,
@@ -547,6 +551,8 @@ impl Browser {
         this.ivars().download_list.connect_browser(&this, ephemeral);
         this.ivars().site_panel.connect_browser(&this, ephemeral);
         this.ivars().strip.connect_browser(&this, ephemeral);
+        this.column().connect_browser(&this);
+        this.arrange();
         this.watch_actions();
 
         let urls = addresses
@@ -563,7 +569,7 @@ impl Browser {
         }
         this.sync();
         this.window().makeKeyAndOrderFront(None);
-        this.ivars().rows.fit(this.window());
+        this.place_column();
         this.focus_page();
         let browser = this.clone();
         this.ivars()
@@ -622,6 +628,18 @@ impl Browser {
 
     pub fn strip(&self) -> &Strip {
         &self.ivars().strip
+    }
+
+    pub fn rows(&self) -> &Rows {
+        &self.ivars().rows
+    }
+
+    pub fn bar(&self) -> &Bar {
+        &self.ivars().bar
+    }
+
+    pub fn column(&self) -> &Column {
+        &self.ivars().column
     }
 
     pub fn finder(&self) -> &Finder {
@@ -924,6 +942,7 @@ impl Browser {
                 .site_panel
                 .toggle(&self.ivars().buttons[SHIELD]),
             Command::ShowSettings => self.show_settings(),
+            Command::ToggleColumn => self.toggle_column(),
             Command::Print => self.print(&page),
             Command::Find => self.open_finder()?,
             Command::FindNext => self.find(Step::Next)?,
@@ -1332,7 +1351,7 @@ impl Browser {
     fn show(&self, page: &Page) {
         let content = self.content();
         let is_here =
-            |page: &Page| unsafe { page.superview() }.is_some_and(|parent| parent == content);
+            |page: &Page| unsafe { page.superview() }.is_some_and(|parent| *parent == *content);
         // In full screen WebKit has the page in a window of its own.
         if is_here(page) || unsafe { page.fullscreenState() } != WKFullscreenState::NotInFullscreen
         {
@@ -1429,10 +1448,9 @@ impl Browser {
         }
     }
 
-    fn content(&self) -> Retained<NSView> {
-        self.window()
-            .contentView()
-            .expect("a window has a content view")
+    /// Where the page is, and everything that sits on it.
+    fn content(&self) -> &NSView {
+        self.column().page_area()
     }
 
     /// The tab keeps the address that failed, so reloading tries it again.

@@ -8,7 +8,7 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_se
 use objc2_app_kit::*;
 use objc2_foundation::{NSEdgeInsets, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString};
 
-const HEIGHT: f64 = 36.0;
+pub const HEIGHT: f64 = 36.0;
 const MARGIN: f64 = 8.0;
 const GAP: f64 = 4.0;
 const BUTTON: NSSize = NSSize::new(30.0, 28.0);
@@ -28,6 +28,8 @@ impl Bar {
             right: MARGIN,
         });
         row.setFrameSize(NSSize::new(0.0, HEIGHT));
+        let height = row.heightAnchor().constraintEqualToConstant(HEIGHT);
+        height.setActive(true);
         Self(row)
     }
 

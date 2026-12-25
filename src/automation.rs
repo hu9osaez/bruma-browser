@@ -266,6 +266,7 @@ fn answer_line(browser: &Browser, line: &str, reply: mpsc::Sender<Value>) {
             };
             let app = NSApplication::sharedApplication(browser.mtm());
             app.setAppearance(NSAppearance::appearanceNamed(name).as_deref());
+            browser.window().orderFrontRegardless();
             json!({ "ok": true })
         }
         Ok(Request::FullScreen) => {
@@ -444,6 +445,7 @@ fn state(browser: &Browser) -> Value {
         "tabs": tabs,
         "groups": groups,
         "active": active,
+        "side": if browser.strip().is_column() { "left" } else { "top" },
         "strip": strip_automation::state(browser.strip()),
         "canGoBack": unsafe { page.canGoBack() },
         "canGoForward": unsafe { page.canGoForward() },

@@ -35,6 +35,19 @@ const ROW: Measures = Measures {
     plus: PLUS,
     free: 40.0,
 };
+/// The same in a column, where the tabs are as wide as it.
+const COLUMN_TAB: f64 = 30.0;
+const COLUMN: Measures = Measures {
+    margin: 8.0,
+    gap: 2.0,
+    tab: (COLUMN_TAB, COLUMN_TAB),
+    plus: COLUMN_TAB,
+    free: 8.0,
+};
+/// From the sides of the column to what is in it.
+const SIDE: f64 = 8.0;
+/// The tabs of a group leave room for its line.
+const INDENT: f64 = 10.0;
 /// In seconds.
 const MOVEMENT: f64 = 0.15;
 
@@ -69,6 +82,8 @@ pub struct Ivars {
     plus: OnceCell<Retained<Quiet>>,
     /// The part without tabs, where the window has its title bar.
     free: Retained<NSView>,
+    /// From top to bottom instead of from left to right.
+    is_column: Slot<bool>,
     cells: RefCell<Vec<(Key, Retained<Cell>)>>,
     lines: RefCell<Vec<(GroupId, Retained<NSBox>)>>,
     shown: RefCell<Shown>,
@@ -198,7 +213,10 @@ define_class!(
 
         #[unsafe(method_id(menuForEvent:))]
         fn menu_for(&self, event: &NSEvent) -> Option<Retained<NSMenu>> {
-            self.item_at(self.along(event)).and_then(|item| self.menu_of(item))
+            match self.item_at(self.along(event)) {
+                Some(item) => self.menu_of(item),
+                None => Some(self.empty_menu()),
+            }
         }
 
         /// From the keyboard or VoiceOver.
@@ -250,6 +268,7 @@ impl Strip {
             lane,
             plus: OnceCell::new(),
             free: NSView::new(mtm),
+            is_column: Slot::default(),
             cells: RefCell::default(),
             lines: RefCell::default(),
             shown: RefCell::default(),
@@ -427,7 +446,7 @@ impl Strip {
     pub fn frames(&self) -> Vec<(Item, NSRect, Option<NSRect>)> {
         let layout = self.layout_now();
         let seen = |mut frame: NSRect| {
-            frame.origin.x -= self.scroll();
+            *self.start_of(&mut frame) -= self.scroll();
             frame
         };
         let frames = layout.placed.iter().map(|one| {
@@ -440,8 +459,59 @@ impl Strip {
     }
 
     pub fn plus_frame(&self) -> NSRect {
-        let start = NSPoint::new(self.layout_now().plus, TOP);
-        NSRect::new(start, NSSize::new(PLUS, TAB))
+        let start = self.layout_now().plus;
+        if self.is_column() {
+            self.across(start, COLUMN.plus, SIDE, self.width_from(SIDE))
+        } else {
+            self.across(start, PLUS, TOP, TAB)
+        }
+    }
+
+    pub fn is_column(&self) -> bool {
+        self.ivars().is_column.get()
+    }
+
+    /// Turns the strip. Its owner puts it somewhere else.
+    pub fn set_column(&self, is_column: bool) {
+        if self.ivars().is_column.replace(is_column) == is_column {
+            return;
+        }
+        self.forget_press();
+        self.ivars().scroll.set(0.0);
+        if let Some(plus) = self.ivars().plus.get() {
+            plus.set_text(is_column.then_some("Nueva pestaña"));
+        }
+        if !is_column {
+            self.setFrameSize(NSSize::new(self.frame().size.width, HEIGHT));
+        }
+        self.dress();
+        self.fit();
+    }
+
+    fn measures(&self) -> Measures {
+        if self.is_column() { COLUMN } else { ROW }
+    }
+
+    /// What is at `start` along the strip, and at `side` from its edge.
+    fn across(&self, start: f64, len: f64, side: f64, height: f64) -> NSRect {
+        if self.is_column() {
+            NSRect::new(NSPoint::new(side, start), NSSize::new(height, len))
+        } else {
+            NSRect::new(NSPoint::new(start, side), NSSize::new(len, height))
+        }
+    }
+
+    fn start_of<'a>(&self, frame: &'a mut NSRect) -> &'a mut f64 {
+        if self.is_column() {
+            &mut frame.origin.y
+        } else {
+            &mut frame.origin.x
+        }
+    }
+
+    /// What is left of the width of a column.
+    fn width_from(&self, left: f64) -> f64 {
+        (self.bounds().size.width - left - SIDE).max(0.0)
     }
 
     /// `None` when the popover of a group is not open.
@@ -463,7 +533,11 @@ impl Strip {
 
     /// Where an event is, along the strip.
     fn along(&self, event: &NSEvent) -> f64 {
-        self.convertPoint_fromView(event.locationInWindow(), None).x
+        self.along_point(self.convertPoint_fromView(event.locationInWindow(), None))
+    }
+
+    pub fn along_point(&self, point: NSPoint) -> f64 {
+        if self.is_column() { point.y } else { point.x }
     }
 
     pub fn item_at(&self, point: f64) -> Option<Item> {
@@ -502,7 +576,8 @@ impl Strip {
                     asleep: shown.tabs[index].asleep,
                     hovered: hovered == Some(item) && lifted.is_none(),
                     lifted: is_lifted,
-                    divided: index > 0
+                    divided: !self.is_column()
+                        && index > 0
                         && shown.own[index - 1] == shown.own[index]
                         && is_plain(index - 1)
                         && is_plain(index),
@@ -531,13 +606,18 @@ impl Strip {
         let shown = iv.shown.borrow();
         let chips = shown.groups.iter().map(|group| Chip {
             id: group.id,
-            len: chip_size(&shown.chip_text(group.id), CHIP).width,
+            len: if self.is_column() {
+                COLUMN_TAB
+            } else {
+                chip_size(&shown.chip_text(group.id), CHIP).width
+            },
             collapsed: group.look.collapsed,
         });
         let chips: Vec<_> = chips.collect();
-        let room = self.bounds().size.width;
-        iv.layout
-            .replace(Layout::new(&shown.own, &chips, room, ROW));
+        let size = self.bounds().size;
+        let room = self.along_point(NSPoint::new(size.width, size.height));
+        let layout = Layout::new(&shown.own, &chips, room, self.measures());
+        iv.layout.replace(layout);
     }
 
     /// Changes the scroll so that an item can be seen, without showing it yet.
@@ -592,22 +672,27 @@ impl Strip {
         let is_still = NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion();
         let time = if animated && !is_still { MOVEMENT } else { 0.0 };
         within(time, || {
-            let mut size = NSSize::new(layout.seen, HEIGHT);
-            if drag.is_none() {
-                size.width = size.width.min(layout.end + ROW.gap);
-            }
-            iv.lane.setFrameSize(size);
-            let scroll = NSPoint::new(self.scroll(), 0.0);
+            let gap = self.measures().gap;
+            let size = self.bounds().size;
+            let thick = if self.is_column() {
+                size.width
+            } else {
+                size.height
+            };
+            let len = match drag {
+                Some(_) => layout.seen,
+                None => layout.seen.min(layout.end + gap),
+            };
+            iv.lane.setFrameSize(self.across(0.0, len, 0.0, thick).size);
+            let scroll = self.across(self.scroll(), 0.0, 0.0, 0.0).origin;
             iv.lane.animator().setBoundsOrigin(scroll);
             if let Some(button) = iv.plus.get() {
                 button.animator().setFrame(self.plus_frame());
             }
-            let start = layout.plus + PLUS + ROW.gap;
-            let room = (self.bounds().size.width - start).max(0.0);
-            iv.free.setFrame(NSRect::new(
-                NSPoint::new(start, 0.0),
-                NSSize::new(room, HEIGHT),
-            ));
+            let start = layout.plus + self.measures().plus + gap;
+            let all = self.along_point(NSPoint::new(size.width, size.height));
+            let room = (all - start).max(0.0);
+            iv.free.setFrame(self.across(start, room, 0.0, thick));
         });
         for (key, cell) in self.cells() {
             let item = iv.shown.borrow().item(key);
@@ -617,7 +702,7 @@ impl Strip {
             };
             let away = away(one.group, item);
             let mut frame = self.frame_of(one);
-            frame.origin.x += away.unwrap_or_default();
+            *self.start_of(&mut frame) += away.unwrap_or_default();
             within(if away.is_some() { 0.0 } else { time }, || cell.go(frame));
         }
         self.place_lines(placed, time, |id| away(Some(id), None));
@@ -627,7 +712,7 @@ impl Strip {
         let iv = self.ivars();
         let mut old = iv.lines.take();
         let mut now = Vec::new();
-        for (id, start, end) in lines(placed, true) {
+        for (id, start, end) in lines(placed, !self.is_column()) {
             let own = old.iter().position(|(own, _)| *own == id);
             let (is_new, line) = match own {
                 Some(own) => (false, old.swap_remove(own).1),
@@ -637,10 +722,13 @@ impl Strip {
                 line.setFillColor(&chip_color(group.look.color));
             }
             let away = away(id);
-            let frame = NSRect::new(
-                NSPoint::new(start + away.unwrap_or_default(), TOP + TAB + 2.0),
-                NSSize::new(end - start, LINE),
-            );
+            let side = if self.is_column() {
+                SIDE + 3.0
+            } else {
+                TOP + TAB + 2.0
+            };
+            let start_now = start + away.unwrap_or_default();
+            let frame = self.across(start_now, end - start, side, LINE);
             if is_new {
                 line.setFrame(frame);
             } else {
@@ -667,14 +755,29 @@ impl Strip {
 
     /// In the lane.
     fn frame_of(&self, one: &Placed) -> NSRect {
-        let height = match one.item {
-            Item::Tab(_) => TAB,
-            Item::Chip(id) => chip_size(&self.ivars().shown.borrow().chip_text(id), CHIP).height,
+        let chip = match one.item {
+            Item::Tab(_) => None,
+            Item::Chip(id) => {
+                let text = self.ivars().shown.borrow().chip_text(id);
+                Some(chip_size(&text, CHIP))
+            }
         };
-        NSRect::new(
-            NSPoint::new(one.start, TOP + (TAB - height) / 2.0),
-            NSSize::new(one.len, height),
-        )
+        match (self.is_column(), chip) {
+            (false, None) => self.across(one.start, one.len, TOP, TAB),
+            (false, Some(chip)) => {
+                let side = TOP + (TAB - chip.height) / 2.0;
+                self.across(one.start, one.len, side, chip.height)
+            }
+            (true, None) => {
+                let left = one.group.map_or(SIDE, |_| SIDE + INDENT);
+                self.across(one.start, one.len, left, self.width_from(left))
+            }
+            (true, Some(chip)) => {
+                let top = one.start + (one.len - chip.height) / 2.0;
+                let width = chip.width.min(self.width_from(SIDE));
+                self.across(top, chip.height, SIDE, width)
+            }
+        }
     }
 
     /// Puts what moves over the others.

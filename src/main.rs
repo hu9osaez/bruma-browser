@@ -4,6 +4,7 @@ mod automation;
 mod bar;
 mod blocker;
 mod browser;
+mod column;
 mod command;
 mod dialogs;
 mod disk;
