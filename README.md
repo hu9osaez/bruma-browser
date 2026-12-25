@@ -88,6 +88,7 @@ cargo test                       # lo que no depende de la interfaz de macOS
 ./bench/setup.sh                 # una vez: compila los medidores y baja las páginas de prueba
 node --test --test-concurrency=3 'tests/*.test.mjs'   # maneja la app real, unos 30 segundos
 node bench/gate.mjs              # presupuesto de rendimiento, unos 5 minutos
+node bench/pairs.mjs <binario> <binario>   # la memoria de dos versiones por turnos, unos 2 minutos
 
 cargo build --release --example verdicts
 node bench/blocking.mjs          # compara con el motor de Brave, unos 40 segundos
