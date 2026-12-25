@@ -1,0 +1,7 @@
+/* What macOS says in the name of Bruma. */
+"NSCameraUsageDescription" = "The sites that you allow will be able to use the camera.";
+"NSMicrophoneUsageDescription" = "The sites that you allow will be able to use the microphone.";
+"NSLocationWhenInUseUsageDescription" = "Bruma uses your approximate location to show the weather in the new tab.";
+"NSDownloadsFolderUsageDescription" = "Bruma saves the files that you download in this folder.";
+"NSLocalNetworkUsageDescription" = "Bruma needs the local network to open pages from your own devices.";
+"Sitio web" = "Website";
