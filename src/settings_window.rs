@@ -11,6 +11,7 @@ use crate::browser::Browser;
 use crate::command::Command;
 use crate::manager::List;
 use crate::quirks::{Date, QUIRKS, Quirk};
+use crate::settings::Side;
 use crate::site_panel::{small_text, state};
 use crate::site_rules::{is_on, title};
 use crate::sites::Rule;
@@ -19,12 +20,16 @@ const SIZE: NSSize = NSSize::new(600.0, 440.0);
 const MARGIN: f64 = 20.0;
 /// Between two sections.
 const SECTION: f64 = 32.0;
+/// Where the tabs can be, the column last.
+const PLACES: [&str; 2] = ["Arriba, sobre la dirección", "A un costado de la página"];
 const NO_SITES: &str = "Ningún sitio tiene ajustes propios. Para agregar uno, ábrelo y presiona el escudo que está junto a la dirección.";
 
 pub struct Ivars {
     browser: Retained<Browser>,
     window: Retained<NSWindow>,
     list: Retained<List>,
+    /// In the order of `PLACES`.
+    places: RefCell<Vec<Retained<NSButton>>>,
     /// The sites in the list, with a box for each one of `Rule::SWITCHES`.
     rows: RefCell<Vec<(String, Vec<Retained<NSButton>>)>>,
 }
@@ -37,6 +42,13 @@ define_class!(
     pub struct SettingsWindow;
 
     impl SettingsWindow {
+        #[unsafe(method(placeTabs:))]
+        fn place_tabs(&self, button: &NSButton) {
+            if (button.tag() == 1) != self.has_column() {
+                self.run(Command::ToggleColumn);
+            }
+        }
+
         #[unsafe(method(toggle:))]
         fn toggle(&self, button: &NSButton) {
             if let Some(site) = button.identifier() {
@@ -84,6 +96,7 @@ impl SettingsWindow {
             browser: browser.retain(),
             window,
             list,
+            places: RefCell::default(),
             rows: RefCell::default(),
         });
         // SAFETY: the signature of NSObject's initializer.
@@ -148,7 +161,7 @@ impl SettingsWindow {
             .iter()
             .all(|name| rows.iter().any(|(site, _)| site == name))
         {
-            self.show_rules();
+            self.show_choices();
         } else {
             self.rebuild();
         }
@@ -165,7 +178,15 @@ impl SettingsWindow {
         }
     }
 
-    fn show_rules(&self) {
+    fn has_column(&self) -> bool {
+        let settings = self.ivars().browser.settings();
+        matches!(settings.now().tabs, Side::Left(_))
+    }
+
+    fn show_choices(&self) {
+        for (index, place) in self.ivars().places.borrow().iter().enumerate() {
+            place.setState(state((index == 1) == self.has_column()));
+        }
         let rows = self.ivars().rows.borrow().clone();
         for (site, boxes) in &rows {
             for (one, rule) in boxes.iter().zip(Rule::SWITCHES) {
@@ -180,6 +201,7 @@ impl SettingsWindow {
         for old in iv.list.arrangedSubviews() {
             old.removeFromSuperview();
         }
+        self.add_places();
         let mut names = iv.browser.settings().now().sites.names();
         names.extend(iv.rows.take().into_iter().map(|(site, _)| site));
         self.add_heading(
@@ -196,17 +218,47 @@ impl SettingsWindow {
         });
         let rows = rows.collect();
         iv.rows.replace(rows);
-        self.show_rules();
+        self.show_choices();
         if !QUIRKS.is_empty() {
-            if let Some(last) = iv.list.arrangedSubviews().lastObject() {
-                iv.list.setCustomSpacing_afterView(SECTION, &last);
-            }
+            self.end_section();
             self.add_heading(
                 "Ajustes que trae Bruma",
                 "Sitios que solo funcionan si Bruma se presenta como Chrome. Lo que decidas para ellos va primero.",
             );
             let today = today();
             QUIRKS.iter().for_each(|quirk| self.add_quirk(quirk, today));
+        }
+    }
+
+    fn add_places(&self) {
+        self.add_heading(
+            "Pestañas",
+            "También puedes cambiarlas desde el menú Visualización.",
+        );
+        let buttons = PLACES.iter().enumerate().map(|(index, title)| {
+            // SAFETY: `SettingsWindow` implements the action.
+            let button = unsafe {
+                NSButton::radioButtonWithTitle_target_action(
+                    &NSString::from_str(title),
+                    Some(self),
+                    Some(sel!(placeTabs:)),
+                    self.mtm(),
+                )
+            };
+            button.setTag(index as NSInteger);
+            button
+        });
+        let buttons: Vec<_> = buttons.collect();
+        let views: Vec<&NSView> = buttons.iter().map(|button| &***button as &NSView).collect();
+        self.add(&column(&views, self));
+        self.ivars().places.replace(buttons);
+        self.end_section();
+    }
+
+    fn end_section(&self) {
+        let list = &self.ivars().list;
+        if let Some(last) = list.arrangedSubviews().lastObject() {
+            list.setCustomSpacing_afterView(SECTION, &last);
         }
     }
 

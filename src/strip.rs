@@ -90,6 +90,9 @@ pub struct Ivars {
     layout: RefCell<Layout>,
     scroll: Slot<f64>,
     hovered: Slot<Option<Item>>,
+    /// The most that a tab measures after somebody closed one with the pointer and until it leaves, so that the next one
+    /// comes under it.
+    held: Slot<Option<f64>>,
     pub press: RefCell<Option<Press>>,
     /// What the items of the open menu do, by their tags.
     pub offered: RefCell<Vec<Command>>,
@@ -200,6 +203,11 @@ define_class!(
         #[unsafe(method(mouseExited:))]
         fn mouse_exited(&self, _event: &NSEvent) {
             self.hover(None);
+            if self.ivars().held.take().is_some() {
+                self.measure();
+                self.limit_scroll();
+                self.place(true);
+            }
         }
 
         #[unsafe(method(scrollWheel:))]
@@ -242,7 +250,7 @@ define_class!(
             // SAFETY: a view that is in the window.
             let cell = unsafe { button.superview() }.and_then(|view| view.downcast::<Cell>().ok());
             if let Some(Item::Tab(index)) = cell.and_then(|cell| self.item_of(&cell)) {
-                self.run(Command::CloseTab(index));
+                self.close(index);
             }
         }
 
@@ -275,6 +283,7 @@ impl Strip {
             layout: RefCell::default(),
             scroll: Slot::default(),
             hovered: Slot::default(),
+            held: Slot::default(),
             press: RefCell::default(),
             offered: RefCell::default(),
             editor: GroupEditor::new(mtm),
@@ -438,8 +447,20 @@ impl Strip {
 
     pub fn close_at(&self, point: f64) {
         if let Some(Item::Tab(index)) = self.item_at(point) {
-            self.run(Command::CloseTab(index));
+            self.close(index);
         }
+    }
+
+    fn close(&self, index: usize) {
+        let tab = Item::Tab(index);
+        // Without the pointer it is VoiceOver. After the last tab there is none to bring, and the others may take its room.
+        if self.ivars().hovered.get().is_some() {
+            let layout = self.layout_now();
+            let is_last = layout.placed.last().is_some_and(|one| one.item == tab);
+            let len = layout.find(tab).map(|one| one.len);
+            self.ivars().held.set(len.filter(|_| !is_last));
+        }
+        self.run(Command::CloseTab(index));
     }
 
     /// What is in the lane, where a person sees it: each item, and the close button of a tab that shows it.
@@ -489,7 +510,15 @@ impl Strip {
     }
 
     fn measures(&self) -> Measures {
-        if self.is_column() { COLUMN } else { ROW }
+        if self.is_column() {
+            return COLUMN;
+        }
+        let (least, most) = ROW.tab;
+        let most = self.ivars().held.get().unwrap_or(most);
+        Measures {
+            tab: (least, most),
+            ..ROW
+        }
     }
 
     /// What is at `start` along the strip, and at `side` from its edge.

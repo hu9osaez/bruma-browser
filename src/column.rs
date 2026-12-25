@@ -118,6 +118,7 @@ impl Browser {
             }
         });
         self.arrange();
+        self.settings_changed();
     }
 
     /// Puts the tabs and the address where the settings say. The page only changes its size.

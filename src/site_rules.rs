@@ -80,7 +80,7 @@ impl Browser {
                 self.sleep_if_safe(page.clone(), awake.used, Rc::new(|_| ()));
             }
         }
-        self.sites_changed();
+        self.settings_changed();
     }
 
     /// What a page has to load again for.

@@ -172,6 +172,8 @@ pub enum Mouse {
     Middle,
     /// Without any button.
     Move,
+    /// Out of the strip.
+    Leave,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -230,6 +232,7 @@ fn parse_mouse(text: &str) -> Option<Request> {
         "up" => Mouse::Up,
         "middle" => Mouse::Middle,
         "move" => Mouse::Move,
+        "leave" => Mouse::Leave,
         _ => return None,
     };
     let (x, y) = point.split_once(' ')?;

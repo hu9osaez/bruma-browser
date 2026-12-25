@@ -1,5 +1,7 @@
 // What a person can observe of the strip of tabs with a mouse, in the real app.
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { launch, sleep, temporary, until, usage } from '../bench/app.mjs';
 import { listen } from '../bench/server.mjs';
@@ -42,6 +44,13 @@ const group = async (app, name, ...indexes) => {
 test('The strip', { concurrency: 4 }, async t => {
   const check = (name, body, config = {}) => t.test(name, async () => { const app = await launch(config, at('a')); try { await app.loaded(at('a')); await body(app); } finally { await app.kill(); } });
   await Promise.all([
+    check('closing some tabs one after the other needs no movement of the pointer', async app => {
+      const arrive = () => sleep(300); // They move for 0.15 s.
+      await open(app, 'b', 'c', 'd', 'e', 'f', 'g', 'h'); await arrive(); const { width, middle } = await find(app, 'b'); await mouse(app, 'move', middle); const { close } = await find(app, 'b'), x = close.x + close.width / 2;
+      for (const left of ['a c d e f g h*', 'a d e f g h*', 'a e f g h*']) { await click(app, x, close.y + close.height / 2); await shows(app, left); await arrive(); assert.equal((await find(app, 'a')).width, width); }
+      await mouse(app, 'leave', 0); await arrive(); assert.ok((await find(app, 'a')).width > width);
+      const last = await find(app, 'h'); await mouse(app, 'move', last.middle); const end = (await find(app, 'h')).close; await click(app, end.x + end.width / 2, end.y + end.height / 2); await shows(app, 'a e f g*'); assert.equal((await find(app, 'a')).width, 220);
+    }),
     check('a click selects a tab, and the buttons close one and open one', async app => {
       await open(app, 'b', 'c'); await click(app, (await find(app, 'a')).middle); await shows(app, 'a* b c');
       assert.equal((await find(app, 'c')).close, null); const { close } = await find(app, 'a'); await click(app, close.x + close.width / 2, close.y + close.height / 2); await shows(app, 'b* c');
@@ -107,7 +116,8 @@ test('The strip', { concurrency: 4 }, async t => {
       const profile = temporary('profile'); let app = await launch({ profile }, at('a'));
       try {
         await app.loaded(at('a')); const width = +await app.js('innerWidth'); await app.send('do toggle-column'); for (const [what, x] of [['down', 217], ['drag', 260], ['up', 260]]) await mouse(app, what, x, 400);
-        await until('260', async () => +await app.js('innerWidth') === width - 260); await app.quit(); app = await launch({ profile }); await app.loaded(at('a')); assert.equal((await app.state()).side, 'left'); assert.equal(+await app.js('innerWidth'), width - 260);
+        await until('260', async () => +await app.js('innerWidth') === width - 260);
+        await until('the release', () => JSON.parse(fs.readFileSync(path.join(profile, 'settings.json'))).tabs.width === 260); await app.quit(); app = await launch({ profile }); await app.loaded(at('a')); assert.equal((await app.state()).side, 'left'); assert.equal(+await app.js('innerWidth'), width - 260);
       } finally { await app.kill(); }
     }),
     ...['top', 'left'].map(side => check(`nothing runs while nobody does anything, with the tabs at the ${side}`, async app => {

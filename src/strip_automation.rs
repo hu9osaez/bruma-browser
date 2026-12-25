@@ -48,7 +48,7 @@ pub fn act(strip: &Strip, mouse: Mouse, point: NSPoint) {
         Mouse::Drag => NSEventType::LeftMouseDragged,
         Mouse::Up => NSEventType::LeftMouseUp,
         Mouse::Middle => NSEventType::OtherMouseUp,
-        Mouse::Move => NSEventType::MouseMoved,
+        Mouse::Move | Mouse::Leave => NSEventType::MouseMoved,
     };
     let window = strip.window().expect("the strip is in a window");
     let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
@@ -66,6 +66,7 @@ pub fn act(strip: &Strip, mouse: Mouse, point: NSPoint) {
     match mouse {
         // The real ones come from the tracking area, which only works in the app that a person uses.
         Mouse::Move => strip.mouseMoved(&event),
+        Mouse::Leave => strip.mouseExited(&event),
         // An event made like this one has no button number.
         Mouse::Middle => strip.close_at(strip.along_point(point)),
         _ => NSApplication::sharedApplication(strip.mtm()).postEvent_atStart(&event, false),

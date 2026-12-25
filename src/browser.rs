@@ -1435,7 +1435,7 @@ impl Browser {
     }
 
     /// What the window with the settings shows is not true any more.
-    pub fn sites_changed(&self) {
+    pub fn settings_changed(&self) {
         if let Some(window) = self.settings_window() {
             window.refresh();
         }
