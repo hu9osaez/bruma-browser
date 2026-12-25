@@ -2,9 +2,9 @@
 //!
 //! macOS can keep other apps out of these folders. Only trying to open a file says it.
 
-use std::fs::{self, DirBuilder, File, Permissions};
+use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, ErrorKind, Read};
-use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -294,9 +294,10 @@ impl Copies {
         let copy = self
             .0
             .join(file.file_name().ok_or(ErrorKind::InvalidInput)?);
-        // In the same disk it takes no time and no room.
-        fs::copy(file, &copy)?;
-        fs::set_permissions(&copy, Permissions::from_mode(0o600))?;
+        // Only what it says: with its flags, the copy of a locked file could not be deleted.
+        let mut new = OpenOptions::new();
+        let mut new = new.write(true).create_new(true).mode(0o600).open(&copy)?;
+        io::copy(&mut File::open(file)?, &mut new)?;
         Ok(copy)
     }
 }
@@ -342,6 +343,8 @@ impl Source {
 
 #[cfg(test)]
 mod tests {
+    use std::fs::Permissions;
+    use std::os::unix::fs::PermissionsExt;
     use std::process::Command;
 
     use rusqlite::Connection;
@@ -462,6 +465,20 @@ mod tests {
         assert_eq!(home.read("Firefox").unwrap().pages, 1);
         assert_eq!(everything(), before);
         drop(db);
+    }
+
+    #[test]
+    fn a_locked_file_is_read_and_its_copy_goes_away() {
+        let home = Home::new("locked");
+        let file = home.write(&format!("{CHROME}/Default/Bookmarks"), bookmarks("a"));
+        let lock = |flag| {
+            let done = Command::new("chflags").arg(flag).arg(&file).status();
+            assert!(done.unwrap().success());
+        };
+        lock("uchg");
+        let read = home.read("Chrome");
+        lock("nouchg");
+        assert!(read.is_ok());
     }
 
     #[test]

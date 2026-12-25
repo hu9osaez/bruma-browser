@@ -59,6 +59,11 @@ pub(super) fn read(files: &[Vec<u8>]) -> Option<Imported> {
             let new = gathering.gather(inside(&roots[root]), inside).into_iter();
             all.extend(new.filter(|new| !before.contains(new)));
         }
+        // Opera has its own folders in this one.
+        let own = roots["custom_root"].as_object().into_iter().flatten();
+        for (_, folder) in own.filter(|(name, _)| *name != "trash") {
+            other.extend(gathering.gather(inside(folder), inside));
+        }
     }
     add_folder(&mut other, PHONE, phone);
     is_one.then_some(Imported {
@@ -101,6 +106,15 @@ mod tests {
         json!({ "checksum": "x", "roots": roots, "version": 1 })
             .to_string()
             .into_bytes()
+    }
+
+    #[test]
+    fn reads_the_folders_that_only_opera_has() {
+        let root = |inside| json!({ "type": "folder", "name": "x", "children": inside });
+        let own = json!({ "speedDial": root(json!([page("a")])), "trash": root(json!([page("b")])), "unsorted": root(json!([page("c")])) });
+        let file = json!({ "roots": { "bookmark_bar": root(json!([])), "custom_root": own } });
+        let read = read(&[file.to_string().into_bytes()]).unwrap();
+        assert_eq!(drawn(&read.other), "a <https://a.test/>, c <https://c.test/>");
     }
 
     #[test]

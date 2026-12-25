@@ -157,8 +157,10 @@ impl<'a> List<'a> {
         (all.0 == ARRAY).then_some(all)
     }
 
+    /// A broken file can say any number, but each one takes at least a byte.
     fn count(&self, folder: usize) -> usize {
-        self.children(folder).map_or(0, |(_, count, _)| count)
+        let said = self.children(folder).map_or(0, |(_, count, _)| count);
+        said.min(self.bytes.len())
     }
 
     fn child(&self, folder: usize, index: usize) -> Option<usize> {
@@ -356,6 +358,22 @@ mod tests {
         }
         assert_eq!(read(b"<?xml version=\"1.0\"?>"), None);
         assert_eq!(read(&[0xFF; 64]), None);
+    }
+
+    #[test]
+    fn a_folder_that_says_more_than_it_can_have_has_an_end() {
+        let mut file = b"bplist00".to_vec();
+        file.extend([0xD1, 1, 2]);
+        file.extend(b"\x58Children");
+        file.extend([0xAF, 0x13]);
+        file.extend((1_u64 << 56).to_be_bytes());
+        let table = file.len() as u64;
+        file.extend([8, 11, 20]);
+        file.extend([0, 0, 0, 0, 0, 0, 1, 1]);
+        for number in [3, 0, table] {
+            file.extend(u64::to_be_bytes(number));
+        }
+        assert_eq!(read(&file).unwrap().pages, 0);
     }
 
     #[test]

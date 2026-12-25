@@ -16,6 +16,7 @@ use objc2::{DefinedClass, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::*;
 use objc2_foundation::*;
 
+use bruma_core::bookmarks::file::Imported;
 use bruma_core::bookmarks::import::files::{self, BROWSERS, Browser as Other, Source};
 use bruma_core::bookmarks::import::{self, Outcome, Place};
 
@@ -89,9 +90,15 @@ impl Browser {
         let kept = &self.bookmarks().kept;
         let mut shows_bar = false;
         let mut one = |source: &Source| match source.read(&env::temp_dir()) {
-            Ok(imported) if imported.bar.is_empty() && imported.other.is_empty() => Outcome::Empty,
+            Ok(Imported {
+                bar,
+                other,
+                skipped,
+                ..
+            }) if bar.is_empty() && other.is_empty() => Outcome::Empty { skipped },
             Ok(imported) => {
                 let (has_bar, is_cut) = (!imported.bar.is_empty(), imported.is_cut);
+                let skipped = imported.skipped;
                 let mut done = None;
                 kept.change(|tree| {
                     let put = import::put(imported, &source.label, is_alone, tree);
@@ -100,7 +107,11 @@ impl Browser {
                     put.added > 0
                 });
                 let put = done.expect("the change was made");
-                Outcome::Put { put, is_cut }
+                Outcome::Put {
+                    put,
+                    is_cut,
+                    skipped,
+                }
             }
             Err(unread) => Outcome::Unread(unread),
         };

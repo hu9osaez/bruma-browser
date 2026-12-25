@@ -232,8 +232,12 @@ pub enum Outcome {
     Put {
         put: Put,
         is_cut: bool,
+        /// How many have an address that is not a page.
+        skipped: usize,
     },
-    Empty,
+    Empty {
+        skipped: usize,
+    },
     Unread(Unread),
 }
 
@@ -261,8 +265,12 @@ pub fn report(all: &[(String, Outcome)]) -> String {
 
 fn line(name: &str, outcome: Outcome) -> String {
     let said = match outcome {
-        Outcome::Put { put, is_cut } => {
-            let new = match (put.added, put.repeated) {
+        Outcome::Put {
+            put,
+            is_cut,
+            skipped,
+        } => {
+            let new: String = match (put.added, put.repeated) {
                 (0, _) => "ya tenías todos sus marcadores".into(),
                 (1, 0) => "llegó 1 marcador".into(),
                 (added, 0) => format!("llegaron {added} marcadores"),
@@ -274,9 +282,15 @@ fn line(name: &str, outcome: Outcome) -> String {
             } else {
                 ""
             };
-            new + cut
+            let skipped = match skipped {
+                0 => String::new(),
+                1 => ". Uno quedó fuera porque su dirección no es una página".into(),
+                _ => format!(". {skipped} quedaron fuera porque sus direcciones no son páginas"),
+            };
+            new + cut + &skipped
         }
-        Outcome::Empty => "no tiene marcadores".into(),
+        Outcome::Empty { skipped: 0 } => "no tiene marcadores".into(),
+        Outcome::Empty { .. } => "ninguno de sus marcadores es una página".into(),
         Outcome::Unread(Unread::Closed) => "macOS no deja que Bruma los lea".into(),
         Outcome::Unread(Unread::Strange) => {
             "no se pudieron leer. Cierra ese navegador y vuelve a intentarlo".into()
@@ -424,6 +438,7 @@ mod tests {
                 repeated,
             },
             is_cut: false,
+            skipped: 0,
         };
         let said = |all: &[(&str, Outcome)]| {
             let all = all
@@ -437,7 +452,7 @@ mod tests {
                 "Chrome: llegaron 42 marcadores.\nConservan las carpetas que tenían.",
             ),
             (
-                vec![("Arc", done(3, 2, Place::Folder)), ("Edge", Outcome::Empty)],
+                vec![("Arc", done(3, 2, Place::Folder)), ("Edge", Outcome::Empty { skipped: 0 })],
                 "Arc: 3 nuevos y 2 que ya tenías.\nEdge: no tiene marcadores.\nEstán en la carpeta «Importado de Arc», dentro de «Otros marcadores».",
             ),
             (
@@ -450,6 +465,25 @@ mod tests {
                     ("Edge", done(2, 0, Place::Folder)),
                 ],
                 "Arc: llegó 1 marcador.\nEdge: llegaron 2 marcadores.\nCada navegador tiene su carpeta dentro de «Otros marcadores».",
+            ),
+            (
+                vec![("Arc", Outcome::Empty { skipped: 3 })],
+                "Arc: ninguno de sus marcadores es una página.",
+            ),
+            (
+                vec![(
+                    "Arc",
+                    Outcome::Put {
+                        put: Put {
+                            place: Place::Same,
+                            added: 1,
+                            repeated: 0,
+                        },
+                        is_cut: false,
+                        skipped: 2,
+                    },
+                )],
+                "Arc: llegó 1 marcador. 2 quedaron fuera porque sus direcciones no son páginas.\nConservan las carpetas que tenían.",
             ),
             (
                 vec![("Safari", Outcome::Unread(Unread::Closed))],
