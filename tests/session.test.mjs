@@ -87,9 +87,22 @@ test('Tabs that come back', { concurrency: 4 }, async t => {
       // Nor do empty tabs come back.
       await open(app, '/a'); await app.send('do new-tab'); await app.quit(); app = await start(); await shows(app, '[A]');
     }),
+    check('a password in an address or in a field never reaches the disk', async (start, profile) => {
+      const app = await start(at('/a')); await app.loaded(at('/a'));
+      const url = at('/b').replace('//', `//someone:${SECRET}@`); await app.send(`do go ${url}`); await until('b', async () => await strip(app) === '[B]'); await go(app, '/c');
+      await open(app, '/login'); await app.js(`const i = document.body.appendChild(document.createElement('input')); i.type = 'password'; i.focus(); document.execCommand('insertText', false, '${SECRET}2'); i.value`); await go(app, '/a');
+      await sleep(7500); assert.deepEqual(holding(profile, SECRET), []); await app.send('do select-tab 0'); await app.send('do back'); await until('b', async () => await strip(app) === '[B] A');
+      await app.quit(); assert.deepEqual(holding(profile, SECRET), []); assert.deepEqual(holding(profile, 'someone'), []);
+      const again = await start(); await shows(again, '[B] (A)');
+    }),
+    check('a second Bruma leaves the tabs to the first one', async start => {
+      let app = await start(at('/a')); await app.loaded(at('/a')); await open(app, '/b');
+      await assert.rejects(start(), /exited: 0/); assert.equal(await strip(app), 'A [B]');
+      await app.quit(); app = await start(); await shows(app, '(A) [B]');
+    }),
     check('a session that makes no sense opens an empty Bruma', async (start, profile) => {
       let app = await start(at('/a')); await app.loaded(at('/a')); await app.quit(); const file = path.join(profile, 'session.json'), whole = fs.readFileSync(file);
-      for (const broken of [whole.subarray(0, whole.length / 2), '', '{"tabs":[{}],"active":0}', '\0']) { fs.writeFileSync(file, broken); app = await start(); await shows(app, '[]'); await app.quit(); }
+      for (const broken of [whole.subarray(0, whole.length / 2), '', '{"tabs":[{}],"active":0}', '\0']) { fs.writeFileSync(file, broken); app = await start(); await shows(app, '[]'); assert.equal(fs.readFileSync(path.join(profile, 'session.broken'), 'utf8'), broken.toString()); await app.quit(); }
       // What WebKit kept is no use here, but the address still is.
       const cut = JSON.parse(whole); cut.tabs[0].state = cut.tabs[0].state.slice(0, 40); fs.writeFileSync(file, JSON.stringify(cut)); app = await start(); await app.loaded(at('/a')); await until('page', async () => await app.js('document.body.innerText') === 'a');
     }),

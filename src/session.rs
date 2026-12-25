@@ -1,7 +1,7 @@
 //! The file with the tabs of the last time that Bruma was open.
 
 use std::cell::RefCell;
-use std::fs::{self, OpenOptions};
+use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
@@ -10,8 +10,32 @@ use base64::prelude::{BASE64_STANDARD, Engine};
 use serde_json::{Value, json};
 
 const FILE: &str = "session.json";
+const BROKEN: &str = "session.broken";
 /// It is there from the start of a run until its first write.
 const STARTING: &str = "session.starting";
+
+/// Two runs would write over the tabs of each other. It lasts as long as the file is open, and ends with the process.
+/// `None` when another run has `folder`.
+pub fn claim(folder: &Path) -> Option<Claim> {
+    let open = || {
+        fs::create_dir_all(folder)?;
+        OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(folder.join("running"))
+    };
+    // Where nothing can be written there is nothing to lose.
+    let Ok(file) = open() else {
+        return Some(Claim(None));
+    };
+    match file.try_lock() {
+        Err(TryLockError::WouldBlock) => None,
+        _ => Some(Claim(Some(file))),
+    }
+}
+
+pub struct Claim(#[expect(dead_code, reason = "open, it holds the lock")] Option<File>);
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Saved {
@@ -51,11 +75,19 @@ impl Session {
         failed
     }
 
-    /// No tabs when there is no file or it makes no sense.
+    /// No tabs when there is no file. One that makes no sense gets another name, in case somebody can save something of it.
     pub fn read(&self) -> Saved {
-        let file = fs::read(self.folder.join(FILE)).ok();
-        file.and_then(|file| from_json(&serde_json::from_slice(&file).ok()?))
-            .unwrap_or_default()
+        let file = self.folder.join(FILE);
+        let Ok(text) = fs::read(&file) else {
+            return Saved::default();
+        };
+        let saved = serde_json::from_slice(&text).ok();
+        saved
+            .and_then(|saved| from_json(&saved))
+            .unwrap_or_else(|| {
+                let _ = fs::rename(file, self.folder.join(BROKEN));
+                Saved::default()
+            })
     }
 
     /// Changes the file in one step, and only when it would say something else.
@@ -69,7 +101,10 @@ impl Session {
         // Where somebody has been is nobody else's business.
         let mut options = OpenOptions::new();
         options.write(true).create(true).truncate(true).mode(0o600);
-        options.open(&new)?.write_all(text.as_bytes())?;
+        let mut file = options.open(&new)?;
+        file.write_all(text.as_bytes())?;
+        // Without it a power cut can leave the new name with nothing inside.
+        file.sync_all()?;
         fs::rename(new, self.folder.join(FILE))?;
         self.written.replace(text);
         let _ = fs::remove_file(self.folder.join(STARTING));
@@ -105,7 +140,8 @@ fn from_json(value: &Value) -> Option<Saved> {
     let tabs = value["tabs"].as_array()?.iter();
     let tabs: Vec<_> = tabs.map(tab).collect::<Option<_>>()?;
     let active = value["active"].as_u64()?.try_into().ok()?;
-    (active < tabs.len()).then_some(Saved { tabs, active })
+    // The last run may have closed every tab.
+    (active < tabs.len() || tabs.is_empty()).then_some(Saved { tabs, active })
 }
 
 #[cfg(test)]

@@ -4,7 +4,7 @@ use std::mem;
 use std::ptr::NonNull;
 
 use block2::RcBlock;
-use objc2::rc::Retained;
+use objc2::rc::{Retained, Weak};
 use objc2::runtime::AnyObject;
 use objc2::{AllocAnyThread, MainThreadOnly, Message};
 use objc2_app_kit::*;
@@ -13,13 +13,15 @@ use objc2_web_kit::*;
 
 use crate::browser::Browser;
 use crate::dialogs::{Question, site};
-use crate::downloads::{Leaving, State, is_web};
+use crate::downloads::{Answer, Leaving, State, is_web};
 
 /// What a page may download without asking.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Allowance {
     /// Whether somebody opened the page or did something in it after its last download.
     acted: bool,
+    /// Whether somebody ever did something in the page.
+    is_used: bool,
     more: More,
 }
 
@@ -45,6 +47,7 @@ impl Default for Allowance {
     fn default() -> Self {
         Self {
             acted: true,
+            is_used: false,
             more: More::NotAsked,
         }
     }
@@ -69,6 +72,7 @@ impl Allowance {
     /// Somebody did something in the page, so it may ask once more.
     fn act(&mut self) {
         self.acted = true;
+        self.is_used = true;
         if self.more == More::No {
             self.more = More::NotAsked;
         }
@@ -139,16 +143,30 @@ impl Browser {
             field: None,
         };
         let (this, asking) = (self.retain(), page.retain());
-        self.ask(page, question, move |answer| {
-            let yes = answer.is_some();
+        let answered = move |answer: Answer| {
+            let yes = answer == Answer::Yes;
             this.awake(&asking, |awake| awake.downloads.answer(yes));
-            this.downloads().answer(yes);
+            this.downloads().answer(&asking, answer);
+        };
+        if !self.can_ask(page) {
+            return answered(Answer::Nobody);
+        }
+        let sheet = self.show_alert(&self.new_alert(&question), move |button| {
+            answered(match button {
+                Some(0) => Answer::Yes,
+                Some(_) => Answer::No,
+                None => Answer::Nobody,
+            });
         });
+        self.page_sheet().replace(Weak::new(&sheet));
     }
 
     /// A tab that opened only for a file goes away, and the one that opened it comes back.
     fn close_if_never_used(&self, page: &WKWebView) {
-        let is_new = unsafe { page.backForwardList().currentItem() }.is_none();
+        let is_used = self.awake(page, |awake| awake.downloads.is_used);
+        // One that another page wrote has no history either.
+        let is_new =
+            is_used == Some(false) && unsafe { page.backForwardList().currentItem() }.is_none();
         let (tabs, front) = self.tabs();
         let mut pages = tabs.iter().map(|tab| tab.page().map(|page| &**page));
         let Some(index) = pages.position(|own| own == Some(page)) else {
@@ -160,7 +178,7 @@ impl Browser {
         if index == front && index > 0 {
             self.change_tabs(|tabs| tabs.select(index - 1));
         }
-        self.close_but_not_the_window(&tabs[index].web);
+        self.drop_tab(index);
     }
 
     /// From a menu of the page.
@@ -250,7 +268,7 @@ impl Browser {
         let question = Question {
             title: "No se puede guardar esta página".into(),
             detail: ns_string!(
-                "Es la respuesta a un formulario, y para descargarla habría que enviarlo otra vez. Si es un PDF, usa el botón de descargar que aparece al mover el puntero sobre él."
+                "No tiene una dirección para volver a pedirla sin enviar un formulario otra vez. Si es un PDF, usa el botón de descargar que aparece al mover el puntero sobre él."
             ),
             accept: "Aceptar",
             can_refuse: false,
@@ -286,6 +304,10 @@ impl Browser {
 
     /// For what ends Bruma with its window. It waits when somebody has to answer first.
     pub fn close_when_allowed(&self, close: fn(&Browser)) {
+        // macOS does not let an app end while it prints or asks for a file, and Bruma would go on without its window.
+        if self.window().attachedSheet().is_some() {
+            return NSBeep();
+        }
         let reply = self.ask_before_leaving(move |this, yes| {
             if yes {
                 close(this);
@@ -308,16 +330,18 @@ impl Browser {
         answered: impl Fn(&Browser, bool) + 'static,
     ) -> NSApplicationTerminateReply {
         let leaving = self.downloads().leaving();
-        let running = self.downloads().running();
+        let (running, stopped) = (self.downloads().running(), self.downloads().unfinished());
         match leaving.get() {
             Leaving::Asking => return NSApplicationTerminateReply::TerminateCancel,
-            Leaving::No if running > 0 => leaving.set(Leaving::Asking),
+            Leaving::No if running + stopped > 0 => leaving.set(Leaving::Asking),
             _ => return NSApplicationTerminateReply::TerminateNow,
         }
         let question = Question {
-            title: match running {
-                1 => "Hay una descarga en curso. ¿Salir igual?".into(),
-                n => format!("Hay {n} descargas en curso. ¿Salir igual?"),
+            title: match (running, stopped) {
+                (0, 1) => "Hay una descarga sin terminar. ¿Salir igual?".into(),
+                (0, n) => format!("Hay {n} descargas sin terminar. ¿Salir igual?"),
+                (1, _) => "Hay una descarga en curso. ¿Salir igual?".into(),
+                (n, _) => format!("Hay {n} descargas en curso. ¿Salir igual?"),
             },
             detail: ns_string!("Si sales ahora, lo que falta no se descarga."),
             accept: "Salir",

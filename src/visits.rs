@@ -18,6 +18,7 @@ use objc2_web_kit::{WKBackForwardListItem, WKWebView};
 use crate::address::Address;
 use crate::browser::Browser;
 use crate::command::{Command, Span};
+use crate::dialogs::Question;
 use crate::history::{self, History};
 use crate::history_window::HistoryWindow;
 use crate::menu;
@@ -153,18 +154,34 @@ impl Browser {
             }
             Span::All => i64::MIN,
         };
-        self.visits().history.forget_since(start);
+        let is_deleted = self.visits().history.forget_since(start);
         self.forget_closed(|_| true);
-        self.history_changed();
+        self.history_deleted(is_deleted);
     }
 
     pub fn forget_pages(&self, addresses: &[String]) {
-        self.visits().history.forget_pages(addresses);
+        let is_deleted = self.visits().history.forget_pages(addresses);
         self.forget_closed(|tab| {
             let address = tab.url.as_deref().and_then(address_of);
             address.is_some_and(|address| addresses.contains(&address))
         });
+        self.history_deleted(is_deleted);
+    }
+
+    fn history_deleted(&self, is_deleted: bool) {
         self.history_changed();
+        if !is_deleted {
+            let question = Question {
+                title: "No se pudo borrar el historial".into(),
+                detail: ns_string!(
+                    "Puede que el disco esté lleno. Libera espacio y vuelve a intentarlo."
+                ),
+                accept: "Aceptar",
+                can_refuse: false,
+                field: None,
+            };
+            self.show_sheet(question, |_| ());
+        }
     }
 
     fn history_changed(&self) {
@@ -179,7 +196,7 @@ impl Browser {
         let alert = NSAlert::new(mtm);
         alert.setMessageText(ns_string!("¿Qué parte del historial quieres borrar?"));
         alert.setInformativeText(ns_string!(
-            "Las páginas se borran de este Mac y no se pueden recuperar. Las cookies y los demás datos de los sitios se quedan."
+            "Las páginas se borran de este Mac y no se pueden recuperar. Se quedan las cookies, los demás datos de los sitios y las pestañas abiertas con sus páginas anteriores."
         ));
         alert.addButtonWithTitle(ns_string!("Borrar"));
         let cancel = alert.addButtonWithTitle(ns_string!("Cancelar"));
@@ -192,9 +209,9 @@ impl Browser {
         choice.setFrameSize(NSSize::new(230.0, 26.0));
         alert.setAccessoryView(Some(&choice));
         let this = self.retain();
-        self.show_alert(&alert, move |accepted| {
+        self.show_alert(&alert, move |button| {
             let span = SPANS.get(choice.indexOfSelectedItem() as usize);
-            if let Some((_, span)) = span.filter(|_| accepted) {
+            if let Some((_, span)) = span.filter(|_| button == Some(0)) {
                 this.run_from_window(Command::ClearHistory(*span));
             }
         });

@@ -119,7 +119,7 @@ test('The history', { concurrency: 4 }, async t => {
     check('deleting from the menu asks first, and says what stays', async start => {
       const app = await start(at('/a')); await app.loaded(at('/a')); await keeps(app, '/a «A» 1');
       for (const [answer, left] of [['Cancelar', ['/a «A» 1']], ['Borrar', []]]) {
-        await app.send('do ask-to-clear-history'); assert.match((await until('question', async () => (await app.state()).dialog)).detail, /cookies.* se quedan/); await app.send(`answer ${answer}`); await until('answered', async () => !(await app.state()).dialog); await keeps(app, ...left);
+        await app.send('do ask-to-clear-history'); assert.match((await until('question', async () => (await app.state()).dialog)).detail, /Se quedan las cookies.*las pestañas abiertas/); await app.send(`answer ${answer}`); await until('answered', async () => !(await app.state()).dialog); await keeps(app, ...left);
       }
     }),
     check('a run without a profile leaves nothing and finds nothing', async start => {

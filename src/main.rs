@@ -38,7 +38,8 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use objc2::MainThreadMarker;
-use objc2_app_kit::NSApplication;
+use objc2_app_kit::{NSApplication, NSApplicationActivationOptions, NSRunningApplication};
+use objc2_foundation::ns_string;
 
 use address::Address;
 use automation::Config;
@@ -74,6 +75,12 @@ fn main() -> ExitCode {
         .iter()
         .filter_map(|text| Address::from_typed(text));
 
+    let claim = browser::profile(config.as_ref()).map(|folder| session::claim(&folder));
+    if matches!(claim, Some(None)) {
+        show_the_other_run();
+        return ExitCode::SUCCESS;
+    }
+
     let app = NSApplication::sharedApplication(mtm);
     let automated = config.is_some();
     let browser = Browser::open(&app, addresses, config);
@@ -82,4 +89,15 @@ fn main() -> ExitCode {
     }
     app.run();
     ExitCode::SUCCESS
+}
+
+/// The one that already has the tabs of the person.
+fn show_the_other_run() {
+    let own = std::process::id() as i32;
+    let all = NSRunningApplication::runningApplicationsWithBundleIdentifier(ns_string!(
+        "app.bruma.Bruma"
+    ));
+    if let Some(other) = all.iter().find(|app| app.processIdentifier() != own) {
+        other.activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows);
+    }
 }

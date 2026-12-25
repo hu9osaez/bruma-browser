@@ -51,13 +51,13 @@ impl Browser {
             alert.window().setInitialFirstResponder(Some(&field));
             field
         });
-        self.show_alert(&alert, move |accepted| {
+        self.show_alert(&alert, move |button| {
             let text = || {
                 field
                     .as_ref()
                     .map_or_else(NSString::new, |f| f.stringValue())
             };
-            answer(accepted.then(text));
+            answer((button == Some(0)).then(text));
         })
     }
 
@@ -75,16 +75,21 @@ impl Browser {
         alert
     }
 
+    /// `done` gets the position of the button, or `None` when the alert goes away without one.
     pub fn show_alert(
         &self,
         alert: &Retained<NSAlert>,
-        done: impl Fn(bool) + 'static,
+        done: impl Fn(Option<usize>) + 'static,
     ) -> Retained<NSWindow> {
         let (this, shown) = (self.retain(), alert.clone());
         let done = RcBlock::new(move |response| {
             this.alerts().borrow_mut().retain(|alert| *alert != shown);
-            done(response == NSAlertFirstButtonReturn);
+            done(usize::try_from(response - NSAlertFirstButtonReturn).ok());
         });
+        // A page could keep Bruma open with a question.
+        alert
+            .window()
+            .setPreventsApplicationTerminationWhenModal(false);
         self.alerts().borrow_mut().push(alert.clone());
         alert.beginSheetModalForWindow_completionHandler(&self.window_in_use(), Some(&done));
         alert.window()

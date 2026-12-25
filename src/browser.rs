@@ -207,6 +207,7 @@ define_class!(
 
         #[unsafe(method(applicationShouldTerminate:))]
         fn should_terminate(&self, app: &NSApplication) -> NSApplicationTerminateReply {
+            self.dismiss_sheet();
             let app = app.retain();
             self.ask_before_leaving(move |_, yes| app.replyToApplicationShouldTerminate(yes))
         }
@@ -318,9 +319,11 @@ define_class!(
 
         #[unsafe(method(webView:didCommitNavigation:))]
         fn page_arrived(&self, page: &WKWebView, navigation: Option<&WKNavigation>) {
-            let written_by_another = tab::is_written_by_another(unsafe { page.URL() }.as_deref());
+            let url = unsafe { page.URL() };
+            let written_by_another = tab::is_written_by_another(url.as_deref());
+            let has_password = tab::has_password(url.as_deref());
             self.awake(page, |awake| {
-                awake.form_in_history |= mem::take(&mut awake.form_on_its_way);
+                awake.secret_in_history |= mem::take(&mut awake.form_on_its_way) || has_password;
                 let can_return = !awake.sending_form && !written_by_another;
                 awake.downloads.leave();
                 let failure = awake.failure.take();
@@ -467,10 +470,7 @@ impl Browser {
             use_proxy(&store, config.as_ref());
             Extensions::new(folder, &web, &configuration, &store, ephemeral)
         });
-        let profile = match &config {
-            Some(config) => config.profile.clone(),
-            None => Some(support_folder()),
-        };
+        let profile = profile(config.as_ref());
         let policy = config.as_ref().and_then(|config| config.memory);
         let downloads = match &config {
             Some(_) => profile.as_ref().map(|profile| profile.join("Downloads")),
@@ -557,7 +557,6 @@ impl Browser {
         let iv = self.ivars();
         iv.web.connect(self);
         iv.downloads.connect(self);
-        app.setDelegate(Some(ProtocolObject::from_ref(self)));
         menu::install(app, self);
         app.setDelegate(Some(ProtocolObject::from_ref(self)));
         self.show_visits_in_menu(app);
@@ -704,7 +703,7 @@ impl Browser {
         asleep.restore(&page);
         self.adopt(&page);
         let mut awake = Awake::new(page.clone(), extension);
-        awake.form_in_history = asleep.form_in_history;
+        awake.secret_in_history = asleep.secret_in_history;
         awake.visit = Visit::before(&asleep);
         self.change_tabs(|tabs| tabs.pages_mut()[index].state = State::Awake(awake));
         page
@@ -920,6 +919,16 @@ impl Browser {
         Ok(())
     }
 
+    /// For a tab that nobody would want back.
+    pub fn drop_tab(&self, index: usize) {
+        if let Some(Closed::Page(tab)) = self.change_tabs(|tabs| tabs.close(index))
+            && let State::Awake(awake) = &tab.state
+        {
+            self.retire(&awake.page);
+        }
+        self.sync();
+    }
+
     /// For what an extension closes: the last tab would take the browser with it.
     pub fn close_but_not_the_window(&self, web: &WebTab) {
         if self.tabs().0.len() == 1 {
@@ -1105,7 +1114,7 @@ impl Browser {
                     awake.form_on_its_way |= sending_form;
                 });
             } else if in_main_frame == Some(false) && sending_form {
-                self.awake(page, |awake| awake.form_in_history = true);
+                self.awake(page, |awake| awake.secret_in_history = true);
             }
             return WKNavigationActionPolicy::Allow;
         }
@@ -1429,6 +1438,11 @@ fn use_proxy(store: &WKWebsiteDataStore, config: Option<&Config>) {
 }
 
 /// Where the app keeps what is not a setting.
+/// Where what a run leaves for the next one is. `None` for one that leaves nothing.
+pub fn profile(config: Option<&Config>) -> Option<PathBuf> {
+    config.map_or_else(|| Some(support_folder()), |config| config.profile.clone())
+}
+
 fn support_folder() -> PathBuf {
     let support = user_folder(NSSearchPathDirectory::ApplicationSupportDirectory)
         .expect("a user has an Application Support folder");

@@ -12,6 +12,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use objc2_foundation::{NSString, NSStringCompareOptions};
 use rusqlite::{Connection, ErrorCode, Row, ToSql, params, params_from_iter};
 
+use crate::address::without_password;
+
 const FILE: &str = "history.db";
 /// Where a file that cannot be read goes, in case somebody can save something of it.
 const BROKEN: &str = "history.broken";
@@ -229,11 +231,11 @@ impl History {
     }
 
     /// Deletes the pages whose last visit is not before `start`, so that nothing on the disk has them.
-    pub fn forget_since(&self, start: i64) {
-        self.forget(|db| db.execute("DELETE FROM page WHERE last >= ?", [start]));
+    pub fn forget_since(&self, start: i64) -> bool {
+        self.forget(|db| db.execute("DELETE FROM page WHERE last >= ?", [start]))
     }
 
-    pub fn forget_pages(&self, addresses: &[String]) {
+    pub fn forget_pages(&self, addresses: &[String]) -> bool {
         self.forget(|db| {
             let all = db.unchecked_transaction()?;
             for address in addresses {
@@ -241,18 +243,22 @@ impl History {
             }
             all.commit()?;
             Ok(addresses.len())
-        });
+        })
     }
 
-    fn forget(&self, delete: impl FnOnce(&Connection) -> rusqlite::Result<usize>) {
-        // Nobody can look inside of it to delete only a part.
+    /// Returns whether nothing of it is on the disk any more.
+    fn forget(&self, delete: impl FnOnce(&Connection) -> rusqlite::Result<usize>) -> bool {
+        let is_deleted = self.with(|db| {
+            delete(db)?;
+            empty_log(db)?;
+            // Without its file, the history of the other times is still there.
+            Ok(self.folder.is_none() || db.path().is_some_and(|path| !path.is_empty()))
+        });
+        // Nobody can look inside of it to delete only a part. A file that turns out to be broken goes there too.
         if let Some(folder) = &self.folder {
             let _ = fs::remove_file(folder.join(BROKEN));
         }
-        self.with(|db| {
-            delete(db)?;
-            empty_log(db)
-        });
+        is_deleted
     }
 }
 
@@ -326,14 +332,9 @@ pub fn an_hour_before(time: i64) -> i64 {
 
 /// How the history writes an address, without the user and the password that it may have. `None` for what is not of the web.
 pub fn address_to_keep(url: &str) -> Option<String> {
-    let (scheme, rest) = url.split_once("://")?;
-    if !["http", "https"].contains(&scheme) || url.len() > LONGEST_ADDRESS {
-        return None;
-    }
-    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
-    let (authority, path) = rest.split_at(end);
-    let host = authority.rsplit('@').next().unwrap_or_default();
-    Some(format!("{scheme}://{host}{path}"))
+    let (scheme, _) = url.split_once("://")?;
+    let is_kept = ["http", "https"].contains(&scheme) && url.len() <= LONGEST_ADDRESS;
+    is_kept.then(|| without_password(url))
 }
 
 /// The host of an address of the history, with its port and without `www.`.

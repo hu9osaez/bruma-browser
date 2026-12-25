@@ -79,8 +79,8 @@ impl Browser {
         let alert = self.new_alert(&question);
         alert.setAccessoryView(Some(&fields));
         alert.window().setInitialFirstResponder(Some(&user));
-        let sheet = self.show_alert(&alert, move |accepted| {
-            reply(accepted.then(|| {
+        let sheet = self.show_alert(&alert, move |button| {
+            reply((button == Some(0)).then(|| {
                 NSURLCredential::credentialWithUser_password_persistence(
                     &user.stringValue(),
                     &password.stringValue(),

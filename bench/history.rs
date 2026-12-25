@@ -3,6 +3,8 @@
 
 #![allow(dead_code)]
 
+#[path = "../src/address.rs"]
+mod address;
 #[path = "../src/history.rs"]
 mod history;
 

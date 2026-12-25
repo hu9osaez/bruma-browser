@@ -19,10 +19,12 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_clas
 use objc2_foundation::*;
 use objc2_web_kit::*;
 
+use crate::address::without_password;
 use crate::browser::Browser;
 use crate::file_name::{self, UNFINISHED};
 
 const NOT_THERE: &str = "no such download";
+const NOT_ASKED_FOR: &str = "La página la empezó sin que hicieras nada";
 const CANNOT_SAVE: &str = "No se pudo guardar el archivo";
 
 #[derive(Clone)]
@@ -70,6 +72,15 @@ pub struct Destination {
     response: Retained<NSURLResponse>,
     name: String,
     answer: RcBlock<dyn Fn(*mut NSURL)>,
+}
+
+/// To whether a page can download more.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Answer {
+    Yes,
+    No,
+    /// The question could not be made, or went away.
+    Nobody,
 }
 
 /// Whether Bruma can end, which it only asks with something running.
@@ -171,6 +182,13 @@ impl Downloads {
 
     pub fn running(&self) -> usize {
         self.all().iter().filter(|one| one.is_running()).count()
+    }
+
+    /// How many stopped on their own and could go on, which they cannot in another run.
+    pub fn unfinished(&self) -> usize {
+        let can_go_on =
+            |one: &&Download| matches!(one.state, State::Stopped(Reason::Failed(_), Some(_)));
+        self.all().iter().filter(can_go_on).count()
     }
 
     pub fn find(&self, id: usize) -> Result<Download, &'static str> {
@@ -338,6 +356,9 @@ impl Downloads {
 
     fn stop(&self, id: usize, reason: Reason, resume: Option<&NSData>) {
         let Ok(one) = self.find(id) else { return };
+        if let State::Asking(_, Some(destination)) = &one.state {
+            destination.answer.call((std::ptr::null_mut(),));
+        }
         let mut resume = resume.map(Message::retain);
         if let Some(path) = &one.path {
             let file = unfinished(path);
@@ -411,10 +432,27 @@ impl Downloads {
         self.changed();
     }
 
-    /// For the ones that a page started and that wait for an answer.
-    pub fn answer(&self, yes: bool) {
-        let is_asking = |one: &Download| matches!(one.state, State::Asking(..));
-        if !yes {
+    /// For the ones that `page` started and that wait for an answer.
+    pub fn answer(&self, page: &WKWebView, answer: Answer) {
+        let is_asking = |one: &Download| match &one.state {
+            State::Asking(download, _) => {
+                // SAFETY: a plain getter.
+                let own = unsafe { download.webView() };
+                own.is_none_or(|own| std::ptr::eq(&*own, page))
+            }
+            _ => false,
+        };
+        if answer == Answer::Nobody {
+            let list = self.ivars().list.borrow().clone();
+            for one in list.iter().filter(|one| is_asking(one)) {
+                if let State::Asking(download, None) = &one.state {
+                    unsafe { download.cancel(None) };
+                }
+                self.stop(one.id, Reason::Failed(NOT_ASKED_FOR.into()), None);
+            }
+            return;
+        }
+        if answer == Answer::No {
             for one in self.remove(is_asking) {
                 let State::Asking(download, destination) = one.state else {
                     continue;
@@ -513,7 +551,8 @@ impl Download {
             .checked_sub(start.from)
             .filter(|new| *new > 0)?;
         let left = (self.total()? - self.received()) as f64;
-        Some(start.at.elapsed().mul_f64(left / new as f64))
+        // A server can promise more than anybody could wait for.
+        Duration::try_from_secs_f64(start.at.elapsed().as_secs_f64() * left / new as f64).ok()
     }
 
     /// The address of the file, when it has one on the web.
@@ -545,7 +584,10 @@ impl Download {
         }
         let page = self.page.clone().filter(|url| is_web(url));
         let from = [self.url(), page].into_iter().flatten();
-        let from: Vec<_> = from.filter_map(|url| url.absoluteString()).collect();
+        let from = from.filter_map(|url| url.absoluteString());
+        let from: Vec<_> = from
+            .map(|url| NSString::from_str(&without_password(&url.to_string())))
+            .collect();
         write_origin(file, &NSArray::from_retained_slice(&from));
     }
 }

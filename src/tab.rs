@@ -7,6 +7,7 @@ use objc2::runtime::AnyObject;
 use objc2_foundation::*;
 use objc2_web_kit::{WKFrameInfo, WKNavigation, WKWebView};
 
+use crate::address::without_password;
 use crate::downloading::Allowance;
 use crate::package::Id;
 use crate::session::SavedTab;
@@ -42,8 +43,8 @@ pub struct Awake {
     pub sending_form: bool,
     /// Whether a form is being sent and its answer did not arrive yet.
     pub form_on_its_way: bool,
-    /// Whether the history may have what somebody sent in a form, like a password.
-    pub form_in_history: bool,
+    /// Whether the history may have a password, or something else that somebody sent in a form.
+    pub secret_in_history: bool,
     /// `None` until the first one loads, and after a crash.
     pub document: Option<Document>,
     /// The load of an error page that did not arrive yet.
@@ -71,7 +72,7 @@ pub struct Asleep {
     /// History, scroll and simple fields, as WebKit keeps them.
     state: Option<Retained<AnyObject>>,
     /// The same as in `Awake`.
-    pub form_in_history: bool,
+    pub secret_in_history: bool,
     /// Whether something was already seen in the tab. Then what comes back in it is not a visit.
     pub was_visited: bool,
 }
@@ -84,7 +85,7 @@ impl Awake {
             used: Instant::now(),
             sending_form: false,
             form_on_its_way: false,
-            form_in_history: false,
+            secret_in_history: false,
             document: None,
             failure: None,
             visit: Visit::None,
@@ -161,7 +162,7 @@ impl Asleep {
                 title: title(page),
                 zoom: page.pageZoom(),
                 state: page.interactionState(),
-                form_in_history: awake.form_in_history || awake.form_on_its_way,
+                secret_in_history: awake.secret_in_history || awake.form_on_its_way,
                 was_visited: awake.document.is_some(),
             }
         }
@@ -174,7 +175,7 @@ impl Asleep {
             title: Retained::default(),
             zoom: 1.0,
             state: None,
-            form_in_history: false,
+            secret_in_history: false,
             was_visited: false,
         }
     }
@@ -192,10 +193,10 @@ impl Asleep {
 
     /// `None` for a tab that no address brings back.
     pub fn to_saved(&self) -> Option<SavedTab> {
-        // A sent form is in the history in clear text.
-        let state = self.state.as_ref().filter(|_| !self.form_in_history);
+        // All of it is there in clear text.
+        let state = self.state.as_ref().filter(|_| !self.secret_in_history);
         self.has_address().then(|| SavedTab {
-            url: text(self.url.as_deref()).to_string(),
+            url: without_password(&text(self.url.as_deref()).to_string()),
             title: self.title.to_string(),
             zoom: self.zoom,
             state: state
@@ -247,6 +248,10 @@ pub fn is_written_by_another(url: Option<&NSURL>) -> bool {
 
 fn text(url: Option<&NSURL>) -> Retained<NSString> {
     url.and_then(|url| url.absoluteString()).unwrap_or_default()
+}
+
+pub fn has_password(url: Option<&NSURL>) -> bool {
+    url.is_some_and(|url| url.user().is_some() || url.password().is_some())
 }
 
 /// A page that is coming back has no title yet, but its history does.

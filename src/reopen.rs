@@ -92,8 +92,11 @@ impl Browser {
             let tabs: Vec<_> = tabs.collect();
             let first = self.front_tab();
             self.change_tabs(|all| all.put_before(tabs));
-            // Somebody may have used the empty tab while the extensions started.
-            let is_empty = |tab: Tab| tab.url().is_empty();
+            // Somebody may have used the empty tab, or be typing where to go, while the extensions started.
+            let is_typing = self
+                .address_editor()
+                .is_some_and(|editor| editor.string().length() > 0);
+            let is_empty = |tab: Tab| tab.url().is_empty() && !is_typing;
             let has_front = !failed || !urls.is_empty();
             if has_front && self.tab(&first).is_some_and(is_empty) {
                 self.change_tabs(|all| all.select(active));

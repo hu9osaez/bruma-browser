@@ -107,6 +107,9 @@ test('Bruma', { concurrency: 4 }, async t => {
       await app.send('do reload'); await asked(/no es segura/); await app.send('fill ana good'); await app.send('answer Entrar');
       await until('the page', async () => (await active(app)).title === 'In'); await app.send('do reload'); await app.loaded(at('/locked')); assert.equal((await active(app)).title, 'In');
     }),
+    check('a question of a page does not keep Bruma open', '/a', async app => {
+      await app.js('setTimeout(() => confirm("stay?")); 0'); await until('question', async () => (await app.state()).dialog); await app.quit(); assert.equal(await app.exited, 0);
+    }),
     check('an image from another site cannot ask for a password', '/borrower', async app => {
       await until('no image', async () => (await active(app)).title === 'No image'); assert.equal((await app.state()).dialog, null);
     }),
@@ -117,6 +120,10 @@ test('Bruma', { concurrency: 4 }, async t => {
         const before = (await active(app)).title; await app.js(`ask(${who}); 0`); await covered(true); await sleep(200); assert.equal((await active(app)).title, before);
         await app.send('close-sheet'); await until(title, async () => (await active(app)).title === title); await covered(false);
       }
+    }),
+    check('the last tab does not close while it prints', '/a', async app => {
+      await app.send('do print'); await until('print panel', async () => (await app.state()).covered); await app.send('do close-tab'); assert.equal((await app.state()).covered, true);
+      await app.send('close-sheet'); await until('no panel', async () => !(await app.state()).covered); await app.send('do close-tab').catch(() => {}); assert.equal(await app.exited, 0);
     }),
     check('sites see Safari', '/a', async app => assert.match(await app.js('navigator.userAgent'), /Version\/\d+[\d.]* Safari\/[\d.]+$/)),
   ]);
