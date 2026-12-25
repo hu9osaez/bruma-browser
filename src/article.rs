@@ -292,7 +292,7 @@ mod tests {
             ["h1", {}, "Uno & dos"],
             ["p", {}, "Un ", ["a", { "href": "https://a.test/?a=1&b=2" }, "enlace"], ["br", {}]],
             ["ol", { "start": "3" }, ["li", { "id": "nota" }, "tres"]],
-            ["img", { "src": "https://a.test/a.png", "alt": "\"yo\"", "width": "20" }],
+            ["img", { "alt": "\"yo\"", "src": "https://a.test/a.png", "width": "20" }],
         ]);
         assert_eq!(
             body(nodes),
