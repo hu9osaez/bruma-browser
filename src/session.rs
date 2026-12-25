@@ -1,7 +1,8 @@
 //! The file with the tabs of the last time that Bruma was open.
 
-use std::cell::RefCell;
+use std::cell::Cell;
 use std::fs::{self, File, OpenOptions, TryLockError};
+use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -60,15 +61,15 @@ pub struct SavedTab {
 
 pub struct Session {
     folder: PathBuf,
-    /// What the file holds, once this run wrote it.
-    written: RefCell<String>,
+    /// A hash of what the file holds, once this run wrote it. The text can be long, and nobody reads it here.
+    written: Cell<Option<u64>>,
 }
 
 impl Session {
     pub fn new(folder: &Path) -> Self {
         Self {
             folder: folder.into(),
-            written: RefCell::default(),
+            written: Cell::default(),
         }
     }
 
@@ -89,11 +90,12 @@ impl Session {
     /// Changes the file in one step, and only when it would say something else.
     pub fn write(&self, saved: &Saved) -> io::Result<()> {
         let text = to_json(saved).to_string();
-        if *self.written.borrow() == text {
+        let hash = BuildHasherDefault::<DefaultHasher>::default().hash_one(&text);
+        if self.written.get() == Some(hash) {
             return Ok(());
         }
         disk::replace(&self.folder.join(FILE), &text)?;
-        self.written.replace(text);
+        self.written.set(Some(hash));
         let _ = fs::remove_file(self.folder.join(STARTING));
         Ok(())
     }
