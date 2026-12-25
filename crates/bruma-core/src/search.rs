@@ -48,14 +48,18 @@ impl Engine {
 
     /// The address with what it finds.
     pub fn results(self, text: &str) -> String {
-        let page = match self {
+        self.results_page().to_owned() + &percent_encode(text)
+    }
+
+    /// How the address of everything that it finds starts.
+    pub fn results_page(self) -> &'static str {
+        match self {
             Self::Google => "https://www.google.com/search?q=",
             Self::DuckDuckGo => "https://duckduckgo.com/?q=",
             Self::Bing => "https://www.bing.com/search?q=",
             Self::Brave => "https://search.brave.com/search?q=",
             Self::Ecosia => "https://www.ecosia.org/search?q=",
-        };
-        page.to_owned() + &percent_encode(text)
+        }
     }
 }
 

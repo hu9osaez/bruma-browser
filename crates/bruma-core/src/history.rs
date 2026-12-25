@@ -14,6 +14,7 @@ use rusqlite::{Connection, ErrorCode, Row, ToSql, params, params_from_iter};
 
 use crate::address::without_password;
 use crate::lasting::Lasting;
+use crate::search::Engine;
 
 const FILE: &str = "history.db";
 /// Where a file that cannot be read goes, in case somebody can save something of it.
@@ -46,7 +47,11 @@ const SETUP: &str = "
     );
     CREATE INDEX IF NOT EXISTS page_last ON page (last);
     CREATE INDEX IF NOT EXISTS page_site ON page (site, visits, last);
+    CREATE TABLE IF NOT EXISTS icon (site TEXT PRIMARY KEY, picture BLOB NOT NULL) WITHOUT ROWID;
 ";
+
+/// The icon of a site tells that somebody was there, so it goes with the last page of the site.
+const FORGET_ICONS: &str = "DELETE FROM icon WHERE site NOT IN (SELECT site FROM page)";
 
 /// How much somebody uses a page: its visits, or half of them after a week and a third after two.
 const WORTH: &str = "visits / (1.0 + max(0, ?1 - last) / 604800000.0)";
@@ -65,6 +70,14 @@ pub struct Visited {
     pub visits: i64,
     /// Of the last visit, in milliseconds since 1970.
     pub last: i64,
+}
+
+/// A site, and the page of it to go to: its first one when somebody was there, or the one that they use the most.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Used {
+    pub site: String,
+    pub address: String,
+    pub title: String,
 }
 
 /// The end of what somebody started to type.
@@ -104,7 +117,11 @@ impl History {
         };
         this.with(|db| {
             let old = db.execute("DELETE FROM page WHERE last < ?", [now - YEAR])?;
-            if old > 0 { empty_log(db) } else { Ok(()) }
+            if old == 0 {
+                return Ok(());
+            }
+            db.execute(FORGET_ICONS, [])?;
+            empty_log(db)
         });
         this
     }
@@ -232,6 +249,79 @@ impl History {
         })
     }
 
+    /// The sites that somebody uses the most. To look for something is not to visit the engine.
+    pub fn most_used(&self, limit: usize, now: i64) -> Vec<Used> {
+        let quoted = |text: &str| format!("'{text}'");
+        let sites = Engine::ALL.map(|engine| quoted(site(engine.results_page())));
+        let searches = Engine::ALL
+            .map(|engine| format!("instr(address, {}) = 1", quoted(engine.results_page())));
+        // The site goes first because it is in the index: almost no row has to be read.
+        let is_place = format!(
+            "NOT (site IN ({}) AND ({}))",
+            sites.join(", "),
+            searches.join(" OR ")
+        );
+        let best = format!(
+            "SELECT site FROM page WHERE {is_place}
+             GROUP BY site ORDER BY sum({WORTH}) DESC, max(last) DESC LIMIT ?2"
+        );
+        let page = format!(
+            "SELECT site, address, title FROM page WHERE site = ?2 AND {is_place}
+             ORDER BY address IN ('https://' || site || '/', 'https://www.' || site || '/',
+                                  'http://' || site || '/', 'http://www.' || site || '/') DESC,
+             {WORTH} DESC LIMIT 1"
+        );
+        self.with(|db| {
+            let sites: Vec<String> = db
+                .prepare(&best)?
+                .query_map(params![now, limit as i64], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            let mut page = db.prepare(&page)?;
+            let pages = sites.iter().map(|site| {
+                page.query_row(params![now, site], |row| {
+                    Ok(Used {
+                        site: row.get(0)?,
+                        address: row.get(1)?,
+                        title: row.get(2)?,
+                    })
+                })
+            });
+            pages.collect()
+        })
+    }
+
+    /// Keeps the picture of the icon of a site, for when none of its pages is open. Only of one that is in the history:
+    /// returns false for any other.
+    pub fn keep_icon(&self, site: &Lasting<String>, picture: &[u8]) -> bool {
+        self.with(|db| {
+            db.execute(
+                "INSERT INTO icon (site, picture) SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM page WHERE site = ?1)
+                 ON CONFLICT (site) DO UPDATE SET picture = excluded.picture WHERE picture <> excluded.picture",
+                params![site.as_str(), picture],
+            )?;
+            db.query_row("SELECT EXISTS (SELECT 1 FROM icon WHERE site = ?)", [site.as_str()], |row| row.get(0))
+        })
+    }
+
+    /// The same for a site that the person fixed, visited or not. `picture` comes from `icon`.
+    pub fn put_icon(&self, site: &str, picture: &[u8]) {
+        self.with(|db| {
+            db.execute(
+                "INSERT OR REPLACE INTO icon (site, picture) VALUES (?, ?)",
+                params![site, picture],
+            )
+        });
+    }
+
+    pub fn icon(&self, site: &str) -> Option<Vec<u8>> {
+        self.with(|db| {
+            db.prepare("SELECT picture FROM icon WHERE site = ?")?
+                .query_map([site], |row| row.get(0))?
+                .next()
+                .transpose()
+        })
+    }
+
     /// Deletes the pages whose last visit is not before `start`, so that nothing on the disk has them.
     pub fn forget_since(&self, start: i64) -> bool {
         self.forget(|db| db.execute("DELETE FROM page WHERE last >= ?", [start]))
@@ -252,6 +342,7 @@ impl History {
     fn forget(&self, delete: impl FnOnce(&Connection) -> rusqlite::Result<usize>) -> bool {
         let is_deleted = self.with(|db| {
             delete(db)?;
+            db.execute(FORGET_ICONS, [])?;
             empty_log(db)?;
             // Without its file, the history of the other times is still there.
             Ok(self.folder.is_none() || db.path().is_some_and(|path| !path.is_empty()))
@@ -684,5 +775,53 @@ mod tests {
     fn a_site_is_what_people_call_it() {
         assert_eq!(site("https://www.a.test/x"), "a.test");
         assert_eq!(site("http://localhost:3000?x"), "localhost:3000");
+    }
+
+    #[test]
+    fn offers_each_site_once_by_how_much_it_is_used() {
+        let history = History::open(None, NOW);
+        let visit = |address: &str, times: usize, days: i64| {
+            for _ in 0..times {
+                history.visit(&kept(address), address, NOW - days * 24 * HOUR);
+            }
+        };
+        visit("https://www.news.test/story", 5, 0);
+        visit("https://www.news.test/", 1, 0);
+        visit("https://app.test/board", 4, 0);
+        visit("https://app.test/other", 1, 0);
+        visit("https://old.test/", 9, 300);
+        visit("https://www.google.com/search?q=a", 50, 0);
+        visit("https://www.google.com/maps", 1, 0);
+        let used = history.most_used(3, NOW);
+        let pages: Vec<_> = used.iter().map(|used| &*used.address).collect();
+        assert_eq!(
+            pages,
+            [
+                "https://www.news.test/",
+                "https://app.test/board",
+                "https://www.google.com/maps"
+            ]
+        );
+        assert_eq!(history.most_used(10, NOW)[3].site, "old.test");
+    }
+
+    #[test]
+    fn the_icon_of_a_site_goes_with_its_last_page() {
+        let folder = folder("icons");
+        let history = History::open(Some(&folder), NOW);
+        history.keep_icon(&kept("never.test"), b"nobody was there");
+        assert_eq!(history.icon("never.test"), None);
+        for address in ["https://a.test/", "https://a.test/x", "https://b.test/"] {
+            history.visit(&kept(address), "", NOW);
+        }
+        history.keep_icon(&kept("a.test"), b"first picture");
+        history.keep_icon(&kept("a.test"), b"second picture");
+        history.forget_pages(&["https://a.test/".into(), "https://b.test/".into()]);
+        assert_eq!(history.icon("a.test").unwrap(), b"second picture");
+        history.forget_since(i64::MIN);
+        assert_eq!(history.icon("a.test"), None);
+        assert!(holding(&folder, "second picture").is_empty());
+        drop(history);
+        fs::remove_dir_all(folder).unwrap();
     }
 }
