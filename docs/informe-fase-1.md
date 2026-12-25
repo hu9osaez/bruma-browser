@@ -174,9 +174,27 @@ La prueba compara peticiones de red. No mide si quedan espacios vacíos en la p�
 - **El texto sin enviar mantiene despierta la pestaña**, también dentro de marcos de otro sitio y en editores. Las búsquedas no cuentan.
 - **Un editor con contenido queda despierto después de cualquier cambio**, aunque el sitio ya lo haya guardado, porque Bruma no puede saberlo.
 
+**Corregido en la etapa 5.** Una pestaña con un video que nadie había puesto a andar no se dormía nunca, porque WebKit responde que ese video está sonando. También respondía que no sonaba nada cuando el audio no estaba dentro del documento. Ahora Bruma pregunta de otra forma, que acertó en los dos casos.
+
 ### 2.7 Video protegido y plataforma [M]
 
 Un `WKWebView` ofrece FairPlay, H.264, VP9, AV1, WebGPU y service workers. **No ofrece Widevine ni notificaciones push.** No probé reproducción real en Netflix u otros.
+
+### 2.8 Uso diario, etapa 5 [M]
+
+| Medida | Resultado |
+|---|---|
+| Buscar en un historial de 100.000 páginas | 9 a 15 ms según la búsqueda, 21 repeticiones de cada una |
+| Sugerir mientras escribes, mismo historial | 11 a 16 ms |
+| Anotar una visita | 0,02 ms (0,02-2,83) |
+| Borrar las 100.000 | 432 ms, una vez |
+| Memoria de Bruma al bajar un archivo de 500 MB | De 27,9 a 28,6 MB, una vez |
+
+Comando del historial: `cargo run --release --example history -- <carpeta nueva> 100000`.
+
+**Dos fallas de WebKit con las extensiones, sin corregir:**
+- **Las reglas de red llegan tarde.** En 1 de 8 inicios normales, la primera página cargó sin las reglas de red de la extensión. El bloqueo propio de Bruma no tiene ese retraso.
+- **Un mensaje se puede perder.** Si abres el menú de una extensión en el instante en que arranca, su primer mensaje puede quedar sin respuesta. Pasó en 2 de 72 intentos, con el equipo cargado. Bruma no lo repite, porque la extensión podría hacer dos veces lo mismo.
 
 ## 3. Arquitectura propuesta
 
@@ -195,10 +213,20 @@ Un `WKWebView` ofrece FairPlay, H.264, VP9, AV1, WebGPU y service workers. **No 
 └──────────────────────────────────────────────┘
 ```
 
-- **Solo API pública, con una excepción.** WebKit se actualiza con macOS, así que los parches de seguridad del motor no dependen de Bruma [I]. La memoria de cada extensión usa dos nombres privados, `_backgroundWebView` y `_webProcessIdentifier`, porque ninguna API pública la entrega. Si Apple los quita, la ventana Extensiones solo deja de mostrar ese número.
+- **Casi solo API pública.** WebKit se actualiza con macOS, así que los parches de seguridad del motor no dependen de Bruma [I]. Las excepciones están en la tabla de abajo.
 - **La interfaz es nativa.** Una interfaz hecha en HTML sumaría otro proceso de contenido, unos 27 MB [I].
-- **El gestor de memoria es el núcleo del producto.** Duerme las pestañas que no usas, y más cuando macOS se queda sin memoria. Nunca toca las que tienen audio, cámara, texto sin enviar o la respuesta a un formulario. Descargas y pestañas fijadas se suman cuando existan.
+- **El gestor de memoria es el núcleo del producto.** Duerme las pestañas que no usas, y más cuando macOS se queda sin memoria. Nunca toca las que tienen audio, cámara, texto sin enviar o la respuesta a un formulario. Una descarga sigue aunque su pestaña se duerma o se cierre.
 - **Las extensiones muestran su costo.** El usuario debe ver cuánta memoria usa cada una.
+
+**Nombres privados de WebKit en uso.** Ninguna API pública hace lo mismo. Con ellos la app no puede entrar a la Mac App Store [I].
+
+| Para qué | Nombre | Si Apple lo quita |
+|---|---|---|
+| Memoria de cada extensión | `_backgroundWebView`, `_webProcessIdentifier` | La ventana Extensiones no muestra ese número |
+| Saber si una pestaña suena | `_isPlayingAudio` | Las pestañas dejan de dormirse |
+| Botón de imprimir de un sitio | `_webView:printFrame:pdfFirstPageSize:completionHandler:`, `_printOperationWithPrintInfo:forFrame:` | Ese botón no hace nada. ⌘P sigue igual |
+| Bajar un enlace o una imagen desde su menú | `_webView:contextMenuDidCreateDownload:` | Esa opción del menú no hace nada |
+| Guardar un PDF abierto | `_webView:saveDataToFile:suggestedFilename:mimeType:originatingURL:` | El botón de guardar del visor no hace nada |
 
 ## 4. La alfa
 
@@ -211,6 +239,8 @@ Un `WKWebView` ofrece FairPlay, H.264, VP9, AV1, WebGPU y service workers. **No 
 6. Registro de quirks por dominio, con motivo y fecha de revisión.
 7. Inspector web de WebKit.
 
+**Faltan tres cosas de esta lista:** elegir sitios que nunca duermen (3), el consumo de cada pestaña (5, el de las extensiones sí está) y el registro de quirks (6). Ninguna impide usar Bruma a diario.
+
 **Queda fuera:**
 - Sincronización, perfiles múltiples y gestor de contraseñas propio.
 - Instalar directo desde Chrome Web Store.
@@ -222,20 +252,22 @@ Un `WKWebView` ofrece FairPlay, H.264, VP9, AV1, WebGPU y service workers. **No 
 
 Si una versión pasa un límite, no se publica. Los límites parten de lo medido en el prototipo más un margen para la interfaz, y el margen es criterio mío.
 
-| Medida | Medido en la app, etapa 4 | Límite de la alfa | Referencia |
+| Medida | Medido en la app, etapa 5 | Límite de la alfa | Referencia |
 |---|---|---|---|
-| 1 pestaña | 120 MB (100-138) | 150 MB | Chrome: 421 MB |
-| 10 pestañas vivas | 352 MB (334-353) | 400 MB | Chrome: 769 MB |
-| 30 pestañas, 20 dormidas | 406 MB (405-421) | 450 MB | Chrome, todas vivas: 1698 MB |
-| Bloqueo de anuncios | 0,9 MB | 10 MB | Motor de Brave: 40 MB |
-| CPU en reposo, 10 pestañas | 0,22% (0,20-0,24) | 1% | Chrome: 0,15% |
-| Inicio a primera petición | 219 ms (215-258) | 400 ms | |
-| Despertar una pestaña local | 97 ms (89-174) | 300 ms | |
+| 1 pestaña | 117 MB (116-139) | 150 MB | Chrome: 421 MB |
+| 10 pestañas vivas | 386 MB (386-409) | 400 MB | Chrome: 769 MB |
+| 30 pestañas, 20 dormidas | 430 MB (430-430) | 450 MB | Chrome, todas vivas: 1698 MB |
+| Bloqueo de anuncios | 1,6 MB (0,4-2,0) | 10 MB | Motor de Brave: 40 MB |
+| CPU en reposo, 10 pestañas | 0,10% (0,08-0,10) | 1% | Chrome: 0,15% |
+| Inicio a primera petición | 240 ms (228-245) | 400 ms | |
+| Despertar una pestaña local | 96 ms (89-174) | 300 ms | |
 | WPT | Igual a Safari | Ningún archivo menos que Safari | |
 
 Comando: `node bench/gate.mjs`, 24-12-2026, macOS 26.6.2, Apple M5. Medianas y rango de 5 repeticiones, salvo inicio (10), 30 pestañas (3) y despertar (15).
 
-**El soporte de extensiones casi no cuesta memoria mientras no instalas ninguna.** En la etapa 3 una pestaña dio 98 MB y ahora 120, así que comparé las dos versiones por turnos, en 4 pares. Con 10 pestañas usan lo mismo: 349 MB (346-351) la anterior y 348 (331-372) la nueva. Con una, la nueva suma 0,5 MB sin contar el proceso gráfico de WebKit, que por sí solo varía unos 40 MB entre corridas. En 2 de los 4 pares, con 10 pestañas, los demás procesos sumaron 15 MB más, y no encontré por qué.
+**Corregí la medición en la etapa 5, sin tocar los límites.** Antes leía la memoria unos 5 segundos después de cargar. El proceso gráfico de WebKit guarda hasta 40 MB de dibujos durante 13 segundos más, y a veces los suelta antes. Por eso dos corridas fallaron con 158 MB en una pestaña y con 467 y 497 MB en 30. Ahora lee a los 14 segundos. La CPU en reposo también bajó, porque antes contaba el final de la carga.
+
+**Lo que suma la etapa 5.** Comparé las dos versiones por turnos. En reposo, una pestaña pasó de 113 MB (2 corridas) a 118 (118-123, 3 corridas), y 30 pestañas de 428 (427-428) a 433 (431-438), en 3 pares. Con 10 pestañas suma unos 8 MB en 4 pares, medidos todavía con la lectura anterior. El margen de 10 pestañas es el más estrecho: la mediana queda a 14 MB del límite y una repetición lo pasó.
 
 **La carga del equipo cambia el resultado.** Con el equipo muy ocupado (carga 22-25) la misma versión pasó el límite de 10 pestañas, con 405 MB (375-413), y usó 447 MB (392-447) con 30. La versión anterior a la etapa 3 varía igual. En 5 pares medidos al mismo tiempo, la diferencia entre las dos fue de -23 a +4 MB. No encontré qué parte de WebKit retiene esa memoria.
 
@@ -265,6 +297,7 @@ Cada etapa termina con una prueba, no con una fecha.
 4. **Extensiones.** *Listo cuando* las cuatro funcionan en uso real, incluido desbloquear Bitwarden.
    **Hecha.** Se instalan desde un archivo, dicen antes qué podrán hacer, y se apagan o quitan desde su ventana, que muestra cuánta memoria usan.
 5. **Alfa privada.** Suma historial, descargas y restaurar sesión, que ninguna etapa anterior cubre. *Listo cuando* la usas una semana como browser principal sin volver al anterior.
+   **Construida, falta tu semana.** También suma lo que esa semana necesita: enlaces desde otras apps, buscar en la página, recuperar pestañas cerradas, sugerencias, imprimir y entrar a sitios que piden contraseña antes de abrir.
 6. **Después:** `notifications` y `offscreen`, y más extensiones.
 
 ## 8. Qué tomar de cada referencia
@@ -295,6 +328,8 @@ Quedan abiertas:
 - Una sola máquina y 3 rondas por browser. No medí Safari, para no tocar tu perfil, ni Orion, porque no está instalado.
 - Chrome 150 es más antiguo que Brave 159 y CEF 156.
 - WPT usa Safari 259 preview y Chrome en Linux, no las versiones de este equipo.
-- No probé inicio de sesión, Netflix, anuncios de YouTube ni uso prolongado.
+- No probé entrar a una cuenta de Google, Netflix, anuncios de YouTube ni uso prolongado.
 - La memoria de las reglas y la de las extensiones del prototipo a los 75 s se midieron una sola vez.
+- Etapa 5: no probé Bruma como browser predeterminado, porque cambia un ajuste del sistema, ni imprimir en papel. Los inicios con contraseña se probaron contra servidores locales.
+- El texto que escribes en campos comunes queda en el archivo de la sesión, como parte de las páginas anteriores de cada pestaña. Las contraseñas no.
 - Las extensiones se probaron con los paquetes del 24-12-2026. Una versión nueva puede pedir algo que WebKit no tiene.

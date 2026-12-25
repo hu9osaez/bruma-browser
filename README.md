@@ -2,7 +2,7 @@
 
 Un browser para macOS que busca gastar la menor memoria y CPU posible. Usa el WebKit que ya trae el sistema y una interfaz nativa escrita en Rust.
 
-Tiene pestañas que duermen cuando no las usas, navegación, bloqueo de anuncios y rastreadores, y extensiones de Chrome. El plan y las mediciones que lo justifican están en [docs/informe-fase-1.md](docs/informe-fase-1.md).
+Tiene pestañas que duermen cuando no las usas, bloqueo de anuncios y rastreadores, extensiones de Chrome, historial, descargas, y vuelve a abrir lo que dejaste. El plan y las mediciones que lo justifican están en [docs/informe-fase-1.md](docs/informe-fase-1.md).
 
 ## Construir
 
@@ -12,6 +12,27 @@ Necesitas macOS 26, las herramientas de línea de comandos de Xcode, [rustup](ht
 ./bundle.sh              # crea build/Bruma.app
 open build/Bruma.app
 ```
+
+Para que los enlaces de otras apps lleguen a Bruma, elígelo en Ajustes del Sistema > Escritorio y Dock > Navegador web predeterminado.
+
+## Uso diario
+
+| Atajo | Qué hace |
+|---|---|
+| ⌘T, ⌘W, ⇧⌘T | Abre, cierra y recupera una pestaña. Se pueden recuperar las últimas 10 |
+| ⌘L | Escribe una dirección o una búsqueda. Sugiere páginas que ya visitaste |
+| ⌘F, ⌘G, ⇧⌘G | Busca en la página y pasa al resultado siguiente o al anterior |
+| ⌘Y | Muestra el historial, donde puedes buscar y borrar |
+| ⌥⌘L | Muestra las descargas, con su avance |
+| ⌘S, ⌘P | Guarda o imprime la página |
+
+**Al abrir Bruma vuelven las pestañas de la última vez**, dormidas menos la que estaba al frente. Cada una conserva sus páginas anteriores y el lugar donde ibas. Bruma guarda los cambios cada 5 segundos, así que un cierre forzado pierde como mucho eso.
+
+**El historial guarda un año, con una fila por dirección.** Borrar la última hora quita entera una página que viste hoy y también ayer. No borra las cookies.
+
+**Las descargas van a tu carpeta Descargas** con la marca de seguridad que macOS pone a los archivos de internet. Bruma pregunta antes de que una página baje un segundo archivo sin que hagas nada. La lista se vacía al salir, los archivos no.
+
+**Qué queda en el disco:** las direcciones, los títulos y el texto que escribiste en campos comunes, en archivos que solo tu usuario puede leer. Bruma no guarda contraseñas. Las pestañas y el historial están en `~/Library/Application Support/app.bruma.Bruma`.
 
 ## Bloqueo de anuncios
 
@@ -29,22 +50,23 @@ No se duerme una pestaña con texto escrito sin enviar, con sonido, cámara o mi
 
 El menú Extensiones instala una extensión de Chrome desde un archivo `.zip` o `.crx`, o desde su carpeta. Antes de instalarla, Bruma dice qué va a poder hacer. Su botón aparece en la barra. La ventana Extensiones muestra la memoria que usa cada una y permite apagarla o quitarla. Una extensión apagada no gasta memoria. Quitarla borra también sus datos. Para actualizarla, instala el archivo nuevo encima.
 
-Probadas: uBlock Origin Lite, Dark Reader, SponsorBlock y Bitwarden. Todavía no hay atajos de teclado de extensiones, ni opciones en el menú de su botón, ni actualización automática.
+Probadas: uBlock Origin Lite, Dark Reader, SponsorBlock y Bitwarden. Todavía no hay atajos de teclado de extensiones, ni opciones en el menú de su botón, ni actualización automática. Al abrir Bruma, la primera página a veces carga antes de que WebKit aplique las reglas de red de una extensión. El bloqueo propio de Bruma no tiene ese retraso.
 
 Las extensiones corren sobre el soporte de WebKit. `compat.js` y `worker.js` agregan lo que Chrome tiene y WebKit no. Bruma no toca los programas de la extensión. En su copia del paquete cambia tres cosas: qué se carga primero, un permiso de red que Chrome da por hecho, y las reglas que WebKit aplicaría a todos los sitios aunque sean solo para algunos.
 
 ## Probar
 
 ```sh
-cargo test                       # pestañas, memoria, direcciones, listas, sitios y paquetes
+cargo test                       # lo que no depende de la interfaz de macOS
 ./bench/setup.sh                 # una vez: compila los medidores y baja las páginas de prueba
-node --test 'tests/*.test.mjs'   # maneja la app real, unos 15 segundos
-node bench/gate.mjs              # presupuesto de rendimiento, unos 4 minutos
+node --test --test-concurrency=3 'tests/*.test.mjs'   # maneja la app real, unos 30 segundos
+node bench/gate.mjs              # presupuesto de rendimiento, unos 5 minutos
 
 cargo build --release --example verdicts
 node bench/blocking.mjs          # compara con el motor de Brave, unos 40 segundos
 node bench/extensions.mjs <paquetes> [cuenta.json]   # usa las cuatro extensiones reales, menos de un minuto
 node bench/extensions-memory.mjs <paquetes>          # su memoria en uso y en reposo, unos 9 minutos
+cargo run --release --example history -- <carpeta nueva> 100000   # el historial con 100.000 páginas
 ```
 
 `gate.mjs` termina con error si la mediana pasa un límite. Los límites están en ese archivo. Abre ventanas mientras mide y no debes taparlas, porque una página oculta trabaja menos.
@@ -53,7 +75,7 @@ node bench/extensions-memory.mjs <paquetes>          # su memoria en uso y en re
 
 | Carpeta | Contenido |
 |---|---|
-| `src/` | La app. `browser.rs` es dueño de la ventana y ejecuta cada `Command`. `blocker.rs` aplica las reglas de bloqueo y `update.rs` las prepara. `sleep.rs` duerme las pestañas según `memory.rs`, y `unsent.js` detecta el texto sin enviar. `extensions.rs` instala y ejecuta las extensiones, `package.rs` lee sus paquetes, `library.rs` guarda cuáles hay, `web_tab.rs` les muestra las pestañas y `manager.rs` es su ventana. `tabs.rs`, `memory.rs`, `address.rs`, `filters.rs`, `sites.rs`, `package.rs` y `library.rs` no dependen de la interfaz de macOS |
+| `src/` | La app. `browser.rs` es dueño de la ventana y ejecuta cada `Command`. `blocker.rs` aplica las reglas de bloqueo y `update.rs` las prepara. `sleep.rs` duerme las pestañas según `memory.rs`, y `unsent.js` detecta el texto sin enviar. `extensions.rs` instala y ejecuta las extensiones, `package.rs` lee sus paquetes, `library.rs` guarda cuáles hay, `web_tab.rs` les muestra las pestañas y `manager.rs` es su ventana. `session.rs` guarda las pestañas y `reopen.rs` las devuelve. `history.rs` es la base de datos de páginas, `visits.rs` anota cada visita, y `history_window.rs` y `suggestions.rs` las muestran. `downloading.rs` decide qué se baja, `downloads.rs` lo baja y `download_list.rs` lo muestra. `find.rs`, `print.rs` y `sign_in.rs` hacen lo que dice su nombre. `tabs.rs`, `memory.rs`, `address.rs`, `filters.rs`, `sites.rs`, `package.rs`, `library.rs`, `session.rs`, `history.rs` y `file_name.rs` no dependen de la interfaz de macOS |
 | `bench/` | Medidores, páginas de prueba y presupuesto |
 | `tests/` | Lo que una persona puede observar en la app real |
 | `research/` | Experimentos que justifican las decisiones. No es producto |
