@@ -303,6 +303,7 @@ impl Browser {
     /// The list changed, or something in it.
     pub fn downloads_changed(&self) {
         self.download_list().refresh();
+        self.refresh_dock();
     }
 
     /// For what ends Bruma with its window. It waits when somebody has to answer first.

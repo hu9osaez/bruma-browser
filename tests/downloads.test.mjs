@@ -65,6 +65,11 @@ test('Downloads', { concurrency: 4 }, async t => {
       await app.send(`do cancel-download ${id}`); const [stopped] = await are('cancelled'); assert.equal(stopped.line, 'Cancelada'); assert.deepEqual(files(), []);
       const before = ranges.length; await app.send(`do resume-download ${id}`); await are('done'); assert.deepEqual(files(), ['big.bin']); assert.ok(read('big.bin').equals(big)); assert.ok(ranges.length > before);
     }),
+    check('the icon in the Dock says how far they are, and nothing once none runs', '/links', async ({ app, are, half, slow, release }) => {
+      const dock = async () => JSON.stringify((await app.state()).dock), says = text => until(text, async () => await dock() === text, 5000); assert.equal(await dock(), 'null');
+      await app.send(`do go ${slow}`); await half(); await says('{"percent":50,"running":1}'); await app.send(`do go ${at('/endless')}`); await says('{"percent":0,"running":2}');
+      await app.send(`do cancel-download ${(await app.state()).downloads[0].id}`); await says('{"percent":50,"running":1}'); release(); await are('cancelled', 'done'); await says('null');
+    }),
     check('a server without ranges starts again', '/links', async ({ app, files, read, are, half, slow, release }) => {
       await app.send(`do go ${slow.replace('slow', 'plainslow')}`); await half(); const [{ id }] = await are('running');
       await app.send(`do cancel-download ${id}`); await are('cancelled'); assert.deepEqual(files(), []);

@@ -27,6 +27,7 @@ use crate::blocker::{self, Blocker, Source, Status};
 use crate::column::Column;
 use crate::command::Command;
 use crate::dialogs::{Question, site};
+use crate::dock::Dock;
 use crate::download_list::DownloadList;
 use crate::downloads::Downloads;
 use crate::extensions::Extensions;
@@ -137,6 +138,7 @@ pub struct Ivars {
     downloads: Retained<Downloads>,
     download_list: Retained<DownloadList>,
     clipboard: Retained<NSPasteboard>,
+    dock: Dock,
 }
 
 define_class!(
@@ -556,6 +558,7 @@ impl Browser {
             downloads: Downloads::new(downloads, mtm),
             download_list: DownloadList::new(mtm),
             clipboard: new_clipboard(ephemeral),
+            dock: Dock::default(),
         });
         // SAFETY: the signature of NSObject's initializer.
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
@@ -689,6 +692,10 @@ impl Browser {
     /// Where the pages keep their data. In a person's run the extensions have theirs there too.
     pub fn store(&self) -> Retained<WKWebsiteDataStore> {
         unsafe { self.ivars().configuration.websiteDataStore() }
+    }
+
+    pub fn dock(&self) -> &Dock {
+        &self.ivars().dock
     }
 
     pub fn clipboard(&self) -> &NSPasteboard {

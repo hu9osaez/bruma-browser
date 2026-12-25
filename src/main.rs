@@ -9,6 +9,7 @@ mod column;
 mod command;
 mod dialogs;
 mod disk;
+mod dock;
 mod download_list;
 mod downloading;
 mod downloads;
