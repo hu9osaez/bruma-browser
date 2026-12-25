@@ -9,7 +9,7 @@ use std::ptr::NonNull;
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly, Message};
-use objc2_foundation::{NSArray, NSSet, NSString};
+use objc2_foundation::{NSArray, NSSet, NSString, NSTimer};
 use objc2_web_kit::{WKWebsiteDataRecord, WKWebsiteDataStore};
 
 use crate::browser::Browser;
@@ -17,6 +17,9 @@ use crate::browser::command::Command;
 use crate::page::dialogs::Question;
 
 type Records = [Retained<WKWebsiteDataRecord>];
+
+/// What a page wrote just before is not in the records yet, and WebKit only deletes what is in them.
+const LATE: [f64; 2] = [0.3, 1.0];
 
 impl Browser {
     /// Who has something, in alphabetical order. WebKit puts together all the hosts of a domain.
@@ -73,15 +76,32 @@ impl Browser {
         });
     }
 
+    /// `None` is every site.
     pub fn clear_data(&self, site: Option<String>) {
+        self.sweep_data(site, LATE.to_vec());
+    }
+
+    /// Deletes what WebKit says that there is now, and looks again after each time of `late`.
+    fn sweep_data(&self, site: Option<String>, late: Vec<f64>) {
         let this = self.retain();
         self.find_records(move |records| {
             let is_wanted = |record: &&Retained<WKWebsiteDataRecord>| {
                 site.as_ref().is_none_or(|site| name(record) == *site)
             };
             let wanted: Vec<_> = records.iter().filter(is_wanted).cloned().collect();
-            let browser = this.clone();
-            let done = RcBlock::new(move || browser.site_data_changed());
+            let (browser, site, late) = (this.clone(), site.clone(), late.clone());
+            let done = RcBlock::new(move || {
+                browser.site_data_changed();
+                let Some((wait, late)) = late.split_first() else {
+                    return;
+                };
+                let (browser, site, late) = (browser.clone(), site.clone(), late.to_vec());
+                let again = RcBlock::new(move |_| browser.sweep_data(site.clone(), late.clone()));
+                // SAFETY: the timer fires on this thread, where the browser lives.
+                unsafe {
+                    NSTimer::scheduledTimerWithTimeInterval_repeats_block(*wait, false, &again)
+                };
+            });
             unsafe {
                 let types = kinds(this.mtm());
                 this.store()

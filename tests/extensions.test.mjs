@@ -182,6 +182,11 @@ test('Extensions', { concurrency: 3 }, async t => {
       await app.send('do clear-data'); await until('nothing', async () => !(await sites()).length); await app.send('close-popup'); await visit(app, 'a.test'); assert.equal(await app.js('localStorage.getItem("mark") + document.cookie'), 'null');
       await press(app, id); assert.equal(await popup(app, databases), 'notes'); assert.equal(await popup(app, 'return localStorage.getItem("mark")'), 'kept');
     }, { keeps_data: true }),
+    check('the data that a site wrote just before the person deletes it goes away too', async app => {
+      const left = [];
+      for (let i = 0; i < 4; i++) { await visit(app, 'a.test'); await app.js('localStorage.setItem("mark", "gone"); document.cookie = "a=1; max-age=999"; 0'); await app.send('do clear-data'); await sleep(2500); left.push(...(await app.send('site-data')).sites); }
+      assert.deepEqual(left, []);
+    }, { keeps_data: true }),
     check('hears only once that it was installed', async app => {
       // WebKit takes what loads in its first seconds for something that was there before.
       await sleep(6000); const { id } = await install(app, zip('1.0')); const installs = async () => { await until('pop-up', async () => { await app.send('close-popup'); await press(app, id); return await popup(app, 'return 1').catch(() => ''); }); await sleep(500); return popup(app, 'return (await chrome.storage.local.get("installs")).installs'); };
