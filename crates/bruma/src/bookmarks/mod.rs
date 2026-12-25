@@ -2,6 +2,7 @@
 
 pub mod bar;
 pub mod editor;
+pub mod import;
 pub mod menu;
 pub mod star;
 pub mod window;
@@ -25,6 +26,7 @@ use bruma_core::tabs::Placement;
 
 use crate::bookmarks::bar::BookmarkBar;
 use crate::bookmarks::editor::Editor;
+use crate::bookmarks::import::Import;
 use crate::bookmarks::menu::Menus;
 use crate::bookmarks::star::Star;
 use crate::bookmarks::window::BookmarkWindow;
@@ -59,6 +61,8 @@ pub enum Action {
     NewFolder(String, Mark),
     ToggleBar,
     ShowAll,
+    /// Opens the list of the other browsers.
+    ShowImport,
     /// Asks for the file.
     ChooseImport,
     Import(PathBuf),
@@ -98,6 +102,7 @@ pub fn parse(name: &str, argument: &str) -> Option<Action> {
         "new-bookmark-folder" => Action::NewFolder(rest.into(), mark()?),
         "toggle-bookmark-bar" => Action::ToggleBar,
         "show-bookmarks" => Action::ShowAll,
+        "show-import" => Action::ShowImport,
         "import-bookmarks" if !argument.is_empty() => Action::Import(argument.into()),
         "export-bookmarks" if !argument.is_empty() => Action::Export(argument.into()),
         _ => return None,
@@ -112,6 +117,7 @@ pub struct Bookmarks {
     pub bar: RefCell<Option<Retained<BookmarkBar>>>,
     pub editor: RefCell<Option<Retained<Editor>>>,
     pub window: RefCell<Option<Retained<BookmarkWindow>>>,
+    pub import: Import,
     /// Where the last page went, for the next one.
     folder: Cell<Mark>,
     /// Whether a person knows that the last changes are not in the file.
@@ -128,6 +134,7 @@ impl Bookmarks {
             bar: RefCell::default(),
             editor: RefCell::default(),
             window: RefCell::default(),
+            import: Import::default(),
             folder: Cell::new(BAR),
             said_unsaved: Cell::default(),
         }
@@ -183,6 +190,10 @@ impl Browser {
             }
             Action::ShowAll => {
                 self.show_bookmarks();
+                return Ok(());
+            }
+            Action::ShowImport => {
+                self.show_import();
                 return Ok(());
             }
             Action::ToggleBar => {

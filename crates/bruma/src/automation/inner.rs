@@ -14,8 +14,20 @@ pub fn shown(browser: &Browser) -> Value {
         return json!({ "page": null });
     };
     browser.window().layoutIfNeeded();
+    let (texts, controls) = what_it_has(inner.view());
+    let page = browser.inner_of(&browser.page());
+    json!({
+        "page": page.map(|page| page.address()),
+        "texts": texts,
+        "controls": controls,
+        "state": inner.state(),
+    })
+}
+
+/// The texts and the controls of `root` that are in sight.
+pub fn what_it_has(root: &NSView) -> (Vec<String>, Vec<Value>) {
     let (mut texts, mut controls) = (Vec::new(), Vec::new());
-    for view in in_sight(inner.view()) {
+    for view in in_sight(root) {
         if let Some(field) = view.downcast_ref::<NSTextField>() {
             let text = field.stringValue().to_string();
             if field.isEditable() {
@@ -34,20 +46,18 @@ pub fn shown(browser: &Browser) -> Value {
             }));
         }
     }
-    let page = browser.inner_of(&browser.page());
-    json!({
-        "page": page.map(|page| page.address()),
-        "texts": texts,
-        "controls": controls,
-        "state": inner.state(),
-    })
+    (texts, controls)
 }
 
 /// Presses the button, the box or the switch with this name. In a list to choose from, `name` is the one to choose.
 pub fn press(browser: &Browser, wanted: &str) -> Result<(), &'static str> {
     let inner = browser.front_inner().ok_or("no page of Bruma")?;
     browser.window().layoutIfNeeded();
-    for view in in_sight(inner.view()) {
+    press_in(inner.view(), wanted)
+}
+
+pub fn press_in(root: &NSView, wanted: &str) -> Result<(), &'static str> {
+    for view in in_sight(root) {
         if let Some(choice) = view.downcast_ref::<NSPopUpButton>() {
             let title = NSString::from_str(wanted);
             if choice.itemWithTitle(&title).is_some() {

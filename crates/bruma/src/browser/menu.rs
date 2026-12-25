@@ -201,7 +201,13 @@ static MENUS: &[(&str, &[Entry])] = &[
             ),
             Separator,
             Run(
-                "Importar marcadores…",
+                "Importar de otro navegador…",
+                NONE,
+                "",
+                Command::Bookmarks(Action::ShowImport),
+            ),
+            Run(
+                "Importar desde un archivo…",
                 NONE,
                 "",
                 Command::Bookmarks(Action::ChooseImport),

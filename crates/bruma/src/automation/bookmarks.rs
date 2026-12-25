@@ -1,5 +1,7 @@
 //! What an automated run sees of the bookmarks, and how it acts there like a person.
 
+use std::path::Path;
+
 use objc2::MainThreadOnly;
 use objc2::rc::Retained;
 use objc2_app_kit::{NSApplication, NSMenu, NSMenuDelegate};
@@ -8,7 +10,9 @@ use serde_json::{Value, json};
 
 use bruma_core::bookmarks::to_json;
 
+use crate::automation::inner::{press_in, what_it_has};
 use crate::automation::strip::use_menu;
+use crate::bookmarks::import;
 use crate::browser::Browser;
 use crate::browser::menu::BOOKMARKS_MENU;
 
@@ -16,6 +20,7 @@ use crate::browser::menu::BOOKMARKS_MENU;
 /// `press <n> [command|middle]`, `menu <n> [title]` and `right <n> [title]` on the bar, `list <n> [title]` on a folder of
 /// the menu bar, `star` in the address, `name <text>`, `folder <n>` and `done` in the popover, and `search <text>`,
 /// `row <n> [title]`, `write <text>`, `undo` and `close` in the window.
+/// `import` says what the list of the other browsers has, after `press <name>` or `allow <browser> /<folder>` there.
 pub fn answer(browser: &Browser, text: &str) -> Value {
     let (verb, rest) = text.split_once(' ').unwrap_or((text, ""));
     let (first, title) = rest.split_once(' ').unwrap_or((rest, ""));
@@ -26,6 +31,7 @@ pub fn answer(browser: &Browser, text: &str) -> Value {
     let number = first.parse::<usize>().unwrap_or(usize::MAX);
     let is_done = match verb {
         "" => true,
+        "import" => return use_import(browser, rest),
         "press" => {
             let (command, middle) = (title == Some("command"), title == Some("middle"));
             bar.is_some_and(|bar| bar.press_at(number, command, middle))
@@ -66,6 +72,35 @@ pub fn answer(browser: &Browser, text: &str) -> Value {
         _ => false,
     };
     if is_done { state(browser) } else { nothing() }
+}
+
+fn use_import(browser: &Browser, text: &str) -> Value {
+    let own = &browser.bookmarks().import;
+    if let Some(name) = text.strip_prefix("press ") {
+        let done = match own.window() {
+            Some(window) => press_in(window.chooser().view(), name),
+            None => Err("the window is closed"),
+        };
+        if let Err(error) = done {
+            return json!({ "error": error });
+        }
+    } else if let Some(rest) = text.strip_prefix("allow ") {
+        // The panel of the system is out of reach of a test.
+        let chosen = rest.split_once(" /").and_then(|(name, folder)| {
+            let chooser = own.chooser()?;
+            let other = import::named(name)?;
+            chooser.allow_folder(other, &Path::new("/").join(folder));
+            Some(())
+        });
+        if chosen.is_none() {
+            return nothing();
+        }
+    }
+    let window = own.window().map(|window| {
+        let (texts, controls) = what_it_has(window.chooser().view());
+        json!({ "texts": texts, "controls": controls })
+    });
+    json!({ "window": window })
 }
 
 fn nothing() -> Value {

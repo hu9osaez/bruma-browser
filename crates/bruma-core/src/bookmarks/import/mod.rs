@@ -12,6 +12,7 @@ use std::collections::{HashMap, HashSet};
 use std::hash::Hash;
 use std::vec::IntoIter;
 
+use self::files::Unread;
 use crate::bookmarks::file::Imported;
 use crate::bookmarks::{BAR, DEEPEST, Kind, Mark, New, OTHER, Tree, address_to_keep, clean};
 
@@ -185,10 +186,10 @@ pub fn folder_name(browser: &str) -> String {
 }
 
 /// Adds what is not there yet. A page that is already kept stays only where it is, because the person may have moved it
-/// since the last time.
-pub fn put(imported: Imported, browser: &str, tree: &mut Tree) -> Put {
+/// since the last time. One that `is_alone` can take the place that it had, but two of them would get mixed there.
+pub fn put(imported: Imported, browser: &str, is_alone: bool, tree: &mut Tree) -> Put {
     let Imported { bar, mut other, .. } = imported;
-    if tree.is_empty() {
+    if is_alone && tree.is_empty() {
         let added = count(&bar) + count(&other);
         tree.add_all(BAR, bar);
         tree.add_all(OTHER, other);
@@ -222,6 +223,66 @@ pub fn put(imported: Imported, browser: &str, tree: &mut Tree) -> Put {
         added,
         repeated: all - added,
     }
+}
+
+/// What happened with one browser.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Outcome {
+    /// `is_cut` says that there were more than what Bruma takes.
+    Put {
+        put: Put,
+        is_cut: bool,
+    },
+    Empty,
+    Unread(Unread),
+}
+
+/// What to tell the person after the import, one line for each browser and where to find the bookmarks.
+pub fn report(all: &[(String, Outcome)]) -> String {
+    let mut lines: Vec<String> = all
+        .iter()
+        .map(|(name, outcome)| line(name, *outcome))
+        .collect();
+    let mut places = all.iter().filter_map(|(name, outcome)| match outcome {
+        Outcome::Put { put, .. } if put.added > 0 => Some((name, put.place)),
+        _ => None,
+    });
+    lines.extend(match (places.next(), places.next()) {
+        (None, _) => None,
+        (Some((_, Place::Same)), _) => Some("Conservan las carpetas que tenían.".into()),
+        (Some((name, Place::Folder)), None) => Some(format!(
+            "Están en la carpeta «{}», dentro de «Otros marcadores».",
+            folder_name(name)
+        )),
+        _ => Some("Cada navegador tiene su carpeta dentro de «Otros marcadores».".into()),
+    });
+    lines.join("\n")
+}
+
+fn line(name: &str, outcome: Outcome) -> String {
+    let said = match outcome {
+        Outcome::Put { put, is_cut } => {
+            let new = match (put.added, put.repeated) {
+                (0, _) => "ya tenías todos sus marcadores".into(),
+                (1, 0) => "llegó 1 marcador".into(),
+                (added, 0) => format!("llegaron {added} marcadores"),
+                (1, repeated) => format!("1 nuevo y {repeated} que ya tenías"),
+                (added, repeated) => format!("{added} nuevos y {repeated} que ya tenías"),
+            };
+            let cut = if is_cut {
+                ". Tiene más de los que caben, y el resto quedó fuera"
+            } else {
+                ""
+            };
+            new + cut
+        }
+        Outcome::Empty => "no tiene marcadores".into(),
+        Outcome::Unread(Unread::Closed) => "macOS no deja que Bruma los lea".into(),
+        Outcome::Unread(Unread::Strange) => {
+            "no se pudieron leer. Cierra ese navegador y vuelve a intentarlo".into()
+        }
+    };
+    format!("{name}: {said}.")
 }
 
 fn count(all: &[New]) -> usize {
@@ -317,7 +378,7 @@ mod tests {
                 vec![page("c")],
             )
         };
-        let done = put(first(), "Chrome", &mut tree);
+        let done = put(first(), "Chrome", true, &mut tree);
         assert_eq!((done.place, done.added), (Place::Same, 3));
         assert_eq!(names(&tree), "a, f [b] | c");
 
@@ -325,7 +386,7 @@ mod tests {
             vec![page("d")],
             vec![folder("f", vec![page("a"), page("e")])],
         );
-        let done = put(second, "Firefox", &mut tree);
+        let done = put(second, "Firefox", true, &mut tree);
         assert_eq!(
             (done.place, done.added, done.repeated),
             (Place::Folder, 2, 1)
@@ -333,9 +394,70 @@ mod tests {
         let both = "a, f [b] | c, Importado de Firefox [Barra de marcadores [d], f [e]]";
         assert_eq!(names(&tree), both);
 
-        let done = put(first(), "Chrome", &mut tree);
+        let done = put(first(), "Chrome", true, &mut tree);
         assert_eq!((done.added, done.repeated), (0, 3));
         assert_eq!(names(&tree), both);
+    }
+
+    #[test]
+    fn two_at_once_never_get_mixed() {
+        let mut tree = Tree::default();
+        for browser in ["Chrome", "Firefox"] {
+            let done = put(
+                imported(vec![page(browser)], vec![]),
+                browser,
+                false,
+                &mut tree,
+            );
+            assert_eq!(done.place, Place::Folder);
+        }
+        let own = " | Importado de Chrome [Barra de marcadores [Chrome]], Importado de Firefox [Barra de marcadores [Firefox]]";
+        assert_eq!(names(&tree), own);
+    }
+
+    #[test]
+    fn says_what_happened_with_each_one() {
+        let done = |added, repeated, place| Outcome::Put {
+            put: Put {
+                place,
+                added,
+                repeated,
+            },
+            is_cut: false,
+        };
+        let said = |all: &[(&str, Outcome)]| {
+            let all = all
+                .iter()
+                .map(|(name, outcome)| (name.to_string(), *outcome));
+            report(&all.collect::<Vec<_>>())
+        };
+        for (all, text) in [
+            (
+                vec![("Chrome", done(42, 0, Place::Same))],
+                "Chrome: llegaron 42 marcadores.\nConservan las carpetas que tenían.",
+            ),
+            (
+                vec![("Arc", done(3, 2, Place::Folder)), ("Edge", Outcome::Empty)],
+                "Arc: 3 nuevos y 2 que ya tenías.\nEdge: no tiene marcadores.\nEstán en la carpeta «Importado de Arc», dentro de «Otros marcadores».",
+            ),
+            (
+                vec![("Arc", done(0, 2, Place::Folder))],
+                "Arc: ya tenías todos sus marcadores.",
+            ),
+            (
+                vec![
+                    ("Arc", done(1, 0, Place::Folder)),
+                    ("Edge", done(2, 0, Place::Folder)),
+                ],
+                "Arc: llegó 1 marcador.\nEdge: llegaron 2 marcadores.\nCada navegador tiene su carpeta dentro de «Otros marcadores».",
+            ),
+            (
+                vec![("Safari", Outcome::Unread(Unread::Closed))],
+                "Safari: macOS no deja que Bruma los lea.",
+            ),
+        ] {
+            assert_eq!(said(&all), text);
+        }
     }
 
     #[test]
@@ -345,10 +467,11 @@ mod tests {
         put(
             imported(vec![folder("f", vec![page("a")])], vec![]),
             "Chrome",
+            true,
             &mut tree,
         );
         let more = vec![folder("f", vec![page("a"), page("b")]), page("c")];
-        let done = put(imported(more, vec![]), "Chrome", &mut tree);
+        let done = put(imported(more, vec![]), "Chrome", true, &mut tree);
         assert_eq!((done.added, done.repeated), (2, 1));
         let own = "own | Importado de Chrome [Barra de marcadores [f [a, b], c]]";
         assert_eq!(names(&tree), own);
@@ -359,7 +482,10 @@ mod tests {
         let mut tree = Tree::default();
         tree.add_all(BAR, vec![page("own")]);
         let twice = vec![page("a"), folder("f", vec![page("a")])];
-        assert_eq!(put(imported(vec![], twice), "Chrome", &mut tree).added, 2);
+        assert_eq!(
+            put(imported(vec![], twice), "Chrome", true, &mut tree).added,
+            2
+        );
         assert_eq!(names(&tree), "own | Importado de Chrome [a, f [a]]");
     }
 
@@ -381,7 +507,7 @@ mod tests {
         assert!(!gathering.all.is_cut);
         let mut tree = Tree::default();
         tree.add_all(BAR, vec![page("own")]);
-        let done = put(imported(bar, vec![]), "Chrome", &mut tree);
+        let done = put(imported(bar, vec![]), "Chrome", true, &mut tree);
         assert_eq!(done.added, 50_000);
         let mut kept = 0;
         tree.walk(&mut |node| kept += usize::from(node.address().is_some()));

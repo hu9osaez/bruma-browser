@@ -52,7 +52,9 @@ Para que los enlaces de otras apps lleguen a Bruma, elígelo en Ajustes del Sist
 
 **⌘D o la estrella de la dirección guardan la página.** ⇧⌘B muestra la barra y ⌥⌘B abre la ventana con todos, donde puedes buscar, ordenar, cambiar nombres y deshacer lo que quitaste.
 
-**Se importan y exportan como archivo HTML**, el formato que usan Chrome, Brave, Safari y Firefox. Bruma nunca busca los archivos de otros navegadores: tú eliges cuál. Las fechas se pierden al importar.
+**Se traen de otro navegador** en Marcadores > Importar de otro navegador…: Safari, Chrome, Firefox, Brave, Edge, Arc, Vivaldi, Opera y Chromium, cada perfil por su nombre. Bruma busca cuáles tienes al abrir esa ventana o el último paso de la bienvenida, lee solo los marcadores de los que eliges, desde una copia que borra al terminar, y no escribe nada en ellos. Si no tenías marcadores van a la barra; si no, a una carpeta como «Importado de Chrome (Trabajo)». Traerlos otra vez solo agrega los nuevos. De Arc llegan las pestañas fijadas de cada espacio. macOS protege los de Safari: «Dar permiso…» abre su carpeta para que la elijas.
+
+**También se importan y exportan como archivo HTML**, el formato que usan todos. Las fechas se pierden al importar.
 
 **Se guardan en `bookmarks.json`**, sin contraseñas en las direcciones. Las direcciones `javascript:` y `data:` no se pueden guardar.
 
