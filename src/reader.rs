@@ -21,6 +21,8 @@ use crate::tab::{Page, State, Tab};
 use crate::tabs::Placement;
 
 const PROBE: &str = include_str!("article_probe.js");
+/// How long a page is in front before it is looked at, in seconds.
+const DELAY: f64 = 0.5;
 const EXTRACTOR: &str = concat!(
     include_str!("../vendor/readability/Readability.js"),
     "\n",
@@ -33,6 +35,8 @@ pub struct Probe {
     /// The address and the title that it had when it was looked at. Some sites change the article without another load.
     seen: Option<(Retained<NSURL>, Retained<NSString>)>,
     found: bool,
+    /// It will be looked at in a moment.
+    waits: bool,
 }
 
 pub struct Ivars {
@@ -274,8 +278,34 @@ impl Browser {
         }
     }
 
-    /// Only in the page that somebody is looking at, once it has everything.
+    /// Not at once: WebKit keeps the memory of a page that leaves the window while a script starts in it, 17 MB in some.
     fn look_for_article(&self, page: &Page, url: Retained<NSURL>) {
+        let seen = Some((url, unsafe { page.title() }.unwrap_or_default()));
+        let starts = self.awake(page, |awake| {
+            let starts = awake.document.is_some() && !awake.probe.waits && awake.probe.seen != seen;
+            awake.probe.waits |= starts;
+            starts
+        });
+        if starts != Some(true) {
+            return;
+        }
+        let (this, page) = (self.retain(), page.clone());
+        let look = RcBlock::new(move |_| {
+            this.awake(&page, |awake| awake.probe.waits = false);
+            let url = unsafe { page.URL() }.filter(|_| unsafe { !page.isLoading() });
+            // A person who comes back to it makes it wait again.
+            if let Some(url) = url.filter(|_| this.page() == page && !this.is_reading()) {
+                this.ask_for_article(&page, url);
+            }
+        });
+        // SAFETY: the main thread schedules the timer and runs it.
+        let timer =
+            unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(DELAY, false, &look) };
+        timer.setTolerance(DELAY / 5.0);
+    }
+
+    /// Only in the page that somebody is looking at, once it has everything.
+    fn ask_for_article(&self, page: &Page, url: Retained<NSURL>) {
         let seen = Some((url, unsafe { page.title() }.unwrap_or_default()));
         let is_new = self.awake(page, |awake| {
             let is_new = awake.document.is_some() && awake.probe.seen != seen;
