@@ -187,7 +187,8 @@ impl Layout {
 /// In the middle of `ground`, as wide as the column when there is room for it.
 pub fn center(view: &NSView, ground: &NSView) {
     let width = view.widthAnchor().constraintEqualToConstant(WIDTH);
-    width.setPriority(NSLayoutPriorityDefaultHigh);
+    // With more than what keeps the size of the window, the window would grow to make room for it.
+    width.setPriority(NSLayoutPriorityWindowSizeStayPut - 10.0);
     activate(&[
         width,
         view.widthAnchor()
