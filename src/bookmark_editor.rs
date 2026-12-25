@@ -9,7 +9,7 @@ use objc2::{DefinedClass, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::*;
 use objc2_foundation::*;
 
-use crate::bar::open_under;
+use crate::bar::{closes_with, open_under};
 use crate::bookmarking::Action;
 use crate::bookmarks::Mark;
 use crate::browser::Browser;
@@ -187,13 +187,7 @@ impl Editor {
         let controller = NSViewController::new(mtm);
         controller.setView(&content);
         iv.popover.setContentViewController(Some(&controller));
-        // In an automated run other apps do not close it.
-        iv.popover
-            .setBehavior(if iv.browser.bookmarks().is_automated {
-                NSPopoverBehavior::ApplicationDefined
-            } else {
-                NSPopoverBehavior::Transient
-            });
+        iv.popover.setBehavior(closes_with(&iv.browser));
         self.show_folders();
         let tree = iv.browser.bookmarks().kept.now();
         let name = tree.get(iv.id).map(|node| NSString::from_str(&node.name));
@@ -231,8 +225,7 @@ impl Editor {
 
     pub fn open(&self, below: &NSView) {
         let iv = self.ivars();
-        if iv.browser.bookmarks().is_automated {
-            // Such a run starts behind the other windows.
+        if iv.browser.is_automated() {
             iv.browser.window().orderFrontRegardless();
         }
         open_under(&iv.popover, below);

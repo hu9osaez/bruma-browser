@@ -8,6 +8,8 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_se
 use objc2_app_kit::*;
 use objc2_foundation::{NSEdgeInsets, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString};
 
+use crate::browser::Browser;
+
 pub const HEIGHT: f64 = 36.0;
 const MARGIN: f64 = 8.0;
 const GAP: f64 = 4.0;
@@ -136,6 +138,15 @@ impl BarButton {
         let top = (BADGE_HEIGHT - written.height) / 2.0;
         let place = NSPoint::new(place.x + left, place.y + top);
         unsafe { text.drawAtPoint_withAttributes(place, Some(&attributes)) };
+    }
+}
+
+/// What closes a popover of `browser`: any other place that a person touches, but no other app in an automated run.
+pub fn closes_with(browser: &Browser) -> NSPopoverBehavior {
+    if browser.is_automated() {
+        NSPopoverBehavior::ApplicationDefined
+    } else {
+        NSPopoverBehavior::Transient
     }
 }
 

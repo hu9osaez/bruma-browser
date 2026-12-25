@@ -102,7 +102,8 @@ pub struct Ivars {
     pub press: RefCell<Option<Press>>,
     /// What the items of the open menu do, by their tags.
     pub offered: RefCell<Vec<Command>>,
-    editor: Retained<GroupEditor>,
+    /// Starts with its first use.
+    editor: OnceCell<Retained<GroupEditor>>,
 }
 
 define_class!(
@@ -304,7 +305,7 @@ impl Strip {
             held: Slot::default(),
             press: RefCell::default(),
             offered: RefCell::default(),
-            editor: GroupEditor::new(mtm),
+            editor: OnceCell::new(),
         });
         let frame = NSRect::new(NSPoint::ZERO, NSSize::new(0.0, HEIGHT));
         // SAFETY: the signature of NSView's designated initializer.
@@ -338,10 +339,9 @@ impl Strip {
         this
     }
 
-    /// Nobody touches the strip before this. In an automated run other apps do not close its popover.
-    pub fn connect_browser(&self, browser: &Browser, automated: bool) {
+    /// Nobody touches the strip before this.
+    pub fn connect_browser(&self, browser: &Browser) {
         let _ = self.ivars().browser.set(browser.retain());
-        self.ivars().editor.connect_browser(browser, automated);
     }
 
     pub fn browser(&self) -> &Browser {
@@ -358,7 +358,8 @@ impl Strip {
         let cell = self.cell(Key::Chip(id));
         if let Some((group, cell)) = group.zip(cell) {
             self.scroll_to(Item::Chip(id));
-            self.ivars().editor.open(&group, &cell);
+            let new = || GroupEditor::new(self.browser());
+            self.ivars().editor.get_or_init(new).open(&group, &cell);
         }
     }
 
@@ -389,7 +390,9 @@ impl Strip {
             self.limit_scroll();
         }
         self.place(true);
-        iv.editor.follow(&shown.groups);
+        if let Some(editor) = iv.editor.get() {
+            editor.follow(&shown.groups);
+        }
     }
 
     /// One cell per tab and per group, and no others.
@@ -567,7 +570,7 @@ impl Strip {
 
     /// `None` when the popover of a group is not open.
     pub fn edited_name(&self) -> Option<String> {
-        self.ivars().editor.name()
+        self.ivars().editor.get()?.name()
     }
 
     /// How many pictures of it the screen got.

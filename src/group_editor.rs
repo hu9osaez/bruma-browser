@@ -4,11 +4,11 @@ use std::cell::{Cell, OnceCell};
 
 use objc2::rc::Retained;
 use objc2::runtime::{ProtocolObject, Sel};
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
+use objc2::{DefinedClass, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::*;
 use objc2_foundation::*;
 
-use crate::bar::open_under;
+use crate::bar::{closes_with, open_under};
 use crate::browser::Browser;
 use crate::command::Command;
 use crate::strip_cell::chip_color;
@@ -20,7 +20,7 @@ const SWATCH: f64 = 24.0;
 const GAP: f64 = 4.0;
 
 pub struct Ivars {
-    browser: OnceCell<Retained<Browser>>,
+    browser: Retained<Browser>,
     popover: Retained<NSPopover>,
     field: Retained<NSTextField>,
     /// In the order of `Color::ALL`, and their tags are their positions.
@@ -97,9 +97,10 @@ define_class!(
 );
 
 impl GroupEditor {
-    pub fn new(mtm: MainThreadMarker) -> Retained<Self> {
+    pub fn new(browser: &Browser) -> Retained<Self> {
+        let mtm = browser.mtm();
         let this = Self::alloc(mtm).set_ivars(Ivars {
-            browser: OnceCell::new(),
+            browser: browser.retain(),
             popover: NSPopover::new(mtm),
             field: NSTextField::new(mtm),
             swatches: OnceCell::new(),
@@ -162,15 +163,7 @@ impl GroupEditor {
         let controller = NSViewController::new(mtm);
         controller.setView(&content);
         iv.popover.setContentViewController(Some(&controller));
-        iv.popover.setBehavior(NSPopoverBehavior::Transient);
-    }
-
-    pub fn connect_browser(&self, browser: &Browser, automated: bool) {
-        let _ = self.ivars().browser.set(browser.retain());
-        if automated {
-            let stays = NSPopoverBehavior::ApplicationDefined;
-            self.ivars().popover.setBehavior(stays);
-        }
+        iv.popover.setBehavior(closes_with(&iv.browser));
     }
 
     pub fn open(&self, group: &Group, chip: &NSView) {
@@ -179,11 +172,8 @@ impl GroupEditor {
         iv.field
             .setStringValue(&NSString::from_str(&group.look.name));
         self.mark(group.look.color);
-        if iv.popover.behavior() == NSPopoverBehavior::ApplicationDefined
-            && let Some(window) = chip.window()
-        {
-            // An automated run starts behind the other windows.
-            window.orderFrontRegardless();
+        if iv.browser.is_automated() {
+            iv.browser.window().orderFrontRegardless();
         }
         open_under(&iv.popover, chip);
         // SAFETY: the action takes any sender.
@@ -220,8 +210,8 @@ impl GroupEditor {
 
     fn change(&self, command: impl FnOnce(GroupId) -> Command) {
         let iv = self.ivars();
-        if let (Some(id), Some(browser)) = (iv.group.get(), iv.browser.get()) {
-            browser.run_from_window(command(id));
+        if let Some(id) = iv.group.get() {
+            iv.browser.run_from_window(command(id));
         }
     }
 }

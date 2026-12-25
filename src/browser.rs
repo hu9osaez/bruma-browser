@@ -3,7 +3,7 @@
 //! What an awake page is (title, address, whether it loads) is asked to its web view every time, never kept.
 //! AppKit and WebKit call back into this object, so no borrow of `tabs` may be alive while calling them.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::ffi::c_void;
 use std::mem;
 use std::path::PathBuf;
@@ -122,7 +122,8 @@ pub struct Ivars {
     capsule: Retained<NSView>,
     address: Retained<AddressField>,
     progress: Retained<NSBox>,
-    finder: Retained<Finder>,
+    /// This one, the panel and the list start with their first use.
+    finder: OnceCell<Retained<Finder>>,
     strip: Retained<Strip>,
     /// Every page of the web starts from it, but the private ones. WebKit makes its own copy.
     configuration: Retained<WKWebViewConfiguration>,
@@ -134,7 +135,7 @@ pub struct Ivars {
     /// Without them no page can have extensions.
     extensions: Option<Extensions>,
     manager: RefCell<Option<Retained<Manager>>>,
-    site_panel: Retained<SitePanel>,
+    site_panel: OnceCell<Retained<SitePanel>>,
     reader_panel: Retained<ReaderPanel>,
     settings_window: RefCell<Option<Retained<SettingsWindow>>>,
     usage: RefCell<Option<Retained<UsageWindow>>>,
@@ -157,9 +158,11 @@ pub struct Ivars {
     /// `None` while it is closed.
     switcher: RefCell<Option<Retained<Switcher>>>,
     downloads: Retained<Downloads>,
-    download_list: Retained<DownloadList>,
+    download_list: OnceCell<Retained<DownloadList>>,
     clipboard: Retained<NSPasteboard>,
     dock: Dock,
+    /// Such a run starts behind the other windows, and other apps do not close what it opens.
+    is_automated: bool,
 }
 
 define_class!(
@@ -559,7 +562,6 @@ impl Browser {
         let window = new_window(mtm);
         let column = Column::new(&window);
         let progress = new_progress(column.page_area(), mtm);
-        let finder = Finder::new(column.page_area());
         let address = AddressField::new(mtm);
         let strip = Strip::new(mtm);
         let bar = Bar::new(mtm);
@@ -578,7 +580,7 @@ impl Browser {
             window,
             address,
             progress,
-            finder,
+            finder: OnceCell::new(),
             strip,
             configuration,
             private: Private::new(proxy),
@@ -593,7 +595,7 @@ impl Browser {
             web,
             extensions,
             manager: RefCell::default(),
-            site_panel: SitePanel::new(mtm),
+            site_panel: OnceCell::new(),
             reader_panel: ReaderPanel::new(mtm),
             settings_window: RefCell::default(),
             usage: RefCell::default(),
@@ -608,21 +610,20 @@ impl Browser {
             last_crash: Cell::new(None),
             kept: Kept::default(),
             visits: Visits::open(profile.as_deref()),
-            bookmarks: Bookmarks::open(profile.as_deref(), ephemeral),
+            bookmarks: Bookmarks::open(profile.as_deref()),
             suggestions: Suggestions::default(),
             switcher: RefCell::default(),
             downloads: Downloads::new(downloads, mtm),
-            download_list: DownloadList::new(mtm),
+            download_list: OnceCell::new(),
             clipboard: new_clipboard(ephemeral),
             dock: Dock::default(),
+            is_automated: ephemeral,
         });
         // SAFETY: the signature of NSObject's initializer.
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
         this.connect(app);
-        this.ivars().download_list.connect_browser(&this, ephemeral);
-        this.ivars().site_panel.connect_browser(&this, ephemeral);
-        this.ivars().reader_panel.connect_browser(&this, ephemeral);
-        this.ivars().strip.connect_browser(&this, ephemeral);
+        this.ivars().reader_panel.connect_browser(&this);
+        this.ivars().strip.connect_browser(&this);
         this.column().connect_browser(&this);
         this.arrange();
         this.watch_actions();
@@ -746,8 +747,23 @@ impl Browser {
         &self.ivars().column
     }
 
+    pub fn is_automated(&self) -> bool {
+        self.ivars().is_automated
+    }
+
     pub fn finder(&self) -> &Finder {
-        &self.ivars().finder
+        let new = || Finder::new(self.content());
+        self.ivars().finder.get_or_init(new)
+    }
+
+    /// `None` while nobody has looked for anything.
+    pub fn used_finder(&self) -> Option<&Finder> {
+        self.ivars().finder.get().map(|finder| &**finder)
+    }
+
+    fn site_panel(&self) -> &SitePanel {
+        let new = || SitePanel::new(self);
+        self.ivars().site_panel.get_or_init(new)
     }
 
     pub fn kept(&self) -> &Kept {
@@ -779,7 +795,8 @@ impl Browser {
     }
 
     pub fn download_list(&self) -> &DownloadList {
-        &self.ivars().download_list
+        let new = || DownloadList::new(self);
+        self.ivars().download_list.get_or_init(new)
     }
 
     /// Where the pages keep their data. In a person's run the extensions have theirs there too.
@@ -806,7 +823,8 @@ impl Browser {
         views.extend(self.notice_button());
         let extensions = self.installed_extensions().map(Extensions::buttons);
         let extensions = extensions.unwrap_or_default().into_iter();
-        views.extend(extensions.chain(self.download_list().button()).map(view));
+        let downloads = iv.download_list.get().and_then(|list| list.button());
+        views.extend(extensions.chain(downloads).map(view));
         views
     }
 
@@ -1115,10 +1133,7 @@ impl Browser {
             Command::AllowWindows => self.allow_windows()?,
             Command::AskToClearData(site) => self.ask_to_clear_data(site),
             Command::ClearData(site) => self.clear_data(site),
-            Command::ShowSite => self
-                .ivars()
-                .site_panel
-                .toggle(&self.ivars().buttons[SHIELD]),
+            Command::ShowSite => self.site_panel().toggle(&self.ivars().buttons[SHIELD]),
             Command::ShowSettings => self.show_settings(),
             Command::ToggleColumn => self.toggle_column(),
             Command::Print => self.print(&self.view_of(&page)),
@@ -1615,7 +1630,9 @@ impl Browser {
         if iv.extensions.as_ref().is_some_and(Extensions::has_any) {
             self.tell_extensions();
         }
-        iv.site_panel.refresh();
+        if let Some(panel) = iv.site_panel.get() {
+            panel.refresh();
+        }
         self.refresh_switcher();
         iv.reader_panel.show(self.has_article(), self.is_reading());
         self.save_soon();
@@ -1634,12 +1651,14 @@ impl Browser {
             return;
         }
         self.dismiss_sheet();
-        self.finder().close();
+        if let Some(finder) = self.used_finder() {
+            finder.close();
+        }
         let tabs = self.tabs().0;
         for other in tabs.iter().flat_map(Tab::views).filter(|p| is_here(p)) {
             other.removeFromSuperview();
         }
-        view.setFrame(self.finder().page_area());
+        view.setFrame(content.bounds());
         content.addSubview_positioned_relativeTo(
             view,
             NSWindowOrderingMode::Below,

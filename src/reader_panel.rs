@@ -1,7 +1,7 @@
 //! The buttons of the reading mode, at the end of the address, and the panel with how the articles look.
 //! None of it is there until a page has something to read, and the panel goes away when it closes.
 
-use std::cell::{Cell, OnceCell, RefCell};
+use std::cell::{OnceCell, RefCell};
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
@@ -10,7 +10,7 @@ use objc2_app_kit::*;
 use objc2_foundation::*;
 
 use crate::article::{Change, Look};
-use crate::bar::{BarButton, open_under};
+use crate::bar::{BarButton, closes_with, open_under};
 use crate::browser::Browser;
 use crate::command::Command;
 
@@ -18,8 +18,6 @@ const MARGIN: f64 = 16.0;
 
 pub struct Ivars {
     browser: OnceCell<Retained<Browser>>,
-    /// In an automated run other apps do not close the panel.
-    automated: Cell<bool>,
     buttons: OnceCell<Buttons>,
     panel: RefCell<Option<Panel>>,
 }
@@ -88,7 +86,6 @@ impl ReaderPanel {
     pub fn new(mtm: MainThreadMarker) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(Ivars {
             browser: OnceCell::new(),
-            automated: Cell::default(),
             buttons: OnceCell::new(),
             panel: RefCell::default(),
         });
@@ -97,9 +94,8 @@ impl ReaderPanel {
     }
 
     /// Nobody uses it before this.
-    pub fn connect_browser(&self, browser: &Browser, automated: bool) {
+    pub fn connect_browser(&self, browser: &Browser) {
         let _ = self.ivars().browser.set(browser.retain());
-        self.ivars().automated.set(automated);
     }
 
     fn browser(&self) -> &Browser {
@@ -156,11 +152,7 @@ impl ReaderPanel {
         let button = buttons.filter(|buttons| buttons.look.window().is_some());
         let button = &button.ok_or("nobody is reading")?.look;
         let panel = self.new_panel();
-        if self.ivars().automated.get() {
-            panel
-                .popover
-                .setBehavior(NSPopoverBehavior::ApplicationDefined);
-            // An automated run starts behind the other windows.
+        if self.browser().is_automated() {
             self.browser().window().orderFrontRegardless();
         }
         self.ivars().panel.replace(Some(panel.clone()));
@@ -272,7 +264,7 @@ impl ReaderPanel {
         controller.setView(&back);
         let popover = NSPopover::new(mtm);
         popover.setContentViewController(Some(&controller));
-        popover.setBehavior(NSPopoverBehavior::Transient);
+        popover.setBehavior(closes_with(self.browser()));
         popover.setDelegate(Some(ProtocolObject::from_ref(self)));
         let fits = grid.fittingSize();
         popover.setContentSize(NSSize::new(

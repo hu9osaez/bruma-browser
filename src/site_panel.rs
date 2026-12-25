@@ -1,14 +1,12 @@
 //! The panel under the shield, with what Bruma does for the site in front. Its switches are commands of the browser.
 
-use std::cell::OnceCell;
-
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::*;
 use objc2_foundation::*;
 
-use crate::bar::open_under;
+use crate::bar::{closes_with, open_under};
 use crate::blocker::Status;
 use crate::browser::Browser;
 use crate::command::Command;
@@ -23,7 +21,7 @@ const MARGIN: f64 = 16.0;
 const SWITCH: f64 = 56.0;
 
 pub struct Ivars {
-    browser: OnceCell<Retained<Browser>>,
+    browser: Retained<Browser>,
     popover: Retained<NSPopover>,
     content: Retained<NSStackView>,
     site: Retained<NSTextField>,
@@ -61,13 +59,14 @@ define_class!(
 );
 
 impl SitePanel {
-    pub fn new(mtm: MainThreadMarker) -> Retained<Self> {
+    pub fn new(browser: &Browser) -> Retained<Self> {
+        let mtm = browser.mtm();
         let line = |_| Line {
             detail: small_text(WIDTH - 2.0 * MARGIN - SWITCH, mtm),
             switch: NSSwitch::new(mtm),
         };
         let this = Self::alloc(mtm).set_ivars(Ivars {
-            browser: OnceCell::new(),
+            browser: browser.retain(),
             popover: NSPopover::new(mtm),
             content: NSStackView::new(mtm),
             site: NSTextField::labelWithString(ns_string!(""), mtm),
@@ -159,7 +158,7 @@ impl SitePanel {
         let controller = NSViewController::new(mtm);
         controller.setView(&back);
         iv.popover.setContentViewController(Some(&controller));
-        iv.popover.setBehavior(NSPopoverBehavior::Transient);
+        iv.popover.setBehavior(closes_with(self.browser()));
     }
 
     /// As wide as the panel.
@@ -171,17 +170,8 @@ impl SitePanel {
             .setActive(true);
     }
 
-    /// Nobody opens the panel before this. In an automated run other apps do not close it.
-    pub fn connect_browser(&self, browser: &Browser, automated: bool) {
-        let _ = self.ivars().browser.set(browser.retain());
-        if automated {
-            let stays = NSPopoverBehavior::ApplicationDefined;
-            self.ivars().popover.setBehavior(stays);
-        }
-    }
-
     fn browser(&self) -> &Browser {
-        self.ivars().browser.get().expect("the browser is open")
+        &self.ivars().browser
     }
 
     /// Opens the panel under `button`, or closes it.
@@ -191,8 +181,7 @@ impl SitePanel {
             // SAFETY: the popover takes any sender.
             return unsafe { iv.popover.performClose(None) };
         }
-        if iv.popover.behavior() == NSPopoverBehavior::ApplicationDefined {
-            // An automated run starts behind the other windows.
+        if self.browser().is_automated() {
             self.browser().window().orderFrontRegardless();
         }
         self.show_site();

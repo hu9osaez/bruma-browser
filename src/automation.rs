@@ -32,6 +32,7 @@ use crate::command::{Command, Key, Request};
 use crate::download_list::describe;
 use crate::downloads::{self, Download, Reason};
 use crate::extensions;
+use crate::find::Finder;
 use crate::strip_automation;
 use crate::tab::Page;
 
@@ -540,8 +541,8 @@ fn state(browser: &Browser) -> Value {
         "floating": browser.floating_tab().map(|(index, _)| index),
         "dock": browser.dock().shown().map(|dock| json!({ "running": dock.running, "percent": dock.percent })),
         "covered": browser.window().attachedSheet().is_some(),
-        "finding": browser.finder().is_open(),
-        "foundNothing": browser.finder().found_nothing(),
+        "finding": browser.used_finder().is_some_and(Finder::is_open),
+        "foundNothing": browser.used_finder().is_some_and(Finder::found_nothing),
     })
 }
 

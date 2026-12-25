@@ -1,16 +1,16 @@
 //! The button and the list of the downloads. It only shows them: what its controls do are commands of the browser.
 
-use std::cell::{OnceCell, RefCell};
+use std::cell::RefCell;
 use std::time::Duration;
 
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
+use objc2::{DefinedClass, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::*;
 use objc2_foundation::*;
 
-use crate::bar::{BarButton, open_under, open_under_end};
+use crate::bar::{BarButton, closes_with, open_under, open_under_end};
 use crate::browser::Browser;
 use crate::command::Command;
 use crate::downloads::{Download, Reason, State};
@@ -29,7 +29,7 @@ const REFRESH_EVERY: f64 = 0.5;
 const LINE: NSInteger = NSInteger::MAX;
 
 pub struct Ivars {
-    browser: OnceCell<Retained<Browser>>,
+    browser: Retained<Browser>,
     button: Retained<BarButton>,
     popover: Retained<NSPopover>,
     table: Retained<Table>,
@@ -134,11 +134,12 @@ define_class!(
 );
 
 impl DownloadList {
-    pub fn new(mtm: MainThreadMarker) -> Retained<Self> {
+    pub fn new(browser: &Browser) -> Retained<Self> {
+        let mtm = browser.mtm();
         // SAFETY: the signature of NSView's initializer.
         let table: Retained<Table> = unsafe { msg_send![Table::alloc(mtm), init] };
         let this = Self::alloc(mtm).set_ivars(Ivars {
-            browser: OnceCell::new(),
+            browser: browser.retain(),
             // Its action needs the list, which does not exist yet.
             button: BarButton::new(None, sel!(show:), mtm),
             popover: NSPopover::new(mtm),
@@ -222,21 +223,12 @@ impl DownloadList {
         let controller = NSViewController::new(mtm);
         controller.setView(&content);
         iv.popover.setContentViewController(Some(&controller));
-        iv.popover.setBehavior(NSPopoverBehavior::Transient);
+        iv.popover.setBehavior(closes_with(self.browser()));
         iv.popover.setDelegate(Some(ProtocolObject::from_ref(self)));
     }
 
-    /// Nobody opens the list before this. In an automated run other apps do not close it.
-    pub fn connect_browser(&self, browser: &Browser, automated: bool) {
-        let _ = self.ivars().browser.set(browser.retain());
-        if automated {
-            let stays = NSPopoverBehavior::ApplicationDefined;
-            self.ivars().popover.setBehavior(stays);
-        }
-    }
-
     fn browser(&self) -> &Browser {
-        self.ivars().browser.get().expect("the browser is open")
+        &self.ivars().browser
     }
 
     /// Only with something to show.
@@ -254,8 +246,7 @@ impl DownloadList {
         }
         let last = self.browser().last_in_bar();
         self.resize();
-        if iv.popover.behavior() == NSPopoverBehavior::ApplicationDefined {
-            // An automated run starts behind the other windows.
+        if self.browser().is_automated() {
             self.browser().window().orderFrontRegardless();
         }
         match self.button() {

@@ -108,12 +108,11 @@ pub struct Bookmarks {
     folder: Cell<Mark>,
     /// Whether a person knows that the last changes are not in the file.
     said_unsaved: Cell<bool>,
-    pub is_automated: bool,
 }
 
 impl Bookmarks {
     /// In memory without a `profile`.
-    pub fn open(profile: Option<&Path>, is_automated: bool) -> Self {
+    pub fn open(profile: Option<&Path>) -> Self {
         Self {
             kept: Kept::open(profile),
             star: OnceCell::new(),
@@ -123,7 +122,6 @@ impl Bookmarks {
             window: RefCell::default(),
             folder: Cell::new(BAR),
             said_unsaved: Cell::default(),
-            is_automated,
         }
     }
 
