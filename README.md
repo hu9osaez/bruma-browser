@@ -27,8 +27,8 @@ Para que los enlaces de otras apps lleguen a Bruma, elígelo en Ajustes del Sist
 | ⇧⌘R | Pasa al modo lectura |
 | ⇧⌘C | Copia la dirección sin contraseñas ni códigos de seguimiento, como `utm_source` |
 | ⌘F, ⌘G, ⇧⌘G | Busca en la página y pasa al resultado siguiente o al anterior |
-| ⌘Y | Muestra el historial, donde puedes buscar y borrar |
-| ⌥⌘L | Muestra las descargas, con su avance |
+| ⌘Y | Abre el historial en una pestaña, donde puedes buscar y borrar |
+| ⌥⌘L | Abre las descargas en una pestaña, con su avance |
 | ⌘S, ⌘P | Guarda o imprime la página |
 | ⌘R, ⌥⌘R | Recarga la página, o la recarga sin usar copias guardadas |
 | ⇧⌘P | Deja el video flotando sobre las otras ventanas. No ve los videos de un marco de otro sitio |
@@ -39,13 +39,13 @@ Para que los enlaces de otras apps lleguen a Bruma, elígelo en Ajustes del Sist
 
 **Al abrir Bruma vuelven las pestañas de la última vez**, dormidas menos la que estaba al frente. Cada una conserva sus páginas anteriores y el lugar donde ibas. Bruma guarda los cambios cada 5 segundos, así que un cierre forzado pierde como mucho eso.
 
-**El historial guarda un año, con una fila por dirección.** Borrar la última hora quita entera una página que viste hoy y también ayer. No borra las cookies.
+**El historial guarda un año, con una fila por dirección.** Un clic abre una página, y con ⌘ la abre en otra pestaña. Para quitar varias, márcalas con la casilla que aparece bajo el puntero. Borrar la última hora quita entera una página que viste hoy y también ayer. No borra las cookies.
 
-**Las descargas van a tu carpeta Descargas** con la marca de seguridad que macOS pone a los archivos de internet. Bruma pregunta antes de que una página baje un segundo archivo sin que hagas nada. La lista se vacía al salir, los archivos no. El icono de Bruma en el Dock muestra el avance.
+**Las descargas van a tu carpeta Descargas** con la marca de seguridad que macOS pone a los archivos de internet. Bruma pregunta antes de que una página baje un segundo archivo sin que hagas nada. Un botón junto a la dirección muestra el avance y abre las de esta sesión. Se va cinco minutos después de la última, y si alguna falló espera a que la veas. La página de descargas recuerda los últimos 200 archivos terminados, pero nunca los de una pestaña privada. Quitarlos de la lista no borra los archivos.
 
 **Los menús Archivo y Visualización** también duplican una pestaña, comparten la página, la exportan como PDF y detienen su sonido. El clic derecho en la dirección tiene «Pegar e ir». Bruma recuerda el tamaño de texto que eliges para cada sitio.
 
-**Qué queda en el disco:** las direcciones, los títulos y el texto que escribiste en campos comunes, en archivos que solo tu usuario puede leer. Bruma no guarda contraseñas. Las pestañas, los marcadores y el historial están en `~/Library/Application Support/app.bruma.Bruma`.
+**Qué queda en el disco:** las direcciones, los títulos y el texto que escribiste en campos comunes, en archivos que solo tu usuario puede leer. Bruma no guarda contraseñas. Las pestañas, los marcadores, el historial y la lista de descargas están en `~/Library/Application Support/app.bruma.Bruma`.
 
 **Borrar lo que guardan los sitios:** el menú Historial y la ventana Configuración borran las cookies y los datos de un sitio o de todos. Lo que guardan las extensiones se queda. Una página abierta conserva lo suyo hasta que la recargas.
 

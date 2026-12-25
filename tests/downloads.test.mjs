@@ -43,12 +43,16 @@ before(async () => {
 });
 after(() => server.close());
 const at = p => `http://localhost:${server.port}${p}`;
+/** What the page of the downloads has, as the name of a day or as `file | how it is`. */
+const rows = async app => (await app.send('inner')).state.rows.map(r => r.day ?? `${r.name} | ${r.line}`);
 /** Sends the form to `p`, and says how many times it was sent. */
 const submit = async (app, p) => { await app.send(`do go ${at('/buy')}`); await app.loaded(at('/buy')); await app.js(`f.action = '${p}'; f.submit(); 0`); await app.loaded(at(p)); return posts[p]; };
 
 test('Downloads', { concurrency: 4 }, async t => {
   const check = (name, first, body, config = {}) => t.test(name, async () => {
-    const profile = temporary('profile'), folder = path.join(profile, 'Downloads'), app = await launch({ profile, ...config }, at(first));
+    const profile = temporary('profile'), folder = path.join(profile, 'Downloads'); let app = await launch({ profile, ...config }, at(first));
+    /** Ends Bruma and opens it again with the same profile. */
+    const again = async (meanwhile = () => {}) => { await app.quit(); meanwhile(path.join(profile, 'downloads.json')); return app = await launch({ profile, ...config }); };
     /** The address of a download that waits half way for `release`. */
     const slow = at(`/slow?run=${profile}`), release = () => held.filter(one => one.run === profile).forEach(one => one.end());
     const files = () => fs.existsSync(folder) ? fs.readdirSync(folder).sort() : [], read = name => fs.readFileSync(path.join(folder, name));
@@ -57,7 +61,7 @@ test('Downloads', { concurrency: 4 }, async t => {
       .catch(async e => { throw Error(`${e.message}, and they are ${JSON.stringify((await app.state()).downloads)}`); });
     /** Waits until half of the newest one is there. */
     const half = () => until('half a file', async () => (await app.state()).downloads[0]?.received >= 1_000_000);
-    try { await app.loaded(at(first)); await body({ app, folder, files, read, are, half, slow, release }); } finally { await app.kill(); }
+    try { await app.loaded(at(first)); await body({ app, folder, files, read, are, half, slow, release, again, profile }); } finally { await app.kill(); }
   });
   const slowly = [
     check('while it runs only an unfinished file is there; cancelled it goes away, and it continues where it was', '/links', async ({ app, files, read, are, half, slow }) => {
@@ -96,6 +100,24 @@ test('Downloads', { concurrency: 4 }, async t => {
     check('an automated run ends without a question, and leaves no unfinished file', '/links', async ({ app, files, half, slow }) => {
       await app.send(`do go ${slow}`); await half(); await app.quit(); assert.deepEqual(files(), []);
     }),
+    check('the page follows a download, stops it and goes on with it', '/links', async ({ app, are, half, slow, release }) => {
+      await app.send(`do go ${slow}`); await half(); await app.send('do show-downloads'); const one = async () => (await app.send('inner')).state.rows[1]; await until('half a bar', async () => (await one()).part === 0.5); assert.match((await one()).line, /^1 MB de 2 MB/);
+      await app.send('inner press Cancelar: big.bin'); await are('cancelled'); assert.equal((await one()).line, 'Cancelada'); await app.send('inner press Continuar: big.bin'); await are('done'); assert.equal((await one()).line, '2 MB · localhost');
+      await app.send(`do go ${slow}`); await half(); await app.send('do show-downloads'); await app.send('inner press Vaciar la lista'); await are('running'); release(); await are('done');
+    }),
+    check('the button comes with a download, says how far it is, and goes away a while after the last one', '/links', async ({ app, are, half, slow, release }) => {
+      const button = async () => (await app.state()).downloadButton; assert.equal(await button(), null); await assert.rejects(app.send('do toggle-download-list'), /no recent downloads/);
+      await app.send(`do go ${slow}`); await half(); await until('half', async () => (await button())?.label === 'Descargas: 50 %'); await sleep(1500); assert.ok(await button());
+      release(); await are('done'); assert.equal((await button()).label, 'Descargas'); await until('gone', async () => await button() === null, 5000); assert.equal((await app.state()).downloads.length, 1);
+      // While the list is open it stays, and it does not wait again after that.
+      await app.click('#file'); await are('done', 'done'); await app.send('do toggle-download-list'); await sleep(1500); assert.equal((await button()).open, true); await app.send('do toggle-download-list'); await until('closed', async () => await button() === null, 1000);
+      await app.click('#attached'); await are('done', 'done', 'done'); assert.ok(await button()); await app.send('do clear-downloads'); assert.equal(await button(), null);
+    }, { downloads: { stays_ms: 1000 } }),
+    check('the button says that one failed until somebody looks', '/links', async ({ app, are }) => {
+      const button = async () => (await app.state()).downloadButton, failed = { label: 'Descargas: una falló', failed: true, open: false }; await app.click('#missing'); await are('failed'); assert.deepEqual(await button(), failed); await sleep(800); assert.deepEqual(await button(), failed);
+      await app.send('do toggle-download-list'); assert.deepEqual(await button(), { label: 'Descargas', failed: false, open: true }); await app.send('inner press Ver todas'); await until('page', async () => (await app.state()).address === 'bruma://downloads'); await until('gone', async () => await button() === null);
+      await app.send('do select-tab 0'); await app.click('#missing'); await are('failed', 'failed'); assert.equal((await button()).failed, true); await app.send('do show-downloads'); await until('seen', async () => !(await button())?.failed);
+    }, { downloads: { stays_ms: 300 } }),
   ];
   await Promise.all(slowly);
   await Promise.all([
@@ -184,10 +206,37 @@ test('Downloads', { concurrency: 4 }, async t => {
     check('the list forgets what ended, and the files stay', '/links', async ({ app, files, are }) => {
       await app.click('#file'); await are('done'); await app.send('do clear-downloads'); await are(); assert.deepEqual(files(), ['a.zip']);
     }),
+    check('the page keeps what other runs finished, without passwords, and forgets what somebody takes away', '/links', async ({ app, files, are, again }) => {
+      await app.send(`do go ${at('/a.zip').replace('//', '//someone:clave123@')}`); await are('done'); await app.click('#attached'); await are('done', 'done'); await app.click('#missing'); await are('failed', 'done', 'done');
+      const kept = file => { const text = fs.readFileSync(file, 'utf8'); assert.doesNotMatch(text, /clave123|someone|missing/); assert.equal(fs.statSync(file).mode & 0o777, 0o600); return JSON.parse(text).files.map(f => [path.basename(f.path), f.from, f.size]); };
+      app = await again(file => assert.deepEqual(kept(file), [['attached.txt', at('/attached'), 13], ['a.zip', at('/a.zip'), 5]])); const s = await app.state(); assert.deepEqual([s.downloads, s.downloadButton], [[], null]);
+      await app.send('do show-downloads'); assert.deepEqual(await rows(app), ['Hoy', 'attached.txt | 13 bytes · localhost', 'a.zip | 5 bytes · localhost']);
+      await app.send('inner press Quitar de la lista: attached.txt'); assert.deepEqual(await rows(app), ['Hoy', 'a.zip | 5 bytes · localhost']);
+      app = await again(); await app.send('do show-downloads'); assert.equal((await rows(app)).length, 2); await app.send('inner press Vaciar la lista'); assert.deepEqual(await rows(app), []); assert.equal((await app.send('inner')).texts.at(-1), 'Aquí aparecen los archivos que descargas.');
+      app = await again(); await app.send('do show-downloads'); assert.deepEqual(await rows(app), []); assert.deepEqual(files(), ['a.zip', 'attached.txt']);
+    }),
+    check('what a private tab downloads is in no list of another run', '/links', async ({ app, files, are, again, profile }) => {
+      await app.send(`do new-private-tab ${at('/links')}`); await app.loaded(at('/links')); await app.click('#file'); await are('done'); await app.send('do show-downloads'); assert.equal((await rows(app)).length, 2);
+      await app.send('do select-tab 0'); await app.click('#attached'); await are('done', 'done'); app = await again(); await app.send('do show-downloads'); assert.deepEqual(await rows(app), ['Hoy', 'attached.txt | 13 bytes · localhost']);
+      assert.doesNotMatch(fs.readFileSync(path.join(profile, 'downloads.json'), 'utf8'), /a\.zip/); assert.equal(files().length, 2);
+    }),
+    check('a list that nobody can read stays as it is', '/links', async ({ app, are, again, profile }) => {
+      const file = path.join(profile, 'downloads.json'); app = await again(() => { fs.writeFileSync(file, ''); fs.chmodSync(file, 0); }); await app.send(`do go ${at('/a.zip')}`); await are('done'); await app.send('do show-downloads'); assert.equal((await rows(app)).length, 2); assert.equal(fs.statSync(file).size, 0); fs.chmodSync(file, 0o600);
+    }),
+    check('a file that somebody moved says so, and cannot be opened', '/links', async ({ app, folder, are }) => {
+      await app.click('#file'); await are('done'); fs.renameSync(path.join(folder, 'a.zip'), path.join(folder, 'b.zip')); await app.send('do show-downloads'); assert.deepEqual(await rows(app), ['Hoy', 'a.zip | Ya no está en la carpeta donde se guardó']); await assert.rejects(app.send('inner press Mostrar en el Finder: a.zip'), /no such button/);
+    }),
+    check('with many there is a search box, and with few there is none', '/links', async ({ app, again }) => {
+      const field = async () => (await app.send('inner')).controls.some(c => c.field); await app.send('do show-downloads'); assert.equal(await field(), false);
+      const all = Array.from({ length: 30 }, (_, i) => ({ path: `/nowhere/Canción ${i}.zip`, from: `https://${i % 2 ? 'odd' : 'even'}.test/x`, size: 5, at: Date.now() - i * 86400000 }));
+      app = await again(file => fs.writeFileSync(file, JSON.stringify({ files: all }))); await app.send('do show-downloads'); assert.equal(await field(), true); assert.equal((await rows(app)).length, 60);
+      await app.send('do find'); const { state } = await app.send('inner write cancion 7 odd'); assert.deepEqual(state.rows.filter(r => r.id).map(r => r.name), ['Canción 7.zip', 'Canción 17.zip', 'Canción 27.zip']);
+      const none = await app.send('inner write lluvia'); assert.equal(none.texts.at(-1), 'Ninguna descarga tiene esas palabras.');
+    }),
   ]);
   // WebKit only makes the buttons of a PDF in a window that is on the screen, so no other one may be there.
   await check('the button of a PDF saves it, also when it is the answer to a form', '/buy', async ({ app, files, read, are }) => {
-    await app.send('do show-downloads'); await app.send('do show-downloads'); const sent = await submit(app, '/ticket'); await sleep(500);
+    await app.send('look light'); const sent = await submit(app, '/ticket'); await sleep(500);
     const [w, h] = (await app.js('innerWidth + " " + innerHeight')).split(' '); await until('the button', async () => { await app.send(`click ${w / 2 + 70} ${h - 71}`); await sleep(300); return files().length; });
     assert.ok(read('ticket.pdf').equals(pdf)); assert.equal(posts['/ticket'], sent);
   });

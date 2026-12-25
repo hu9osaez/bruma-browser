@@ -4,6 +4,7 @@ pub mod address;
 pub mod article;
 pub mod bookmarks;
 pub mod disk;
+pub mod downloads;
 pub mod file_name;
 pub mod gesture;
 pub mod history;

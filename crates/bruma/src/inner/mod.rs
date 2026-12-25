@@ -18,7 +18,9 @@ use bruma_core::tabs::Placement;
 
 use crate::browser::Browser;
 use crate::browser::command::Command;
+use crate::downloads::page::DownloadsPage;
 use crate::extensions::page::ExtensionsPage;
+use crate::history::page::HistoryPage;
 use crate::page::tab::{Asleep, Awake, Page, State, Tab};
 
 /// What draws one of them. It lives as long as its tab shows it.
@@ -112,9 +114,9 @@ impl Awake {
 fn draw(inner: Inner, browser: &Browser) -> Rc<dyn InnerPage> {
     match inner {
         Inner::Extensions => Rc::new(ExtensionsPage::new(browser)),
-        Inner::NewTab | Inner::Welcome | Inner::History | Inner::Downloads => {
-            Rc::new(plain::Plain::new(inner, browser.mtm()))
-        }
+        Inner::History => Rc::new(HistoryPage::new(browser)),
+        Inner::Downloads => Rc::new(DownloadsPage::new(browser)),
+        Inner::NewTab | Inner::Welcome => Rc::new(plain::Plain::new(inner, browser.mtm())),
     }
 }
 
@@ -188,7 +190,24 @@ impl Browser {
                 ..Beginning::behind(beginning.inner)
             })
         });
+        let had_keys = self.front_inner_has_keys(left.as_ref().and_then(Option::as_ref));
         erase(left.flatten());
+        if had_keys {
+            self.focus_page();
+        }
+    }
+
+    /// Whether the keys go to something inside the page of `beginning`, which would take them with it.
+    fn front_inner_has_keys(&self, beginning: Option<&Beginning>) -> bool {
+        let Some(Place::Front {
+            drawn: Some(drawn), ..
+        }) = beginning.map(|it| &it.place)
+        else {
+            return false;
+        };
+        let focus = self.window().firstResponder();
+        let focus = focus.and_then(|focus| focus.downcast::<NSView>().ok());
+        focus.is_some_and(|focus| focus.isDescendantOf(drawn.view()))
     }
 
     /// Whether "Back" goes to the page of Bruma where the tab began.

@@ -1,0 +1,82 @@
+//! How the lists of Bruma say when something was.
+
+use objc2::rc::Retained;
+use objc2_foundation::*;
+
+pub struct Dates {
+    calendar: Retained<NSCalendar>,
+    day: Retained<NSDateFormatter>,
+    day_of_a_year: Retained<NSDateFormatter>,
+    time: Retained<NSDateFormatter>,
+}
+
+impl Dates {
+    pub fn new() -> Self {
+        let formatter = |format: &str| {
+            let formatter = NSDateFormatter::new();
+            let spanish = NSLocale::localeWithLocaleIdentifier(ns_string!("es"));
+            formatter.setLocale(Some(&spanish));
+            formatter.setDateFormat(Some(&NSString::from_str(format)));
+            formatter
+        };
+        Self {
+            calendar: NSCalendar::currentCalendar(),
+            day: formatter("EEEE d 'de' MMMM"),
+            day_of_a_year: formatter("EEEE d 'de' MMMM 'de' yyyy"),
+            time: formatter("H:mm"),
+        }
+    }
+
+    /// Of `time`, which is in milliseconds since 1970 as all the others.
+    pub fn start_of_day(&self, time: i64) -> i64 {
+        let start = self.calendar.startOfDayForDate(&date(time));
+        (start.timeIntervalSince1970() * 1000.0) as i64
+    }
+
+    /// The name of its day, to go over a part of a list.
+    pub fn day(&self, time: i64) -> String {
+        let date = date(time);
+        if self.calendar.isDateInToday(&date) {
+            return "Hoy".into();
+        }
+        if self.calendar.isDateInYesterday(&date) {
+            return "Ayer".into();
+        }
+        let year = NSCalendarUnit::Year;
+        let this_year =
+            self.calendar
+                .isDate_equalToDate_toUnitGranularity(&date, &NSDate::now(), year);
+        let format = if this_year {
+            &self.day
+        } else {
+            &self.day_of_a_year
+        };
+        // Spanish writes the days in lower case, and here they start a line.
+        capital(&format.stringFromDate(&date).to_string())
+    }
+
+    pub fn time(&self, time: i64) -> String {
+        self.time.stringFromDate(&date(time)).to_string()
+    }
+}
+
+fn date(time: i64) -> Retained<NSDate> {
+    NSDate::dateWithTimeIntervalSince1970(time as f64 / 1000.0)
+}
+
+fn capital(text: &str) -> String {
+    let mut letters = text.chars();
+    let first = letters.next().into_iter().flat_map(char::to_uppercase);
+    first.collect::<String>() + letters.as_str()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_day_starts_with_a_capital() {
+        assert_eq!(capital("miércoles 2 de abril"), "Miércoles 2 de abril");
+        assert_eq!(capital(""), "");
+    }
+}

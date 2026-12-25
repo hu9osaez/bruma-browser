@@ -7,6 +7,8 @@ use objc2_foundation::*;
 
 /// Of the column.
 pub const WIDTH: f64 = 760.0;
+/// Less than what the window needs to keep its own size, or a page would make it wider and nobody could make it narrow.
+const WIDTH_PRIORITY: NSLayoutPriority = 480.0;
 /// Around it.
 pub const MARGIN: f64 = 32.0;
 const HEADER: f64 = 44.0;
@@ -173,7 +175,8 @@ impl Layout {
                 .trailingAnchor()
                 .constraintEqualToAnchor(&ground.trailingAnchor()),
         ]);
-        center(&header, &ground);
+        // A scroller that is always there takes its place from the side.
+        center(&header, &below.contentView());
         ground
     }
 
@@ -202,7 +205,7 @@ impl Layout {
 /// In the middle of `ground`, as wide as the column when there is room for it.
 pub fn center(view: &NSView, ground: &NSView) {
     let width = view.widthAnchor().constraintEqualToConstant(WIDTH);
-    width.setPriority(NSLayoutPriorityDefaultHigh);
+    width.setPriority(WIDTH_PRIORITY);
     activate(&[
         width,
         view.widthAnchor()

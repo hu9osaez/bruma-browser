@@ -134,14 +134,17 @@ pub enum Command {
     /// Downloads what the tab shows.
     SavePage,
     ExportPdf,
-    /// Opens the list, or closes it.
     ShowDownloads,
+    /// The short list under its button. There is none without recent ones.
+    ToggleDownloadList,
     CancelDownload(usize),
     /// From where it stopped, or from the start.
     ResumeDownload(usize),
     OpenDownload(usize),
     RevealDownload(usize),
-    /// The ones that do not run. Their files stay.
+    /// Takes one that does not run away from the list. Its file stays.
+    ForgetDownload(usize),
+    /// The same with all of them, of the other runs too.
     ClearDownloads,
     /// Opens the window with what each tab uses.
     ShowUsage,
@@ -205,7 +208,7 @@ pub enum Request {
     Open(String),
     /// Presses the button of the open sheet that has this title.
     Answer(String),
-    /// A real mouse click, in CSS pixels of the page in front. Clicks made by scripts carry no modifier keys.
+    /// A real mouse click, in CSS pixels of the page in front, or in points of the page of Bruma. Clicks made by scripts carry no modifier keys.
     Click {
         x: f64,
         y: f64,
@@ -236,7 +239,7 @@ pub enum Request {
     FullScreen,
     /// Each letter in the panel that looks for a tab. Without it in the address bar, where the cursor is or in the place of the address.
     Type(String),
-    /// A key pressed in the window with the history or the consumption or in the panel that looks for a tab, or in the window of the browser when they are closed.
+    /// A key pressed in the window with the consumption or in the panel that looks for a tab, or in the window of the browser when they are closed.
     Key {
         key: Key,
         command: bool,
@@ -533,6 +536,8 @@ fn parse_command(text: &str) -> Result<Command, String> {
         "save-page" => Command::SavePage,
         "export-pdf" => Command::ExportPdf,
         "show-downloads" => Command::ShowDownloads,
+        "toggle-download-list" => Command::ToggleDownloadList,
+        "forget-download" => Command::ForgetDownload(download()?),
         "cancel-download" => Command::CancelDownload(download()?),
         "resume-download" => Command::ResumeDownload(download()?),
         "clear-downloads" => Command::ClearDownloads,
@@ -640,6 +645,15 @@ mod tests {
             ("history", Request::History(String::new())),
             ("history a b", Request::History("a b".into())),
             ("do show-history", Request::Do(Command::ShowHistory)),
+            ("do show-downloads", Request::Do(Command::ShowDownloads)),
+            (
+                "do toggle-download-list",
+                Request::Do(Command::ToggleDownloadList),
+            ),
+            (
+                "do forget-download 3",
+                Request::Do(Command::ForgetDownload(3)),
+            ),
             (
                 "do toggle-rule sees-chrome",
                 Request::Do(Command::ToggleRule(Rule::SeesChrome)),

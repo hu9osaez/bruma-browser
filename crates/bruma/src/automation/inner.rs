@@ -50,10 +50,14 @@ pub fn look(root: &NSView) -> (Vec<String>, Vec<Value>) {
 }
 
 /// Presses the button, the box or the switch with this name. In a list to choose from, `name` is the one to choose.
+/// The short list of the downloads comes before the page while it is open.
 pub fn press(browser: &Browser, wanted: &str) -> Result<(), &'static str> {
-    let inner = browser.front_inner().ok_or("no page of Bruma")?;
+    let inner = browser.front_inner();
+    let list = browser.download_list().open_view();
+    let root = list.as_deref().or(inner.as_ref().map(|inner| inner.view()));
+    let root = root.ok_or("no page of Bruma")?;
     browser.window().layoutIfNeeded();
-    press_in(inner.view(), wanted)
+    press_in(root, wanted)
 }
 
 pub fn press_in(root: &NSView, wanted: &str) -> Result<(), &'static str> {
@@ -108,6 +112,34 @@ pub fn accept(browser: &Browser) -> Result<(), &'static str> {
     // SAFETY: a standard action of AppKit.
     unsafe { NSResponder::doCommandBySelector(&editor, sel!(insertNewline:)) };
     Ok(())
+}
+
+/// A real click at `point`, from the top of the page. It goes to what a person would press there.
+pub fn click(browser: &Browser, root: &NSView, point: NSPoint, keys: NSEventModifierFlags) {
+    browser.window().layoutIfNeeded();
+    let point = NSPoint::new(point.x, root.bounds().size.height - point.y);
+    let place = root.convertPoint_toView(point, None);
+    // SAFETY: a plain getter.
+    let parent = unsafe { root.superview() };
+    let hit = parent.and_then(|parent| root.hitTest(parent.convertPoint_fromView(place, None)));
+    let event = |kind| {
+        NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+            kind,
+            place,
+            keys,
+            NSProcessInfo::processInfo().systemUptime(),
+            browser.window().windowNumber(),
+            None,
+            0,
+            1,
+            1.0,
+        )
+        .expect("a mouse event")
+    };
+    if let Some(hit) = hit {
+        hit.mouseDown(&event(NSEventType::LeftMouseDown));
+        hit.mouseUp(&event(NSEventType::LeftMouseUp));
+    }
 }
 
 fn name(control: &NSControl) -> Option<String> {
