@@ -2,7 +2,7 @@
 
 Un browser para macOS que busca gastar la menor memoria y CPU posible. Usa el WebKit que ya trae el sistema y una interfaz nativa escrita en Rust.
 
-Tiene pestañas que duermen cuando no las usas, bloqueo de anuncios y rastreadores, extensiones de Chrome, historial, descargas, y vuelve a abrir lo que dejaste. El plan y las mediciones que lo justifican están en [docs/informe-fase-1.md](docs/informe-fase-1.md).
+Tiene pestañas que duermen cuando no las usas, bloqueo de anuncios y rastreadores, extensiones de Chrome, marcadores, pestañas privadas, modo lectura, historial, descargas, y vuelve a abrir lo que dejaste. El plan y las mediciones que lo justifican están en [docs/informe-fase-1.md](docs/informe-fase-1.md).
 
 ## Construir
 
@@ -20,11 +20,18 @@ Para que los enlaces de otras apps lleguen a Bruma, elígelo en Ajustes del Sist
 | Atajo | Qué hace |
 |---|---|
 | ⌘T, ⌘W, ⇧⌘T | Abre, cierra y recupera una pestaña. Se pueden recuperar las últimas 25 |
+| ⌘K | Busca entre las pestañas abiertas |
+| ⇧⌘N | Abre una pestaña privada |
 | ⌘L | Escribe una dirección o una búsqueda. Sugiere páginas que ya visitaste |
+| ⌘D, ⇧⌘B, ⌥⌘B | Guarda la página en marcadores, muestra su barra y abre la ventana con todos |
+| ⇧⌘R | Pasa al modo lectura |
+| ⇧⌘C | Copia la dirección sin contraseñas ni códigos de seguimiento, como `utm_source` |
 | ⌘F, ⌘G, ⇧⌘G | Busca en la página y pasa al resultado siguiente o al anterior |
 | ⌘Y | Muestra el historial, donde puedes buscar y borrar |
 | ⌥⌘L | Muestra las descargas, con su avance |
 | ⌘S, ⌘P | Guarda o imprime la página |
+| ⌘R, ⌥⌘R | Recarga la página, o la recarga sin usar copias guardadas |
+| ⇧⌘P | Deja el video flotando sobre las otras ventanas. No ve los videos de un marco de otro sitio |
 | ⌘, | Abre la configuración |
 | ⌃⌘U | Muestra cuánta memoria y procesador usa cada pestaña |
 | ⌥⌘I | Abre el inspector web de la página |
@@ -33,9 +40,43 @@ Para que los enlaces de otras apps lleguen a Bruma, elígelo en Ajustes del Sist
 
 **El historial guarda un año, con una fila por dirección.** Borrar la última hora quita entera una página que viste hoy y también ayer. No borra las cookies.
 
-**Las descargas van a tu carpeta Descargas** con la marca de seguridad que macOS pone a los archivos de internet. Bruma pregunta antes de que una página baje un segundo archivo sin que hagas nada. La lista se vacía al salir, los archivos no.
+**Las descargas van a tu carpeta Descargas** con la marca de seguridad que macOS pone a los archivos de internet. Bruma pregunta antes de que una página baje un segundo archivo sin que hagas nada. La lista se vacía al salir, los archivos no. El icono de Bruma en el Dock muestra el avance.
 
-**Qué queda en el disco:** las direcciones, los títulos y el texto que escribiste en campos comunes, en archivos que solo tu usuario puede leer. Bruma no guarda contraseñas. Las pestañas y el historial están en `~/Library/Application Support/app.bruma.Bruma`.
+**Los menús Archivo y Visualización** también duplican una pestaña, comparten la página, la exportan como PDF y detienen su sonido. El clic derecho en la dirección tiene «Pegar e ir». Bruma recuerda el tamaño de texto que eliges para cada sitio.
+
+**Qué queda en el disco:** las direcciones, los títulos y el texto que escribiste en campos comunes, en archivos que solo tu usuario puede leer. Bruma no guarda contraseñas. Las pestañas, los marcadores y el historial están en `~/Library/Application Support/app.bruma.Bruma`.
+
+**Borrar lo que guardan los sitios:** el menú Historial y la ventana Configuración borran las cookies y los datos de un sitio o de todos. Lo que guardan las extensiones se queda. Una página abierta conserva lo suyo hasta que la recargas.
+
+## Marcadores
+
+**⌘D o la estrella de la dirección guardan la página.** ⇧⌘B muestra la barra y ⌥⌘B abre la ventana con todos, donde puedes buscar, ordenar, cambiar nombres y deshacer lo que quitaste.
+
+**Se importan y exportan como archivo HTML**, el formato que usan Chrome, Brave, Safari y Firefox. Bruma nunca busca los archivos de otros navegadores: tú eliges cuál. Las fechas se pierden al importar.
+
+**Se guardan en `bookmarks.json`**, sin contraseñas en las direcciones. Las direcciones `javascript:` y `data:` no se pueden guardar.
+
+## Pestañas privadas
+
+⇧⌘N abre una en la misma ventana, con unos lentes en la pestaña y en la dirección.
+
+- **Nada queda en el disco**, salvo los archivos que bajas. Un cierre forzado puede dejar una descarga a medias.
+- **Las privadas comparten cookies solo entre ellas.** Todo se borra al cerrar la última.
+- **Las extensiones no actúan en ellas.** El bloqueo de anuncios sí.
+- **Los sitios reciben audio, dibujos y pantalla con ruido**, el mismo que Safari pone en sus ventanas privadas, para que les cueste reconocer este equipo.
+- No entran en grupos ni se pueden recuperar.
+
+## Modo lectura
+
+**⇧⌘R, o el libro que aparece en la dirección cuando la página tiene un artículo**, muestra solo el texto con sus imágenes, tablas y código. Puede ser claro, sepia, oscuro o como el sistema, con serifa o sin ella. ⌘+ y ⌘- cambian el tamaño. Al salir, la página sigue donde estaba.
+
+El artículo se muestra sin JavaScript y sin nada que la página pueda ejecutar. Lo que la página esconde, como el texto para suscriptores, no se muestra. Los videos incrustados quedan como un enlace. Si la pestaña se duerme mientras lees, despierta en su página.
+
+## Páginas que molestan
+
+- **Ventanas emergentes:** una página puede abrir una por cada clic tuyo. Las demás quedan en un aviso junto a la dirección, desde donde puedes abrirlas o permitirlas en ese sitio.
+- **Preguntas de una página que no estás viendo:** esperan hasta que vuelves a ella, y su pestaña muestra un punto naranja. Desde la segunda pregunta puedes elegir «No mostrar más».
+- **Certificados propios**, como el de un router: la página de error ofrece «Entrar de todos modos». Vale solo para ese servidor y hasta que cierras Bruma, y la dirección dice «No es segura».
 
 ## Pestañas y grupos
 
@@ -44,6 +85,8 @@ Para que los enlaces de otras apps lleguen a Bruma, elígelo en Ajustes del Sist
 **Un grupo junta pestañas con un nombre y uno de nueve colores.** El clic derecho en una pestaña crea un grupo, la mete en otro o la saca. Un clic en el nombre del grupo oculta sus pestañas o las muestra. El clic derecho en el nombre permite editarlo, desagruparlo o cerrarlo. Los grupos vuelven al abrir Bruma.
 
 **Arrastrar cambia el orden.** Una pestaña entra en el grupo donde la sueltas, y un grupo se arrastra entero desde su nombre. Escape cancela.
+
+**Cada pestaña muestra el icono de su sitio**, o un globo si no tiene. Las pestañas que Bruma recupera al abrirse muestran el globo hasta que despiertan.
 
 ## Bloqueo de anuncios
 
@@ -56,6 +99,8 @@ La conversión de las listas ocurre en un proceso aparte (`bruma --update-lists`
 Solo la pestaña que estás viendo queda siempre despierta. Las demás se duermen tras 5 minutos sin uso: su página y su proceso desaparecen, y vuelven al mostrarla. Con 15 pestañas sin uso, 14 duermen. En Configuración puedes elegir otro tiempo. Si el sistema se queda sin memoria, se duermen todas las que pueden sin esperar.
 
 No se duerme una pestaña con texto escrito sin enviar, con sonido, cámara o micrófono, en pantalla completa, con el inspector abierto, cargando, o que muestra la respuesta a un formulario enviado. Tampoco una ventana que abrió otra página mientras las dos puedan hablarse, porque así funcionan muchos inicios de sesión. Bruma tampoco reenvía un formulario sin preguntarte.
+
+**Las páginas anteriores de una pestaña también salen de la memoria**, con el mismo tiempo. Sin eso WebKit conserva las dos últimas con sus procesos. Al volver atrás, la página se carga de nuevo en el lugar donde ibas. Se conservan las que tienen texto escrito o responden a un formulario.
 
 **La ventana Consumo (⌃⌘U) muestra lo que usa cada pestaña y cada extensión**, y permite dormir una pestaña sin esperar ese tiempo. Si algo se perdería, Bruma la deja despierta y dice por qué. Dos pestañas del mismo sitio pueden compartir un proceso. Entonces la cifra aparece en una sola y la otra dice dónde se cuenta. La ventana solo mide mientras está a la vista. Si abres Bruma desde una terminal, macOS atribuye parte de sus procesos a la terminal, y la ventana avisa que el total está incompleto.
 
@@ -77,16 +122,28 @@ Bruma puede traer ajustes propios para sitios que no funcionan sin ellos, cada u
 
 El menú Extensiones instala una extensión de Chrome desde un archivo `.zip` o `.crx`, o desde su carpeta. Antes de instalarla, Bruma dice qué va a poder hacer. Su botón aparece en la barra. La ventana Extensiones muestra la memoria que usa cada una y permite apagarla o quitarla. Una extensión apagada no gasta memoria. Quitarla borra también sus datos. Para actualizarla, instala el archivo nuevo encima.
 
-Probadas: uBlock Origin Lite, Dark Reader, SponsorBlock y Bitwarden. Todavía no hay atajos de teclado de extensiones, ni opciones en el menú de su botón, ni actualización automática. Al abrir Bruma, la primera página a veces carga antes de que WebKit aplique las reglas de red de una extensión. El bloqueo propio de Bruma no tiene ese retraso.
+| Extensión | ¿Sirve? |
+|---|---|
+| uBlock Origin Lite, Dark Reader, SponsorBlock, Bitwarden | Sí |
+| Vimium, Refined GitHub, JSONVue, I still don't care about cookies | Sí |
+| OneTab | Sí, sin los grupos |
+| Google Translate | En parte |
+| Proton Pass | Abre hasta el inicio de sesión. No probé una cuenta |
+| Return YouTube Dislike | No muestra el número |
+| Stylus, Violentmonkey, Tampermonkey, uBlock Origin clásico | No |
 
-Las extensiones corren sobre el soporte de WebKit. `compat.js` y `worker.js` agregan lo que Chrome tiene y WebKit no. Bruma no toca los programas de la extensión. En su copia del paquete cambia tres cosas: qué se carga primero, un permiso de red que Chrome da por hecho, y las reglas que WebKit aplicaría a todos los sitios aunque sean solo para algunos.
+Las versiones y lo que se comprobó de cada una están en la sección 2.4 del [informe](docs/informe-fase-1.md).
+
+**Pueden mostrar notificaciones de macOS**, con el nombre de la extensión. macOS te pide permiso la primera vez que una lo intenta, no antes. Todavía no hay atajos de teclado de extensiones, ni opciones en el menú de su botón, ni actualización automática. Al abrir Bruma, la primera página a veces carga antes de que WebKit aplique las reglas de red de una extensión. El bloqueo propio de Bruma no tiene ese retraso.
+
+Las extensiones corren sobre el soporte de WebKit. `compat.js`, `bridge.js` y `worker.js` agregan lo que Chrome tiene y WebKit no. `bridge.js` le pide a Bruma lo que WebKit no puede hacer: notificaciones y páginas ocultas. Bruma no toca los programas de la extensión. En su copia del paquete cambia tres cosas: qué se carga primero, un permiso de red que Chrome da por hecho, y las reglas que WebKit aplicaría a todos los sitios aunque sean solo para algunos.
 
 ## Probar
 
 ```sh
 cargo test                       # lo que no depende de la interfaz de macOS
 ./bench/setup.sh                 # una vez: compila los medidores y baja las páginas de prueba
-node --test --test-concurrency=3 'tests/*.test.mjs'   # maneja la app real, unos 30 segundos
+node --test --test-concurrency=3 'tests/*.test.mjs'   # maneja la app real, un minuto o dos
 node bench/gate.mjs              # presupuesto de rendimiento, unos 5 minutos
 node bench/pairs.mjs <binario> <binario>   # la memoria de dos versiones por turnos, unos 2 minutos
 
@@ -103,9 +160,30 @@ cargo run --release --example history -- <carpeta nueva> 100000   # el historial
 
 | Carpeta | Contenido |
 |---|---|
-| `src/` | La app. `browser.rs` es dueño de la ventana y ejecuta cada `Command`. `blocker.rs` aplica las reglas de bloqueo y `update.rs` las prepara. `sleep.rs` duerme las pestañas según `memory.rs`, y `unsent.js` detecta el texto sin enviar. `usage.rs` mide cada proceso y `usage_window.rs` es la ventana Consumo. `extensions.rs` instala y ejecuta las extensiones, `package.rs` lee sus paquetes, `library.rs` guarda cuáles hay, `web_tab.rs` les muestra las pestañas y `manager.rs` es su ventana. `session.rs` guarda las pestañas y `reopen.rs` las devuelve. `history.rs` es la base de datos de páginas, `visits.rs` anota cada visita, y `history_window.rs` y `suggestions.rs` las muestran. `downloading.rs` decide qué se baja, `downloads.rs` lo baja y `download_list.rs` lo muestra. `site_panel.rs` es el panel del escudo, `settings_window.rs` la configuración, `site_rules.rs` aplica lo que decides para un sitio, `quirks.rs` tiene lo que trae Bruma y `user_agent.rs` dice qué browser ve cada página. `settings.rs` guarda lo que decides y `disk.rs` escribe los archivos. `find.rs`, `print.rs` y `sign_in.rs` hacen lo que dice su nombre. La tira de pestañas es `strip.rs` con sus partes `strip_cell.rs`, `strip_drag.rs`, `strip_menu.rs` y `group_editor.rs`. `layout.rs` calcula dónde va cada cosa, `column.rs` pone las pestañas al costado y `rows.rs` las filas de la ventana. `inspector.rs` abre el inspector de WebKit. `tabs.rs`, `layout.rs`, `memory.rs`, `address.rs`, `filters.rs`, `sites.rs`, `quirks.rs`, `settings.rs`, `disk.rs`, `package.rs`, `library.rs`, `session.rs`, `history.rs` y `file_name.rs` no dependen de la interfaz de macOS |
+| `src/` | La app. La primera línea de cada archivo dice qué hace |
 | `bench/` | Medidores, páginas de prueba y presupuesto |
 | `tests/` | Lo que una persona puede observar en la app real |
 | `research/` | Experimentos que justifican las decisiones. No es producto |
+| `vendor/` | Código de otros, sin cambios |
+
+Para entrar al código:
+
+- **`browser.rs`** es dueño de la ventana y ejecuta cada `Command` de `command.rs`, venga del menú, de un botón o de una prueba.
+- **`tabs.rs` y `tab.rs`** son las pestañas. `memory.rs` decide cuáles duermen y `sleep.rs` las duerme. `session.rs` las guarda y `reopen.rs` las devuelve.
+- **`strip.rs`** es la tira de pestañas. `strip_picture.rs` la dibuja con [GPUI](https://github.com/zed-industries/gpui), `pixels.rs` pone los píxeles sin usar la GPU y `gpui_port.rs` conecta GPUI con la ventana de macOS. `strip_cell.rs` es lo que encuentran el teclado y VoiceOver.
+- **`blocker.rs`** aplica las reglas de bloqueo y `update.rs` las prepara en otro proceso.
+- **`lasting.rs`** es la puerta por la que pasa todo lo que se escribe en el disco sobre una pestaña. Una privada no la cruza.
+- **`extensions.rs`** instala y ejecuta las extensiones, y `package.rs` lee sus paquetes.
 
 Las pruebas usan `bruma --automation`, que recibe una orden por línea y responde en JSON. Ese modo nunca usa tus datos: guarda las sesiones solo en memoria.
+
+## Código de otros
+
+| Qué | Licencia | Cómo llega |
+|---|---|---|
+| [Readability](https://github.com/mozilla/readability) 0.6.0, de Mozilla | Apache-2.0 | En `vendor/readability`, dentro de la app |
+| [GPUI](https://github.com/zed-industries/gpui) 0.3, de Zed | Apache-2.0 | Biblioteca de Rust |
+| [adblock-rust](https://github.com/brave/adblock-rust), de Brave | MPL-2.0 | Biblioteca de Rust |
+| [EasyList, EasyPrivacy y EasyList Spanish](https://easylist.to/pages/licence.html) | GPLv3 o CC BY-SA | Cada persona las baja al abrir Bruma. No vienen en la app |
+
+Varias ideas vienen de [Emblem](https://github.com/KJ-AIML/emblem), un browser hecho con GPUI. No se copió código. La sección 8 del informe dice cuáles y por qué.

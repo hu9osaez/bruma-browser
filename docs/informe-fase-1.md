@@ -1,6 +1,6 @@
 # Bruma: informe de la fase 1
 
-24 de diciembre de 2026. Equipo de prueba: Apple M5, 32 GB, macOS 26.6.2.
+24 de diciembre de 2026, con lo agregado el 25. Equipo de prueba: Apple M5, 32 GB, macOS 26.6.2.
 
 Cada afirmación lleva su origen: **[M]** medido aquí, **[C]** citado de una fuente, **[I]** inferido por mí.
 Los scripts y resultados están en [`research/`](../research/README.md).
@@ -118,6 +118,25 @@ Comando: `node bench/extensions-memory.mjs <paquetes>`, 3 repeticiones, mediana 
 
 **Límites conocidos.** Faltan los atajos de teclado de las extensiones y sus opciones en el menú del botón. uBlock Origin Lite no muestra su página de aviso en sitios peligrosos, y su versión para Safari también la trae apagada [C]. Bruma no verifica la firma de los `.crx`.
 
+**Doce extensiones más, probadas el 25-12-2026** con sus paquetes oficiales:
+
+| Extensión | Versión | Resultado |
+|---|---|---|
+| Vimium | 2.4.2 | Sí |
+| Refined GitHub | 26.12.12 | Sí |
+| OneTab | 2.24 | Sí, sin los grupos |
+| JSONVue | 0.2.3 | Sí |
+| I still don't care about cookies | 1.1.9 | Sí |
+| Google Translate | 2.0.18 | En parte |
+| Proton Pass | 1.46.0 | Llega al inicio de sesión. No probé una cuenta |
+| Return YouTube Dislike | 4.1.7 | No muestra el número |
+| Stylus | 2.4.18 | No |
+| Violentmonkey | 2.50.0 | Abre, pero no ejecuta scripts |
+| Tampermonkey | 5.5.1 | No arranca |
+| uBlock Origin clásico | 1.78.2 | No bloquea |
+
+Bruma agrega `chrome.notifications` y `chrome.offscreen`, que WebKit no tiene. Las notificaciones se probaron hasta el pedido a macOS. Nadie vio una en la pantalla todavía. La API que más extensiones abriría ahora es `chrome.userScripts`.
+
 La tabla que sigue es la exploración de la fase 1, con un prototipo. Usó paquetes oficiales sin modificar, con todos los permisos concedidos. Una extensión de control propia confirmó que la prueba detecta inyección y bloqueo.
 
 | Extensión | ¿Funciona? | Comprobado | API de Chrome presentes | Memoria extra a los 9 s / 75 s |
@@ -130,7 +149,7 @@ La tabla que sigue es la exploración de la fase 1, con un prototipo. Usó paque
 | uBlock Origin (MV2) | **No** | Carga, pero no bloqueó | 32 de 38 | |
 
 - **Bitwarden necesita un ajuste nuestro:** sin `Version/26.6 Safari/605.1.15` en el user agent, no reconoce el browser y se cae.
-- **Las API que más faltan:** `notifications`, `offscreen`, `sidePanel`, `userScripts`, `downloads` y `storage.managed`.
+- **Las API que más faltaban:** `notifications`, `offscreen`, `sidePanel`, `userScripts`, `downloads` y `storage.managed`. Las dos primeras ya están en Bruma.
 - **Poner sustitutos vacíos no alcanzó** para Violentmonkey: falló después, al consultar el permiso `downloads`.
 - **Una extensión puede pesar más que muchas pestañas.** Bitwarden equivale a unas 8.
 
@@ -176,6 +195,27 @@ La prueba compara peticiones de red. No mide si quedan espacios vacíos en la p�
 
 **Corregido en la etapa 5.** Una pestaña con un video que nadie había puesto a andar no se dormía nunca, porque WebKit responde que ese video está sonando. También respondía que no sonaba nada cuando el audio no estaba dentro del documento. Ahora Bruma pregunta de otra forma, que acertó en los dos casos.
 
+**Desde el 25-12-2026 solo queda despierta la pestaña que estás viendo.** Antes quedaban 10. Las demás duermen tras 5 minutos sin uso.
+
+| Medida | Antes | Después | Comando |
+|---|---|---|---|
+| 15 pestañas, 14 dormidas, todos los procesos | 340 MB (332-340) | 95 MB (92-95) | `TABS=15 IDLE=3000 node bench/pairs.mjs`, 2 pares |
+| Páginas anteriores de una pestaña que pasó por 5 sitios reales, todos los procesos | 583 MB, 1 corrida | 119 y 132 MB, 2 corridas | `IDLE=9000 node research/memory/back.mjs` |
+| Proceso de Bruma, 1 pestaña | 29,0 MB (29,0-29,0) | 26,0 MB (26,0-26,0) | `node research/memory/appmem.mjs 5 1 row`, por turnos |
+
+- **WebKit conserva las dos páginas anteriores de cada pestaña con sus procesos.** De esos 583 MB, 429 eran de páginas que ya no se veían. Bruma las suelta con el mismo tiempo con que duerme pestañas. Se quedan las que tienen texto escrito o responden a un formulario.
+- **El buscador y tres paneles se crean cuando los usas.** Eso explica los 3 MB de la última fila.
+- **Una pestaña en llamada no se duerme.** Se comprobó con la cámara y el micrófono simulados de WebKit. La pantalla completa también la mantiene despierta, visto una vez a mano. La señal real de poca memoria de macOS sigue sin probarse, porque pide permisos de administrador.
+
+**Lo que probé y descarté:**
+
+| Idea | Resultado |
+|---|---|
+| Devolver a macOS la memoria libre con `malloc_zone_pressure_relief` | 30,0 MB con y sin ella, 15 pestañas, 3 repeticiones |
+| Quitar el proceso que WebKit deja listo para el sitio siguiente | Ahorra 7 MB y cada sitio nuevo tarda 79 ms (37-87) en vez de 31 (18-81), 20 repeticiones |
+| Soltar las ventanas de configuración, historial y otras al cerrarlas | 42 MB soltándolas y 39,7 conservándolas, 2 corridas |
+| Refrescar menos la ventana por las pestañas de fondo | El techo de la ganancia son 50 ms de procesador (50-90) al cargar 12 páginas, 3 repeticiones |
+
 ### 2.7 Video protegido y plataforma [M]
 
 Un `WKWebView` ofrece FairPlay, H.264, VP9, AV1, WebGPU y service workers. **No ofrece Widevine ni notificaciones push.** No probé reproducción real en Netflix u otros.
@@ -212,11 +252,36 @@ Los comandos son `node --test tests/sites.test.mjs` y una visita a cada sitio co
 - **Mirar cuesta poco.** El proceso de Bruma usa entre 0,13 y 0,41% de un núcleo con la ventana a la vista, y entre 0,03 y 0,25% con ella cerrada.
 - **Apareció una fuga y se corrigió.** Las pestañas que se abrían junto con Bruma conservaban su proceso hasta salir, aunque se durmieran o se cerraran.
 
+### 2.11 Modo lectura [M]
+
+Usa [Readability](https://github.com/mozilla/readability) 0.6.0 de Mozilla. En 33 artículos reales le falta el 2,2% del texto y le sobra el 5,7%. El extractor de Emblem, con los mismos artículos, deja fuera el 19,4% y le sobra el 12,5%. El detalle está en [`research/results/reader.md`](../research/results/reader.md).
+
+Mostrar el artículo suma un proceso de 30 a 65 MB mientras lees. El total depende del sitio, con una corrida en cada uno: The Guardian bajó de 236 a 191 MB, Wikipedia pasó de 196 a 209 y Xataka de 575 a 610.
+
+### 2.12 Reconocer a Bruma, con FingerprintJS 5.3.0 [M]
+
+- **Una pestaña normal se ve igual que un `WKWebView` sin nada.** Las 42 señales dan el mismo identificador, y no hay nombres de más en `window`, `navigator` ni `document`. No comparé con Safari, para no usar tu perfil.
+- **Una pestaña privada daba el mismo identificador que una normal.** Ahora cambian audio, canvas, tamaño y marco de la pantalla, y dos privadas del mismo sitio difieren entre sí. Es el ruido que WebKit ya trae para las ventanas privadas de Safari.
+
+Comando: `node research/fingerprint/compare.mjs <paquete de npm> <plain>`.
+
+### 2.13 La tira de pestañas con GPUI [M]
+
+| Cómo se dibuja | Memoria del proceso |
+|---|---|
+| Sin GPUI | 20 MB (20-21) |
+| GPUI con Metal, su forma normal | 31 MB (30-32) |
+| GPUI con el pintor propio en la CPU | 23 MB (22-23) |
+| GPUI con Metal, animando | 69 MB (68-70) |
+| GPUI con el pintor propio, animando | 22 MB (22-24) |
+
+Son prototipos con la misma tira, 5 repeticiones. **Bruma usa GPUI solo para la tira de pestañas y con un pintor propio en la CPU.** AppKit conserva la ventana, los menús, el teclado y VoiceOver. Pasar toda la ventana a GPUI costaba más: 53 MB (52-54) contra 29 (28-29) de AppKit, con una página abierta.
+
 ## 3. Arquitectura propuesta
 
 ```
 ┌──────────────── Bruma (Rust) ────────────────┐
-│ Ventana, pestañas y barra (AppKit)           │
+│ Ventana y barra (AppKit), pestañas (GPUI)    │
 │ Gestor de memoria: qué descartar y cuándo    │
 │ Bloqueo: adblock-rust convierte las listas   │
 │ Extensiones: permisos, catálogo, API extra   │
@@ -230,7 +295,7 @@ Los comandos son `node --test tests/sites.test.mjs` y una visita a cada sitio co
 ```
 
 - **Casi solo API pública.** WebKit se actualiza con macOS, así que los parches de seguridad del motor no dependen de Bruma [I]. Las excepciones están en la tabla de abajo.
-- **La interfaz es nativa.** Una interfaz hecha en HTML sumaría otro proceso de contenido, unos 27 MB [I]. Un kit de Rust también cuesta más. Con una página abierta en la pantalla Retina, la ventana de GPUI 0.3.0 ocupa 72,5 MB (72,1 a 114,8) y la de AppKit 28,5 MB (28,4 a 29,3), con 5 repeticiones cada una [M]. Las pruebas están en `research/ui`. GPUI conviene si Bruma sale de macOS.
+- **La interfaz es nativa, y GPUI dibuja la tira de pestañas.** Una interfaz hecha en HTML sumaría otro proceso de contenido, unos 27 MB [I]. Una ventana entera de GPUI 0.3.0 con una página ocupa 72,5 MB (72,1 a 114,8) y la de AppKit 28,5 MB (28,4 a 29,3), con 5 repeticiones cada una [M]. Por eso GPUI entra solo donde aporta y sin la GPU. Los números están en la sección 2.13 y las pruebas en `research/ui`.
 - **El gestor de memoria es el núcleo del producto.** Duerme las pestañas que no usas, y más cuando macOS se queda sin memoria. Nunca toca las que tienen audio, cámara, texto sin enviar, el inspector abierto o la respuesta a un formulario. Una descarga sigue aunque su pestaña se duerma o se cierre.
 - **Las extensiones muestran su costo.** El usuario debe ver cuánta memoria usa cada una.
 
@@ -246,6 +311,10 @@ Los comandos son `node --test tests/sites.test.mjs` y una visita a cada sitio co
 | Botón de imprimir de un sitio | `_webView:printFrame:pdfFirstPageSize:completionHandler:`, `_printOperationWithPrintInfo:forFrame:` | Ese botón no hace nada. ⌘P sigue igual |
 | Bajar un enlace o una imagen desde su menú | `_webView:contextMenuDidCreateDownload:` | Esa opción del menú no hace nada |
 | Guardar un PDF abierto | `_webView:saveDataToFile:suggestedFilename:mimeType:originatingURL:` | El botón de guardar del visor no hace nada |
+| Soltar las páginas anteriores de una pestaña | `_clearBackForwardCache` | Esas páginas siguen en memoria |
+| Ruido en las pestañas privadas | `_setNetworkConnectionIntegrityPolicy:` | Un sitio puede reconocer este equipo en una privada |
+| Icono de cada sitio | `_setIconLoadingDelegate:`, `_decodeImageData:preferredSize:completionHandler:` | Todas las pestañas muestran el globo |
+| Video flotante | `_setAllowsPictureInPictureMediaPlayback:`, `_allMediaPresentationsClosed` | ⇧⌘P no hace nada |
 
 ## 4. La alfa
 
@@ -260,12 +329,12 @@ Los comandos son `node --test tests/sites.test.mjs` y una visita a cada sitio co
 
 **La lista está completa desde el 25-12-2026.** Ese día entraron los sitios que nunca duermen (3), el consumo de cada pestaña (5), el registro de quirks (6) y el inspector dentro de Bruma (7), que antes solo se abría desde el menú Desarrollo de Safari.
 
-**También entraron tres cosas que no estaban en la lista:** las pestañas sobre la dirección, la vista con las pestañas a un costado y los grupos.
+**También entraron cosas que no estaban en la lista:** las pestañas sobre la dirección, la vista con las pestañas a un costado, los grupos, los marcadores, las pestañas privadas, el modo lectura, la búsqueda de pestañas, el video flotante y los iconos de los sitios.
 
 **Queda fuera:**
 - Sincronización, perfiles múltiples y gestor de contraseñas propio.
 - Instalar directo desde Chrome Web Store.
-- Violentmonkey, uBlock Origin clásico y otras extensiones que dependan de API ausentes.
+- Violentmonkey, Tampermonkey, uBlock Origin clásico y otras extensiones que dependan de API ausentes.
 - Anuncios dentro de videos, Widevine y notificaciones push.
 - Linux y Windows.
 
@@ -305,7 +374,7 @@ Las extensiones se miden aparte, porque una sola puede superar todo el margen. L
 | Passkeys | Un browser necesita un [permiso que Apple aprueba caso a caso](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.developer.web-browser.public-key-credential) y lo pide una cuenta de organización [C] | Pedirlo en la etapa 1. Sin él, los inicios con passkey pueden fallar |
 | Sitios hechos solo para Chrome | WebKit no pasa el 11,4% de lo que Chrome pasa en WPT | Lista de sitios intocables y quirks |
 | Licencias | EasyList es [GPLv3 o CC BY-SA](https://easylist.to/pages/licence.html); Lightpanda es AGPL-3.0 [C] | Descargar listas en vez de incluirlas, y no copiar código AGPL |
-| Fingerprinting | Un browser poco común se identifica más fácil [I] | Comparar con FingerprintJS antes de la beta |
+| Fingerprinting | Un browser poco común se identifica más fácil [I] | Hecho con FingerprintJS 5.3.0, sección 2.12. Falta comparar con Safari |
 
 ## 7. Etapas
 
@@ -316,12 +385,15 @@ Cada etapa termina con una prueba, no con una fecha.
 2. **Bloqueo nativo.** *Listo cuando* coincide 99% o más con el motor de Brave.
    **Hecha.** Coincide 100%, con interruptor por sitio y listas que se renuevan solas.
 3. **Gestor de memoria.** *Listo cuando* 30 pestañas quedan bajo 450 MB y no se pierde texto escrito.
-   **Hecha.** 382 MB, y volver a una pestaña tarda 114 ms. Falta ver la señal real de poca memoria de macOS y probar cámara, micrófono y pantalla completa.
+   **Hecha.** 382 MB, y volver a una pestaña tarda 114 ms. Cámara, micrófono y pantalla completa se probaron el 25-12-2026. Falta ver la señal real de poca memoria de macOS.
 4. **Extensiones.** *Listo cuando* las cuatro funcionan en uso real, incluido desbloquear Bitwarden.
    **Hecha.** Se instalan desde un archivo, dicen antes qué podrán hacer, y se apagan o quitan desde su ventana, que muestra cuánta memoria usan.
 5. **Alfa privada.** Suma historial, descargas y restaurar sesión, que ninguna etapa anterior cubre. *Listo cuando* la usas una semana como browser principal sin volver al anterior.
    **Construida, falta tu semana.** También suma lo que esa semana necesita: enlaces desde otras apps, buscar en la página, recuperar pestañas cerradas, sugerencias, imprimir y entrar a sitios que piden contraseña antes de abrir.
-6. **Después:** `notifications` y `offscreen`, y más extensiones.
+6. **Después de la alfa:** `notifications` y `offscreen`, y más extensiones.
+   **Hecha.** También entraron marcadores, pestañas privadas, modo lectura, GPUI en la tira de pestañas e iconos de los sitios.
+
+**Lo que falta te necesita a ti:** la semana de uso, entrar a Google con una cuenta, y la cuenta de organización de Apple para las passkeys.
 
 ## 8. Qué tomar de cada referencia
 
@@ -334,7 +406,28 @@ Cada etapa termina con una prueba, no con una fecha.
 | [Moli](https://github.com/lexmount/moli) | Calcula layout solo cuando se pide. La idea sirve: no gastar en lo que no se ve |
 | [Chromium](https://github.com/chromium/chromium) | Referencia de compatibilidad y de API de extensiones |
 | [Brave](https://github.com/brave/brave-core) | `adblock-rust` y su corpus de peticiones, ya usados aquí |
-| [FingerprintJS](https://github.com/fingerprintjs/fingerprintjs) | Prueba de privacidad antes de la beta |
+| [FingerprintJS](https://github.com/fingerprintjs/fingerprintjs) | Prueba de privacidad, hecha en la sección 2.12 |
+| [Emblem](https://github.com/KJ-AIML/emblem) | Ideas para el sueño, las trampas de las páginas y el uso diario. El detalle sigue abajo |
+
+### Emblem, en detalle
+
+Emblem es un browser hecho con GPUI sobre `WKWebView`, con licencia MIT. Leí su código, commit `5ee9a19` del 25-12-2026, y no lo ejecuté. No copié código.
+
+| Idea | Qué hizo Bruma |
+|---|---|
+| Solo la pestaña al frente queda despierta | Tomada. Emblem espera 15 minutos y Bruma 5 |
+| Un clic real por cada pestaña o app que abre una página | Tomada. Antes un script podía abrir pestañas sin fin |
+| Aviso de ventana bloqueada | Tomada, con permiso por sitio |
+| Las preguntas de una pestaña de fondo esperan | Tomada. Antes Bruma respondía que no sin preguntarte |
+| Entrar a un servidor con certificado propio | Tomada, para ese servidor y hasta cerrar Bruma |
+| Buscar pestañas, copiar la dirección limpia, pegar e ir, duplicar, compartir, PDF, tamaño por sitio, video flotante, avance en el Dock | Tomadas |
+| Iconos de los sitios | Tomada de otra forma. Emblem baja y descifra el archivo, y Bruma deja eso a WebKit |
+| Crear los paneles al usarlos | Tomada. Ahorra 3 MB |
+| Toda la ventana en GPUI con Metal | Descartada. Cuesta 24 MB más con una página abierta, sección 2.13 |
+| Sus 137 reglas de bloqueo | Descartadas. Bruma usa EasyList, que bloquea mucho más y cuesta 0,8 MB |
+| Una foto de cada pestaña dormida | Descartada. Gasta memoria por pestaña |
+| Rechazar descargas desde marcos | Descartada. Hay sitios que bajan archivos así [I] |
+| Espacios con sesiones separadas, dos páginas a la vez, fijar pestañas | Pendientes. Son funciones nuevas y ninguna ahorra memoria |
 
 ## 9. Decisiones que son tuyas
 
@@ -353,6 +446,8 @@ Quedan abiertas:
 - WPT usa Safari 259 preview y Chrome en Linux, no las versiones de este equipo.
 - No probé entrar a una cuenta de Google, Netflix, anuncios de YouTube ni uso prolongado.
 - La memoria de las reglas y la de las extensiones del prototipo a los 75 s se midieron una sola vez.
+- Las pestañas en llamada se probaron con cámara y micrófono simulados, no con una llamada real.
+- El modo lectura, las páginas anteriores y las extensiones nuevas se midieron con sitios reales en una o dos corridas. Sirven como orden de magnitud.
 - Etapa 5: no probé Bruma como browser predeterminado, porque cambia un ajuste del sistema, ni imprimir en papel. Los inicios con contraseña se probaron contra servidores locales.
 - El texto que escribes en campos comunes queda en el archivo de la sesión, como parte de las páginas anteriores de cada pestaña. Las contraseñas no.
 - Las extensiones se probaron con los paquetes del 24-12-2026. Una versión nueva puede pedir algo que WebKit no tiene.

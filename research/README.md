@@ -36,6 +36,11 @@ node ../bench/server.mjs speedometer &                                   # puert
 | Pestañas nativas de macOS o tira propia | `SHELL_BIN=<window-tabs> [NATIVE=1] node bench/tabs.mjs webkit 1,10,30 5 3` |
 | Sitios reales | `node bench/web.mjs webkit`, `webkit <reglas>...` o `chrome` |
 | Kits de interfaz para Rust | `cargo build --release` en cada carpeta de `ui`, `clang -fobjc-arc -framework Cocoa -framework WebKit ui/appkit-page.m -o <salida>`, luego `node ui/measure.mjs 5 <nombre>=<binario>...` |
+| Memoria del proceso de Bruma, dos versiones por turnos | `[IDLE=1500] node memory/appmem.mjs <repeticiones> <pestañas> <row\|column> <nombre>=<binario>...` |
+| Páginas anteriores de una pestaña, con sitios reales | `IDLE=9000 node memory/back.mjs [binario]` |
+| CPU de Bruma con 12 pestañas cargando detrás | `node memory/behind.mjs <repeticiones> <nombre>=<binario>...` |
+| Modo lectura contra 33 artículos | `node reader/snapshot.mjs <carpeta>`, luego `node reader/compare.mjs <carpeta>` |
+| Qué distingue a Bruma, con FingerprintJS 5.3.0 | `swiftc -O -o <salida> fingerprint/plain.swift`, luego `node fingerprint/compare.mjs <paquete de npm abierto> <salida>` |
 
 En `ui`, la ventana de GPUI con una página es su ejemplo [`native_view`](https://github.com/zed-industries/gpui). Las otras son nuestras.
 
