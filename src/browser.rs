@@ -341,8 +341,8 @@ define_class!(
         }
 
         #[unsafe(method(webView:decidePolicyForNavigationResponse:decisionHandler:))]
-        fn decide_response_policy(&self, _page: &WKWebView, response: &WKNavigationResponse, decide: &DynBlock<dyn Fn(WKNavigationResponsePolicy)>) {
-            decide.call((self.response_policy(response),));
+        fn decide_response_policy(&self, page: &WKWebView, response: &WKNavigationResponse, decide: &DynBlock<dyn Fn(WKNavigationResponsePolicy)>) {
+            decide.call((self.response_policy(page, response),));
         }
 
         #[unsafe(method(webView:navigationAction:didBecomeDownload:))]
@@ -352,9 +352,9 @@ define_class!(
         }
 
         #[unsafe(method(webView:navigationResponse:didBecomeDownload:))]
-        fn answer_became_download(&self, page: &WKWebView, _response: &WKNavigationResponse, download: &WKDownload) {
+        fn answer_became_download(&self, page: &WKWebView, response: &WKNavigationResponse, download: &WKDownload) {
             self.navigation_ended(page);
-            self.page_downloads(page, download);
+            self.answer_downloads(page, response, download);
         }
 
         #[unsafe(method(webView:didStartProvisionalNavigation:))]
@@ -406,6 +406,7 @@ define_class!(
         #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
         fn load_failed(&self, page: &WKWebView, _navigation: Option<&WKNavigation>, error: &NSError) {
             self.navigation_ended(page);
+            self.wait_for_download(page);
             self.page_failed(page, error);
         }
 
@@ -1557,6 +1558,7 @@ impl Browser {
                 self.awake(page, |awake| {
                     awake.sending_form = sending_form;
                     awake.form_on_its_way |= sending_form;
+                    awake.request = (!sending_form).then(|| request.clone());
                 });
             } else if in_main_frame == Some(false) && sending_form {
                 self.awake(page, |awake| awake.secret_in_history = true);

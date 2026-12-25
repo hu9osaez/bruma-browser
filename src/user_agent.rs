@@ -10,6 +10,7 @@
 //!   when the page arrives, and also when the page did not leave after all.
 //! - Frames say the same as the page that they are in, whatever their own site has.
 
+use objc2::rc::Retained;
 use objc2_foundation::*;
 use objc2_web_kit::*;
 
@@ -84,6 +85,16 @@ impl Browser {
         // It still goes where the person said.
         self.awake(page, |awake| awake.going = awake.going.take().and(going));
         true
+    }
+
+    /// For what `page` asks for without going there.
+    pub fn with_agent(&self, page: &WKWebView, request: &NSURLRequest) -> Retained<NSURLRequest> {
+        let request = request.mutableCopy();
+        if self.sees_chrome(page, request.URL().as_deref()) {
+            let agent = NSString::from_str(CHROME);
+            request.setValue_forHTTPHeaderField(Some(&agent), &NSString::from_str(HEADER));
+        }
+        Retained::into_super(request)
     }
 
     fn sees_chrome(&self, page: &WKWebView, url: Option<&NSURL>) -> bool {

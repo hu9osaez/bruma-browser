@@ -80,7 +80,9 @@ test('Rules of a site', { concurrency: 4 }, async t => {
     }),
     check('a page that did not leave, because the link was a download, stays the same', async at => {
       const app = await withRule(at); await at.go(app, to(`${NEWS}/`, `${CHAT}/file`)); await at.said(app);
-      await app.click('#link'); await until('download', async () => (await app.state()).downloads.length === 1); assert.deepEqual(await at.said(app), { asked: ['chat.test/file Chrome'], page: 'news.test Bruma' });
+      await app.click('#link'); await until('download', async () => (await app.state()).downloads.length === 1); const said = await at.said(app);
+      // WebKit can lose a download, and then Bruma asks again.
+      assert.deepEqual({ ...said, asked: [...new Set(said.asked)] }, { asked: ['chat.test/file Chrome'], page: 'news.test Bruma' });
       await app.js('fetch("/later"); 0'); await until('request', () => at.asked.length === 1); assert.deepEqual((await at.said(app)).asked, ['news.test/later Bruma']);
     }),
     check('comes back in the next run, and taking the site away changes its open pages without losing what somebody typed', async at => {

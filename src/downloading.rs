@@ -15,6 +15,7 @@ use objc2_web_kit::*;
 use crate::browser::Browser;
 use crate::dialogs::{Question, site};
 use crate::downloads::{Answer, Leaving, State, is_web};
+use crate::tab::Awake;
 
 /// What a page may download without asking.
 #[derive(Clone, Debug, PartialEq)]
@@ -25,6 +26,18 @@ pub struct Allowance {
     is_used: bool,
     more: More,
 }
+
+/// A file that the main frame got as an answer. With the computer busy and a link to another site, WebKit can take it and
+/// never begin: the process of the page that did not arrive ends before it hands the file over.
+#[derive(Clone)]
+pub enum Due {
+    Waiting(Retained<NSURLRequest>),
+    /// Bruma asked for it again.
+    Replaced,
+}
+
+/// How long WebKit has to begin a download, in seconds.
+const PATIENCE: f64 = 2.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum More {
@@ -93,14 +106,23 @@ impl Allowance {
 
 impl Browser {
     /// For what a page is about to show.
-    pub fn response_policy(&self, response: &WKNavigationResponse) -> WKNavigationResponsePolicy {
-        let (can_show, response) = unsafe { (response.canShowMIMEType(), response.response()) };
+    pub fn response_policy(
+        &self,
+        page: &WKWebView,
+        answer: &WKNavigationResponse,
+    ) -> WKNavigationResponsePolicy {
+        let (can_show, response) = unsafe { (answer.canShowMIMEType(), answer.response()) };
         let http = response.downcast_ref::<NSHTTPURLResponse>();
         let disposition =
             http.and_then(|http| http.valueForHTTPHeaderField(ns_string!("Content-Disposition")));
         if can_show && !disposition.is_some_and(|value| is_attachment(&value.to_string())) {
             WKNavigationResponsePolicy::Allow
         } else if self.downloads().are_possible() {
+            if unsafe { answer.isForMainFrame() } {
+                self.awake(page, |awake| {
+                    awake.due = awake.request.take().map(Due::Waiting)
+                });
+            }
             WKNavigationResponsePolicy::Download
         } else {
             WKNavigationResponsePolicy::Cancel
@@ -114,6 +136,53 @@ impl Browser {
         } else {
             WKNavigationActionPolicy::Cancel
         }
+    }
+
+    pub fn answer_downloads(
+        &self,
+        page: &WKWebView,
+        answer: &WKNavigationResponse,
+        download: &WKDownload,
+    ) {
+        let is_main = unsafe { answer.isForMainFrame() };
+        let due = is_main.then(|| self.awake(page, |awake| awake.due.take()));
+        if let Some(Some(Some(Due::Replaced))) = due {
+            return unsafe { download.cancel(None) };
+        }
+        self.page_downloads(page, download);
+    }
+
+    /// The load of `page` ended without a page. When a file came instead, its download begins right after.
+    pub fn wait_for_download(&self, page: &WKWebView) {
+        let is_waiting = |awake: &mut Awake| matches!(awake.due, Some(Due::Waiting(_)));
+        if self.awake(page, is_waiting) != Some(true) {
+            return;
+        }
+        let (this, page) = (self.retain(), page.retain());
+        let late = RcBlock::new(move |_| {
+            let due = this.awake(&page, |awake| match awake.due.take() {
+                Some(Due::Waiting(request)) => {
+                    awake.due = Some(Due::Replaced);
+                    Some(request)
+                }
+                due => {
+                    awake.due = due;
+                    None
+                }
+            });
+            let Some(request) = due.flatten() else {
+                return;
+            };
+            let request = this.with_agent(&page, &request);
+            let (own, from) = (this.clone(), page.clone());
+            let started = RcBlock::new(move |download: NonNull<WKDownload>| {
+                // SAFETY: WebKit passes a valid object.
+                own.page_downloads(&from, unsafe { download.as_ref() });
+            });
+            unsafe { page.startDownloadUsingRequest_completionHandler(&request, &started) };
+        });
+        // SAFETY: the main thread schedules the timer and runs it.
+        unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(PATIENCE, false, &late) };
     }
 
     /// One that starts in `page` with a click or on its own.

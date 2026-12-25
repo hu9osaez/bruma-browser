@@ -11,7 +11,7 @@ use objc2_web_kit::{WKFrameInfo, WKNavigation, WKWebView};
 use crate::address::without_password;
 use crate::blocker;
 use crate::certificate::Refused;
-use crate::downloading::Allowance;
+use crate::downloading::{Allowance, Due};
 use crate::gesture::Gesture;
 use crate::held::Row;
 use crate::lasting::{Lasting, Privacy};
@@ -70,6 +70,9 @@ pub struct Awake {
     pub failure: Option<Retained<WKNavigation>>,
     pub visit: Visit,
     pub downloads: Allowance,
+    /// What the main frame asked for last. `None` for a form, which nobody sends twice.
+    pub request: Option<Retained<NSURLRequest>>,
+    pub due: Option<Due>,
     pub gesture: Gesture,
     pub dialogs: Row,
     /// What the error page of the tab can let in.
@@ -132,6 +135,8 @@ impl Awake {
             failure: None,
             visit: Visit::None,
             downloads: Allowance::default(),
+            request: None,
+            due: None,
             gesture: Gesture::default(),
             dialogs: Row::default(),
             refused: None,
