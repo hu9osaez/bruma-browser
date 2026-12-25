@@ -12,6 +12,10 @@ www.youtube-nocookie.com##+js(json-prune, parsedAds)
 www.youtube-nocookie.com##+js(rpnt, script, /a/, window.broken = 1)
 news.test##+js(set, newAds.list, undefined)
 `;
+/** A pattern that tries each part of the answer with all the others. Without a limit it takes minutes. */
+const COSTLY = String.raw`! Title: costly
+www.youtube-nocookie.com##+js(trusted-rpfr, /[^~]*[^~]*[^~]*[^~]*~/, , player?)
+`;
 /** What says how to play a video. The server makes who gets the ads wait, unless it was asked as for a preview. */
 const player = (id, ads) => ({
   playabilityStatus: { status: 'OK' }, videoDetails: { videoId: id, title: 'say "adSlots" and "adPlacements"' }, playbackTracking: ads ? 'of the person' : 'of nobody',
@@ -29,7 +33,7 @@ const plain = answer => ({ ads: ['adPlacements', 'adSlots', 'playerAds'].filter(
 const CLEAN = { ads: [], video: 'fast' }, WITH_ADS = { ads: ['adPlacements', 'adSlots', 'playerAds'], video: 'slow' };
 
 let lists;
-before(async () => { lists = await listen((q, s) => q.url === '/blocking.txt' ? s.end('[Adblock Plus 2.0]\n||ads.test^\n') : q.url === '/newer.txt' ? s.end(NEWER) : q.url === '/undo.txt' ? s.end('! Title: undo\nyoutube-nocookie.com#@#+js()\n') : q.url === '/never.txt' ? undefined : s.writeHead(404).end()); });
+before(async () => { lists = await listen((q, s) => q.url === '/blocking.txt' ? s.end('[Adblock Plus 2.0]\n||ads.test^\n') : q.url === '/newer.txt' ? s.end(NEWER) : q.url === '/costly.txt' ? s.end(COSTLY) : q.url === '/undo.txt' ? s.end('! Title: undo\nyoutube-nocookie.com#@#+js()\n') : q.url === '/never.txt' ? undefined : s.writeHead(404).end()); });
 after(() => lists.close());
 const from = names => names.map(name => `http://localhost:${lists.port}/${name}`);
 
@@ -125,6 +129,10 @@ test('YouTube', { concurrency: 4 }, async t => {
       assert.deepEqual((await app.run(post('reel_watch_sequence', {}, '.json()'))).entries.map(e => e.command.id), [1, 3]);
       assert.equal(await app.js(`JSON.stringify(JSON.parse('{"parsedAds":[1],"a":2}'))`), '{"a":2}');
       const undone = await open({ scriptlets: ['undo.txt'] }, `${SITE}/watch?v=one`); assert.deepEqual(await undone.first(), WITH_ADS);
+    }),
+    check('a list with a costly pattern does not make the page slow', async ({ open }) => {
+      const app = await open({ scriptlets: ['costly.txt'] }, `${SITE}/watch?v=one`); await app.isClean(); const start = Date.now();
+      assert.deepEqual(plain(await app.run(post('player', { videoId: 'two' }, '.json()'))), CLEAN); const took = Date.now() - start; assert.ok(took < 3000, `${took} ms`);
     }),
     check('blocks as always when the list with scriptlets is not there', async ({ open }) => {
       const app = await open({ scriptlets: ['gone.txt'] }, `${SITE}/watch?v=one`); await sleep(100); assert.equal((await app.state()).blocking, 'on'); await app.isClean();
