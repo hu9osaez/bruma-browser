@@ -30,12 +30,13 @@ use crate::find::{Finder, Step};
 use crate::manager::Manager;
 use crate::memory::Policy;
 use crate::package::Id;
+use crate::print::Printing;
 use crate::reopen::Kept;
 use crate::strip::{Strip, Title};
 use crate::tab::{self, Asleep, Awake, Document, EXTENSION_SCHEME, Page, State, Tab, extension_of};
 use crate::tabs::{Closed, Placement, Tabs};
 use crate::web_tab::{WebTab, WebWindow};
-use crate::{error_page, extensions, menu, sleep};
+use crate::{error_page, extensions, menu, sign_in, sleep};
 
 /// What `sync` shows, and so what has to trigger it.
 const OBSERVED: [&str; 6] = [
@@ -107,6 +108,7 @@ pub struct Ivars {
     page_sheet: RefCell<Weak<NSWindow>>,
     last_crash: Cell<Option<(*const WKWebView, Instant)>>,
     kept: Kept,
+    printing: Printing,
 }
 
 define_class!(
@@ -280,6 +282,11 @@ define_class!(
                 unsafe { page.reload() };
             }
         }
+
+        #[unsafe(method(webView:didReceiveAuthenticationChallenge:completionHandler:))]
+        fn challenged(&self, page: &WKWebView, challenge: &NSURLAuthenticationChallenge, answer: &sign_in::Answer) {
+            self.answer_challenge(page, challenge, answer);
+        }
     }
 
     unsafe impl WKUIDelegate for Browser {
@@ -331,6 +338,19 @@ define_class!(
         #[unsafe(method(webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:))]
         fn open_panel(&self, page: &WKWebView, parameters: &WKOpenPanelParameters, _frame: &WKFrameInfo, done: &DynBlock<dyn Fn(*mut NSArray<NSURL>)>) {
             self.choose_files(page, parameters, done);
+        }
+    }
+
+    // Not public. Without them `window.print()` does nothing.
+    impl Browser {
+        #[unsafe(method(_webView:printFrame:pdfFirstPageSize:completionHandler:))]
+        fn asked_to_print(&self, page: &WKWebView, frame: &AnyObject, _size: NSSize, done: &DynBlock<dyn Fn()>) {
+            self.print_frame(page, frame, done);
+        }
+
+        #[unsafe(method(printOperationDidRun:success:contextInfo:))]
+        fn print_ended(&self, _operation: &NSPrintOperation, _success: bool, _context: *mut std::ffi::c_void) {
+            self.printed();
         }
     }
 
@@ -413,6 +433,7 @@ impl Browser {
             manager: RefCell::default(),
             alerts: RefCell::default(),
             page_sheet: RefCell::default(),
+            printing: Printing::default(),
             last_crash: Cell::new(None),
             kept: Kept::default(),
         });
@@ -481,6 +502,10 @@ impl Browser {
 
     pub fn page_sheet(&self) -> &RefCell<Weak<NSWindow>> {
         &self.ivars().page_sheet
+    }
+
+    pub fn printing(&self) -> &Printing {
+        &self.ivars().printing
     }
 
     pub fn finder(&self) -> &Finder {
@@ -655,7 +680,9 @@ impl Browser {
                 Command::Forward => page.canGoForward(),
                 Command::Reload => page.URL().is_some(),
                 Command::Stop => page.isLoading(),
-                Command::Find | Command::FindNext | Command::FindPrevious => page.URL().is_some(),
+                Command::Find | Command::FindNext | Command::FindPrevious | Command::Print => {
+                    page.URL().is_some()
+                }
                 Command::ReopenTab => self.can_reopen(),
                 Command::ToggleBlocking => self.ivars().blocker.can_toggle(page.URL().as_deref()),
                 _ => true,
@@ -703,6 +730,7 @@ impl Browser {
                 self.blocking_changed();
                 unsafe { page.reload() };
             }
+            Command::Print => self.print(&page),
             Command::Find => self.open_finder()?,
             Command::FindNext => self.find(Step::Next)?,
             Command::FindPrevious => self.find(Step::Previous)?,

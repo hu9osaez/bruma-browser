@@ -7,11 +7,15 @@ const pages = {
   '/b': '<title>B</title>b',
   '/late': '<title>one</title><script>onclick = () => { history.pushState(0, "", "/pushed"); document.title = "two" }</script>',
   '/words': '<!doctype html><title>Words</title><p>Niebla<p style="margin:4000px 0">otra cosa<p>Niebla',
+  '/locked': '<title>In</title>',
+  '/borrower': `<title>Borrower</title><script>const i = new Image; i.onerror = () => document.title = 'No image'; i.src = location.origin.replace('localhost', '127.0.0.1') + '/locked'</script>`,
+  '/receipt': '<title>Receipt</title><h1>Receipt</h1><iframe src=/b></iframe><script>const ask = who => setTimeout(() => { who.print(); document.title += "!"; })</script>',
   '/intruder': '<title>Intruder</title><script>addEventListener("load", () => setTimeout(() => window.open("/b"), 50))</script>',
 };
 let server, at;
 before(async () => {
-  server = await listen((q, s) => pages[q.url] ? s.writeHead(200, { 'content-type': 'text/html' }).end(pages[q.url]) : s.writeHead(404).end());
+  const key = `Basic ${Buffer.from('ana:good').toString('base64')}`;
+  server = await listen((q, s) => q.url === '/locked' && q.headers.authorization !== key ? s.writeHead(401, { 'www-authenticate': 'Basic realm="x"', 'content-type': 'text/html' }).end('<title>Out</title>') : pages[q.url] ? s.writeHead(200, { 'content-type': 'text/html' }).end(pages[q.url]) : s.writeHead(404).end());
   at = p => `http://localhost:${server.port}${p}`;
 });
 after(() => server.close());
@@ -94,6 +98,25 @@ test('Bruma', { concurrency: 4 }, async t => {
       await app.send('find ausente'); await until('nothing', async () => (await app.state()).foundNothing); await app.send('find niebla'); await until('something', async () => !(await app.state()).foundNothing);
       await app.send(`do new-tab ${at('/b')}`); await app.loaded(at('/b')); assert.equal(await finding(), false); 
       await app.send('do close-tab'); await until('all the room', async () => +await app.js('innerHeight') >= height); await app.send('do new-tab'); await assert.rejects(app.send('do find'), /no page/);
+    }),
+    check('a site that asks for a password gets the one that a person writes', '/a', async app => {
+      const asked = detail => until(`a question ${detail}`, async () => { const { dialog } = await app.state(); return dialog && detail.test(dialog.detail) && dialog; });
+      await app.send(`do go ${at('/locked')}`); assert.match((await asked(/no es segura/)).title, /^localhost /);
+      await app.send('fill ana bad'); await app.send('answer Entrar'); await asked(/no sirvieron/);
+      await app.send('answer Cancelar'); await until('the page of who has no password', async () => (await active(app)).title === 'Out');
+      await app.send('do reload'); await asked(/no es segura/); await app.send('fill ana good'); await app.send('answer Entrar');
+      await until('the page', async () => (await active(app)).title === 'In'); await app.send('do reload'); await app.loaded(at('/locked')); assert.equal((await active(app)).title, 'In');
+    }),
+    check('an image from another site cannot ask for a password', '/borrower', async app => {
+      await until('no image', async () => (await active(app)).title === 'No image'); assert.equal((await app.state()).dialog, null);
+    }),
+    check('a page prints, by itself or from one of its frames, and waits until that ends', '/receipt', async app => {
+      const covered = is => until(`print panel ${is}`, async () => (await app.state()).covered === is);
+      await app.send('do print'); await covered(true); await app.send('close-sheet'); await covered(false);
+      for (const [who, title] of [['window', 'Receipt!'], ['frames[0]', 'Receipt!!']]) {
+        const before = (await active(app)).title; await app.js(`ask(${who}); 0`); await covered(true); await sleep(200); assert.equal((await active(app)).title, before);
+        await app.send('close-sheet'); await until(title, async () => (await active(app)).title === title); await covered(false);
+      }
     }),
     check('sites see Safari', '/a', async app => assert.match(await app.js('navigator.userAgent'), /Version\/\d+[\d.]* Safari\/[\d.]+$/)),
   ]);

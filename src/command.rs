@@ -24,6 +24,7 @@ pub enum Command {
     Stop,
     /// For the site of the page in front.
     ToggleBlocking,
+    Print,
     /// Opens the bar that looks for a text in the page.
     Find,
     FindNext,
@@ -58,6 +59,10 @@ pub enum Request {
     ClosePopup,
     /// Writes a text in the bar that looks for it in the page.
     Find(String),
+    /// Writes each word in a field of the question on the screen.
+    Fill(Vec<String>),
+    /// Cancels what covers the window, such as the print panel.
+    CloseSheet,
     /// What macOS does when somebody presses a link in another app.
     Open(String),
     /// Presses the button of the open sheet that has this title.
@@ -83,6 +88,8 @@ impl Request {
             "find" => Ok(Self::Find(rest.into())),
             "open" => Ok(Self::Open(rest.into())),
             "answer" => Ok(Self::Answer(rest.into())),
+            "fill" => Ok(Self::Fill(rest.split(' ').map(Into::into).collect())),
+            "close-sheet" => Ok(Self::CloseSheet),
             "click" => parse_click(rest).ok_or("click <x> <y> [command]".into()),
             _ => Err(format!("unknown request: {verb}")),
         }
@@ -117,6 +124,7 @@ fn parse_command(text: &str) -> Result<Command, String> {
         "reload" => Command::Reload,
         "stop" => Command::Stop,
         "toggle-blocking" => Command::ToggleBlocking,
+        "print" => Command::Print,
         "find" => Command::Find,
         "find-next" => Command::FindNext,
         "find-previous" => Command::FindPrevious,

@@ -16,6 +16,7 @@ use objc2::runtime::AnyObject;
 use objc2::{MainThreadMarker, MainThreadOnly, msg_send};
 use objc2_app_kit::{
     NSApplication, NSApplicationDelegate, NSEvent, NSEventModifierFlags, NSEventType,
+    NSModalResponseCancel, NSTextField,
 };
 use objc2_foundation::{NSArray, NSError, NSPoint, NSProcessInfo, NSString, NSURL, ns_string};
 use objc2_web_kit::WKContentWorld;
@@ -205,6 +206,27 @@ fn answer_line(browser: &Browser, line: &str, reply: mpsc::Sender<Value>) {
                 None => json!({ "error": "no such button" }),
             }
         }
+        Ok(Request::Fill(words)) => {
+            let view = browser.open_alert().and_then(|alert| alert.accessoryView());
+            let fields = view
+                .map(|view| view.subviews().to_vec())
+                .unwrap_or_default();
+            let fields = fields
+                .iter()
+                .filter_map(|view| view.downcast_ref::<NSTextField>());
+            for (field, word) in fields.zip(words) {
+                field.setStringValue(&NSString::from_str(&word));
+            }
+            json!({ "ok": true })
+        }
+        Ok(Request::CloseSheet) => {
+            if let Some(sheet) = browser.window().attachedSheet() {
+                browser
+                    .window()
+                    .endSheet_returnCode(&sheet, NSModalResponseCancel);
+            }
+            json!({ "ok": true })
+        }
         Ok(Request::Click { x, y, command }) => {
             click(browser, NSPoint::new(x, y), command);
             json!({ "ok": true })
@@ -289,6 +311,7 @@ fn state(browser: &Browser) -> Value {
         },
         "extensions": extensions,
         "dialog": dialog,
+        "covered": browser.window().attachedSheet().is_some(),
         "finding": browser.finder().is_open(),
         "foundNothing": browser.finder().found_nothing(),
     })

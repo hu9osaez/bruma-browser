@@ -63,6 +63,8 @@ static MENUS: &[(&str, &[Entry])] = &[
                 Command::ReopenTab,
             ),
             Send("Cerrar ventana", CMD_SHIFT, "W", c"performClose:"),
+            Separator,
+            Run("Imprimir…", CMD, "p", Command::Print),
         ],
     ),
     (

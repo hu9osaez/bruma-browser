@@ -43,6 +43,25 @@ impl Browser {
         question: Question,
         answer: impl Fn(Option<Retained<NSString>>) + 'static,
     ) -> Retained<NSWindow> {
+        let alert = self.new_alert(&question);
+        let field = question.field.map(|text| {
+            let field = NSTextField::textFieldWithString(text, self.mtm());
+            field.setFrameSize(NSSize::new(230.0, 24.0));
+            alert.setAccessoryView(Some(&field));
+            alert.window().setInitialFirstResponder(Some(&field));
+            field
+        });
+        self.show_alert(&alert, move |accepted| {
+            let text = || {
+                field
+                    .as_ref()
+                    .map_or_else(NSString::new, |f| f.stringValue())
+            };
+            answer(accepted.then(text));
+        })
+    }
+
+    pub fn new_alert(&self, question: &Question) -> Retained<NSAlert> {
         let alert = NSAlert::new(self.mtm());
         alert.setMessageText(&NSString::from_str(&question.title));
         let detail = shorten(&question.detail.to_string());
@@ -53,22 +72,18 @@ impl Browser {
             // AppKit does this on its own only for a button in the language of the system.
             cancel.setKeyEquivalent(ns_string!("\u{1b}"));
         }
-        let field = question.field.map(|text| {
-            let field = NSTextField::textFieldWithString(text, self.mtm());
-            field.setFrameSize(NSSize::new(230.0, 24.0));
-            alert.setAccessoryView(Some(&field));
-            alert.window().setInitialFirstResponder(Some(&field));
-            field
-        });
+        alert
+    }
+
+    pub fn show_alert(
+        &self,
+        alert: &Retained<NSAlert>,
+        done: impl Fn(bool) + 'static,
+    ) -> Retained<NSWindow> {
         let (this, shown) = (self.retain(), alert.clone());
         let done = RcBlock::new(move |response| {
             this.alerts().borrow_mut().retain(|alert| *alert != shown);
-            let text = || {
-                field
-                    .as_ref()
-                    .map_or_else(NSString::new, |f| f.stringValue())
-            };
-            answer((response == NSAlertFirstButtonReturn).then(text));
+            done(response == NSAlertFirstButtonReturn);
         });
         self.alerts().borrow_mut().push(alert.clone());
         alert.beginSheetModalForWindow_completionHandler(&self.window_in_use(), Some(&done));
@@ -124,7 +139,7 @@ impl Browser {
         self.page_sheet().replace(Weak::new(&panel));
     }
 
-    fn can_ask(&self, page: &WKWebView) -> bool {
+    pub fn can_ask(&self, page: &WKWebView) -> bool {
         &*self.page() == page && self.window().attachedSheet().is_none()
     }
 
