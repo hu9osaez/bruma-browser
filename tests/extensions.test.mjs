@@ -315,6 +315,11 @@ test('Extensions', { concurrency: 3 }, async t => {
       await app.send(`do install-extension ${zip('1.0')}`); await dialog(app); app.send('answer Instalar').catch(() => {});
       await until('the button', () => app.send('do show-extensions').then(() => true, () => false)); assert.ok((await bar(app)).panel, 'it said that it opened');
     }),
+    check('a pop-up that opens right after the install gets an answer from its worker', async app => {
+      const d = make('Prisa', ['tabs'], 'chrome.runtime.onMessage.addListener((what, from, answer) => { answer("got " + what); });');
+      fs.writeFileSync(path.join(d, 'popup.html'), '<!doctype html><title>pop-up</title><body>hola<script src=popup.js></script>'); fs.writeFileSync(path.join(d, 'popup.js'), 'chrome.runtime.sendMessage("first").then(said => { window.said = String(said); });');
+      await app.send(`do press-extension ${(await install(app, d)).id}`); assert.equal(await until('an answer', async () => await popup(app, 'return window.said').catch(() => '')), 'got first');
+    }),
     check('the panel shows its badge as it changes', async app => {
       await install(app, make('Cuenta', ['tabs'], 'chrome.tabs.onCreated.addListener(() => chrome.action.setBadgeText({ text: "7" }));')); await app.send('do show-extensions'); const texts = async () => (await bar(app)).panel.texts;
       assert.ok(!(await texts()).includes('7')); // WebKit loses an event that comes while the worker starts.
