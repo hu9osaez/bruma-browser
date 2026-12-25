@@ -10,6 +10,7 @@ use objc2_web_kit::{WKFrameInfo, WKNavigation, WKWebView};
 use crate::address::without_password;
 use crate::downloading::Allowance;
 use crate::package::Id;
+use crate::reader::{Probe, Reader};
 use crate::session::SavedTab;
 use crate::visits::Visit;
 use crate::web_tab::WebTab;
@@ -57,6 +58,9 @@ pub struct Awake {
     pub restarts: u8,
     /// Whether it ever had the user agent of Chrome.
     pub was_chrome: bool,
+    pub probe: Probe,
+    /// While somebody reads the article of the page.
+    pub reader: Option<Retained<Reader>>,
 }
 
 /// What would be lost with the document that a page shows.
@@ -99,6 +103,8 @@ impl Awake {
             started: false,
             restarts: 0,
             was_chrome: false,
+            probe: Probe::default(),
+            reader: None,
         }
     }
 }

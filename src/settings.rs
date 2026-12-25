@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
 
+use crate::article::{Look, Style};
 use crate::disk;
 use crate::sites::{Rule, Sites};
 
@@ -17,6 +18,8 @@ pub struct Settings {
     /// Of the column, that keeps it while the tabs are at the top.
     pub width: f64,
     pub sites: Sites,
+    /// How the articles look in the reading mode.
+    pub reader: Style,
 }
 
 impl Default for Settings {
@@ -25,6 +28,7 @@ impl Default for Settings {
             side: Side::default(),
             width: WIDTH,
             sites: Sites::default(),
+            reader: Style::default(),
         }
     }
 }
@@ -83,7 +87,7 @@ impl Kept {
     }
 }
 
-/// `{"tabs": {"side": "top", "width": 220.0}, "sites": {"news.test": ["shows-ads"]}}`
+/// `{"tabs": {"side": "top", "width": 220.0}, "sites": {"news.test": ["shows-ads"]}, "reader": {"look": "sepia", "size": 19, "serif": true}}`
 fn to_json(settings: &Settings) -> Value {
     let mut sites = Map::new();
     for (site, rule) in settings.sites.pairs() {
@@ -95,7 +99,12 @@ fn to_json(settings: &Settings) -> Value {
         Side::Top => "top",
         Side::Left => "left",
     };
-    json!({ "tabs": { "side": side, "width": settings.width }, "sites": sites })
+    let reader = settings.reader;
+    json!({
+        "tabs": { "side": side, "width": settings.width },
+        "sites": sites,
+        "reader": { "look": reader.look.name(), "size": reader.size, "serif": reader.serif },
+    })
 }
 
 fn from_json(value: &Value) -> Option<Settings> {
@@ -119,7 +128,20 @@ fn from_json(value: &Value) -> Option<Settings> {
         side,
         width: tabs["width"].as_f64().unwrap_or(WIDTH),
         sites: Sites::new(pairs),
+        reader: reader(&value["reader"]),
     })
+}
+
+/// The files of the first versions have none.
+fn reader(value: &Value) -> Style {
+    let usual = Style::default();
+    let look = value["look"].as_str().and_then(Look::named);
+    let style = Style {
+        look: look.unwrap_or(usual.look),
+        serif: value["serif"].as_bool().unwrap_or(usual.serif),
+        ..usual
+    };
+    style.sized(value["size"].as_u64().unwrap_or(usual.size.into()))
 }
 
 #[cfg(test)]
@@ -137,6 +159,11 @@ mod tests {
         kept.change(|now| {
             (now.side, now.width) = (Side::Left, 230.0);
             now.sites.toggle("a.test", Rule::ShowsAds);
+            now.reader = Style {
+                look: Look::Sepia,
+                serif: false,
+                size: 23,
+            };
             now.sites.toggle("b.test", Rule::StaysAwake);
             now.sites.toggle("a.test", Rule::StaysAwake);
         });
@@ -150,6 +177,10 @@ mod tests {
         ] {
             assert_eq!(again.now().sites.has(host, rule), has, "{host}");
         }
+        assert_eq!(again.now().reader, kept.now().reader);
+        fs::write(folder.join(FILE), r#"{"tabs":{"side":"top"},"sites":{}}"#).unwrap();
+        let old = Kept::read(&folder).unwrap();
+        assert_eq!(old.now().reader, Style::default());
         fs::write(folder.join(FILE), "{}").unwrap();
         assert!(Kept::read(&folder).is_none());
         assert!(folder.join("settings.broken").exists());

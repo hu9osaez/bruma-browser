@@ -21,6 +21,7 @@ use objc2_web_kit::*;
 
 use crate::address::Address;
 use crate::address_field::AddressField;
+use crate::article::Change;
 use crate::automation::{self, Config};
 use crate::bar::{Bar, BarButton};
 use crate::blocker::{self, Blocker, Source, Status};
@@ -35,6 +36,8 @@ use crate::manager::Manager;
 use crate::memory::Policy;
 use crate::package::Id;
 use crate::print::Printing;
+use crate::reader::Probe;
+use crate::reader_panel::ReaderPanel;
 use crate::reopen::Kept;
 use crate::rows::Rows;
 use crate::settings::Settings;
@@ -119,6 +122,7 @@ pub struct Ivars {
     extensions: Option<Extensions>,
     manager: RefCell<Option<Retained<Manager>>>,
     site_panel: Retained<SitePanel>,
+    reader_panel: Retained<ReaderPanel>,
     settings_window: RefCell<Option<Retained<SettingsWindow>>>,
     usage: RefCell<Option<Retained<UsageWindow>>>,
     /// The questions that wait for an answer.
@@ -162,6 +166,7 @@ define_class!(
                     Command::ToggleRule(rule) => self.site_has(&self.page(), *rule),
                     Command::ToggleColumn => self.strip().is_column(),
                     Command::ToggleInspector => inspector::is_open(&self.page()),
+                    Command::ToggleReader => self.is_reading(),
                     _ => false,
                 };
                 item.setState(if on { NSControlStateValueOn } else { NSControlStateValueOff });
@@ -331,7 +336,9 @@ define_class!(
                 let failure = awake.failure.take();
                 let is_error = failure.is_some_and(|failure| navigation.is_some_and(|n| ptr::eq(n, &*failure)));
                 awake.document = Some(Document { can_return, is_error, edited: Vec::new() });
+                awake.probe = Probe::default();
             });
+            self.leave_reader(page);
             self.count_visit(page);
         }
 
@@ -355,6 +362,10 @@ define_class!(
                 return self.put_to_sleep(page);
             }
             self.awake(page, |awake| awake.document = None);
+            // The article does not need it, and the page comes back when the person leaves it.
+            if self.is_reading() {
+                return;
+            }
             let crash = (ptr::from_ref(page), Instant::now());
             let last = self.ivars().last_crash.replace(Some(crash));
             if last.is_some_and(|(p, at)| p == crash.0 && at.elapsed() < CRASH_LOOP) {
@@ -534,6 +545,7 @@ impl Browser {
             extensions,
             manager: RefCell::default(),
             site_panel: SitePanel::new(mtm),
+            reader_panel: ReaderPanel::new(mtm),
             settings_window: RefCell::default(),
             usage: RefCell::default(),
             alerts: RefCell::default(),
@@ -551,6 +563,7 @@ impl Browser {
         this.connect(app);
         this.ivars().download_list.connect_browser(&this, ephemeral);
         this.ivars().site_panel.connect_browser(&this, ephemeral);
+        this.ivars().reader_panel.connect_browser(&this, ephemeral);
         this.ivars().strip.connect_browser(&this, ephemeral);
         this.column().connect_browser(&this);
         this.arrange();
@@ -826,9 +839,12 @@ impl Browser {
 
     /// Makes `page` load the next time with the rules of the site that it shows.
     pub fn treat(&self, page: &WKWebView) {
-        let url = unsafe { page.URL() };
-        self.ivars().blocker.apply(page, url.as_deref());
-        self.present(page, url.as_deref());
+        self.treat_as(page, unsafe { page.URL() }.as_deref());
+    }
+
+    pub fn treat_as(&self, page: &WKWebView, url: Option<&NSURL>) {
+        self.ivars().blocker.apply(page, url);
+        self.present(page, url);
     }
 
     pub fn run_from_window(&self, command: Command) {
@@ -838,12 +854,14 @@ impl Browser {
         }
     }
 
-    fn can_run(&self, command: &Command) -> bool {
+    pub fn can_run(&self, command: &Command) -> bool {
         let page = self.page();
         unsafe {
             match command {
-                Command::Back => page.canGoBack(),
-                Command::Forward => page.canGoForward(),
+                Command::Back => page.canGoBack() || self.can_step_in_article(&page, true),
+                Command::Forward => page.canGoForward() || self.can_step_in_article(&page, false),
+                Command::ToggleReader => self.can_read(&page),
+                Command::ShowReaderLook => self.is_reading(),
                 Command::Reload => page.URL().is_some(),
                 Command::Stop => page.isLoading(),
                 Command::Find
@@ -927,6 +945,8 @@ impl Browser {
                 self.focus_page();
             }
             Command::EditAddress => self.ivars().address.edit(),
+            Command::Back if self.step_in_article(true) => (),
+            Command::Forward if self.step_in_article(false) => (),
             Command::Back => drop(unsafe { page.goBack() }),
             Command::Forward => drop(unsafe { page.goForward() }),
             Command::Reload => drop(unsafe { page.reload() }),
@@ -950,11 +970,17 @@ impl Browser {
                 .toggle(&self.ivars().buttons[SHIELD]),
             Command::ShowSettings => self.show_settings(),
             Command::ToggleColumn => self.toggle_column(),
-            Command::Print => self.print(&page),
+            Command::Print => self.print(&self.view_of(&page)),
+            Command::ToggleReader => self.toggle_reader()?,
+            Command::ShowReaderLook => self.ivars().reader_panel.toggle()?,
+            Command::ChangeReader(change) => self.change_reader(change),
             Command::ToggleInspector => inspector::toggle(&page)?,
             Command::Find => self.open_finder()?,
             Command::FindNext => self.find(Step::Next)?,
             Command::FindPrevious => self.find(Step::Previous)?,
+            Command::ZoomIn if self.is_reading() => self.change_reader(Change::Larger),
+            Command::ZoomOut if self.is_reading() => self.change_reader(Change::Smaller),
+            Command::ActualSize if self.is_reading() => self.change_reader(Change::UsualSize),
             Command::ZoomIn => zoom(&page, ZOOM_STEP),
             Command::ZoomOut => zoom(&page, 1.0 / ZOOM_STEP),
             Command::ActualSize => unsafe { page.setPageZoom(1.0) },
@@ -987,7 +1013,7 @@ impl Browser {
         if !self.can_run(&Command::Find) {
             return Err("no page to look in");
         }
-        self.finder().open(&self.page());
+        self.finder().open(&self.view_of(&self.page()));
         Ok(())
     }
 
@@ -1179,7 +1205,11 @@ impl Browser {
             || extensions.is_some_and(|extensions| extensions.offers(&id, &path))
     }
 
-    fn policy(&self, page: &WKWebView, action: &WKNavigationAction) -> WKNavigationActionPolicy {
+    pub fn policy(
+        &self,
+        page: &WKWebView,
+        action: &WKNavigationAction,
+    ) -> WKNavigationActionPolicy {
         let request = unsafe { action.request() };
         let Some(url) = request.URL() else {
             return WKNavigationActionPolicy::Allow;
@@ -1304,6 +1334,7 @@ impl Browser {
     pub fn sync(&self) {
         let iv = self.ivars();
         let page = &self.page();
+        self.follow_article(page);
         self.show(page);
 
         let (tabs, active) = self.tabs();
@@ -1356,28 +1387,30 @@ impl Browser {
             self.tell_extensions();
         }
         iv.site_panel.refresh();
+        iv.reader_panel.show(self.has_article(), self.is_reading());
         self.save_soon();
     }
 
     /// Only the page in front is in the window: the others would keep their graphics memory.
     fn show(&self, page: &Page) {
         let content = self.content();
+        let view = &self.view_of(page);
         let is_here =
             |page: &Page| unsafe { page.superview() }.is_some_and(|parent| *parent == *content);
         // In full screen WebKit has the page in a window of its own.
-        if is_here(page) || unsafe { page.fullscreenState() } != WKFullscreenState::NotInFullscreen
+        if is_here(view) || unsafe { page.fullscreenState() } != WKFullscreenState::NotInFullscreen
         {
             return;
         }
         self.dismiss_sheet();
         self.finder().close();
         let tabs = self.tabs().0;
-        for other in tabs.iter().filter_map(Tab::page).filter(|p| is_here(p)) {
+        for other in tabs.iter().flat_map(Tab::views).filter(|p| is_here(p)) {
             other.removeFromSuperview();
         }
-        page.setFrame(self.finder().page_area());
+        view.setFrame(self.finder().page_area());
         content.addSubview_positioned_relativeTo(
-            page,
+            view,
             NSWindowOrderingMode::Below,
             Some(&self.ivars().progress),
         );
@@ -1394,7 +1427,8 @@ impl Browser {
     }
 
     fn focus_page(&self) {
-        self.window().makeFirstResponder(Some(&self.page()));
+        let view = self.view_of(&self.page());
+        self.window().makeFirstResponder(Some(&view));
     }
 
     pub fn page_size(&self) -> NSSize {

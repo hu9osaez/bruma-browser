@@ -101,6 +101,8 @@ static MENUS: &[(&str, &[Entry])] = &[
             Run("Recargar", CMD, "r", Command::Reload),
             Run("Detener", CMD, ".", Command::Stop),
             Separator,
+            Run("Modo lectura", CMD_SHIFT, "R", Command::ToggleReader),
+            Separator,
             Run(
                 "Bloquear anuncios en este sitio",
                 NONE,

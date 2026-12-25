@@ -5,11 +5,13 @@ use std::cell::Cell;
 use objc2::rc::Retained;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::*;
-use objc2_foundation::{NSPoint, NSRange, NSRect, NSSize, NSString, ns_string};
+use objc2_foundation::{NSObjectProtocol, NSPoint, NSRange, NSRect, NSSize, NSString, ns_string};
 
 const HEIGHT: f64 = 32.0;
 const TEXT_HEIGHT: f64 = 18.0;
 const TEXT_INSET: f64 = 14.0;
+/// What a view at the end takes.
+const AT_END: NSSize = NSSize::new(30.0, 28.0);
 
 define_class!(
     // SAFETY: NSTextField has no subclassing requirements, and `AddressField` does not implement `Drop`.
@@ -114,11 +116,35 @@ impl AddressField {
         Retained::into_super(capsule)
     }
 
+    /// Puts `views` after the text, inside the capsule, in the place of the ones that were there.
+    pub fn show_at_end(&self, views: &[&NSView]) {
+        // SAFETY: a plain getter.
+        let content = unsafe { self.superview() }.expect("the address is in its capsule");
+        let mut old = content.subviews().to_vec();
+        old.retain(|view| !view.isEqual(Some(self)));
+        if old.iter().map(|view| &**view).eq(views.iter().copied()) {
+            return;
+        }
+        old.iter().for_each(|view| view.removeFromSuperview());
+        let width = content.bounds().size.width;
+        let mut left = width
+            - if views.is_empty() { TEXT_INSET } else { 4.0 }
+            - AT_END.width * views.len() as f64;
+        self.setFrameSize(NSSize::new(left - TEXT_INSET, TEXT_HEIGHT));
+        for view in views {
+            view.setFrame(NSRect::new(
+                NSPoint::new(left, (HEIGHT - AT_END.height) / 2.0),
+                AT_END,
+            ));
+            view.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
+            content.addSubview(view);
+            left += AT_END.width;
+        }
+    }
+
     fn capsule_rect(&self) -> NSRect {
-        let size = self.bounds().size;
-        NSRect::new(
-            NSPoint::new(-TEXT_INSET, (size.height - HEIGHT) / 2.0),
-            NSSize::new(size.width + 2.0 * TEXT_INSET, HEIGHT),
-        )
+        // SAFETY: a plain getter.
+        let content = unsafe { self.superview() }.expect("the address is in its capsule");
+        self.convertRect_fromView(content.bounds(), Some(&content))
     }
 }

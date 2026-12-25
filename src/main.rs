@@ -1,5 +1,6 @@
 mod address;
 mod address_field;
+mod article;
 mod automation;
 mod bar;
 mod blocker;
@@ -29,6 +30,8 @@ mod package;
 mod palette;
 mod print;
 mod quirks;
+mod reader;
+mod reader_panel;
 mod reopen;
 mod rows;
 mod session;

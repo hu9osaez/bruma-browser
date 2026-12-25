@@ -292,7 +292,7 @@ fn busy(page: &WKWebView) -> Option<Stays> {
 }
 
 /// Not public. The public answer is yes for a video that nobody started, and no for music that is not in the document.
-fn plays_sound(page: &WKWebView) -> bool {
+pub fn plays_sound(page: &WKWebView) -> bool {
     // Without an answer it stays awake, which costs memory and not what somebody hears.
     !page.respondsToSelector(sel!(_isPlayingAudio)) || unsafe { msg_send![page, _isPlayingAudio] }
 }
