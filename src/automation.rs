@@ -26,6 +26,7 @@ use objc2_web_kit::WKContentWorld;
 use serde_json::{Value, json};
 
 use crate::blocker::{Source, Status};
+use crate::bookmark_automation;
 use crate::browser::Browser;
 use crate::command::{Key, Request};
 use crate::download_list::describe;
@@ -165,6 +166,7 @@ fn answer_line(browser: &Browser, line: &str, reply: mpsc::Sender<Value>) {
             json!({ "ok": true })
         }
         Ok(Request::History(text)) => history(browser, &text),
+        Ok(Request::Bookmarks(text)) => bookmark_automation::answer(browser, &text),
         Ok(Request::Pressure) => {
             browser.memory_is_low();
             json!({ "ok": true })
@@ -320,7 +322,9 @@ fn press(browser: &Browser, key: Key, command: bool) {
     let usage = browser.usage_window().borrow().clone();
     let usage = usage.map(|usage| usage.window().retain());
     let usage = usage.filter(|window| window.isVisible());
-    let window = history.or(usage);
+    let marks = browser.bookmarks().window.borrow().clone();
+    let marks = marks.map(|marks| marks.window().retain());
+    let window = history.or(usage).or(marks);
     let window = window.unwrap_or_else(|| browser.window().retain());
     let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
         NSEventType::KeyDown,
@@ -369,7 +373,8 @@ fn typing(browser: &Browser) -> Value {
     });
     let (pages, row) = browser.suggested_pages();
     let pages = pages.into_iter();
-    let pages = pages.map(|page| json!({ "url": page.address, "title": page.title }));
+    let pages =
+        pages.map(|page| json!({ "url": page.address, "title": page.title, "kept": page.is_kept }));
     json!({
         "address": browser.address_text(),
         "selected": selected.to_string(),

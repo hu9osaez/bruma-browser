@@ -139,6 +139,7 @@ impl Browser {
             strip.set_column(false);
             self.rows().show(window, strip, Some(bar));
         }
+        self.place_bookmark_bar();
         self.place_column();
     }
 

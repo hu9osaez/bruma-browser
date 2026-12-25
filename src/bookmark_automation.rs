@@ -1,0 +1,111 @@
+//! What an automated run sees of the bookmarks, and how it acts there like a person.
+
+use objc2::MainThreadOnly;
+use objc2::rc::Retained;
+use objc2_app_kit::{NSApplication, NSMenu, NSMenuDelegate};
+use objc2_foundation::{NSInteger, NSString};
+use serde_json::{Value, json};
+
+use crate::bookmarks::to_json;
+use crate::browser::Browser;
+use crate::menu::BOOKMARKS_MENU;
+use crate::strip_automation::use_menu;
+
+/// `bookmarks` alone says everything. With words it does something first:
+/// `press <n> [command|middle]`, `menu <n> [title]` and `right <n> [title]` on the bar, `list <n> [title]` on a folder of
+/// the menu bar, `star` in the address, `name <text>`, `folder <n>` and `done` in the popover, and `search <text>`,
+/// `row <n> [title]`, `write <text>`, `undo` and `close` in the window.
+pub fn answer(browser: &Browser, text: &str) -> Value {
+    let (verb, rest) = text.split_once(' ').unwrap_or((text, ""));
+    let (first, title) = rest.split_once(' ').unwrap_or((rest, ""));
+    let title = Some(title).filter(|title| !title.is_empty());
+    let marks = browser.bookmarks();
+    let (bar, window) = (marks.bar.borrow().clone(), marks.window.borrow().clone());
+    let editor = marks.editor.borrow().clone();
+    let number = first.parse::<usize>().unwrap_or(usize::MAX);
+    let is_done = match verb {
+        "" => true,
+        "press" => {
+            let (command, middle) = (title == Some("command"), title == Some("middle"));
+            bar.is_some_and(|bar| bar.press_at(number, command, middle))
+        }
+        "menu" | "right" => {
+            let menu = bar.and_then(|bar| bar.menu_at(number, verb == "right"));
+            return menu.map_or_else(nothing, |menu| use_menu(&menu, title));
+        }
+        "row" => {
+            let menu = window.and_then(|window| window.menu_of_row(number as NSInteger));
+            return menu.map_or_else(nothing, |menu| use_menu(&menu, title));
+        }
+        "list" => {
+            let menu = open_folder(browser, number);
+            return menu.map_or_else(nothing, |menu| {
+                let answer = use_menu(&menu, title);
+                if let Some(delegate) = menu.delegate() {
+                    delegate.menuDidClose(&menu);
+                }
+                answer
+            });
+        }
+        "star" => {
+            let star = marks.star.get().filter(|star| !star.view().isHidden());
+            // SAFETY: the action takes any sender.
+            star.map(|star| unsafe { star.view().performClick(None) })
+                .is_some()
+        }
+        "folder" => editor.is_some_and(|editor| editor.choose(number)),
+        "name" => editor.map(|editor| editor.write(rest)).is_some(),
+        "done" => editor.map(|editor| editor.close()).is_some(),
+        "search" => window.map(|window| window.write(rest)).is_some(),
+        "write" => window.is_some_and(|window| window.write_in_place(rest)),
+        "undo" => window.map(|window| window.undo()).is_some(),
+        "close" => window
+            .map(|window| window.window().performClose(None))
+            .is_some(),
+        _ => false,
+    };
+    if is_done { state(browser) } else { nothing() }
+}
+
+fn nothing() -> Value {
+    json!({ "error": "nothing there to do that with" })
+}
+
+/// One of the two folders of the menu bar, with what it has when it opens.
+fn open_folder(browser: &Browser, index: usize) -> Option<Retained<NSMenu>> {
+    let app = NSApplication::sharedApplication(browser.window().mtm());
+    let title = NSString::from_str(BOOKMARKS_MENU);
+    let menu = app.mainMenu()?.itemWithTitle(&title)?.submenu()?;
+    let folders = menu.itemArray();
+    let mut folders = folders.iter().filter_map(|item| item.submenu());
+    let folder = folders.nth(index)?;
+    folder.delegate()?.menuNeedsUpdate(&folder);
+    Some(folder)
+}
+
+fn state(browser: &Browser) -> Value {
+    let marks = browser.bookmarks();
+    let bar = marks.bar.borrow().clone().map(|bar| {
+        let (names, more) = bar.shown();
+        json!({ "names": names, "more": more })
+    });
+    let editor = marks.editor.borrow().clone().map(|editor| {
+        let (title, name, folder, folders) = editor.shown();
+        json!({ "title": title, "name": name, "folder": folder, "folders": folders })
+    });
+    let window = marks.window.borrow().clone().map(|window| {
+        let rows = window.shown().into_iter();
+        rows.map(|(name, address, level, selected)| {
+            json!({ "name": name, "url": address, "level": level, "selected": selected })
+        })
+        .collect::<Value>()
+    });
+    let star = marks.star.get().expect("the browser is open");
+    json!({
+        "tree": to_json(&marks.kept.now()),
+        "star": if star.view().isHidden() { "none" } else if star.is_full() { "full" } else { "empty" },
+        "bar": bar,
+        "editor": editor,
+        "window": window,
+    })
+}

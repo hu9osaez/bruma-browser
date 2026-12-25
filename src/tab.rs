@@ -233,6 +233,12 @@ impl Asleep {
         }
     }
 
+    /// The name until the page loads.
+    pub fn with_title(mut self, title: &str) -> Self {
+        self.title = NSString::from_str(title);
+        self
+    }
+
     pub fn from_saved(saved: &SavedTab) -> Option<Self> {
         let state = saved.state.as_ref().map(|state| NSData::with_bytes(state));
         Some(Self {

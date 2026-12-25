@@ -12,6 +12,8 @@ use crate::private_notice::symbol;
 const HEIGHT: f64 = 32.0;
 const TEXT_HEIGHT: f64 = 18.0;
 const TEXT_INSET: f64 = 14.0;
+/// What the text leaves free at the end of the capsule, for the star.
+pub const END: f64 = 24.0;
 /// The tag of the label of `warn`.
 const WARNING: isize = 1;
 const MARK_SPACE: f64 = 8.0;
@@ -175,7 +177,7 @@ impl AddressField {
         capsule.setFrameSize(NSSize::new(400.0, HEIGHT));
         self.setFrame(NSRect::new(
             NSPoint::new(TEXT_INSET, (HEIGHT - TEXT_HEIGHT) / 2.0),
-            NSSize::new(400.0 - 2.0 * TEXT_INSET, TEXT_HEIGHT),
+            NSSize::new(400.0 - TEXT_INSET - END - 6.0, TEXT_HEIGHT),
         ));
         self.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
         capsule.addSubview(self);

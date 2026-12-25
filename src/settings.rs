@@ -22,6 +22,8 @@ pub struct Settings {
     /// How long a tab stays awake after its last use. `None` when only the lack of memory puts it to sleep.
     pub sleep_after: Option<Duration>,
     pub sites: Lasting<Sites>,
+    /// Whether the bar with the bookmarks is in the window.
+    pub shows_bookmarks: bool,
 }
 
 impl Default for Settings {
@@ -31,6 +33,7 @@ impl Default for Settings {
             width: WIDTH,
             sleep_after: Some(memory::IDLE),
             sites: Lasting::default(),
+            shows_bookmarks: false,
         }
     }
 }
@@ -92,7 +95,7 @@ impl Kept {
     }
 }
 
-/// `{"tabs": {"side": "top", "width": 220.0, "sleep_after": 300}, "sites": {"news.test": ["shows-ads"]}}`
+/// `{"tabs": {"side": "top", "width": 220.0, "sleep_after": 300}, "sites": {"news.test": ["shows-ads"]}, "bookmark_bar": false}`
 fn to_json(settings: &Settings) -> Value {
     let mut sites = Map::new();
     for (site, rule) in settings.sites.pairs() {
@@ -111,6 +114,7 @@ fn to_json(settings: &Settings) -> Value {
             "sleep_after": settings.sleep_after.map(|idle| idle.as_secs()),
         },
         "sites": sites,
+        "bookmark_bar": settings.shows_bookmarks,
     })
 }
 
@@ -143,6 +147,7 @@ fn from_json(value: &Value) -> Option<Settings> {
             Some(idle) => idle.as_u64().map(Duration::from_secs),
         },
         sites: Lasting::was_kept(Sites::new(pairs)),
+        shows_bookmarks: value["bookmark_bar"].as_bool().unwrap_or(false),
     })
 }
 
@@ -161,6 +166,7 @@ mod tests {
         let kept = Kept::new(Some(&folder), Settings::default());
         kept.change(|now| {
             (now.side, now.width, now.sleep_after) = (Side::Left, 230.0, None);
+            now.shows_bookmarks = true;
             let mut sites = Sites::default();
             sites.toggle("a.test", Rule::ShowsAds);
             sites.toggle("b.test", Rule::StaysAwake);
@@ -170,6 +176,7 @@ mod tests {
         let again = Kept::read(&folder).unwrap();
         assert_eq!((again.now().side, again.now().width), (Side::Left, 230.0));
         assert_eq!(again.now().sleep_after, None);
+        assert!(again.now().shows_bookmarks);
         for (host, rule, has) in [
             ("a.test", Rule::ShowsAds, true),
             ("a.test", Rule::StaysAwake, true),

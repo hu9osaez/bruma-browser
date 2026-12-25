@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::address::Address;
+use crate::bookmarking::{self, Action};
 use crate::package::Id;
 use crate::sites::Rule;
 use crate::tabs::{Color, GroupId, Place};
@@ -104,6 +105,7 @@ pub enum Command {
     SleepTab(usize),
     /// How long an unused tab waits to do it. `None` leaves it to the lack of memory.
     SleepAfter(Option<Duration>),
+    Bookmarks(Action),
 }
 
 /// The last part of the history.
@@ -124,6 +126,8 @@ pub enum Request {
     CloseUsage,
     /// The pages of the history with these words.
     History(String),
+    /// What there is of the bookmarks, after doing something with them.
+    Bookmarks(String),
     /// The same as the signal of the system, which cannot be provoked without root.
     Pressure,
     Js(String),
@@ -209,6 +213,7 @@ impl Request {
             "usage" => Ok(Self::Usage),
             "close-usage" => Ok(Self::CloseUsage),
             "history" => Ok(Self::History(rest.into())),
+            "bookmarks" => Ok(Self::Bookmarks(rest.into())),
             "pressure" => Ok(Self::Pressure),
             "js" => Ok(Self::Js(rest.into())),
             "popup" => Ok(Self::Popup(rest.into())),
@@ -393,7 +398,10 @@ fn parse_command(text: &str) -> Result<Command, String> {
                 Some(Duration::from_secs(seconds))
             }
         }),
-        _ => return Err(format!("unknown command: {name}")),
+        _ => match bookmarking::parse(name, argument) {
+            Some(action) => Command::Bookmarks(action),
+            None => return Err(format!("unknown command: {name}")),
+        },
     })
 }
 

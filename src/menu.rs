@@ -8,6 +8,7 @@ use objc2::{MainThreadMarker, MainThreadOnly, sel};
 use objc2_app_kit::{NSApplication, NSEventModifierFlags as Keys, NSMenu, NSMenuItem};
 use objc2_foundation::{NSInteger, NSString};
 
+use crate::bookmarking::Action;
 use crate::command::Command;
 use crate::sites::Rule;
 
@@ -32,6 +33,8 @@ const CMD_CTRL: Keys = CMD.union(CTRL);
 
 const WINDOW_MENU: &str = "Ventana";
 pub const HISTORY_MENU: &str = "Historial";
+/// The folders go after what the table has.
+pub const BOOKMARKS_MENU: &str = "Marcadores";
 
 static MENUS: &[(&str, &[Entry])] = &[
     (
@@ -151,6 +154,42 @@ static MENUS: &[(&str, &[Entry])] = &[
             Separator,
             Run("Mostrar todo el historial", CMD, "y", Command::ShowHistory),
             Run("Borrar historial…", NONE, "", Command::AskToClearHistory),
+        ],
+    ),
+    (
+        BOOKMARKS_MENU,
+        &[
+            Run(
+                "Guardar esta página…",
+                CMD,
+                "d",
+                Command::Bookmarks(Action::KeepPage),
+            ),
+            Run(
+                "Mostrar todos los marcadores",
+                CMD_OPTION,
+                "b",
+                Command::Bookmarks(Action::ShowAll),
+            ),
+            Run(
+                "Barra de marcadores",
+                CMD_SHIFT,
+                "B",
+                Command::Bookmarks(Action::ToggleBar),
+            ),
+            Separator,
+            Run(
+                "Importar marcadores…",
+                NONE,
+                "",
+                Command::Bookmarks(Action::ChooseImport),
+            ),
+            Run(
+                "Exportar marcadores…",
+                NONE,
+                "",
+                Command::Bookmarks(Action::ChooseExport),
+            ),
         ],
     ),
     (

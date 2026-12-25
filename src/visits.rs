@@ -337,7 +337,7 @@ impl RecentPages {
 }
 
 /// Takes the middle away from a text longer than `most` characters.
-fn cut(text: &str, most: usize) -> String {
+pub fn cut(text: &str, most: usize) -> String {
     let all: Vec<char> = text.chars().collect();
     if all.len() <= most {
         return text.into();

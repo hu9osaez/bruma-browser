@@ -1,0 +1,469 @@
+//! The bar with the bookmarks of its folder, in a row below the address. There is none while it is hidden.
+
+use std::cell::{Cell, RefCell};
+
+use objc2::rc::Retained;
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
+use objc2_app_kit::*;
+use objc2_foundation::*;
+
+use crate::bookmark_menu::folder_image;
+use crate::bookmarking::{Action, Behind};
+use crate::bookmarks::{BAR, Mark};
+use crate::browser::Browser;
+use crate::settings::Side;
+use crate::visits::command_is_down;
+
+const HEIGHT: f64 = 28.0;
+const BUTTON: f64 = 22.0;
+const MARGIN: f64 = 8.0;
+const GAP: f64 = 2.0;
+/// The button with the ones that do not fit.
+const MORE: f64 = 28.0;
+/// A long name is cut.
+const WIDEST: f64 = 170.0;
+
+pub struct Ivars {
+    browser: Retained<Browser>,
+    holder: Retained<NSTitlebarAccessoryViewController>,
+    /// The first ones of the folder, made when they have room for the first time.
+    buttons: RefCell<Vec<Retained<MarkButton>>>,
+    /// How many of them are in sight.
+    fits: Cell<usize>,
+    more: Retained<MarkButton>,
+    /// Takes the place of an empty bar.
+    nothing: Retained<NSTextField>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum What {
+    Page(Mark),
+    Folder(Mark),
+    More,
+}
+
+define_class!(
+    // SAFETY: NSButton has no subclassing requirements, and `MarkButton` does not implement `Drop`.
+    #[unsafe(super(NSButton))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = What]
+    struct MarkButton;
+
+    impl MarkButton {
+        #[unsafe(method(acceptsFirstMouse:))]
+        fn accepts_first_mouse(&self, _event: Option<&NSEvent>) -> bool {
+            true
+        }
+
+        #[unsafe(method(otherMouseUp:))]
+        fn other_mouse_up(&self, event: &NSEvent) {
+            let point = self.convertPoint_fromView(event.locationInWindow(), None);
+            if event.buttonNumber() == 2 && self.mouse_inRect(point, self.bounds())
+                && let Some(bar) = self.bar()
+            {
+                bar.press_middle(*self.ivars());
+            }
+        }
+
+        #[unsafe(method_id(menuForEvent:))]
+        fn menu_for_event(&self, _event: &NSEvent) -> Option<Retained<NSMenu>> {
+            self.bar().map(|bar| bar.menu_of(*self.ivars()))
+        }
+    }
+);
+
+impl MarkButton {
+    fn bar(&self) -> Option<Retained<BookmarkBar>> {
+        // SAFETY: the bar has the button.
+        unsafe { self.superview() }?.downcast().ok()
+    }
+}
+
+define_class!(
+    // SAFETY: NSView has no subclassing requirements, and `BookmarkBar` does not implement `Drop`.
+    #[unsafe(super(NSView))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = Ivars]
+    pub struct BookmarkBar;
+
+    unsafe impl NSObjectProtocol for BookmarkBar {}
+
+    impl BookmarkBar {
+        #[unsafe(method(setFrameSize:))]
+        fn set_frame_size(&self, size: NSSize) {
+            let old = self.frame().size;
+            let _: () = unsafe { msg_send![super(self), setFrameSize: size] };
+            if size != old {
+                self.place();
+            }
+        }
+
+        #[unsafe(method_id(menuForEvent:))]
+        fn menu_for_event(&self, _event: &NSEvent) -> Option<Retained<NSMenu>> {
+            Some(self.browser().bookmarks().menus().menu_in_bar(None))
+        }
+
+        #[unsafe(method(press:))]
+        fn press(&self, button: &MarkButton) {
+            let event = NSApplication::sharedApplication(self.mtm()).currentEvent();
+            let behind = event.is_some_and(|event| command_is_down(&event));
+            match *button.ivars() {
+                What::Page(id) => self.open(id, behind),
+                what => {
+                    let menu = self.menu_below(what);
+                    let corner = NSPoint::new(0.0, if button.isFlipped() { BUTTON + 4.0 } else { -4.0 });
+                    menu.popUpMenuPositioningItem_atLocation_inView(None, corner, Some(button));
+                }
+            }
+        }
+    }
+
+);
+
+impl Browser {
+    /// Shows the bar when the settings say so, and lets go of it when they do not.
+    pub fn place_bookmark_bar(&self) {
+        let marks = self.bookmarks();
+        let old = marks.bar.take();
+        if let Some(old) = old {
+            old.ivars().holder.removeFromParentViewController();
+        }
+        let (shows, side) = {
+            let now = self.settings().now();
+            (now.shows_bookmarks, now.side)
+        };
+        if shows {
+            let bar = BookmarkBar::new(self);
+            let holder = &bar.ivars().holder;
+            if side == Side::Top {
+                // It stays in full screen with the address.
+                holder.setFullScreenMinHeight(HEIGHT);
+            }
+            self.window().addTitlebarAccessoryViewController(holder);
+            marks.bar.replace(Some(bar));
+        }
+        self.place_column();
+    }
+}
+
+impl BookmarkBar {
+    fn new(browser: &Browser) -> Retained<Self> {
+        let mtm = browser.mtm();
+        let nothing = NSTextField::labelWithString(
+            ns_string!(
+                "Los marcadores de esta barra aparecen aquí. Guarda una página con la estrella."
+            ),
+            mtm,
+        );
+        nothing.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        nothing.setFont(Some(&NSFont::systemFontOfSize(
+            NSFont::smallSystemFontSize(),
+        )));
+        let this = Self::alloc(mtm).set_ivars(Ivars {
+            browser: browser.retain(),
+            holder: NSTitlebarAccessoryViewController::new(mtm),
+            buttons: RefCell::default(),
+            fits: Cell::new(0),
+            more: new_button(What::More, "»", "Más marcadores", mtm),
+            nothing,
+        });
+        let frame = NSRect::new(NSPoint::ZERO, NSSize::new(0.0, HEIGHT));
+        // SAFETY: the signature of NSView's designated initializer.
+        let this: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: frame] };
+        let iv = this.ivars();
+        // SAFETY: the bar has the button and implements its action.
+        unsafe { iv.more.setTarget(Some(&this)) };
+        this.addSubview(&iv.more);
+        this.addSubview(&iv.nothing);
+        this.setAccessibilityElement(true);
+        // SAFETY: the role is a constant of AppKit.
+        this.setAccessibilityRole(Some(unsafe { NSAccessibilityToolbarRole }));
+        this.setAccessibilityLabel(Some(ns_string!("Barra de marcadores")));
+        iv.holder.setLayoutAttribute(NSLayoutAttribute::Bottom);
+        iv.holder.setView(&this);
+        this.place();
+        this
+    }
+
+    fn browser(&self) -> &Browser {
+        &self.ivars().browser
+    }
+
+    /// The folder has something else in it.
+    pub fn refresh(&self) {
+        let old = self.ivars().buttons.take();
+        for button in old {
+            button.removeFromSuperview();
+        }
+        self.place();
+    }
+
+    /// Puts as many as there is room for.
+    fn place(&self) {
+        let iv = self.ivars();
+        let count = iv.browser.bookmarks().kept.now().roots()[0].inside().len();
+        let room = self.bounds().size.width - 2.0 * MARGIN;
+        let widths = (0..count).map(|index| {
+            let made = iv.buttons.borrow().get(index).cloned();
+            let button = made.unwrap_or_else(|| self.add(index));
+            button.intrinsicContentSize().width.min(WIDEST)
+        });
+        let mut starts = Vec::new();
+        let fits = fitting(widths, room, &mut starts);
+        let buttons = iv.buttons.borrow().clone();
+        let y = (HEIGHT - BUTTON) / 2.0;
+        let place = |view: &NSView, x: f64, width: f64| {
+            let origin = NSPoint::new(MARGIN + x, y);
+            view.setFrame(NSRect::new(origin, NSSize::new(width, BUTTON)));
+        };
+        for (index, button) in buttons.iter().enumerate() {
+            button.setHidden(index >= fits);
+            if let Some((x, width)) = starts.get(index) {
+                place(button, *x, *width);
+            }
+        }
+        iv.fits.set(fits);
+        iv.more.setHidden(fits == count);
+        let end = fits.checked_sub(1).map_or(0.0, |last| {
+            let (x, width) = starts[last];
+            x + width + GAP
+        });
+        place(&iv.more, end, MORE);
+        iv.nothing.setHidden(count > 0);
+        place(&iv.nothing, 4.0, room.max(0.0));
+        iv.nothing
+            .setFrameOrigin(NSPoint::new(MARGIN + 4.0, y - 3.0));
+    }
+
+    /// Makes the button of the bookmark at a position of the folder.
+    fn add(&self, index: usize) -> Retained<MarkButton> {
+        let (what, name, hint) = {
+            let tree = self.browser().bookmarks().kept.now();
+            let node = &tree.roots()[0].inside()[index];
+            let name = node.label().to_string();
+            match node.address() {
+                Some(address) if address != name => {
+                    let hint = format!("{name}\n{address}");
+                    (What::Page(node.id), name, hint)
+                }
+                Some(_) => (What::Page(node.id), name.clone(), name),
+                None => (What::Folder(node.id), name.clone(), name),
+            }
+        };
+        let button = new_button(what, &name, &hint, self.mtm());
+        // SAFETY: the bar has the button and implements its action.
+        unsafe { button.setTarget(Some(self)) };
+        self.addSubview(&button);
+        self.ivars().buttons.borrow_mut().push(button.clone());
+        button
+    }
+
+    /// Where the editor of a bookmark goes: its own button, or the one with the rest.
+    pub fn button_of(&self, id: Mark) -> Option<Retained<NSButton>> {
+        let iv = self.ivars();
+        let (folder, index) = iv.browser.bookmarks().kept.now().place(id)?;
+        if folder != BAR {
+            return None;
+        }
+        let own = iv.buttons.borrow().get(index).cloned();
+        let own = own.filter(|_| index < iv.fits.get());
+        Some(Retained::into_super(own.unwrap_or_else(|| iv.more.clone())))
+    }
+
+    fn open(&self, id: Mark, behind: bool) {
+        let behind = if behind { Behind::Yes } else { Behind::No };
+        self.browser()
+            .bookmarks()
+            .menus()
+            .run(Action::Open(id, behind));
+    }
+
+    fn press_middle(&self, what: What) {
+        match what {
+            What::Page(id) => self.open(id, true),
+            What::Folder(id) => self.browser().bookmarks().menus().run(Action::OpenAll(id)),
+            What::More => (),
+        }
+    }
+
+    fn menu_of(&self, what: What) -> Retained<NSMenu> {
+        let id = match what {
+            What::Page(id) | What::Folder(id) => Some(id),
+            What::More => None,
+        };
+        self.browser().bookmarks().menus().menu_in_bar(id)
+    }
+
+    /// What a folder or the last button opens.
+    fn menu_below(&self, what: What) -> Retained<NSMenu> {
+        let menus = self.browser().bookmarks().menus();
+        match what {
+            What::Page(id) | What::Folder(id) => menus.menu_of_folder(id),
+            What::More => menus.menu_of_rest(self.ivars().fits.get()),
+        }
+    }
+}
+
+/// Adds where each one starts and its width while there is room, and returns how many fit. When not all of them do, there
+/// is room for the button with the rest.
+fn fitting(
+    widths: impl IntoIterator<Item = f64>,
+    room: f64,
+    starts: &mut Vec<(f64, f64)>,
+) -> usize {
+    let mut end = 0.0;
+    let mut before_more = 0;
+    for width in widths {
+        if end + width > room {
+            return before_more;
+        }
+        starts.push((end, width));
+        end += width + GAP;
+        if end + MORE <= room {
+            before_more = starts.len();
+        }
+    }
+    starts.len()
+}
+
+fn new_button(what: What, name: &str, hint: &str, mtm: MainThreadMarker) -> Retained<MarkButton> {
+    let this = MarkButton::alloc(mtm).set_ivars(what);
+    // SAFETY: the signature of NSView's initializer. Whoever gets the button gives it a target with this action.
+    let button: Retained<MarkButton> = unsafe {
+        let button: Retained<MarkButton> = msg_send![super(this), init];
+        button.setAction(Some(sel!(press:)));
+        button
+    };
+    button.setBezelStyle(NSBezelStyle::Toolbar);
+    button.setShowsBorderOnlyWhileMouseInside(true);
+    button.setControlSize(NSControlSize::Small);
+    button.setFont(Some(&NSFont::systemFontOfSize(12.0)));
+    button.setTitle(&NSString::from_str(name));
+    button.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+    button.setToolTip(Some(&NSString::from_str(hint)));
+    if let What::Folder(_) = what {
+        button.setImage(folder_image().as_deref());
+        button.setImagePosition(NSCellImagePosition::ImageLeading);
+    }
+    if !matches!(what, What::Page(_)) {
+        // Like any other menu.
+        button.sendActionOn(NSEventMask::LeftMouseDown);
+        button.setAccessibilityRole(Some(unsafe { NSAccessibilityMenuButtonRole }));
+    }
+    if what == What::More {
+        button.setAccessibilityLabel(Some(&NSString::from_str(hint)));
+    }
+    button
+}
+
+/// For an automated run.
+impl BookmarkBar {
+    /// The names in sight, and how many there are after them.
+    pub fn shown(&self) -> (Vec<String>, usize) {
+        let iv = self.ivars();
+        let fits = iv.fits.get();
+        let all = iv.browser.bookmarks().kept.now().roots()[0].inside().len();
+        let buttons = iv.buttons.borrow();
+        let names = buttons.iter().take(fits).map(|b| b.title().to_string());
+        (names.collect(), all - fits)
+    }
+
+    /// The button at a position. After the last one comes the one with the rest.
+    fn button_at(&self, index: usize) -> Option<Retained<MarkButton>> {
+        let iv = self.ivars();
+        if index == iv.fits.get() && !iv.more.isHidden() {
+            return Some(iv.more.clone());
+        }
+        let button = iv.buttons.borrow().get(index).cloned();
+        button.filter(|button| !button.isHidden())
+    }
+
+    /// Presses it as a real mouse does. Returns false when there is none, or when it opens a menu.
+    pub fn press_at(&self, index: usize, command: bool, middle: bool) -> bool {
+        let Some(button) = self.button_at(index) else {
+            return false;
+        };
+        let What::Page(_) = *button.ivars() else {
+            if middle {
+                self.press_middle(*button.ivars());
+            }
+            return middle;
+        };
+        let size = button.bounds().size;
+        let middle_point = NSPoint::new(size.width / 2.0, size.height / 2.0);
+        let flags = if command {
+            NSEventModifierFlags::Command
+        } else {
+            NSEventModifierFlags::empty()
+        };
+        let event = |kind| {
+            NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+                kind,
+                button.convertPoint_toView(middle_point, None),
+                flags,
+                NSProcessInfo::processInfo().systemUptime(),
+                self.browser().window().windowNumber(),
+                None,
+                0,
+                1,
+                1.0,
+            )
+            .expect("a mouse event")
+        };
+        if middle {
+            // An event made like this one has no button number.
+            self.press_middle(*button.ivars());
+            return true;
+        }
+        let app = NSApplication::sharedApplication(self.mtm());
+        app.postEvent_atStart(&event(NSEventType::LeftMouseUp), true);
+        app.postEvent_atStart(&event(NSEventType::LeftMouseDown), true);
+        true
+    }
+
+    /// What it opens, or what a right click on it offers.
+    pub fn menu_at(&self, index: usize, is_right: bool) -> Option<Retained<NSMenu>> {
+        let what = *self.button_at(index)?.ivars();
+        Some(if is_right {
+            self.menu_of(what)
+        } else {
+            self.menu_below(what)
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_last_button_has_room_when_not_all_fit() {
+        let fits = |count, room| {
+            let mut starts = Vec::new();
+            fitting(vec![100.0; count], room, &mut starts)
+        };
+        assert_eq!(fits(0, 50.0), 0);
+        assert_eq!(fits(1, 50.0), 0);
+        // All of them fit without the last button.
+        assert_eq!(fits(2, 202.0), 2);
+        assert_eq!(fits(3, 202.0), 1);
+        assert_eq!(fits(3, 231.0), 1);
+        assert_eq!(fits(3, 232.0), 2);
+        assert_eq!(fits(3, -10.0), 0);
+        let mut starts = Vec::new();
+        fitting([10.0, 20.0], 100.0, &mut starts);
+        assert_eq!(starts, [(0.0, 10.0), (12.0, 20.0)]);
+    }
+
+    /// Names that nobody would see do not get a button.
+    #[test]
+    fn stops_at_the_first_one_that_does_not_fit() {
+        let mut asked = 0;
+        let widths = (0..1000).map(|_| {
+            asked += 1;
+            100.0
+        });
+        fitting(widths, 350.0, &mut Vec::new());
+        assert_eq!(asked, 4);
+    }
+}

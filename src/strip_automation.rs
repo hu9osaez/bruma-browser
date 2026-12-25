@@ -79,12 +79,17 @@ pub fn act(strip: &Strip, mouse: Mouse, point: NSPoint) {
 pub fn menu(strip: &Strip, point: NSPoint, title: Option<&str>) -> Value {
     let item = strip.item_at(strip.along_point(point));
     let menu = item.map_or_else(|| Some(strip.empty_menu()), |item| strip.menu_of(item));
-    let Some(menu) = menu else {
-        return json!({ "error": "no menu there" });
-    };
+    menu.map_or_else(
+        || json!({ "error": "no menu there" }),
+        |menu| use_menu(&menu, title),
+    )
+}
+
+/// The titles of `menu`, or what the item with one of them does.
+pub fn use_menu(menu: &Retained<NSMenu>, title: Option<&str>) -> Value {
     let mut titles = Vec::new();
     let mut found = None;
-    collect(&menu, &mut |menu, index, name| {
+    collect(menu, &mut |menu, index, name| {
         if Some(name.as_str()) == title {
             found = Some((menu, index));
         }

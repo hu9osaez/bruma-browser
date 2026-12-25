@@ -1,4 +1,5 @@
-//! What the address bar offers while somebody types: the end of a site, and pages of the history in a panel below.
+//! What the address bar offers while somebody types: the end of a site, and a panel below with bookmarks and pages of the
+//! history.
 //!
 //! The panel never gets the keyboard. The field keeps it, and what its keys do comes here first.
 
@@ -13,9 +14,11 @@ use objc2_foundation::*;
 use crate::address::Address;
 use crate::browser::Browser;
 use crate::command::Command;
-use crate::history::{self, Completion, Visited};
+use crate::history::{self, Completion};
 
 const MOST: usize = 6;
+/// How many of them are for the history when both have something.
+const VISITED: usize = 3;
 const ROW_HEIGHT: f64 = 30.0;
 /// Between the capsule and the panel.
 const GAP: f64 = 6.0;
@@ -32,11 +35,44 @@ pub struct Suggestions {
     panel: OnceCell<Retained<Panel>>,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct Suggested {
+    pub address: String,
+    pub title: String,
+    /// Whether it is a bookmark.
+    pub is_kept: bool,
+}
+
+impl Suggested {
+    /// What to call it: a page can have no title.
+    fn name(&self) -> &str {
+        if self.title.is_empty() {
+            &self.address
+        } else {
+            &self.title
+        }
+    }
+}
+
+/// The bookmarks and then the history, each address once. The history keeps some of the place.
+fn mix(mut kept: Vec<Suggested>, visited: Vec<Suggested>) -> Vec<Suggested> {
+    let is_in = |all: &[Suggested], one: &Suggested| all.iter().any(|a| a.address == one.address);
+    let only_visited = visited.iter().filter(|one| !is_in(&kept, one)).count();
+    kept.truncate(MOST - only_visited.min(VISITED));
+    for one in visited {
+        if !is_in(&kept, &one) {
+            kept.push(one);
+        }
+    }
+    kept.truncate(MOST);
+    kept
+}
+
 struct Typing {
     text: String,
     /// What the field has selected after `text`.
     completion: Option<Completion>,
-    pages: Vec<Visited>,
+    pages: Vec<Suggested>,
     /// Position of the page that the field shows in the place of `text`.
     selected: Option<usize>,
 }
@@ -87,7 +123,7 @@ impl Browser {
         let end = text.length();
         let text = text.to_string();
         let (history, now) = (&self.visits().history, history::now());
-        let pages = history.suggest(&text, MOST, now);
+        let pages = self.pages_like(&text, now);
         if pages.is_empty() {
             return self.close_suggestions();
         }
@@ -107,6 +143,22 @@ impl Browser {
             selected: None,
         }));
         self.suggestions_panel().show();
+    }
+
+    fn pages_like(&self, text: &str, now: i64) -> Vec<Suggested> {
+        let tree = self.bookmarks().kept.now();
+        let kept = tree.suggest(text, MOST).into_iter().map(|node| Suggested {
+            address: node.address().unwrap_or_default().into(),
+            title: node.name.clone(),
+            is_kept: true,
+        });
+        let visited = self.visits().history.suggest(text, MOST, now).into_iter();
+        let visited = visited.map(|page| Suggested {
+            is_kept: tree.of_address(&page.address).is_some(),
+            address: page.address,
+            title: page.title,
+        });
+        mix(kept.collect(), visited.collect())
     }
 
     /// Returns whether the key was for the suggestions.
@@ -167,7 +219,7 @@ impl Browser {
     }
 
     /// The pages in the panel, and which one is selected.
-    pub fn suggested_pages(&self) -> (Vec<Visited>, Option<usize>) {
+    pub fn suggested_pages(&self) -> (Vec<Suggested>, Option<usize>) {
         self.typing(|typing| (typing.pages.clone(), typing.selected))
             .unwrap_or_default()
     }
@@ -318,7 +370,7 @@ impl Panel {
         table.setRowHeight(ROW_HEIGHT);
         table.setIntercellSpacing(NSSize::ZERO);
         table.setRefusesFirstResponder(true);
-        table.setAccessibilityLabel(Some(ns_string!("Sugerencias del historial")));
+        table.setAccessibilityLabel(Some(ns_string!("Sugerencias")));
         back.addSubview(&table);
 
         let this = Self::alloc(mtm).set_ivars(Ivars {
@@ -389,8 +441,8 @@ impl Panel {
         window.orderOut(None);
     }
 
-    /// The title, and after it the address, which is what gives way.
-    fn cell(&self, page: &Visited) -> Retained<NSView> {
+    /// The title, and after it the address, which is what gives way. A bookmark has a star at the end.
+    fn cell(&self, page: &Suggested) -> Retained<NSView> {
         let mtm = self.mtm();
         let label = |text: &str| {
             let label = NSTextField::labelWithString(&NSString::from_str(text), mtm);
@@ -406,6 +458,11 @@ impl Panel {
         address.setContentCompressionResistancePriority_forOrientation(300.0, across);
         title.setContentHuggingPriority_forOrientation(400.0, across);
         let cell = NSTableCellView::new(mtm);
+        let mut end = -10.0;
+        if page.is_kept {
+            add_star(&cell);
+            end = -32.0;
+        }
         cell.addSubview(&title);
         cell.addSubview(&address);
         NSLayoutConstraint::activateConstraints(&NSArray::from_retained_slice(&[
@@ -426,10 +483,30 @@ impl Panel {
                 .constraintEqualToAnchor(&title.firstBaselineAnchor()),
             address
                 .trailingAnchor()
-                .constraintLessThanOrEqualToAnchor_constant(&cell.trailingAnchor(), -10.0),
+                .constraintLessThanOrEqualToAnchor_constant(&cell.trailingAnchor(), end),
         ]));
         Retained::into_super(cell)
     }
+}
+
+fn add_star(cell: &NSTableCellView) {
+    let (symbol, label) = (ns_string!("star.fill"), ns_string!("Marcador"));
+    let Some(image) =
+        NSImage::imageWithSystemSymbolName_accessibilityDescription(symbol, Some(label))
+    else {
+        return;
+    };
+    let star = NSImageView::imageViewWithImage(&image, cell.mtm());
+    star.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
+    star.setTranslatesAutoresizingMaskIntoConstraints(false);
+    cell.addSubview(&star);
+    NSLayoutConstraint::activateConstraints(&NSArray::from_retained_slice(&[
+        star.trailingAnchor()
+            .constraintEqualToAnchor_constant(&cell.trailingAnchor(), -10.0),
+        star.centerYAnchor()
+            .constraintEqualToAnchor(&cell.centerYAnchor()),
+        star.widthAnchor().constraintEqualToConstant(14.0),
+    ]));
 }
 
 /// The address as people read it.
@@ -439,8 +516,10 @@ fn short(address: &str) -> &str {
 }
 
 /// VoiceOver follows the keyboard, which stays in the field.
-fn say(page: &Visited, window: &NSWindow) {
-    let text = NSString::from_str(&format!("{}, {}", page.name(), short(&page.address)));
+fn say(page: &Suggested, window: &NSWindow) {
+    let kept = if page.is_kept { ", marcador" } else { "" };
+    let text = format!("{}, {}{kept}", page.name(), short(&page.address));
+    let text = NSString::from_str(&text);
     // SAFETY: the keys and the notification are constants of AppKit, and the value of the key is a string.
     unsafe {
         let text: &AnyObject = &text;
@@ -470,4 +549,40 @@ fn rounded_mask() -> Retained<NSImage> {
         right: RADIUS,
     });
     mask
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn bookmarks_go_first_and_leave_room_for_the_history() {
+        let all = |names: &str, is_kept| -> Vec<Suggested> {
+            let one = |name: char| Suggested {
+                address: name.into(),
+                title: String::new(),
+                is_kept,
+            };
+            names.chars().map(one).collect()
+        };
+        for (kept, visited, wanted) in [
+            ("ab", "cd", "ABcd"),
+            ("abcdef", "uvwxyz", "ABCuvw"),
+            ("abcdef", "u", "ABCDEu"),
+            ("abcdef", "", "ABCDEF"),
+            ("a", "uvwxyz", "Auvwxy"),
+            ("ab", "bcda", "ABcd"),
+            ("abcdef", "fedcba", "ABCDEF"),
+            ("", "ab", "ab"),
+        ] {
+            let mixed = mix(all(kept, true), all(visited, false)).into_iter();
+            let mixed: String = mixed
+                .map(|one| match one.is_kept {
+                    true => one.address.to_uppercase(),
+                    false => one.address,
+                })
+                .collect();
+            assert_eq!(mixed, wanted, "{kept} and {visited}");
+        }
+    }
 }

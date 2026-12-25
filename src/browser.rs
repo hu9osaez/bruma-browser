@@ -24,6 +24,7 @@ use crate::address_field::AddressField;
 use crate::automation::{self, Config};
 use crate::bar::{Bar, BarButton};
 use crate::blocker::{self, Blocker, Source, Status};
+use crate::bookmarking::Bookmarks;
 use crate::certificate::{self, Certificates};
 use crate::column::Column;
 use crate::command::Command;
@@ -144,6 +145,7 @@ pub struct Ivars {
     kept: Kept,
     printing: Printing,
     visits: Visits,
+    bookmarks: Bookmarks,
     suggestions: Suggestions,
     downloads: Retained<Downloads>,
     download_list: Retained<DownloadList>,
@@ -177,6 +179,7 @@ define_class!(
                     Command::ToggleRule(rule) => self.site_has(&self.page(), *rule),
                     Command::ToggleColumn => self.strip().is_column(),
                     Command::ToggleInspector => inspector::is_open(&self.page()),
+                    Command::Bookmarks(action) => self.is_on_in_bookmarks(action),
                     _ => false,
                 };
                 item.setState(if on { NSControlStateValueOn } else { NSControlStateValueOff });
@@ -573,6 +576,7 @@ impl Browser {
             last_crash: Cell::new(None),
             kept: Kept::default(),
             visits: Visits::open(profile.as_deref()),
+            bookmarks: Bookmarks::open(profile.as_deref(), ephemeral),
             suggestions: Suggestions::default(),
             downloads: Downloads::new(downloads, mtm),
             download_list: DownloadList::new(mtm),
@@ -618,6 +622,7 @@ impl Browser {
         menu::install(app, self);
         app.setDelegate(Some(ProtocolObject::from_ref(self)));
         self.show_visits_in_menu(app);
+        self.connect_bookmarks(app);
         for button in &iv.buttons {
             // SAFETY: `Browser` implements the action.
             unsafe { button.setTarget(Some(self)) };
@@ -715,6 +720,10 @@ impl Browser {
 
     pub fn visits(&self) -> &Visits {
         &self.ivars().visits
+    }
+
+    pub fn bookmarks(&self) -> &Bookmarks {
+        &self.ivars().bookmarks
     }
 
     pub fn suggestions(&self) -> &Suggestions {
@@ -926,6 +935,7 @@ impl Browser {
                 | Command::ToggleInspector => page.URL().is_some(),
                 Command::ReopenTab => self.can_reopen(),
                 Command::SavePage => self.can_save_page(),
+                Command::Bookmarks(action) => self.can_act_on_bookmarks(action),
                 Command::ToggleRule(rule) => {
                     let waits =
                         *rule == Rule::ShowsAds && self.blocking(&page) == Status::Preparing;
@@ -1058,6 +1068,7 @@ impl Browser {
             Command::ShowUsage => self.show_usage(),
             Command::SleepTab(index) => self.ask_to_sleep(index)?,
             Command::SleepAfter(idle) => self.sleep_after(idle),
+            Command::Bookmarks(action) => self.act_on_bookmarks(action)?,
         }
         self.sync();
         Ok(())
@@ -1474,6 +1485,7 @@ impl Browser {
         if iv.address.currentEditor().is_none() {
             self.show_address();
         }
+        self.show_star();
 
         let loading = unsafe { page.isLoading() };
         dress(

@@ -1,0 +1,591 @@
+//! The HTML file with bookmarks that Chrome, Brave, Safari and Firefox write and read, called NETSCAPE-Bookmark-file-1.
+//!
+//! Nobody closes the tags of that file, so this is not HTML but a list of marks: a folder is an `H3` and the `DL` after it,
+//! and a page is an `A`. Whatever else the file has is not read, and nothing in a name is read as a tag again.
+
+use crate::bookmarks::{BAR, DEEPEST, New, Node, OTHER, Tree, address_to_keep};
+
+/// Larger files are not of a person.
+pub const LARGEST: usize = 64 * 1024 * 1024;
+/// Where a file says what it is.
+const START: usize = 1024;
+const MARK: &str = "netscape-bookmark-file";
+/// Leaves room for the folder that gets what is imported.
+const LEVELS: usize = DEEPEST - 2;
+/// The longest thing between `&` and `;`.
+const LONGEST_ENTITY: usize = 10;
+
+#[derive(Debug, Default, PartialEq)]
+pub struct Imported {
+    /// What the bar of the other browser had.
+    pub bar: Vec<New>,
+    pub other: Vec<New>,
+    pub pages: usize,
+    /// How many addresses are not for Bruma, like the ones that run a script.
+    pub skipped: usize,
+}
+
+/// A folder that is still open.
+struct Open {
+    name: String,
+    is_bar: bool,
+    inside: Vec<New>,
+    /// Lists without a name that are open in it. What they have goes into the folder.
+    lists: usize,
+}
+
+struct Reader {
+    imported: Imported,
+    /// The first one is the file.
+    open: Vec<Open>,
+    /// A folder whose list did not come yet.
+    waiting: Option<(String, bool)>,
+}
+
+/// `None` when it is not a file with bookmarks.
+pub fn read(bytes: &[u8]) -> Option<Imported> {
+    let start = String::from_utf8_lossy(&bytes[..bytes.len().min(START)]);
+    if bytes.len() > LARGEST || !start.to_ascii_lowercase().contains(MARK) {
+        return None;
+    }
+    let text = String::from_utf8_lossy(bytes);
+    let mut reader = Reader {
+        imported: Imported::default(),
+        open: vec![Open::new(String::new(), false)],
+        waiting: None,
+    };
+    reader.read(&text);
+    Some(reader.imported)
+}
+
+impl Open {
+    fn new(name: String, is_bar: bool) -> Self {
+        Self {
+            name,
+            is_bar,
+            inside: Vec::new(),
+            lists: 0,
+        }
+    }
+}
+
+impl Reader {
+    fn read(&mut self, text: &str) {
+        let mut rest = text;
+        while let Some((tag, after)) = next_tag(rest) {
+            rest = after;
+            match tag.name.as_str() {
+                "h3" => {
+                    self.no_list();
+                    let (name, after) = text_until_a_mark(rest);
+                    let is_bar = tag.value("personal_toolbar_folder").is_some();
+                    self.waiting = Some((name, is_bar));
+                    rest = after;
+                }
+                "a" => {
+                    self.no_list();
+                    let (name, after) = text_until_a_mark(rest);
+                    self.add_page(name, &tag);
+                    rest = after;
+                }
+                "dl" => self.open_list(),
+                "/dl" => {
+                    self.no_list();
+                    self.close_list();
+                }
+                _ => (),
+            }
+        }
+        self.no_list();
+        // A file that ends in the middle keeps what it had.
+        while self.open.len() > 1 {
+            self.close();
+        }
+        if let Some(file) = self.open.pop() {
+            self.imported.other = file.inside;
+        }
+    }
+
+    fn top(&mut self) -> &mut Open {
+        self.open.last_mut().expect("the file is always open")
+    }
+
+    fn add_page(&mut self, name: String, tag: &Tag) {
+        let address = tag.value("href").map(decode);
+        match address.as_deref().and_then(address_to_keep) {
+            Some(address) => {
+                self.imported.pages += 1;
+                self.top().inside.push(New::Page { name, address });
+            }
+            None => self.imported.skipped += 1,
+        }
+    }
+
+    /// The folder that waits has no list, so it is empty.
+    fn no_list(&mut self) {
+        if let Some((name, is_bar)) = self.waiting.take()
+            && self.open.len() <= LEVELS
+        {
+            self.open.push(Open::new(name, is_bar));
+            self.close();
+        }
+    }
+
+    fn open_list(&mut self) {
+        match self.waiting.take() {
+            Some((name, is_bar)) if self.open.len() <= LEVELS => {
+                self.open.push(Open::new(name, is_bar));
+            }
+            // Too deep, or the list of the file itself.
+            _ => self.top().lists += 1,
+        }
+    }
+
+    fn close_list(&mut self) {
+        let top = self.top();
+        if top.lists > 0 {
+            top.lists -= 1;
+        } else if self.open.len() > 1 {
+            self.close();
+        }
+    }
+
+    fn close(&mut self) {
+        let Some(folder) = self.open.pop() else {
+            return;
+        };
+        if folder.is_bar {
+            return self.imported.bar.extend(folder.inside);
+        }
+        let name = match folder.name.trim() {
+            "" => "Carpeta sin nombre".into(),
+            _ => folder.name,
+        };
+        let inside = folder.inside;
+        self.top().inside.push(New::Folder { name, inside });
+    }
+}
+
+struct Tag<'a> {
+    /// In lower case, with the slash of the ones that close.
+    name: String,
+    values: Vec<(&'a str, &'a str)>,
+}
+
+impl<'a> Tag<'a> {
+    fn value(&self, name: &str) -> Option<&'a str> {
+        let mut values = self.values.iter();
+        let found = values.find(|(own, _)| own.eq_ignore_ascii_case(name));
+        found.map(|(_, value)| *value)
+    }
+}
+
+/// The next tag and what comes after it. One that never ends is the end of the file.
+fn next_tag(text: &str) -> Option<(Tag<'_>, &str)> {
+    let mut rest = text;
+    loop {
+        rest = &rest[rest.find('<')? + 1..];
+        if let Some(comment) = rest.strip_prefix("!--") {
+            rest = &comment[comment.find("-->")? + 3..];
+        } else if rest.starts_with(|c: char| c.is_ascii_alphabetic() || c == '/' || c == '!') {
+            return tag(rest);
+        }
+    }
+}
+
+/// Reads a tag from after its `<`. What is between quotes can have any letter.
+fn tag(text: &str) -> Option<(Tag<'_>, &str)> {
+    let end = text.find(|c: char| c == '>' || c.is_ascii_whitespace())?;
+    let name = text[..end].to_ascii_lowercase();
+    let mut rest = &text[end..];
+    let mut values = Vec::new();
+    loop {
+        rest = rest.trim_start_matches(|c: char| c.is_ascii_whitespace() || c == '/' || c == '=');
+        if let Some(after) = rest.strip_prefix('>') {
+            return Some((Tag { name, values }, after));
+        }
+        let end = rest.find(|c: char| c.is_ascii_whitespace() || "=>/".contains(c))?;
+        let key = &rest[..end];
+        rest = rest[end..].trim_start();
+        let mut value = "";
+        if let Some(after) = rest.strip_prefix('=') {
+            let after = after.trim_start();
+            (value, rest) = match after.chars().next()? {
+                quote @ ('"' | '\'') => {
+                    let inside = &after[1..];
+                    let end = inside.find(quote)?;
+                    (&inside[..end], &inside[end + 1..])
+                }
+                _ => after.split_at(after.find(|c: char| c == '>' || c.is_ascii_whitespace())?),
+            };
+        }
+        values.push((key, value));
+    }
+}
+
+/// The text up to the next tag that means something here, without the other tags in the middle.
+fn text_until_a_mark(text: &str) -> (String, &str) {
+    let mut found = String::new();
+    let mut rest = text;
+    loop {
+        let Some(next) = rest.find('<') else {
+            found.push_str(rest);
+            return (decode(&found), "");
+        };
+        found.push_str(&rest[..next]);
+        let here = &rest[next..];
+        let after = &here[1..];
+        let end = after.find(|c: char| !c.is_ascii_alphanumeric() && c != '/');
+        let name = after[..end.unwrap_or(after.len())].to_ascii_lowercase();
+        let is_mark = ["a", "h3", "dl", "dt", "dd", "hr"].contains(&name.trim_start_matches('/'));
+        if is_mark {
+            return (decode(&found), here);
+        }
+        if after.starts_with(|c: char| c.is_ascii_alphabetic() || c == '/' || c == '!') {
+            match next_tag(here) {
+                Some((_, after)) => rest = after,
+                None => return (decode(&found), ""),
+            }
+        } else {
+            // Somebody wrote it in a name.
+            found.push('<');
+            rest = after;
+        }
+    }
+}
+
+fn decode(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(start) = rest.find('&') {
+        out.push_str(&rest[..start]);
+        let after = &rest[start + 1..];
+        let end = after.bytes().take(LONGEST_ENTITY).position(|b| b == b';');
+        match end.and_then(|end| Some((entity(&after[..end])?, end))) {
+            Some((letter, end)) => {
+                out.push(letter);
+                rest = &after[end + 1..];
+            }
+            None => {
+                out.push('&');
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+fn entity(name: &str) -> Option<char> {
+    if let Some(number) = name.strip_prefix('#') {
+        let number = match number.strip_prefix(['x', 'X']) {
+            Some(hex) => u32::from_str_radix(hex, 16),
+            None => number.parse(),
+        };
+        return char::from_u32(number.ok()?).filter(|letter| *letter != '\0');
+    }
+    Some(match name {
+        "amp" => '&',
+        "lt" => '<',
+        "gt" => '>',
+        "quot" => '"',
+        "apos" => '\'',
+        "nbsp" => '\u{a0}',
+        _ => return None,
+    })
+}
+
+/// Where `put` leaves what it gets.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Place {
+    /// Where it was in the other browser.
+    Same,
+    /// In a folder of its own, so that nothing gets mixed.
+    Folder,
+}
+
+pub fn put(imported: Imported, tree: &mut Tree) -> Place {
+    let Imported { bar, mut other, .. } = imported;
+    let (roots, place) = if tree.is_empty() {
+        ([(BAR, bar), (OTHER, other)], Place::Same)
+    } else {
+        if !bar.is_empty() {
+            let name = tree.roots()[0].name.clone();
+            other.insert(0, New::Folder { name, inside: bar });
+        }
+        let folder = New::Folder {
+            name: "Importados".into(),
+            inside: other,
+        };
+        ([(BAR, Vec::new()), (OTHER, vec![folder])], Place::Folder)
+    };
+    for (folder, all) in roots {
+        // `LEVELS` leaves room for all of them.
+        tree.add_all(folder, all);
+    }
+    place
+}
+
+/// The file for another browser.
+pub fn write(tree: &Tree) -> String {
+    let mut out = String::from(
+        "<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<META HTTP-EQUIV=\"Content-Type\" CONTENT=\"text/html; charset=UTF-8\">\n<TITLE>Bookmarks</TITLE>\n<H1>Bookmarks</H1>\n<DL><p>\n",
+    );
+    let [bar, other] = tree.roots();
+    write_node(bar, 1, &mut out);
+    for node in other.inside() {
+        write_node(node, 1, &mut out);
+    }
+    out.push_str("</DL><p>\n");
+    out
+}
+
+fn write_node(node: &Node, level: usize, out: &mut String) {
+    let space = "    ".repeat(level);
+    let name = escape(&node.name);
+    if let Some(address) = node.address() {
+        out.push_str(&format!(
+            "{space}<DT><A HREF=\"{}\">{name}</A>\n",
+            escape(address)
+        ));
+        return;
+    }
+    let is_bar = if node.id == BAR {
+        " PERSONAL_TOOLBAR_FOLDER=\"true\""
+    } else {
+        ""
+    };
+    out.push_str(&format!(
+        "{space}<DT><H3{is_bar}>{name}</H3>\n{space}<DL><p>\n"
+    ));
+    for one in node.inside() {
+        write_node(one, level + 1, out);
+    }
+    out.push_str(&format!("{space}</DL><p>\n"));
+}
+
+fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for letter in text.chars() {
+        match letter {
+            '&' => out.push_str("&amp;"),
+            '<' => out.push_str("&lt;"),
+            '>' => out.push_str("&gt;"),
+            '"' => out.push_str("&quot;"),
+            '\'' => out.push_str("&#39;"),
+            _ => out.push(letter),
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Instant;
+
+    use super::*;
+
+    const HEAD: &str = "<!DOCTYPE NETSCAPE-Bookmark-file-1>\n";
+
+    /// `a <https://a.test/>, f [b <https://b.test/>]`
+    fn drawn(all: &[New]) -> String {
+        let one = |new: &New| match new {
+            New::Page { name, address } => format!("{name} <{address}>"),
+            New::Folder { name, inside } => format!("{name} [{}]", drawn(inside)),
+        };
+        all.iter().map(one).collect::<Vec<_>>().join(", ")
+    }
+
+    fn body(text: &str) -> Imported {
+        read(format!("{HEAD}{text}").as_bytes()).unwrap()
+    }
+
+    fn other(text: &str) -> String {
+        drawn(&body(text).other)
+    }
+
+    #[test]
+    fn reads_what_chrome_and_brave_write() {
+        let read = body(
+            r#"<!-- This is an automatically generated file.
+     It will be read and overwritten.
+     DO NOT EDIT! -->
+<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">
+<TITLE>Bookmarks</TITLE>
+<H1>Bookmarks</H1>
+<DL><p>
+    <DT><H3 ADD_DATE="1700000000" LAST_MODIFIED="1700000001" PERSONAL_TOOLBAR_FOLDER="true">Bookmarks bar</H3>
+    <DL><p>
+        <DT><A HREF="https://a.test/?x=1&amp;y=2" ADD_DATE="1700000000" ICON="data:image/png;base64,iVBORw0KGgo=">A &amp; B</A>
+        <DT><H3 ADD_DATE="1700000000" LAST_MODIFIED="0">Viajes</H3>
+        <DL><p>
+            <DT><A HREF="http://b.test">&lt;b&gt; &#39;x&#39;</A>
+        </DL><p>
+    </DL><p>
+    <DT><A HREF="https://c.test/">C</A>
+</DL><p>
+"#,
+        );
+        let bar = "A & B <https://a.test/?x=1&y=2>, Viajes [<b> 'x' <http://b.test/>]";
+        assert_eq!(drawn(&read.bar), bar);
+        assert_eq!(drawn(&read.other), "C <https://c.test/>");
+        assert_eq!((read.pages, read.skipped), (3, 0));
+    }
+
+    #[test]
+    fn reads_what_safari_writes() {
+        let text = r#"	<HTML>
+	<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=UTF-8">
+	<Title>Bookmarks</Title>
+	<H1>Bookmarks</H1>
+	<DT><H3 FOLDED>Favorites</H3>
+	<DL><p>
+		<DT><A HREF="https://a.test/">Á</A>
+	</DL><p>
+	<DT><H3 FOLDED id="com.apple.ReadingList">Reading List</H3>
+	<DL><p>
+	</DL><p>
+	</HTML>"#;
+        let wanted = "Favorites [Á <https://a.test/>], Reading List []";
+        assert_eq!(other(text), wanted);
+    }
+
+    #[test]
+    fn reads_what_firefox_writes() {
+        let read = body(
+            r#"<TITLE>Bookmarks</TITLE><H1>Bookmarks Menu</H1>
+<DL><p>
+    <DT><A HREF="place:type=6&sort=14">Recent Tags</A>
+    <HR>    <DT><H3 ADD_DATE="1" PERSONAL_TOOLBAR_FOLDER="true">Bookmarks Toolbar</H3>
+    <DD>Add bookmarks to this folder
+    <DL><p>
+        <DT><A HREF="https://a.test/" SHORTCUTURL="a" TAGS="x">A</A>
+        <DD>What it is about
+    </DL><p>
+    <DT><H3 UNFILED_BOOKMARKS_FOLDER="true">Other Bookmarks</H3>
+    <DL><p>
+        <DT><A HREF="https://b.test/">B</A>
+    </DL><p>
+</DL>"#,
+        );
+        assert_eq!(drawn(&read.bar), "A <https://a.test/>");
+        assert_eq!(drawn(&read.other), "Other Bookmarks [B <https://b.test/>]");
+        assert_eq!((read.pages, read.skipped), (2, 1));
+    }
+
+    #[test]
+    fn what_runs_is_left_out_however_it_is_written() {
+        let read = body(
+            r#"<DL><DT><A HREF="javascript:alert(1)">1</A><DT><A HREF="JaVa&#x0A;ScRiPt:alert(1)">2</A>
+<DT><A HREF="&#106;avascript:alert(1)">3</A><DT><A HREF="data:text/html,<script>alert(1)</script>">4</A>
+<DT><A>5</A><DT><A HREF="">6</A><DT><A HREF="https://a.test/"><script>alert(1)</script>7</A></DL>"#,
+        );
+        assert_eq!(drawn(&read.other), "alert(1)7 <https://a.test/>");
+        assert_eq!(read.skipped, 6);
+    }
+
+    #[test]
+    fn broken_files_give_what_they_have() {
+        for (text, wanted) in [
+            // It ends in the middle.
+            (
+                "<DL><DT><H3>f</H3><DL><DT><A HREF='https://a.test/'>a",
+                "f [a <https://a.test/>]",
+            ),
+            (
+                "<DL><DT><A HREF='https://a.test/'>a</A><DT><A HREF=\"ht",
+                "a <https://a.test/>",
+            ),
+            // Lists that nobody opened, and folders without a list.
+            (
+                "</DL></DL><DT><A HREF=https://a.test/>a</A></DL><DT><H3>f<DT><H3>g</H3></DL>",
+                "a <https://a.test/>, f [], g []",
+            ),
+            // Nothing closes a name but the next mark.
+            (
+                "<dl><dt><a href=https://a.test/>1 < 2 <b>&</b> 3 &bad; &#0;<dt><a href=https://b.test/>b",
+                "1 < 2 & 3 &bad; &#0; <https://a.test/>, b <https://b.test/>",
+            ),
+            ("<DL><DT><H3></H3><DL></DL></DL>", "Carpeta sin nombre []"),
+            ("<!-- <DT><A HREF=https://a.test/>a</A>", ""),
+            ("", ""),
+        ] {
+            assert_eq!(other(text), wanted, "{text}");
+        }
+        let latin = [HEAD.as_bytes(), b"<A HREF=https://a.test/>caf\xe9</A>"].concat();
+        let read = read(&latin).unwrap();
+        assert_eq!(drawn(&read.other), "caf\u{fffd} <https://a.test/>");
+    }
+
+    #[test]
+    fn other_files_are_not_bookmarks() {
+        for text in ["", "<html><a href=https://a.test/>a</a></html>", "\0\0\0"] {
+            assert_eq!(read(text.as_bytes()), None);
+        }
+    }
+
+    /// The tree refuses folders that are too deep, and none of this may take more than an instant.
+    #[test]
+    fn hostile_files_end_soon_and_always_fit_in_the_tree() {
+        let start = Instant::now();
+        let many = 300_000;
+        let mut deep = "<DT><H3>f</H3><DL>".repeat(many);
+        deep.push_str("<A HREF=https://a.test/>a</A>");
+        for text in [
+            deep,
+            "<DL>".repeat(many),
+            "</DL>".repeat(many),
+            "<".repeat(many),
+            "&".repeat(many),
+            "<A HREF=\"".repeat(many),
+            "<!--".repeat(many),
+            "<A ".repeat(many),
+            format!("<A HREF=https://a.test/>{}", "<b".repeat(many)),
+            format!("<A HREF=https://a.test/>{}", "<b>".repeat(many)),
+            format!("<A {}>", "x=1 ".repeat(many)),
+            "<H3>".repeat(many),
+        ] {
+            let read = body(&text);
+            let mut tree = Tree::default();
+            let count = |tree: &Tree| tree.find("").len();
+            // First where it was, and then in a folder.
+            for _ in 0..2 {
+                let before = count(&tree);
+                let new = read.other.len();
+                put(body(&text), &mut tree);
+                assert!(count(&tree) >= before + new.min(1));
+                assert_eq!(tree.find("a.test").len() % read.pages.max(1), 0);
+            }
+        }
+        assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+    }
+
+    #[test]
+    fn what_comes_after_the_first_time_goes_in_a_folder() {
+        let text = r#"<DL><DT><H3 PERSONAL_TOOLBAR_FOLDER="true">x</H3><DL><DT><A HREF="https://a.test/">a</A></DL><DT><A HREF="https://b.test/">b</A></DL>"#;
+        let mut tree = Tree::default();
+        assert_eq!(put(body(text), &mut tree), Place::Same);
+        let names = |tree: &Tree| -> Vec<String> {
+            let nodes = tree.find("").into_iter();
+            nodes.map(|node| node.name.clone()).collect()
+        };
+        assert_eq!(names(&tree), ["a", "b"]);
+        assert_eq!(put(body(text), &mut tree), Place::Folder);
+        let after = ["a", "b", "Importados", "Barra de marcadores", "a", "b"];
+        assert_eq!(names(&tree), after);
+    }
+
+    #[test]
+    fn what_bruma_writes_it_reads_again() {
+        let text = r#"<DL><DT><H3 PERSONAL_TOOLBAR_FOLDER="true">x</H3><DL><DT><A HREF="https://a.test/?a=1&amp;b='&quot;">&lt;A&gt; &amp;amp; "x" 'y'</A>
+<DT><H3>f &lt;/H3&gt;</H3><DL><DT><H3>empty</H3><DL></DL></DL></DL><DT><A HREF="file:///tmp/a%20b.html"></A></DL>"#;
+        let first = body(text);
+        let mut tree = Tree::default();
+        for (folder, all) in [(BAR, &first.bar), (OTHER, &first.other)] {
+            for new in all {
+                tree.add(folder, None, new.clone()).unwrap();
+            }
+        }
+        assert_eq!(read(write(&tree).as_bytes()), Some(first));
+    }
+}
