@@ -94,7 +94,7 @@ test('Private tabs', { concurrency: 4 }, async t => {
         const before = (await app.state()).tabs.length; await app.click(selector, keys); const s = await until(selector, async () => { const s = await app.state(); return s.tabs.length > before && s; });
         assert.deepEqual(s.tabs.map(tab => tab.private), [false, ...Array(before).fill(true)], selector); await app.send(`do select-tab ${s.tabs.findIndex(tab => tab.url === at('/links'))}`);
       }
-      const copy = (await app.state()).tabs.findIndex(tab => tab.url === at('/a?from=popup')); await app.send(`do select-tab ${copy}`); await go(app, at('/who')); assert.equal(await text(app), 'who=private');
+      await until('the pop-up', async () => (await app.state()).tabs.some(tab => tab.url === at('/a?from=popup'))); const copy = (await app.state()).tabs.findIndex(tab => tab.url === at('/a?from=popup')); await app.send(`do select-tab ${copy}`); await go(app, at('/who')); assert.equal(await text(app), 'who=private');
       await app.send('do new-private-tab'); await app.send(`open ${at('/outside')}`); await app.loaded(at('/outside')); assert.equal((await front(app)).private, false); assert.ok((await app.state()).tabs.some(tab => tab.private && !tab.url));
     }),
     check('it sleeps without writing, and comes back with what it had', async (start, profile) => {
@@ -112,6 +112,11 @@ test('Private tabs', { concurrency: 4 }, async t => {
       await app.send(`do go ${hidden(`/file/${file}`)}`); await until('a file', async () => (await downloads())[0] === 'done'); await app.send(`do go ${hidden(`/slow/${file}`)}`); await until('half', async () => (await app.state()).downloads[0].received >= 1_000_000);
       await app.send('do close-tab'); await until('one', async () => (await downloads()).length === 1); assert.deepEqual(await downloads(), ['running']);
       held.splice(0).forEach(end => end()); await until('none', async () => (await downloads()).length === 0); assert.equal(fs.statSync(path.join(folder, 'slow.zip')).size, 2_000_000); assert.deepEqual(traces(profile, home), []);
+    }),
+    check('the consumption window forgets their names with the last one', async start => {
+      const app = await start(at('/plain')); await app.loaded(at('/plain')); await openPrivate(app, hidden('/secret')); await app.send('do select-tab 0'); await app.send('do show-usage'); await app.send('do sleep-tab 1');
+      const says = await until('a message', async () => { const said = await app.send('usage'); return said.message && !/Comprobando/.test(said.message) && said; }); assert.match(says.message, /secret/); assert.match(says.rows.find(one => /secret/.test(one.name)).detail, /Privada/);
+      await app.send('do select-tab 1'); await app.send('do close-tab'); const after = await app.send('usage'); assert.equal(after.open, true); assert.doesNotMatch(JSON.stringify(after), /secret|Privada/); assert.ok(after.rows.some(one => /plain/.test(one.name)));
     }),
     check('nobody takes one for a normal tab', async start => {
       const app = await start(at('/plain')); await app.loaded(at('/plain')); const says = async () => { const s = await app.state(); return [s.addressLabel, s.privateNotice]; };
