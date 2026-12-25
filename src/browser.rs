@@ -37,6 +37,8 @@ use crate::print::Printing;
 use crate::reopen::Kept;
 use crate::rows::Rows;
 use crate::settings::Settings;
+use crate::settings_window::SettingsWindow;
+use crate::site_panel::SitePanel;
 use crate::sites::{Rule, Sites};
 use crate::strip::{Strip, Title};
 use crate::suggestions::Suggestions;
@@ -44,7 +46,7 @@ use crate::tab::{self, Asleep, Awake, Document, EXTENSION_SCHEME, Page, State, T
 use crate::tabs::{Closed, Group, GroupId, Placement, Tabs};
 use crate::visits::{Visit, Visits};
 use crate::web_tab::{WebTab, WebWindow};
-use crate::{error_page, extensions, menu, settings, sign_in, sleep};
+use crate::{error_page, extensions, menu, quirks, settings, sign_in, sleep};
 
 /// What `sync` shows, and so what has to trigger it.
 const OBSERVED: [&str; 6] = [
@@ -64,7 +66,7 @@ const BUTTONS: [(&str, &str, Command); 8] = [
     (
         "shield.lefthalf.filled",
         "Bloqueo de anuncios activado",
-        Command::ToggleBlocking,
+        Command::ShowSite,
     ),
     ("plus", "Nueva pestaña", Command::NewTab(None)),
     // The ones below take the place of one above.
@@ -72,12 +74,12 @@ const BUTTONS: [(&str, &str, Command); 8] = [
     (
         "shield.slash",
         "Bloqueo de anuncios desactivado",
-        Command::ToggleBlocking,
+        Command::ShowSite,
     ),
     (
         "shield",
         "Preparando el bloqueo de anuncios",
-        Command::ToggleBlocking,
+        Command::ShowSite,
     ),
 ];
 const RELOAD: usize = 2;
@@ -115,6 +117,8 @@ pub struct Ivars {
     /// Without them no page can have extensions.
     extensions: Option<Extensions>,
     manager: RefCell<Option<Retained<Manager>>>,
+    site_panel: Retained<SitePanel>,
+    settings_window: RefCell<Option<Retained<SettingsWindow>>>,
     /// The questions that wait for an answer.
     alerts: RefCell<Vec<Retained<NSAlert>>>,
     /// The last question of a page.
@@ -141,7 +145,7 @@ define_class!(
         #[unsafe(method(runMenuItem:))]
         fn run_menu_item(&self, item: &NSMenuItem) {
             let Some(command) = menu::command(item.tag()) else { return };
-            // The keys that close a tab close the window with the extensions or the history when it is the one in use.
+            // The keys that close a tab close the window with the extensions, the settings or the history when it is the one in use.
             match self.other_window_in_use() {
                 Some(window) if *command == Command::CloseActiveTab => window.close(),
                 _ => self.run_from_window(command.clone()),
@@ -152,8 +156,8 @@ define_class!(
         fn validate_menu_item(&self, item: &NSMenuItem) -> bool {
             menu::command(item.tag()).is_none_or(|command| {
                 let on = match command {
-                    Command::ToggleBlocking => self.blocking(&self.page()) == Status::On,
-                    Command::ToggleAwake => self.site_has(&self.page(), Rule::StaysAwake),
+                    Command::ToggleRule(Rule::ShowsAds) => self.blocking(&self.page()) == Status::On,
+                    Command::ToggleRule(rule) => self.site_has(&self.page(), *rule),
                     _ => false,
                 };
                 item.setState(if on { NSControlStateValueOn } else { NSControlStateValueOff });
@@ -304,16 +308,24 @@ define_class!(
 
         #[unsafe(method(webView:navigationAction:didBecomeDownload:))]
         fn link_became_download(&self, page: &WKWebView, _action: &WKNavigationAction, download: &WKDownload) {
+            self.navigation_ended(page);
             self.page_downloads(page, download);
         }
 
         #[unsafe(method(webView:navigationResponse:didBecomeDownload:))]
         fn answer_became_download(&self, page: &WKWebView, _response: &WKNavigationResponse, download: &WKDownload) {
+            self.navigation_ended(page);
             self.page_downloads(page, download);
+        }
+
+        #[unsafe(method(webView:didStartProvisionalNavigation:))]
+        fn navigation_started(&self, page: &WKWebView, _navigation: Option<&WKNavigation>) {
+            self.awake(page, |awake| awake.started = true);
         }
 
         #[unsafe(method(webView:didCommitNavigation:))]
         fn page_arrived(&self, page: &WKWebView, navigation: Option<&WKNavigation>) {
+            self.navigation_ended(page);
             let url = unsafe { page.URL() };
             let written_by_another = tab::is_written_by_another(url.as_deref());
             let has_password = tab::has_password(url.as_deref());
@@ -336,6 +348,7 @@ define_class!(
 
         #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
         fn load_failed(&self, page: &WKWebView, _navigation: Option<&WKNavigation>, error: &NSError) {
+            self.navigation_ended(page);
             self.page_failed(page, error);
         }
 
@@ -372,6 +385,7 @@ define_class!(
             let page = self.open_page(configuration, self.extension_of_page(opener), Placement::Front);
             // A pop-up that its opener fills in never navigates.
             self.ivars().blocker.apply(&page, unsafe { opener.URL() }.as_deref());
+            self.present(&page, unsafe { opener.URL() }.as_deref());
             self.sync();
             self.focus_page();
             Some(page)
@@ -523,6 +537,8 @@ impl Browser {
             web,
             extensions,
             manager: RefCell::default(),
+            site_panel: SitePanel::new(mtm),
+            settings_window: RefCell::default(),
             alerts: RefCell::default(),
             page_sheet: RefCell::default(),
             printing: Printing::default(),
@@ -537,6 +553,7 @@ impl Browser {
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
         this.connect(app);
         this.ivars().download_list.connect_browser(&this, ephemeral);
+        this.ivars().site_panel.connect_browser(&this, ephemeral);
         this.watch_actions();
 
         let urls = addresses
@@ -588,10 +605,10 @@ impl Browser {
         &self.ivars().settings
     }
 
-    /// Whether the person decided `rule` for the site of `page`.
+    /// Whether the site of `page` has `rule`.
     pub fn site_has(&self, page: &WKWebView, rule: Rule) -> bool {
         let site = blocker::site(unsafe { page.URL() }.as_deref());
-        site.is_some_and(|site| self.settings().now().sites.has(&site, rule))
+        site.is_some_and(|site| quirks::applies(&self.settings().now().sites, &site, rule))
     }
 
     pub fn installed_extensions(&self) -> Option<&Extensions> {
@@ -789,6 +806,13 @@ impl Browser {
         self.sync();
     }
 
+    /// Makes `page` load the next time with the rules of the site that it shows.
+    pub fn treat(&self, page: &WKWebView) {
+        let url = unsafe { page.URL() };
+        self.ivars().blocker.apply(page, url.as_deref());
+        self.present(page, url.as_deref());
+    }
+
     pub fn run_from_window(&self, command: Command) {
         // An error is a tab that is not there or an address nobody can load. A person sees that nothing happened.
         if self.run(command).is_err() {
@@ -809,8 +833,11 @@ impl Browser {
                 }
                 Command::ReopenTab => self.can_reopen(),
                 Command::SavePage => self.can_save_page(),
-                Command::ToggleBlocking => self.ivars().blocker.can_toggle(page.URL().as_deref()),
-                Command::ToggleAwake => blocker::site(page.URL().as_deref()).is_some(),
+                Command::ToggleRule(rule) => {
+                    let waits =
+                        *rule == Rule::ShowsAds && self.blocking(&page) == Status::Preparing;
+                    !waits && self.site_of(&page).is_ok()
+                }
                 _ => true,
             }
         }
@@ -880,21 +907,24 @@ impl Browser {
             Command::Forward => drop(unsafe { page.goForward() }),
             Command::Reload => drop(unsafe { page.reload() }),
             Command::Stop => unsafe { page.stopLoading() },
-            Command::ToggleBlocking => {
+            Command::ToggleRule(rule) => {
                 if !self.can_run(&command) {
-                    return Err("no site to block, or no lists yet");
+                    return Err("no site, or no lists to block with yet");
                 }
-                self.ivars()
-                    .blocker
-                    .toggle(unsafe { page.URL() }.as_deref());
-                self.blocking_changed();
-                unsafe { page.reload() };
+                self.toggle_rule(&self.site_of(&page)?, rule);
             }
-            Command::ToggleAwake => {
-                let site = blocker::site(unsafe { page.URL() }.as_deref()).ok_or("no site")?;
-                self.settings()
-                    .change(|now| now.sites.toggle(&site, Rule::StaysAwake));
+            Command::ToggleRuleOf(site, rule) => self.toggle_rule(&site, rule),
+            Command::ForgetSite(site) => {
+                self.forget_site(&site);
+                if let Some(window) = self.settings_window() {
+                    window.drop_site(&site);
+                }
             }
+            Command::ShowSite => self
+                .ivars()
+                .site_panel
+                .toggle(&self.ivars().buttons[SHIELD]),
+            Command::ShowSettings => self.show_settings(),
             Command::Print => self.print(&page),
             Command::Find => self.open_finder()?,
             Command::FindNext => self.find(Step::Next)?,
@@ -1161,6 +1191,10 @@ impl Browser {
                     return WKNavigationActionPolicy::Cancel;
                 }
                 self.ivars().blocker.apply(page, Some(&url));
+                if self.redirect_again(page, action) {
+                    return WKNavigationActionPolicy::Cancel;
+                }
+                self.present(page, Some(&url));
                 self.awake(page, |awake| {
                     awake.sending_form = sending_form;
                     awake.form_on_its_way |= sending_form;
@@ -1282,6 +1316,7 @@ impl Browser {
         if iv.extensions.as_ref().is_some_and(Extensions::has_any) {
             self.tell_extensions();
         }
+        iv.site_panel.refresh();
         self.save_soon();
     }
 
@@ -1331,10 +1366,13 @@ impl Browser {
         self.ivars().manager.borrow().clone()
     }
 
-    /// The window with the extensions or the one with the history, when a person is using it.
+    /// The window with the extensions, the settings or the history, when a person is using it.
     pub fn other_window_in_use(&self) -> Option<Retained<NSWindow>> {
         let manager = self.manager().map(|manager| manager.window().retain());
-        let mut others = manager.into_iter().chain(self.history_window());
+        let settings = self.settings_window();
+        let settings = settings.map(|settings| settings.window().retain());
+        let others = manager.into_iter().chain(settings);
+        let mut others = others.chain(self.history_window());
         others.find(|window| window.isKeyWindow())
     }
 
@@ -1346,6 +1384,27 @@ impl Browser {
             manager
         });
         manager.show();
+    }
+
+    fn settings_window(&self) -> Option<Retained<SettingsWindow>> {
+        self.ivars().settings_window.borrow().clone()
+    }
+
+    fn show_settings(&self) {
+        let window = self.settings_window().unwrap_or_else(|| {
+            let window = SettingsWindow::new(self);
+            let own = &self.ivars().settings_window;
+            own.replace(Some(window.clone()));
+            window
+        });
+        window.show();
+    }
+
+    /// What the window with the settings shows is not true any more.
+    pub fn sites_changed(&self) {
+        if let Some(window) = self.settings_window() {
+            window.refresh();
+        }
     }
 
     /// What the window with the extensions shows is not true any more.

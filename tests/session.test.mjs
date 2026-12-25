@@ -101,9 +101,9 @@ test('Tabs that come back', { concurrency: 4 }, async t => {
       await app.quit(); app = await start(); await shows(app, '(A) [B]');
     }),
     check('what the person decided for a site comes back, in a file that only they can read', async (start, profile) => {
-      let app = await start(at('/a')); await app.loaded(at('/a')); await app.send('do toggle-awake'); await app.quit();
+      let app = await start(at('/a')); await app.loaded(at('/a')); await app.send('do toggle-rule stays-awake'); await app.quit();
       const file = path.join(profile, 'settings.json'); assert.deepEqual(JSON.parse(fs.readFileSync(file)).sites, { localhost: ['stays-awake'] }); assert.equal(fs.statSync(file).mode & 0o777, 0o600);
-      app = await start(); await app.send('do select-tab 0'); await app.loaded(at('/a')); await app.send('do toggle-awake'); await app.quit(); assert.deepEqual(JSON.parse(fs.readFileSync(file)).sites, {});
+      app = await start(); await app.send('do select-tab 0'); await app.loaded(at('/a')); await app.send('do toggle-rule stays-awake'); await app.quit(); assert.deepEqual(JSON.parse(fs.readFileSync(file)).sites, {});
       fs.writeFileSync(file, '{"tabs"'); app = await start(); await app.quit(); assert.equal(fs.readFileSync(path.join(profile, 'settings.broken'), 'utf8'), '{"tabs"');
     }),
     check('a session that makes no sense opens an empty Bruma', async (start, profile) => {

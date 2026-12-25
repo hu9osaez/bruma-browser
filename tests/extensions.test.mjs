@@ -154,7 +154,7 @@ test('Extensions', { concurrency: 3 }, async t => {
     }),
     check('blocks together with Bruma', async app => {
       await app.blocking('on'); await install(app, zip('1.0')); await until('both', async () => { await visit(app, 'b.test'); return await app.js('JSON.stringify(document.body.dataset)') === '{"cdn":"1"}'; }, 20_000);
-      await app.send('do toggle-blocking'); await until('only the extension', async () => { await app.loaded(); return await app.js('JSON.stringify(document.body.dataset)') === '{"ads":"1","cdn":"1"}'; });
+      await app.send('do toggle-rule shows-ads'); await until('only the extension', async () => { await app.loaded(); return await app.js('JSON.stringify(document.body.dataset)') === '{"ads":"1","cdn":"1"}'; });
     }, { get blocking() { return { store: temporary('rules'), lists: [`http://localhost:${lists.port}/`] }; } }),
     check('asks before it gets more than it had', async app => {
       const { id } = await install(app, zip('1.0')); await press(app, id); const request = () => popup(app, 'window.got = "waiting"; chrome.permissions.request({ permissions: ["cookies"] }).then(v => window.got = v, e => window.got = e.message); return 1'); const got = value => until(`permission ${value}`, async () => await popup(app, 'return String(window.got)') === value);

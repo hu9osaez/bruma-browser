@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use crate::address::Address;
 use crate::package::Id;
+use crate::sites::Rule;
 use crate::tabs::{Color, GroupId, Place};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -40,9 +41,14 @@ pub enum Command {
     Reload,
     Stop,
     /// For the site of the page in front.
-    ToggleBlocking,
-    /// Whether the tabs of the site of the page in front may sleep.
-    ToggleAwake,
+    ToggleRule(Rule),
+    /// For a site by its name.
+    ToggleRuleOf(String, Rule),
+    /// Takes away all the rules of a site.
+    ForgetSite(String),
+    /// Opens the panel with the rules of the site in front, or closes it.
+    ShowSite,
+    ShowSettings,
     Print,
     /// Opens the bar that looks for a text in the page.
     Find,
@@ -240,8 +246,18 @@ fn parse_command(text: &str) -> Result<Command, String> {
         "forward" => Command::Forward,
         "reload" => Command::Reload,
         "stop" => Command::Stop,
-        "toggle-blocking" => Command::ToggleBlocking,
-        "toggle-awake" => Command::ToggleAwake,
+        "toggle-rule" => {
+            let rule = words().next().and_then(Rule::named);
+            let rule = rule.filter(|rule| Rule::SWITCHES.contains(rule));
+            let rule = rule.ok_or("toggle-rule <shows-ads|stays-awake|sees-chrome> [site]")?;
+            match words().nth(1) {
+                Some(site) => Command::ToggleRuleOf(site.into(), rule),
+                None => Command::ToggleRule(rule),
+            }
+        }
+        "forget-site" if !argument.is_empty() => Command::ForgetSite(argument.into()),
+        "show-site" => Command::ShowSite,
+        "show-settings" => Command::ShowSettings,
         "print" => Command::Print,
         "find" => Command::Find,
         "find-next" => Command::FindNext,
@@ -314,6 +330,14 @@ mod tests {
             ("history a b", Request::History("a b".into())),
             ("do show-history", Request::Do(Command::ShowHistory)),
             (
+                "do toggle-rule sees-chrome",
+                Request::Do(Command::ToggleRule(Rule::SeesChrome)),
+            ),
+            (
+                "do toggle-rule stays-awake a.test",
+                Request::Do(Command::ToggleRuleOf("a.test".into(), Rule::StaysAwake)),
+            ),
+            (
                 "do clear-history today",
                 Request::Do(Command::ClearHistory(Span::Today)),
             ),
@@ -381,6 +405,9 @@ mod tests {
             "do clear-history",
             "do clear-history week",
             "do forget-page",
+            "do toggle-rule",
+            "do toggle-rule sees-bruma",
+            "do forget-site",
             "do press-extension",
             "do resume-download",
             "do remove-extension ../..",

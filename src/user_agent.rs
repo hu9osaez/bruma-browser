@@ -1,0 +1,87 @@
+//! Which browser a page believes it is in.
+//!
+//! What WebKit does with `customUserAgent`, measured on macOS 26.6 with a server that keeps what each request says:
+//! - A value set while the policy of a navigation is decided is the one of its request and of the document that arrives.
+//!   That covers links, forms, scripts, history that loads again, pages that wake up, new tabs and pop-ups.
+//! - A redirect asks for the policy again before its request goes out, but that request keeps the value of the first one.
+//!   So `redirect_again` loads it from the start. A form that is sent on, and a redirect of a page that comes back from
+//!   the history or loads again, cannot start over: their first request says the old value and the next ones are right.
+//! - The value goes to the page that is leaving, not to one that comes back from memory. So `navigation_ended` repeats it
+//!   when the page arrives, and also when the page did not leave after all.
+//! - Frames say the same as the page that they are in, whatever their own site has.
+
+use objc2_foundation::*;
+use objc2_web_kit::*;
+
+use crate::blocker;
+use crate::browser::Browser;
+use crate::quirks;
+use crate::sites::Rule;
+use crate::tab::is_written_by_another;
+
+/// The one of Chrome 159, which only says its major version and always the same system. Move it with the stable version:
+/// https://versionhistory.googleapis.com/v1/chrome/platforms/mac/channels/stable/versions
+const CHROME: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36";
+const HEADER: &str = "User-Agent";
+
+impl Browser {
+    /// Makes `page` say what it has to while it shows `url`.
+    pub fn present(&self, page: &WKWebView, url: Option<&NSURL>) {
+        let chrome = self.sees_chrome(url);
+        if chrome {
+            self.awake(page, |awake| awake.was_chrome = true);
+        }
+        set(page, chrome);
+    }
+
+    /// The page that is there now, the new one or the one that stayed, may not have the last value.
+    pub fn navigation_ended(&self, page: &WKWebView) {
+        self.awake(page, |awake| awake.started = false);
+        let url = unsafe { page.URL() };
+        // A pop-up that its opener fills in keeps what it got from it.
+        if self.awake(page, |awake| awake.was_chrome) == Some(true)
+            && !is_written_by_another(url.as_deref())
+        {
+            let chrome = self.sees_chrome(url.as_deref());
+            // WebKit does nothing with the value that it already has.
+            set(page, !chrome);
+            set(page, chrome);
+        }
+    }
+
+    /// Starts over a redirect to a site that has to see another browser. Returns false when there is no need, or no way.
+    pub fn redirect_again(&self, page: &WKWebView, action: &WKNavigationAction) -> bool {
+        let (request, kind) = unsafe { (action.request(), action.navigationType()) };
+        let header = NSString::from_str(HEADER);
+        let says = request.valueForHTTPHeaderField(&header);
+        let is_right = says.is_none_or(|says| {
+            (says.to_string() == CHROME) == self.sees_chrome(request.URL().as_deref())
+        });
+        let is_get = request.HTTPMethod().is_none_or(|m| m.to_string() == "GET");
+        // From the history it would become a new entry.
+        let is_new = kind != WKNavigationType::BackForward && kind != WKNavigationType::Reload;
+        let is_redirect = self.awake(page, |awake| awake.started) == Some(true);
+        if is_right || !is_get || !is_new || !is_redirect {
+            return false;
+        }
+        // The rest of the request stays, with who asked for it, and WebKit fills in the header.
+        let again = request.mutableCopy();
+        again.setValue_forHTTPHeaderField(None, &header);
+        // The same as for any redirect of a form.
+        self.awake(page, |awake| awake.form_on_its_way = false);
+        unsafe { page.loadRequest(&again) };
+        true
+    }
+
+    fn sees_chrome(&self, url: Option<&NSURL>) -> bool {
+        let site = blocker::site(url);
+        site.is_some_and(|site| {
+            quirks::applies(&self.settings().now().sites, &site, Rule::SeesChrome)
+        })
+    }
+}
+
+fn set(page: &WKWebView, chrome: bool) {
+    let agent = chrome.then(|| NSString::from_str(CHROME));
+    unsafe { page.setCustomUserAgent(agent.as_deref()) };
+}

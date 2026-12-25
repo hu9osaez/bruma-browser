@@ -51,6 +51,10 @@ pub struct Awake {
     pub failure: Option<Retained<WKNavigation>>,
     pub visit: Visit,
     pub downloads: Allowance,
+    /// Whether a navigation of the main frame is waiting for its answer, maybe after some redirects.
+    pub started: bool,
+    /// Whether it ever had the user agent of Chrome.
+    pub was_chrome: bool,
 }
 
 /// What would be lost with the document that a page shows.
@@ -90,6 +94,8 @@ impl Awake {
             failure: None,
             visit: Visit::None,
             downloads: Allowance::default(),
+            started: false,
+            was_chrome: false,
         }
     }
 }

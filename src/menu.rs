@@ -9,6 +9,7 @@ use objc2_app_kit::{NSApplication, NSEventModifierFlags as Keys, NSMenu, NSMenuI
 use objc2_foundation::{NSInteger, NSString};
 
 use crate::command::Command;
+use crate::sites::Rule;
 
 enum Entry {
     Run(&'static str, Keys, &'static str, Command),
@@ -42,6 +43,8 @@ static MENUS: &[(&str, &[Entry])] = &[
                 "",
                 c"orderFrontStandardAboutPanel:",
             ),
+            Separator,
+            Run("Configuración…", CMD, ",", Command::ShowSettings),
             Separator,
             Send("Ocultar Bruma", CMD, "h", c"hide:"),
             Send("Ocultar otros", CMD_OPTION, "h", c"hideOtherApplications:"),
@@ -102,13 +105,19 @@ static MENUS: &[(&str, &[Entry])] = &[
                 "Bloquear anuncios en este sitio",
                 NONE,
                 "",
-                Command::ToggleBlocking,
+                Command::ToggleRule(Rule::ShowsAds),
             ),
             Run(
                 "Mantener despierto este sitio",
                 NONE,
                 "",
-                Command::ToggleAwake,
+                Command::ToggleRule(Rule::StaysAwake),
+            ),
+            Run(
+                "Presentarse como Chrome en este sitio",
+                NONE,
+                "",
+                Command::ToggleRule(Rule::SeesChrome),
             ),
             Separator,
             Run("Tamaño real", CMD, "0", Command::ActualSize),

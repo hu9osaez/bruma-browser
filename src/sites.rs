@@ -1,5 +1,7 @@
 //! What the person decided for some sites.
 
+use std::collections::BTreeSet;
+
 /// A site is a host without its `www.`, and covers its subdomains.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Sites(Vec<(String, Rule)>);
@@ -10,13 +12,21 @@ pub enum Rule {
     ShowsAds,
     /// Its tabs never go to sleep.
     StaysAwake,
+    /// It gets the user agent of Chrome.
+    SeesChrome,
+    /// It gets the one of Bruma, although Bruma ships something else for it.
+    SeesBruma,
 }
 
 impl Rule {
-    const NAMES: [(Self, &str); 2] = [
+    const NAMES: [(Self, &str); 4] = [
         (Self::ShowsAds, "shows-ads"),
         (Self::StaysAwake, "stays-awake"),
+        (Self::SeesChrome, "sees-chrome"),
+        (Self::SeesBruma, "sees-bruma"),
     ];
+    /// The ones that a person turns on and off. The other one is the opposite of the last.
+    pub const SWITCHES: [Self; 3] = [Self::ShowsAds, Self::StaysAwake, Self::SeesChrome];
 
     pub fn name(self) -> &'static str {
         let found = Self::NAMES.iter().find(|(rule, _)| *rule == self);
@@ -51,6 +61,42 @@ impl Sites {
             self.0.push((name(host).into(), rule));
         }
     }
+
+    /// Whether the person wants `host` to see Chrome. The rule of the closest site is the one that counts.
+    pub fn sees_chrome(&self, host: &str) -> Option<bool> {
+        let own = self.0.iter().filter(|(site, _)| covers(site, host));
+        let own = own.filter_map(|(site, rule)| match rule {
+            Rule::SeesChrome => Some((site.len(), true)),
+            Rule::SeesBruma => Some((site.len(), false)),
+            _ => None,
+        });
+        own.max().map(|(_, chrome)| chrome)
+    }
+
+    /// Without a rule when `on` is what happens without one.
+    pub fn set_sees_chrome(&mut self, host: &str, on: bool, without_rule: bool) {
+        let is_about_it = |rule| matches!(rule, Rule::SeesChrome | Rule::SeesBruma);
+        self.0
+            .retain(|(site, rule)| !is_about_it(*rule) || !covers(site, host));
+        if on != without_rule {
+            let rule = if on {
+                Rule::SeesChrome
+            } else {
+                Rule::SeesBruma
+            };
+            self.0.push((name(host).into(), rule));
+        }
+    }
+
+    /// Takes away every rule of `site`, but not the ones of its subdomains.
+    pub fn forget(&mut self, site: &str) {
+        self.0.retain(|(own, _)| own != site);
+    }
+
+    /// The sites with rules, in alphabetical order.
+    pub fn names(&self) -> BTreeSet<String> {
+        self.0.iter().map(|(site, _)| site.clone()).collect()
+    }
 }
 
 /// `www.com` keeps its `www.`, or it would stand for every site that ends in `.com`.
@@ -60,14 +106,14 @@ pub fn name(host: &str) -> &str {
         .unwrap_or(host)
 }
 
-fn covers(site: &str, host: &str) -> bool {
+pub fn covers(site: &str, host: &str) -> bool {
     host.strip_suffix(site)
         .is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::Rule::{ShowsAds, StaysAwake};
+    use super::Rule::{SeesBruma, SeesChrome, ShowsAds, StaysAwake};
     use super::*;
 
     fn off(hosts: &[&str]) -> Sites {
@@ -111,5 +157,34 @@ mod tests {
             ("news.test".into(), StaysAwake),
         ];
         assert_eq!(sites.pairs(), left);
+    }
+
+    #[test]
+    fn the_person_decides_what_a_site_sees_over_what_bruma_ships() {
+        let mut sites = Sites::default();
+        assert_eq!(sites.sees_chrome("chat.test"), None);
+        // As for a site that sees Chrome without a rule.
+        sites.set_sees_chrome("www.chat.test", false, true);
+        assert_eq!(sites.sees_chrome("web.chat.test"), Some(false));
+        sites.set_sees_chrome("chat.test", true, true);
+        assert_eq!(sites.pairs(), []);
+        sites.set_sees_chrome("chat.test", true, false);
+        assert_eq!(sites.sees_chrome("chat.test"), Some(true));
+    }
+
+    #[test]
+    fn a_subdomain_can_see_something_else_than_its_parent() {
+        let pairs = [("m.chat.test", SeesBruma), ("chat.test", SeesChrome)];
+        let sites = Sites::new(pairs.map(|(site, rule)| (site.into(), rule)).into());
+        assert_eq!(sites.sees_chrome("a.m.chat.test"), Some(false));
+        assert_eq!(sites.sees_chrome("web.chat.test"), Some(true));
+    }
+
+    #[test]
+    fn forgets_a_site_with_all_its_rules_and_no_other() {
+        let mut sites = off(&["m.news.test", "news.test"]);
+        sites.toggle("news.test", StaysAwake);
+        sites.forget("news.test");
+        assert_eq!(sites.names(), BTreeSet::from(["m.news.test".into()]));
     }
 }

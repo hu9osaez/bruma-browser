@@ -111,17 +111,6 @@ impl Blocker {
         }
     }
 
-    pub fn can_toggle(&self, url: Option<&NSURL>) -> bool {
-        host(url).is_some() && self.status(url) != Status::Preparing
-    }
-
-    /// Turns blocking off or on for the site of `url`. The pages do not change until the next `apply`.
-    pub fn toggle(&self, url: Option<&NSURL>) {
-        let Some(host) = host(url) else { return };
-        self.settings
-            .change(|now| now.sites.toggle(&host, Rule::ShowsAds));
-    }
-
     /// Updates the lists now and later, whenever they need it. Calls `changed` each time there are new ones.
     pub fn keep_updated(self: &Rc<Self>, changed: impl Fn() + 'static) {
         let (this, changed) = (Rc::clone(self), Rc::new(changed));

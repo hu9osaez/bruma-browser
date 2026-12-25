@@ -34,18 +34,18 @@ test('Blocking', { concurrency: 4 }, async t => {
     }),
     check('can be turned off for one site, its subdomains included, and on again', async ({ open, visit, asked }) => {
       const app = await open(['good.txt'], 'http://www.news.test/'); await app.blocking('on'); await app.loaded('http://www.news.test/');
-      asked.length = 0; await app.send('do toggle-blocking'); await until('reload with ads', () => asked.includes('ads.test/ad.js')); await app.loaded();
+      asked.length = 0; await app.send('do toggle-rule shows-ads'); await until('reload with ads', () => asked.includes('ads.test/ad.js')); await app.loaded();
       assert.equal((await app.state()).blocking, 'off'); assert.equal(await hidden(app), false);
       assert.ok((await visit(app, 'http://m.news.test/')).includes('ads.test/ad.js'));
       assert.ok(!(await visit(app, 'http://other.test/')).includes('ads.test/ad.js')); assert.equal((await app.state()).blocking, 'on');
       assert.ok(!(await visit(app, 'http://fakenews.test/')).includes('ads.test/ad.js'));
-      await visit(app, 'http://news.test/'); await app.send('do toggle-blocking'); await app.blocking('on'); await app.loaded();
+      await visit(app, 'http://news.test/'); await app.send('do toggle-rule shows-ads'); await app.blocking('on'); await app.loaded();
       assert.ok(!(await visit(app, 'http://www.news.test/')).includes('ads.test/ad.js'));
     }),
     check('turning it off in one tab does not change a tab it opened', async ({ open, asked }) => {
       const app = await open(['good.txt'], 'http://news.test/'); await app.blocking('on'); await app.loaded('http://news.test/');
       await app.js('window.open("http://other.test/"); 0'); await app.loaded('http://other.test/');
-      await app.send('do select-tab 0'); await app.send('do toggle-blocking'); await app.blocking('off'); await app.loaded();
+      await app.send('do select-tab 0'); await app.send('do toggle-rule shows-ads'); await app.blocking('off'); await app.loaded();
       await app.send('do select-tab 1'); asked.length = 0; await app.send('do reload'); await until('reload', () => asked.includes('cdn.test/site.js')); await sleep(300);
       assert.ok(!asked.includes('ads.test/ad.js')); assert.equal((await app.state()).blocking, 'on');
     }),

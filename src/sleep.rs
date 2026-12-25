@@ -81,13 +81,20 @@ impl Browser {
         for (page, used) in policy.unused(behind.collect(), Instant::now()) {
             if is_busy(&page) {
                 self.keep(&page);
-            } else if self.may_sleep(&page, used) {
-                let edited = self.awake(&page, |awake| {
-                    awake.document.as_ref().map(|d| d.edited.clone())
-                });
-                let edited = edited.flatten().unwrap_or_default();
-                self.sleep_unless_unsent(page, used, edited);
+            } else {
+                self.sleep_if_nothing_is_lost(&page, used);
             }
+        }
+    }
+
+    /// For a page that nobody used after `used`.
+    pub fn sleep_if_nothing_is_lost(&self, page: &Page, used: Instant) {
+        if self.may_sleep(page, used) {
+            let edited = self.awake(page, |awake| {
+                awake.document.as_ref().map(|d| d.edited.clone())
+            });
+            let edited = edited.flatten().unwrap_or_default();
+            self.sleep_unless_unsent(page.clone(), used, edited);
         }
     }
 

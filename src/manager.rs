@@ -34,7 +34,7 @@ define_class!(
     // SAFETY: NSStackView has no subclassing requirements, and `List` does not implement `Drop`.
     #[unsafe(super(NSStackView))]
     #[thread_kind = MainThreadOnly]
-    struct List;
+    pub struct List;
 
     impl List {
         #[unsafe(method(isFlipped))]
