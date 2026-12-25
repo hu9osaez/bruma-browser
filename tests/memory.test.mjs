@@ -31,6 +31,8 @@ const answer = (q, s) => {
 before(async () => { posts = 0; asked = []; held = []; server = await listen(answer); other = await listen(answer); });
 after(() => { server.close(); other.close(); });
 const at = p => `http://localhost:${server.port}${p}`;
+/** Another site, with a process of its own. */
+const elsewhere = p => `http://127.0.0.1:${other.port}${p}`;
 
 /** Titles of the tabs, asleep ones in parentheses. */
 const strip = async app => (await app.state()).tabs.map(t => t.asleep ? `(${t.title})` : t.title).join(' ');
@@ -83,6 +85,17 @@ test('Memory', { concurrency: 4 }, async t => {
       await app.send('do select-tab 0'); const waking = (await app.state()); assert.equal(waking.tabs[0].title, 'Long'); assert.equal(waking.address, at('/long'));
       await app.loaded(at('/long')); await until('same place', async () => await app.js('devicePixelRatio + " " + scrollY') === before);
       assert.equal((await app.state()).canGoBack, true); await app.send('do back'); await app.loaded(at('/a'));
+    }),
+    check('the pages that somebody left end their process after a time, and going back brings them to the same place', { idle_ms: 3000 }, '/long', async app => {
+      const [first] = pages(app); await app.js('scrollTo(0, 3000); kept = 1'); await sleep(300);
+      await app.send(`do go ${elsewhere('/b')}`); await app.loaded(elsewhere('/b')); assert.ok(pages(app).includes(first), 'it waits for the way back');
+      await app.send('do back'); await app.loaded(at('/long')); assert.equal(await app.js('typeof kept'), 'number', 'at first it comes back at once, as it was');
+      await app.send('do forward'); await app.loaded(elsewhere('/b')); await until('process gone', () => !pages(app).includes(first));
+      await app.send('do back'); await app.loaded(at('/long')); assert.equal(await app.js('typeof kept'), 'undefined'); await until('same place', async () => await app.js('scrollY') === '3000');
+    }),
+    check('a page with typed text that somebody left stays for the way back', EAGER, '/editor', async app => {
+      await app.js('type(f, "hola"); 0'); await app.send(`do go ${elsewhere('/b')}`); await app.loaded(elsewhere('/b')); await sleep(LATER);
+      await app.send('do back'); await app.loaded(at('/editor')); assert.equal(await app.js('f.textContent'), 'hola');
     }),
     ...['/input', '/textarea', '/editor', '/shadow'].map(path => check(`typed text keeps a tab awake: ${path}`, EAGER, path, async app => {
       const title = path.slice(1); await app.js('type(f, "hola"); 0'); await open(app, '/a', '/b'); await shows(app, `${title} (A) B`); await sleep(LATER);

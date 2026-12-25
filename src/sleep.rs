@@ -108,6 +108,7 @@ impl Browser {
     /// Every tab that can sleep does it now.
     pub fn memory_is_low(&self) {
         self.sleep_unused(Duration::ZERO);
+        self.forget_left(Duration::ZERO);
     }
 
     /// `None` when only the lack of memory puts tabs to sleep.
@@ -123,21 +124,22 @@ impl Browser {
         self.watch_unused();
     }
 
-    /// Waits for the first of the tabs behind to be due. With none awake there it leaves nothing running.
+    /// Waits for the first of the tabs behind, or of the pages that somebody left, to be due. Without any it leaves nothing running.
     pub fn watch_unused(&self) {
         let next = &self.clock().next;
         let is_running = next.borrow().is_some();
         let Some(idle) = self.idle().filter(|_| !is_running) else {
             return;
         };
-        let behind = self.behind().into_iter().map(|(_, used)| used);
-        let Some(wait) = memory::wait(behind, idle, Instant::now()) else {
+        let unused = self.behind().into_iter().chain(self.left());
+        let Some(wait) = memory::wait(unused.map(|(_, used)| used), idle, Instant::now()) else {
             return;
         };
         let this = self.retain();
         let check = RcBlock::new(move |_| {
             this.clock().next.take();
             this.sleep_unused(idle);
+            this.forget_left(idle);
             this.watch_unused();
         });
         let wait = wait.as_secs_f64();
@@ -162,6 +164,30 @@ impl Browser {
                 _ => None,
             });
         behind.collect()
+    }
+
+    /// The awake tabs with pages that WebKit may keep for the way back, and since when.
+    fn left(&self) -> Vec<(Page, Instant)> {
+        let tabs = self.tabs().0;
+        let awake = tabs.iter().filter_map(Tab::as_awake);
+        awake
+            .filter_map(|awake| Some((awake.page.clone(), awake.left.since()?)))
+            .collect()
+    }
+
+    /// Ends the processes of the pages that somebody left in a tab. Going back loads them again, as in a tab that slept.
+    fn forget_left(&self, idle: Duration) {
+        for (page, _) in memory::unused(self.left(), idle, Instant::now()) {
+            // It may be on its way to one of them.
+            if unsafe { page.isLoading() } {
+                continue;
+            }
+            if page.respondsToSelector(sel!(_clearBackForwardCache)) {
+                // SAFETY: it takes and returns nothing.
+                unsafe { msg_send![&page, _clearBackForwardCache] }
+            }
+            self.awake(&page, |awake| awake.left.forget());
+        }
     }
 
     fn sleep_unused(&self, idle: Duration) {

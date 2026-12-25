@@ -13,6 +13,7 @@ use crate::downloading::Allowance;
 use crate::gesture::Gesture;
 use crate::held::Row;
 use crate::lasting::{Lasting, Privacy};
+use crate::memory::Left;
 use crate::package::Id;
 use crate::popups::Blocked;
 use crate::reader::{Probe, Reader};
@@ -58,6 +59,7 @@ pub struct Awake {
     pub secret_in_history: bool,
     /// `None` until the first one loads, and after a crash.
     pub document: Option<Document>,
+    pub left: Left,
     /// The load of an error page that did not arrive yet.
     pub failure: Option<Retained<WKNavigation>>,
     pub visit: Visit,
@@ -114,6 +116,7 @@ impl Awake {
             form_on_its_way: false,
             secret_in_history: false,
             document: None,
+            left: Left::default(),
             failure: None,
             visit: Visit::None,
             downloads: Allowance::default(),

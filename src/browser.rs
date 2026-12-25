@@ -380,6 +380,9 @@ define_class!(
                 if !is_error {
                     awake.refused = None;
                 }
+                if let Some(last) = &awake.document {
+                    awake.left.leave(last.can_return && last.edited.is_empty(), Instant::now());
+                }
                 awake.document = Some(Document { can_return, is_error, edited: Vec::new(), blocked: Blocked::default() });
                 awake.probe = Probe::default();
             });

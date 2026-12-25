@@ -10,14 +10,47 @@ pub const IDLE: Duration = Duration::from_secs(5 * 60);
 /// What a person can choose, in seconds.
 pub const CHOICES: [u64; 4] = [60, 5 * 60, 15 * 60, 60 * 60];
 
-/// The ones to put to sleep and their last use, least recent first. `behind` has the awake tabs that are not in front.
+/// How many of the pages that somebody left in a tab WebKit keeps whole, each with its process.
+const KEPT: u8 = 2;
+
+/// The pages that somebody left in a tab, for as long as WebKit may keep them for the way back.
+#[derive(Clone, Copy, Default)]
+pub struct Left {
+    since: Option<Instant>,
+    /// How many more pages have to come before WebKit forgets the last one that would not come back the same.
+    holds: u8,
+}
+
+impl Left {
+    /// Another page came. `comes_back` is whether the address of the one before is enough to see it again as it was.
+    pub fn leave(&mut self, comes_back: bool, now: Instant) {
+        self.since = Some(now);
+        self.holds = if comes_back {
+            self.holds.saturating_sub(1)
+        } else {
+            KEPT
+        };
+    }
+
+    /// Since when nobody used them. `None` when there are none, or when one of them has to stay.
+    pub fn since(self) -> Option<Instant> {
+        self.since.filter(|_| self.holds == 0)
+    }
+
+    pub fn forget(&mut self) {
+        self.since = None;
+    }
+}
+
+/// The ones over their time and their last use, least recent first. `behind` has what nobody is using: the awake tabs that
+/// are not in front, or the pages that somebody left.
 pub fn unused<T>(mut behind: Vec<(T, Instant)>, idle: Duration, now: Instant) -> Vec<(T, Instant)> {
     behind.sort_by_key(|(_, used)| *used);
     behind.retain(|(_, used)| now.duration_since(*used) >= idle);
     behind
 }
 
-/// How long to wait before looking again, for awake tabs with these last uses. Nothing has to run when there are none.
+/// How long to wait before looking again, for things with these last uses. Nothing has to run when there are none.
 ///
 /// A tab that could not sleep is over its time, and asking it again at once would not end.
 pub fn wait(
