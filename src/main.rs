@@ -61,6 +61,7 @@ mod reader;
 mod reader_panel;
 mod reopen;
 mod rows;
+mod scriptlets;
 mod session;
 mod settings;
 mod settings_window;
@@ -101,7 +102,7 @@ use address::Address;
 use automation::Config;
 use browser::Browser;
 
-const USAGE: &str = "bruma [--automation <json>] [address...], bruma --update-lists <folder> <url>... or bruma --version";
+const USAGE: &str = "bruma [--automation <json>] [address...], bruma --update-lists <folder> <url>... [--scriptlets <url>...] or bruma --version";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -121,7 +122,7 @@ fn main() -> ExitCode {
             Some(config) => (Some(config), addresses),
             None => {
                 eprintln!(
-                    "--automation takes {{ proxy?: port, blocking?: {{ store, lists }}, memory?: {{ idle_ms }}, extensions?: folder, profile?: folder, keeps_data?: bool, in_sight?: bool }}, and extensions need CFFIXED_USER_HOME"
+                    "--automation takes {{ proxy?: port, blocking?: {{ store, lists, scriptlets? }}, memory?: {{ idle_ms }}, extensions?: folder, profile?: folder, keeps_data?: bool, in_sight?: bool }}, and extensions need CFFIXED_USER_HOME"
                 );
                 return ExitCode::FAILURE;
             }

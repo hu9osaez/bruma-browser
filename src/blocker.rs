@@ -15,6 +15,7 @@ use objc2::rc::Retained;
 use objc2_foundation::*;
 use objc2_web_kit::{WKContentRuleList, WKWebView};
 
+use crate::scriptlets::Scriptlets;
 use crate::sites::{self, Rule, Sites};
 use crate::tab::extension_of;
 use crate::update::{self, Manifest};
@@ -28,6 +29,8 @@ pub struct Source {
     pub folder: PathBuf,
     /// URLs of the filter lists.
     pub urls: Vec<String>,
+    /// URLs of the lists that are only read for their scriptlets.
+    pub scriptlets: Vec<String>,
 }
 
 impl Source {
@@ -42,7 +45,28 @@ impl Source {
             ]
             .map(String::from)
             .into(),
+            // The first one has what YouTube needs, and the second one what changed this week.
+            scriptlets: [
+                "https://ublockorigin.github.io/uAssets/filters/filters.txt",
+                "https://ublockorigin.github.io/uAssets/filters/quick-fixes.txt",
+            ]
+            .map(String::from)
+            .into(),
         }
+    }
+
+    /// As `update::run` takes them.
+    fn all_urls(&self) -> Vec<String> {
+        let separator = (!self.scriptlets.is_empty()).then(|| update::SCRIPTLETS.into());
+        let urls = self.urls.iter().cloned();
+        urls.chain(separator)
+            .chain(self.scriptlets.iter().cloned())
+            .collect()
+    }
+
+    /// What the last update found for the pages.
+    fn scriptlet_lines(&self) -> Vec<String> {
+        Manifest::read(&self.folder).map_or_else(Vec::new, |manifest| manifest.scriptlets)
     }
 }
 
@@ -61,6 +85,7 @@ pub struct Blocker {
     lists: RefCell<Vec<Retained<WKContentRuleList>>>,
     /// The previous ones, until no page has them.
     old_lists: RefCell<Vec<Retained<WKContentRuleList>>>,
+    scriptlets: Scriptlets,
     updating: Cell<bool>,
 }
 
@@ -70,8 +95,12 @@ impl Blocker {
         let lists = source.as_ref().map_or_else(Vec::new, |source| {
             update::wait(|done| look_up(source, mtm, done))
         });
+        let lines = source
+            .as_ref()
+            .map_or_else(Vec::new, Source::scriptlet_lines);
         Rc::new(Self {
             source,
+            scriptlets: Scriptlets::new(&lines, mtm),
             lists: RefCell::new(lists),
             old_lists: RefCell::default(),
             updating: Cell::new(false),
@@ -80,12 +109,12 @@ impl Blocker {
 
     /// `sites` is what the person decided for the tab with `url`.
     pub fn status(&self, url: Option<&NSURL>, sites: &Sites) -> Status {
-        if self.lists.borrow().is_empty() {
-            Status::Preparing
-        } else if extension_of(url).is_some()
+        if extension_of(url).is_some()
             || host(url).is_some_and(|host| sites.has(&host, Rule::ShowsAds))
         {
             Status::Off
+        } else if self.lists.borrow().is_empty() {
+            Status::Preparing
         } else {
             Status::On
         }
@@ -106,6 +135,9 @@ impl Blocker {
                     controller.addContentRuleList(list);
                 }
             }
+            // The ones that come with Bruma do not wait for the lists.
+            let has_scriptlets = self.source.is_some() && status != Status::Off;
+            self.scriptlets.apply(&controller, has_scriptlets);
         }
     }
 
@@ -125,7 +157,7 @@ impl Blocker {
     fn update_if_due(self: &Rc<Self>, changed: Rc<dyn Fn()>) {
         let Some(source) = &self.source else { return };
         let is_fresh = Manifest::read(&source.folder).is_some_and(|manifest| {
-            !manifest.is_older_than(EXPIRY) && manifest.is_made_from(&source.urls)
+            !manifest.is_older_than(EXPIRY) && manifest.is_made_from(&source.all_urls())
         });
         if self.updating.get() || is_fresh && !self.lists.borrow().is_empty() {
             return;
@@ -155,6 +187,8 @@ impl Blocker {
         look_up(source, mtm, move |lists| {
             if !lists.is_empty() {
                 this.old_lists.replace(this.lists.replace(lists));
+                let lines = this.source.as_ref().map(Source::scriptlet_lines);
+                this.scriptlets.renew(&lines.unwrap_or_default(), mtm);
                 changed();
                 this.old_lists.take();
             }
@@ -166,7 +200,7 @@ fn start_update(source: &Source) -> io::Result<std::process::Child> {
     Command::new(std::env::current_exe()?)
         .arg("--update-lists")
         .arg(&source.folder)
-        .args(&source.urls)
+        .args(source.all_urls())
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .spawn()
