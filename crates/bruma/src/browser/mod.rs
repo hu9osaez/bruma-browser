@@ -589,6 +589,8 @@ impl Browser {
             Some(_) => profile.as_ref().map(|profile| profile.join("Downloads")),
             None => user_folder(NSSearchPathDirectory::DownloadsDirectory),
         };
+        let stays = config.as_ref().and_then(|config| config.stays);
+        let stays = stays.unwrap_or(crate::downloads::STAYS);
         let settings = profile.as_deref().and_then(settings::Kept::read);
         let settings = settings.unwrap_or_else(|| {
             let old = if ephemeral {
@@ -668,7 +670,7 @@ impl Browser {
             bookmarks: Bookmarks::open(profile.as_deref()),
             suggestions: Suggestions::default(),
             switcher: RefCell::default(),
-            downloads: Downloads::new(downloads, mtm),
+            downloads: Downloads::new(downloads, profile.clone(), stays, mtm),
             download_list: OnceCell::new(),
             clipboard: new_clipboard(ephemeral),
             asker: Asker::new(answers),

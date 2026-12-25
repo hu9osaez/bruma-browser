@@ -44,10 +44,14 @@ pub fn shown(browser: &Browser) -> Value {
 }
 
 /// Presses the button, the box or the switch with this name. In a list to choose from, `name` is the one to choose.
+/// The short list of the downloads comes before the page while it is open.
 pub fn press(browser: &Browser, wanted: &str) -> Result<(), &'static str> {
-    let inner = browser.front_inner().ok_or("no page of Bruma")?;
+    let inner = browser.front_inner();
+    let list = browser.download_list().open_view();
+    let root = list.as_deref().or(inner.as_ref().map(|inner| inner.view()));
+    let root = root.ok_or("no page of Bruma")?;
     browser.window().layoutIfNeeded();
-    for view in in_sight(inner.view()) {
+    for view in in_sight(root) {
         if let Some(choice) = view.downcast_ref::<NSPopUpButton>() {
             let title = NSString::from_str(wanted);
             if choice.itemWithTitle(&title).is_some() {

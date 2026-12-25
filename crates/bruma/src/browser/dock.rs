@@ -94,12 +94,9 @@ impl Icon {
 }
 
 impl Browser {
-    /// For a change in the downloads, and for each second while one runs.
+    /// For a change in the downloads, and for each second while one runs: the lists have no timer of their own.
     pub fn refresh_dock(&self) {
-        let running = self.downloads().all().into_iter();
-        let running = running.filter(|one| one.is_running());
-        let running: Vec<_> = running.map(|one| (one.received(), one.total())).collect();
-        let shown = sum(&running);
+        let shown = self.running_now();
         let dock = self.dock();
         if dock.shown.replace(shown) != shown {
             self.show_in_dock(shown);
@@ -110,7 +107,7 @@ impl Browser {
             }
         } else if dock.timer.borrow().is_none() {
             let this = self.retain();
-            let tick = RcBlock::new(move |_| this.refresh_dock());
+            let tick = RcBlock::new(move |_| this.downloads_changed());
             // SAFETY: the main thread schedules the timer and runs it.
             let timer = unsafe {
                 NSTimer::scheduledTimerWithTimeInterval_repeats_block(REFRESH_EVERY, true, &tick)
@@ -118,6 +115,14 @@ impl Browser {
             timer.setTolerance(REFRESH_EVERY / 5.0);
             dock.timer.replace(Some(timer));
         }
+    }
+
+    /// How far the downloads are.
+    pub fn running_now(&self) -> Option<Shown> {
+        let running = self.downloads().all().into_iter();
+        let running = running.filter(|one| one.is_running());
+        let running: Vec<_> = running.map(|one| (one.received(), one.total())).collect();
+        sum(&running)
     }
 
     fn show_in_dock(&self, shown: Option<Shown>) {

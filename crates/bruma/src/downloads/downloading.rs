@@ -12,6 +12,8 @@ use objc2_app_kit::*;
 use objc2_foundation::*;
 use objc2_web_kit::*;
 
+use bruma_core::address::inner::Inner;
+
 use crate::browser::Browser;
 use crate::downloads::{Answer, Leaving, State, is_web};
 use crate::page::dialogs::{Question, site};
@@ -444,6 +446,8 @@ impl Browser {
         if !self.has_private_tabs() {
             self.downloads().forget_private();
         }
+        // It says first whether somebody sees them there.
+        self.inner_changed(Inner::Downloads);
         self.download_list().refresh();
         self.refresh_dock();
     }

@@ -1,6 +1,6 @@
 //! The row with the address and its buttons.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
@@ -18,6 +18,8 @@ const MARGIN: f64 = 8.0;
 const GAP: f64 = 4.0;
 const BUTTON: NSSize = NSSize::new(30.0, 28.0);
 const BADGE_HEIGHT: f64 = 13.0;
+const RING_RADIUS: f64 = 8.5;
+const RING_LINE: f64 = 2.0;
 
 /// The views stay in the order that they have in `show`.
 pub struct Bar(Retained<NSStackView>);
@@ -57,9 +59,19 @@ impl Bar {
     }
 }
 
+/// How far something is, around the symbol of a button.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Ring {
+    /// Nobody knows how much there is.
+    Unknown,
+    /// From 0 to 1.
+    Part(f64),
+}
+
 #[derive(Default)]
 pub struct Ivars {
     badge: RefCell<String>,
+    ring: Cell<Option<Ring>>,
 }
 
 define_class!(
@@ -75,6 +87,7 @@ define_class!(
         #[unsafe(method(drawRect:))]
         fn draw(&self, dirty: NSRect) {
             let _: () = unsafe { msg_send![super(self), drawRect: dirty] };
+            self.draw_ring();
             self.draw_badge();
         }
 
@@ -131,6 +144,39 @@ impl BarButton {
         }
     }
 
+    /// The symbol of the button has to fit in it.
+    pub fn set_ring(&self, ring: Option<Ring>) {
+        if self.ivars().ring.replace(ring) != ring {
+            NSView::setNeedsDisplay(self, true);
+        }
+    }
+
+    fn draw_ring(&self) {
+        let Some(ring) = self.ivars().ring.get() else {
+            return;
+        };
+        let bounds = self.bounds().size;
+        let center = NSPoint::new(bounds.width / 2.0, bounds.height / 2.0);
+        let arc = |part: f64, color: &NSColor| {
+            let path = NSBezierPath::bezierPath();
+            // The button counts from the top, so this starts there and goes as a clock.
+            path.appendBezierPathWithArcWithCenter_radius_startAngle_endAngle(
+                center,
+                RING_RADIUS,
+                -90.0,
+                -90.0 + 360.0 * part,
+            );
+            path.setLineWidth(RING_LINE);
+            path.setLineCapStyle(NSLineCapStyle::Round);
+            color.setStroke();
+            path.stroke();
+        };
+        arc(1.0, &NSColor::tertiaryLabelColor());
+        if let Ring::Part(part) = ring {
+            arc(part.clamp(0.02, 1.0), &NSColor::controlAccentColor());
+        }
+    }
+
     fn draw_badge(&self) {
         let text = self.ivars().badge.borrow();
         if text.is_empty() {
@@ -183,13 +229,4 @@ pub fn open_at(popover: &NSPopover, place: NSRect, view: &NSView) {
         NSRectEdge::MinY
     };
     popover.showRelativeToRect_ofView_preferredEdge(place, view, edge);
-}
-
-/// Opens `popover` under the end of something long.
-pub fn open_under_end(popover: &NSPopover, view: &NSView) {
-    let mut end = view.bounds();
-    end.origin.x += end.size.width - BUTTON.width;
-    end.size.width = BUTTON.width;
-    let edge = NSRectEdge::MaxY;
-    popover.showRelativeToRect_ofView_preferredEdge(end, view, edge);
 }

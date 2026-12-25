@@ -1,4 +1,5 @@
-//! What this run downloads. `Downloads` is the only owner of the list, and answers to WebKit.
+//! What this run downloads, and what the ones before finished. `Downloads` is the only owner of the list, and answers to
+//! WebKit.
 //!
 //! A file grows next to its final place, with another name, and gets its own when all of it is there. While it is
 //! stopped it waits in the temporary folder, so that the folder of the person only has files that are complete or
@@ -6,6 +7,8 @@
 
 pub mod downloading;
 pub mod list;
+pub mod page;
+pub mod row;
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::ffi::{CString, c_char, c_int, c_void};
@@ -23,7 +26,9 @@ use objc2_foundation::*;
 use objc2_web_kit::*;
 
 use bruma_core::address::without_password;
+use bruma_core::downloads::{self as kept, Finished};
 use bruma_core::file_name::{self, UNFINISHED};
+use bruma_core::history::{address_to_keep, now};
 use bruma_core::lasting::{Lasting, Privacy};
 
 use crate::browser::Browser;
@@ -31,6 +36,8 @@ use crate::browser::Browser;
 const NOT_THERE: &str = "no such download";
 const NOT_ASKED_FOR: &str = "La página la empezó sin que hicieras nada";
 const CANNOT_SAVE: &str = "No se pudo guardar el archivo";
+/// How long the button of the bar stays after the last one ends.
+pub const STAYS: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Clone)]
 pub struct Download {
@@ -46,6 +53,10 @@ pub struct Download {
     pub path: Option<PathBuf>,
     /// The bytes, in any state.
     progress: Retained<NSProgress>,
+    /// When it started, in milliseconds since 1970.
+    pub at: i64,
+    /// Whether another run finished it.
+    is_earlier: bool,
     pub state: State,
 }
 
@@ -99,9 +110,27 @@ pub enum Leaving {
     Yes,
 }
 
+/// The list of the other runs, which nobody needs before the page opens or a download ends.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Earlier {
+    Unread,
+    Read,
+    /// There is nowhere to keep one, or the file cannot be read and nobody may replace it.
+    Nowhere,
+}
+
 pub struct Ivars {
     /// Without one nothing is downloaded.
     folder: Option<PathBuf>,
+    /// Where the list is kept for the next run.
+    profile: Option<PathBuf>,
+    earlier: Cell<Earlier>,
+    /// `STAYS`, but in a test.
+    stays: Duration,
+    /// Runs after the last one ends. While it does the button is in the bar.
+    clock: RefCell<Option<Retained<NSTimer>>>,
+    /// Whether one failed and nobody has seen the list since.
+    has_failed: Cell<bool>,
     browser: OnceCell<Retained<Browser>>,
     /// The last one is the newest.
     list: RefCell<Vec<Download>>,
@@ -155,9 +184,20 @@ define_class!(
 );
 
 impl Downloads {
-    pub fn new(folder: Option<PathBuf>, mtm: MainThreadMarker) -> Retained<Self> {
+    /// `profile` is the folder for what the next run needs.
+    pub fn new(
+        folder: Option<PathBuf>,
+        profile: Option<PathBuf>,
+        stays: Duration,
+        mtm: MainThreadMarker,
+    ) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(Ivars {
             folder,
+            profile,
+            earlier: Cell::new(Earlier::Unread),
+            stays,
+            clock: RefCell::default(),
+            has_failed: Cell::default(),
             browser: OnceCell::new(),
             list: RefCell::default(),
             next: Cell::new(1),
@@ -180,11 +220,92 @@ impl Downloads {
         self.ivars().folder.is_some()
     }
 
-    /// The newest is the first.
+    /// The ones of this run. The newest is the first.
     pub fn all(&self) -> Vec<Download> {
         let list = self.ivars().list.borrow();
-        let seen = |one: &&Download| !matches!(one.state, State::Asking(..));
+        let seen = |one: &&Download| !one.is_earlier && !matches!(one.state, State::Asking(..));
         list.iter().rev().filter(seen).cloned().collect()
+    }
+
+    /// Those, and after them what the other runs finished.
+    pub fn with_earlier(&self) -> Vec<Download> {
+        self.read_earlier();
+        let mut all = self.all();
+        let list = self.ivars().list.borrow();
+        all.extend(list.iter().rev().filter(|one| one.is_earlier).cloned());
+        all
+    }
+
+    fn read_earlier(&self) {
+        let iv = self.ivars();
+        if iv.earlier.get() != Earlier::Unread {
+            return;
+        }
+        let read = iv.profile.as_deref().map(kept::read);
+        let Some(Ok(files)) = read else {
+            return iv.earlier.set(Earlier::Nowhere);
+        };
+        iv.earlier.set(Earlier::Read);
+        let files = files.into_iter().rev();
+        let mut list: Vec<_> = files
+            .map(|file| Download::earlier(self.next_id(), file))
+            .collect();
+        list.append(&mut iv.list.borrow_mut());
+        *iv.list.borrow_mut() = list;
+    }
+
+    /// Leaves the list of the finished ones for the next run.
+    fn keep(&self) {
+        let iv = self.ivars();
+        self.read_earlier();
+        if let Some(profile) = iv
+            .profile
+            .as_deref()
+            .filter(|_| iv.earlier.get() == Earlier::Read)
+        {
+            let list = iv.list.borrow();
+            let files: Vec<_> = list.iter().rev().filter_map(Download::to_keep).collect();
+            // When it fails the list lasts for this run.
+            let _ = kept::write(profile, &files);
+        }
+    }
+
+    /// Whether the bar has the button: with something on its way, for a while after it, and until somebody sees a failure.
+    pub fn are_recent(&self) -> bool {
+        let is_busy = || self.all().iter().any(|one| !one.is_over());
+        self.ivars().clock.borrow().is_some() || self.has_failed() || is_busy()
+    }
+
+    pub fn has_failed(&self) -> bool {
+        self.ivars().has_failed.get()
+    }
+
+    /// Somebody has the list in front. Returns whether the button said that one failed.
+    pub fn were_seen(&self) -> bool {
+        self.ivars().has_failed.take()
+    }
+
+    /// Starts to count when none is left on its way, and only then.
+    fn count_down(&self) {
+        let iv = self.ivars();
+        if let Some(last) = iv.clock.take() {
+            last.invalidate();
+        }
+        let all = self.all();
+        if all.is_empty() || all.iter().any(|one| !one.is_over()) {
+            return;
+        }
+        let this = self.retain();
+        let end = RcBlock::new(move |_| {
+            this.ivars().clock.take();
+            this.changed();
+        });
+        let time = iv.stays.as_secs_f64();
+        // SAFETY: the main thread schedules the timer and runs it.
+        let clock =
+            unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(time, false, &end) };
+        clock.setTolerance(time / 20.0);
+        iv.clock.replace(Some(clock));
     }
 
     pub fn running(&self) -> usize {
@@ -225,6 +346,8 @@ impl Downloads {
             change(one);
             old
         };
+        // The next one that ends counts again.
+        self.count_down();
         self.changed();
     }
 
@@ -275,6 +398,8 @@ impl Downloads {
             privacy,
             path: None,
             progress: download.progress(),
+            at: now(),
+            is_earlier: false,
             state,
         });
         // SAFETY: the browser keeps `Downloads` as long as the app lives.
@@ -339,11 +464,14 @@ impl Downloads {
     fn finish(&self, one: &Download) {
         let path = one.path.clone().ok_or(CANNOT_SAVE.to_string());
         match path.and_then(|path| self.give_name(one, path)) {
-            Ok(path) => self.change(one.id, |one| {
-                one.name = name_of(&path);
-                one.path = Some(path);
-                one.state = State::Done;
-            }),
+            Ok(path) => {
+                self.change(one.id, |one| {
+                    one.name = name_of(&path);
+                    one.path = Some(path);
+                    one.state = State::Done;
+                });
+                self.keep();
+            }
             Err(reason) => self.stop(one.id, Reason::Failed(reason), None),
         }
     }
@@ -383,6 +511,9 @@ impl Downloads {
                 resume = None;
                 let _ = fs::remove_file(file);
             }
+        }
+        if reason != Reason::Cancelled {
+            self.ivars().has_failed.set(true);
         }
         self.change(id, |one| one.state = State::Stopped(reason, resume));
     }
@@ -445,18 +576,41 @@ impl Downloads {
 
     /// For when there are no private tabs any more. The ones that run go on, and leave when they end.
     pub fn forget_private(&self) {
-        let is_over = |one: &Download| matches!(one.state, State::Done | State::Stopped(..));
-        let out = self.remove(|one| one.privacy == Privacy::Private && is_over(one));
+        let out = self.remove(|one| one.privacy == Privacy::Private && one.is_over());
         if !out.is_empty() {
             discard(&out);
-            self.changed();
+            self.shrunk();
         }
     }
 
-    /// Forgets the ones that do not run. Their files stay.
+    /// Forgets the ones that do not run, of the other runs too. Their files stay.
     pub fn clear(&self) {
-        let out = self.remove(|one| matches!(one.state, State::Done | State::Stopped(..)));
-        discard(&out);
+        self.read_earlier();
+        discard(&self.remove(Download::is_over));
+        self.forgotten();
+    }
+
+    /// The same for one.
+    pub fn forget(&self, id: usize) -> Result<(), &'static str> {
+        if !self.find(id)?.is_over() {
+            return Err("it is not over");
+        }
+        discard(&self.remove(|one| one.id == id));
+        self.forgotten();
+        Ok(())
+    }
+
+    fn forgotten(&self) {
+        self.keep();
+        self.shrunk();
+    }
+
+    fn shrunk(&self) {
+        // Without any there is nothing to wait for.
+        if self.all().is_empty() {
+            self.count_down();
+            self.were_seen();
+        }
         self.changed();
     }
 
@@ -527,6 +681,8 @@ impl Downloads {
             privacy,
             path: None,
             progress,
+            at: now(),
+            is_earlier: false,
             state: State::Changing,
         };
         self.add(one.clone());
@@ -551,6 +707,52 @@ impl Downloads {
 }
 
 impl Download {
+    /// One that another run finished.
+    fn earlier(id: usize, file: Finished) -> Self {
+        let size = file.size.try_into().unwrap_or(i64::MAX);
+        let progress = NSProgress::discreteProgressWithTotalUnitCount(size);
+        progress.setCompletedUnitCount(size);
+        let from = file.from.as_deref().map(NSString::from_str);
+        Self {
+            id,
+            name: name_of(&file.path),
+            request: None,
+            page: from.and_then(|from| NSURL::URLWithString(&from)),
+            privacy: Privacy::Normal,
+            path: Some(file.path),
+            progress,
+            at: file.at,
+            is_earlier: true,
+            state: State::Done,
+        }
+    }
+
+    /// `None` for one that has no file, and for the ones of a private tab.
+    fn to_keep(&self) -> Option<Lasting<Finished>> {
+        let path = self
+            .path
+            .clone()
+            .filter(|_| matches!(self.state, State::Done))?;
+        let from = self.url().or_else(|| self.page.clone());
+        let from = from.and_then(|url| address_to_keep(&url.absoluteString()?.to_string()));
+        self.privacy.lasting(Finished {
+            path,
+            from,
+            size: self.received(),
+            at: self.at,
+        })
+    }
+
+    /// Whether nothing more happens to it on its own.
+    pub fn is_over(&self) -> bool {
+        matches!(self.state, State::Done | State::Stopped(..))
+    }
+
+    /// Whether the file is where it was saved.
+    pub fn is_there(&self) -> bool {
+        self.path.as_deref().is_some_and(is_there)
+    }
+
     pub fn is_running(&self) -> bool {
         matches!(self.state, State::Running(..))
     }

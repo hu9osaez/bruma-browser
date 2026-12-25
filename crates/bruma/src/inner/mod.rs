@@ -15,6 +15,7 @@ use bruma_core::address::inner::Inner;
 use bruma_core::tabs::Placement;
 
 use crate::browser::Browser;
+use crate::downloads::page::DownloadsPage;
 use crate::history::page::HistoryPage;
 use crate::page::tab::{Asleep, Awake, Page, State, Tab};
 
@@ -97,7 +98,8 @@ impl Awake {
 fn draw(inner: Inner, browser: &Browser) -> Rc<dyn InnerPage> {
     match inner {
         Inner::History => Rc::new(HistoryPage::new(browser)),
-        Inner::NewTab | Inner::Welcome | Inner::Downloads | Inner::Extensions => {
+        Inner::Downloads => Rc::new(DownloadsPage::new(browser)),
+        Inner::NewTab | Inner::Welcome | Inner::Extensions => {
             Rc::new(plain::Plain::new(inner, browser.mtm()))
         }
     }

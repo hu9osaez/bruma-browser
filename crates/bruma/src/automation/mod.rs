@@ -31,7 +31,7 @@ use serde_json::{Value, json};
 
 use crate::browser::Browser;
 use crate::browser::command::{Act, Command, Key, Request};
-use crate::downloads::list::describe;
+use crate::downloads::row::describe;
 use crate::downloads::{self, Download, Reason};
 use crate::extensions;
 use crate::page::find::Finder;
@@ -45,6 +45,8 @@ pub struct Config {
     pub blocking: Option<Source>,
     /// How long an unused tab stays awake, whatever the settings say.
     pub idle: Option<Duration>,
+    /// How long the button of the downloads stays after the last one ends.
+    pub stays: Option<Duration>,
     /// Folder of the installed extensions. Without one there are none.
     pub extensions: Option<PathBuf>,
     /// Folder for what the run keeps for the next one. Without one it keeps nothing.
@@ -85,6 +87,10 @@ impl Config {
             },
             idle: match config.get("memory") {
                 Some(memory) => Some(Duration::from_millis(memory["idle_ms"].as_u64()?)),
+                None => None,
+            },
+            stays: match config.get("downloads") {
+                Some(downloads) => Some(Duration::from_millis(downloads["stays_ms"].as_u64()?)),
                 None => None,
             },
             extensions: match config.get("extensions") {
@@ -575,6 +581,7 @@ fn state(browser: &Browser) -> Value {
         "extensions": extensions,
         "notices": browser.shown_notices(),
         "downloads": downloads,
+        "downloadButton": browser.download_list().shown(),
         "dialog": dialog,
         "fullScreen": browser.window().styleMask().contains(NSWindowStyleMask::FullScreen),
         "switcher": switcher(browser),

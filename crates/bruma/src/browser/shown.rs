@@ -40,11 +40,6 @@ impl Browser {
         views
     }
 
-    /// What is at the end of the row with the address.
-    pub fn last_in_bar(&self) -> Retained<NSView> {
-        self.bar_views().pop().expect("the row is not empty")
-    }
-
     pub fn place_buttons(&self) {
         self.ivars().bar.show(&self.bar_views());
     }
