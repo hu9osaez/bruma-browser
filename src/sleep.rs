@@ -275,6 +275,8 @@ impl Browser {
             Some(Stays::Loading)
         } else if !awake.document.as_ref().is_some_and(|d| d.can_return) {
             Some(Stays::CannotReturn)
+        } else if awake.left.has_text() {
+            Some(Stays::Unsent)
         } else {
             busy(page)
         }

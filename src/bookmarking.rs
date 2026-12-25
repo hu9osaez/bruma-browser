@@ -144,7 +144,7 @@ impl Browser {
 
     /// How a bookmark writes the address of the page in front.
     fn address_in_front(&self) -> Option<String> {
-        let url = unsafe { self.page().URL() }?;
+        let url = self.url_of(&self.page())?;
         address_to_keep(&url.absoluteString()?.to_string())
     }
 

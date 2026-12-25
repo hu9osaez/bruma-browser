@@ -1,0 +1,46 @@
+// The address always belongs to the page on the screen. Needs bench/setup.sh and bundle.sh. Run: node --test 'tests/*.test.mjs'
+import { test, before, after } from 'node:test'; import assert from 'node:assert/strict';
+import { launch, sleep, until } from '../bench/app.mjs'; import { listen } from '../bench/server.mjs';
+
+let server, silent, waiting = 0;
+before(async () => {
+  server = await listen((q, s) => q.url === '/none' ? s.writeHead(204).end() : s.writeHead(200, { 'content-type': 'text/html' }).end(`<title>${q.url}</title>page`));
+  silent = await listen(() => { waiting++; });
+});
+after(() => { server.close(); silent.close(); });
+const evil = p => `http://evil.localhost:${server.port}${p}`, bank = () => `http://bank.localhost:${silent.port}/`;
+const address = async app => (await app.state()).address;
+const reaches = (app, wanted) => until(wanted, async () => await address(app) === wanted).catch(async () => assert.equal(await address(app), wanted));
+
+test('Address', { concurrency: 4 }, async t => {
+  const check = (name, first, body) => t.test(name, async () => { const app = await launch({}, evil(first)); try { await app.loaded(evil(first)); await body(app); } finally { await app.kill(); } });
+  await Promise.all([
+    check('a page does not get the address of a site that it only asks for', '/a', async app => {
+      const before = waiting; await app.js(`location = ${JSON.stringify(bank())}; 0`); await until('request', () => waiting > before); await sleep(500);
+      const { address, tabs: [tab] } = await app.state(); assert.deepEqual([address, tab.url, tab.title], [evil('/a'), evil('/a'), '/a']);
+    }),
+    check('nor does one that writes in the window that it opened', '/a', async app => {
+      await app.send('do toggle-rule opens-windows'); await app.loaded(evil('/a')); const before = waiting;
+      await app.js(`w = open(${JSON.stringify(bank())}); setTimeout(() => { try { w.document.write('Tu clave:') } catch {} }, 300); 0`);
+      await until('request', () => waiting > before); await until('its tab', async () => (await app.state()).tabs.length === 2); await sleep(800); assert.doesNotMatch(await address(app), /bank/);
+    }),
+    check('where the person goes shows at once, and what is on the screen comes back when it stops', '/a', async app => {
+      await app.send(`do go ${bank()}`); assert.equal(await address(app), bank());
+      await app.send('do stop'); await reaches(app, evil('/a'));
+      const before = waiting; await app.send(`do go ${bank()}`); await until('request', () => waiting > before); await app.send('do stop'); await reaches(app, evil('/a'));
+      await app.send(`do go ${evil('/none')}`); await reaches(app, evil('/a'));
+    }),
+    check('going back shows at once where it goes', '/a', async app => {
+      await app.send(`do go ${evil('/b')}`); await app.loaded(evil('/b')); await app.send('do back'); await reaches(app, evil('/a')); await app.loaded(evil('/a'));
+      await app.send('do forward'); await reaches(app, evil('/b')); await app.loaded(evil('/b')); await app.js('history.pushState(0, "", "/inside"); 0'); await reaches(app, evil('/inside'));
+    }),
+    check('a user name does not pass for the server', '/a', async app => {
+      await app.send(`do go http://www.paypal.com-signin@evil.localhost:${server.port}/user`); await until('page', async () => (await app.state()).tabs[0].title === '/user'); assert.equal(await address(app), evil('/user'));
+    }),
+    check('a long name shows its end, which is who the server is', '/a', async app => {
+      const host = `${['www.paypal.com', ...Array(20).fill('signin-secure')].join('.').slice(0, 230).replace(/\.$/, '')}.evil.localhost:${server.port}`;
+      await app.send(`do go http://${host}/long`); await until('page', async () => (await app.state()).tabs[0].title === '/long');
+      const shown = await address(app); assert.doesNotMatch(shown, /paypal/); assert.match(shown, new RegExp(`evil\\.localhost:${server.port}`));
+    }),
+  ]);
+});

@@ -88,6 +88,14 @@ test('Extensions', { concurrency: 3 }, async t => {
       const e = await install(app, zip('1.0')); assert.deepEqual([e.name, e.version, e.on], ['Control', '1.0', true]);
       await visit(app, 'b.test'); assert.equal(await mark(app), '1.0');
     }),
+    check('a file that takes the place of another extension says so, with what it inherits', async app => {
+      const key = Buffer.from('the same people, or so it says').toString('base64');
+      const first = make('Banco', ['tabs'], '', { key }); await install(app, first); const { id } = await only(app);
+      await app.send(`do install-extension ${make('Juego', [], '', { key })}`); const asked = await dialog(app);
+      assert.match(asked.title, /Reemplazar «Banco» por «Juego»/); assert.match(asked.detail, /pestañas/i); assert.match(asked.detail, /sus datos y sus permisos/); assert.deepEqual(asked.buttons, ['Reemplazar', 'Cancelar']);
+      await app.send('answer Cancelar'); await until('no question', async () => !(await app.state()).dialog); assert.deepEqual([(await only(app)).name, (await only(app)).id], ['Banco', id]);
+      await app.send(`do install-extension ${first}`); assert.match((await dialog(app)).title, /Actualizar «Banco»/); await app.send('answer Cancelar');
+    }),
     check('the question stays when a tab opens behind it', async app => {
       await app.send(`do install-extension ${zip('1.0')}`); await dialog(app); await app.send('do new-tab http://b.test/'); await app.loaded('http://b.test/');
       assert.match((await dialog(app)).title, /Control/); await app.send('answer Instalar'); await until('installed', async () => (await app.state()).extensions.length === 1);

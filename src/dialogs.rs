@@ -11,6 +11,7 @@ use objc2_web_kit::{WKFrameInfo, WKOpenPanelParameters, WKWebView};
 use crate::browser::Browser;
 use crate::command::Command;
 use crate::held::wait_until_seen;
+use crate::tab::url_on_screen;
 
 pub struct Question<'a> {
     pub title: String,
@@ -290,7 +291,7 @@ pub fn site(frame: &WKFrameInfo) -> String {
         if unsafe { frame.isMainFrame() } {
             return "esta página".into();
         }
-        let url = unsafe { frame.webView() }.and_then(|page| unsafe { page.URL() });
+        let url = unsafe { frame.webView() }.and_then(|page| url_on_screen(&page));
         let around = url.and_then(|url| {
             let port = url.port().map_or(0, |port| port.integerValue());
             name(&url.host()?.to_string(), port)

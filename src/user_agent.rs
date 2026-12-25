@@ -38,7 +38,13 @@ impl Browser {
 
     /// The page that is there now, the new one or the one that stayed, may not have the last value.
     pub fn navigation_ended(&self, page: &WKWebView) {
-        self.awake(page, |awake| awake.started = false);
+        let was_going = self.awake(page, |awake| {
+            awake.started = false;
+            awake.going.take().is_some()
+        });
+        if was_going == Some(true) {
+            self.sync();
+        }
         let url = unsafe { page.URL() };
         // A pop-up that its opener fills in keeps what it got from it.
         if self.awake(page, |awake| awake.was_chrome) == Some(true)
@@ -74,7 +80,9 @@ impl Browser {
             awake.form_on_its_way = false;
             awake.restarts += 1;
         });
-        unsafe { page.loadRequest(&again) };
+        let going = unsafe { page.loadRequest(&again) };
+        // It still goes where the person said.
+        self.awake(page, |awake| awake.going = awake.going.take().and(going));
         true
     }
 

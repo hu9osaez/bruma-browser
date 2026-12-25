@@ -74,9 +74,10 @@ El artículo se muestra sin JavaScript y sin nada que la página pueda ejecutar.
 
 ## Páginas que molestan
 
+- **La dirección es la de lo que ves.** Si una página pide ir a otro sitio, la dirección no cambia hasta que ese sitio responde. Un usuario escrito antes del servidor no se muestra, y de un nombre muy largo ves el final, que dice de quién es.
 - **Ventanas emergentes:** una página puede abrir una por cada clic tuyo. Las demás quedan en un aviso junto a la dirección, desde donde puedes abrirlas o permitirlas en ese sitio.
 - **Preguntas de una página que no estás viendo:** esperan hasta que vuelves a ella, y su pestaña muestra un punto naranja. Desde la segunda pregunta puedes elegir «No mostrar más».
-- **Certificados propios**, como el de un router: la página de error ofrece «Entrar de todos modos». Vale solo para ese servidor y hasta que cierras Bruma, y la dirección dice «No es segura».
+- **Certificados propios**, como el de un router: la página de error ofrece «Entrar de todos modos». Vale solo para ese servidor y hasta que cierras Bruma, y la dirección dice «No es segura». Lo que aceptas en una pestaña privada termina con las privadas. Un sitio que exige un certificado bueno, como un banco, no ofrece ese botón.
 
 ## Pestañas y grupos
 
@@ -98,7 +99,7 @@ La conversión de las listas ocurre en un proceso aparte (`bruma --update-lists`
 
 Solo la pestaña que estás viendo queda siempre despierta. Las demás se duermen tras 5 minutos sin uso: su página y su proceso desaparecen, y vuelven al mostrarla. Con 15 pestañas sin uso, 14 duermen. En Configuración puedes elegir otro tiempo. Si el sistema se queda sin memoria, se duermen todas las que pueden sin esperar.
 
-No se duerme una pestaña con texto escrito sin enviar, con sonido, cámara o micrófono, en pantalla completa, con el inspector abierto, cargando, o que muestra la respuesta a un formulario enviado. Tampoco una ventana que abrió otra página mientras las dos puedan hablarse, porque así funcionan muchos inicios de sesión. Bruma tampoco reenvía un formulario sin preguntarte.
+No se duerme una pestaña con texto escrito sin enviar, tampoco si quedó en una de las dos páginas anteriores, con sonido, cámara o micrófono, en pantalla completa, con el inspector abierto, cargando, o que muestra la respuesta a un formulario enviado. Tampoco una ventana que abrió otra página mientras las dos puedan hablarse, porque así funcionan muchos inicios de sesión. Bruma tampoco reenvía un formulario sin preguntarte.
 
 **Las páginas anteriores de una pestaña también salen de la memoria**, con el mismo tiempo. Sin eso WebKit conserva las dos últimas con sus procesos. Al volver atrás, la página se carga de nuevo en el lugar donde ibas. Se conservan las que tienen texto escrito o responden a un formulario.
 

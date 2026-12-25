@@ -4,14 +4,17 @@
 use std::cell::RefCell;
 use std::ffi::c_void;
 use std::ptr::NonNull;
+use std::rc::Rc;
 
+use block2::RcBlock;
 use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2_foundation::*;
-use objc2_web_kit::{WKFrameInfo, WKNavigationAction, WKNavigationResponse, WKWebView};
+use objc2_web_kit::{WKFrameInfo, WKNavigationAction, WKWebView, WKWebsiteDataRecord};
 
 use crate::browser::Browser;
+use crate::lasting::Privacy;
 
 /// Where the button of the error page goes. Only that page can use it.
 pub const ENTER: &str = "bruma-certificate";
@@ -25,44 +28,34 @@ unsafe extern "C" {
 /// A server and the certificate that it showed.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Refused {
-    host: String,
+    pub host: String,
     port: isize,
     certificate: Vec<u8>,
 }
 
+/// The ones that the person let in, in which kind of tabs.
 #[derive(Default)]
-pub struct Certificates {
-    /// The ones that the person let in.
-    entered: RefCell<Vec<Refused>>,
-    strict: RefCell<Strict>,
-}
+pub struct Certificates(RefCell<Vec<(Privacy, Refused)>>);
 
-/// The sites that said in this run that nobody may enter them without a good certificate (HSTS), and whether that is also
-/// for their subdomains. WebKit knows the ones of other runs, but it does not tell.
-#[derive(Default)]
-struct Strict(Vec<(String, bool)>);
-
-impl Strict {
-    /// `rule` is the header `Strict-Transport-Security`.
-    fn learn(&mut self, host: &str, rule: &str) {
-        self.0.retain(|(own, _)| own != host);
-        let rule = rule.to_ascii_lowercase();
-        let parts = || rule.split(';').map(str::trim);
-        let age = parts().find_map(|part| part.strip_prefix("max-age="));
-        let age: Option<u64> = age.and_then(|age| age.trim_matches('"').parse().ok());
-        if age.is_some_and(|age| age > 0) {
-            let with_subdomains = parts().any(|part| part == "includesubdomains");
-            self.0.push((host.into(), with_subdomains));
-        }
+impl Certificates {
+    fn has(&self, privacy: Privacy, is: impl Fn(&Refused) -> bool) -> bool {
+        let entered = self.0.borrow();
+        entered.iter().any(|(own, one)| *own == privacy && is(one))
     }
 
-    fn covers(&self, host: &str) -> bool {
-        self.0.iter().any(|(own, with_subdomains)| {
-            let rest = host.strip_suffix(own.as_str());
-            rest.is_some_and(|rest| rest.is_empty() || *with_subdomains && rest.ends_with('.'))
-        })
+    pub fn forget_private(&self) {
+        self.0
+            .borrow_mut()
+            .retain(|(own, _)| *own == Privacy::Normal);
     }
 }
+
+/// What WebKit keeps of the sites that said that nobody may enter them without a good certificate (HSTS). It writes only the
+/// end of their names, without `www`.
+const STRICT: &str = "_WKWebsiteDataTypeHSTSCache";
+/// What fails when the system goes for an address with `http` to a proxy that is not there, or does not let the app go. With a
+/// site that it knows as strict it changes the address to `https` before any of that, and another thing fails.
+const STAYED_HTTP: [isize; 2] = [306, NSURLErrorAppTransportSecurityRequiresSecureConnection];
 
 impl Browser {
     /// The credential for a server that the person let in, when `page` is one of its own.
@@ -71,7 +64,7 @@ impl Browser {
         page: &WKWebView,
         space: &NSURLProtectionSpace,
     ) -> Option<Retained<NSURLCredential>> {
-        if self.certificates().entered.borrow().is_empty() {
+        if self.certificates().0.borrow().is_empty() {
             return None;
         }
         // SAFETY: a constant of the system.
@@ -89,7 +82,8 @@ impl Browser {
             certificate: certificate(trust)?,
         };
         let is_own = (shown.host.as_str(), shown.port) == (host.as_str(), port);
-        if !is_own || !self.certificates().entered.borrow().contains(&shown) {
+        let privacy = self.privacy_of(page);
+        if !is_own || !self.certificates().has(privacy, |one| *one == shown) {
             return None;
         }
         // SAFETY: the method takes the trust and returns a credential.
@@ -102,9 +96,6 @@ impl Browser {
             && (NSURLErrorServerCertificateNotYetValid..=NSURLErrorServerCertificateHasBadDate)
                 .contains(&error.code());
         let (host, port) = server(url).filter(|_| is_about_it)?;
-        if self.certificates().strict.borrow().covers(&host) {
-            return None;
-        }
         // SAFETY: a constant of the system.
         let key = unsafe { NSURLErrorFailingURLPeerTrustErrorKey };
         let trust = error.userInfo().objectForKey(key)?;
@@ -127,45 +118,87 @@ impl Browser {
             awake.refused.take_if(|_| is_own && is_error)
         });
         if let Some(refused) = refused.flatten()
-            && let Some(url) = unsafe { page.URL() }
+            && let Some(url) = self.url_of(page)
         {
-            self.certificates().entered.borrow_mut().push(*refused);
+            let entered = (self.privacy_of(page), *refused);
+            self.certificates().0.borrow_mut().push(entered);
             unsafe { page.loadRequest(&NSURLRequest::requestWithURL(&url)) };
         }
     }
 
     /// Whether what `page` shows comes from a server that the person let in.
     pub fn is_unsafe(&self, page: &WKWebView) -> bool {
-        let entered = self.certificates().entered.borrow();
-        if entered.is_empty() {
+        if self.certificates().0.borrow().is_empty() {
             return false;
         }
-        let url = unsafe { page.URL() };
+        let url = self.url_of(page);
         let server = url.and_then(|url| server(&url));
         server.is_some_and(|(host, port)| {
-            let mut entered = entered.iter();
-            entered.any(|one| (one.host.as_str(), one.port) == (host.as_str(), port))
+            let is_it = |one: &Refused| (one.host.as_str(), one.port) == (host.as_str(), port);
+            self.certificates().has(self.privacy_of(page), is_it)
         })
     }
 
-    pub fn learn_strict(&self, response: &WKNavigationResponse) {
-        let response = unsafe { response.response() };
-        let Some(http) = response.downcast_ref::<NSHTTPURLResponse>() else {
-            return;
-        };
-        let Some(rule) = http.valueForHTTPHeaderField(ns_string!("Strict-Transport-Security"))
-        else {
-            return;
-        };
-        let Some((host, _)) = response.URL().and_then(|url| server(&url)) else {
-            return;
-        };
-        // A router can say it too, and its certificate does not get better with that.
-        let entered = self.certificates().entered.borrow();
-        if !entered.iter().any(|one| one.host == host) {
-            let mut strict = self.certificates().strict.borrow_mut();
-            strict.learn(&host, &rule.to_string());
+    /// Whether `host` let nobody in without a good certificate, in this run or before, or macOS says so. Nothing goes out to
+    /// the network for this.
+    pub fn is_strict(&self, page: &WKWebView, host: String, answer: impl Fn(bool) + 'static) {
+        let types = NSSet::setWithObject(&*NSString::from_str(STRICT));
+        let answer = Rc::new(answer);
+        let known = RcBlock::new(move |records: NonNull<NSArray<WKWebsiteDataRecord>>| {
+            // SAFETY: WebKit passes a valid array.
+            let mut records = unsafe { records.as_ref() }.iter();
+            let is_known = records.any(|site| {
+                let name = unsafe { site.displayName() }.to_string();
+                let rest = host.strip_suffix(&name);
+                rest.is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
+            });
+            if is_known {
+                answer(true);
+            } else {
+                system_is_strict(&host, answer.clone());
+            }
+        });
+        unsafe {
+            let store = page.configuration().websiteDataStore();
+            store.fetchDataRecordsOfTypes_completionHandler(&types, &known);
         }
+    }
+}
+
+fn system_is_strict(host: &str, answer: Rc<dyn Fn(bool)>) {
+    let Some(url) = NSURL::URLWithString(&NSString::from_str(&format!("http://{host}/"))) else {
+        return answer(true);
+    };
+    let (on, port) = (NSNumber::new_i32(1), NSNumber::new_i32(9));
+    let own = NSString::from_str("127.0.0.1");
+    let nowhere = NSMutableDictionary::<NSString, AnyObject>::new();
+    for scheme in ["HTTP", "HTTPS"] {
+        let name = |part| NSString::from_str(&format!("{scheme}{part}"));
+        nowhere.insert(&*name("Enable"), &on);
+        nowhere.insert(&*name("Proxy"), &own);
+        nowhere.insert(&*name("Port"), &port);
+    }
+    let failed = RcBlock::new(
+        move |_: *mut NSData, _: *mut NSURLResponse, error: *mut NSError| {
+            // SAFETY: the system passes a valid object or null.
+            let error = unsafe { error.as_ref() };
+            answer(error.is_none_or(|error| !STAYED_HTTP.contains(&error.code())));
+        },
+    );
+    // SAFETY: the types of what goes in the dictionary. The block runs in the main queue, where it was made.
+    unsafe {
+        let configuration = NSURLSessionConfiguration::ephemeralSessionConfiguration();
+        configuration.setConnectionProxyDictionary(Some(nowhere.cast_unchecked()));
+        let queue = NSOperationQueue::mainQueue();
+        let session = NSURLSession::sessionWithConfiguration_delegate_delegateQueue(
+            &configuration,
+            None,
+            Some(&queue),
+        );
+        session
+            .dataTaskWithURL_completionHandler(&url, &failed)
+            .resume();
+        session.finishTasksAndInvalidate();
     }
 }
 
@@ -191,26 +224,6 @@ fn certificate(trust: NonNull<c_void>) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_site_that_says_so_is_strict_until_it_says_no() {
-        let mut strict = Strict::default();
-        strict.learn("bank.test", "max-age=31536000; includeSubDomains; preload");
-        strict.learn("shop.test", "max-age=\"60\"");
-        strict.learn("odd.test", "includeSubDomains");
-        for (host, is_strict) in [
-            ("bank.test", true),
-            ("www.bank.test", true),
-            ("notbank.test", false),
-            ("shop.test", true),
-            ("www.shop.test", false),
-            ("odd.test", false),
-        ] {
-            assert_eq!(strict.covers(host), is_strict, "{host}");
-        }
-        strict.learn("bank.test", "max-age=0");
-        assert!(!strict.covers("bank.test"));
-    }
 
     #[test]
     fn a_server_is_a_host_and_a_port_with_https() {

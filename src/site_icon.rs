@@ -111,8 +111,7 @@ impl Browser {
     pub fn icon_found(&self, page: &WKWebView, icon: &AnyObject, taker: &Taker) {
         // SAFETY: `_WKLinkIconParameters` has it.
         let kind: isize = unsafe { msg_send![icon, iconType] };
-        let Some(site) =
-            blocker::site(unsafe { page.URL() }.as_deref()).filter(|_| kind == FAVICON)
+        let Some(site) = blocker::site(self.url_of(page).as_deref()).filter(|_| kind == FAVICON)
         else {
             return taker.call((ptr::null_mut(),));
         };
@@ -135,7 +134,7 @@ impl Browser {
                 return;
             };
             // Somebody may have gone to another site since.
-            if blocker::site(unsafe { own.URL() }.as_deref()).as_ref() == Some(&site) {
+            if blocker::site(this.url_of(&own).as_deref()).as_ref() == Some(&site) {
                 this.take_icon(&own, site.clone(), picture);
             }
         });

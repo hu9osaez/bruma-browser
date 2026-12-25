@@ -240,17 +240,19 @@ impl Browser {
         let Some(page) = self.front_page().filter(|_| window.is_some()) else {
             return;
         };
-        if page.window() != window {
+        // Over a page there can be its article.
+        let view = self.view_of(&page);
+        if view.window() != window {
             return;
         }
         let is_key = event.r#type() == NSEventType::KeyDown;
         let is_in_page = if is_key {
             let focus = window.and_then(|window| window.firstResponder());
             let focus = focus.and_then(|focus| focus.downcast::<NSView>().ok());
-            !event.isARepeat() && focus.is_some_and(|focus| focus.isDescendantOf(&page))
+            !event.isARepeat() && focus.is_some_and(|focus| focus.isDescendantOf(&view))
         } else {
-            let point = page.convertPoint_fromView(event.locationInWindow(), None);
-            page.mouse_inRect(point, page.bounds())
+            let point = view.convertPoint_fromView(event.locationInWindow(), None);
+            view.mouse_inRect(point, view.bounds())
         };
         if [NSEventType::LeftMouseUp, NSEventType::OtherMouseUp].contains(&event.r#type()) {
             self.awake(&page, |awake| awake.gesture.release(Instant::now()));
@@ -294,7 +296,7 @@ impl Browser {
     /// The file that the tab shows. The answer to a form has no address, so it comes from the page itself.
     pub fn save_page(&self) -> Result<(), &'static str> {
         let page = self.page();
-        let url = unsafe { page.URL() }.filter(|_| self.can_save_page());
+        let url = self.url_of(&page).filter(|_| self.can_save_page());
         let url = url.ok_or("nothing to save")?;
         let has_address = self.awake(&page, |awake| {
             awake.document.as_ref().is_some_and(|d| d.can_return)

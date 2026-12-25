@@ -54,6 +54,9 @@ test('Bruma', { concurrency: 4 }, async t => {
       await until('new title', async () => (await active(app)).title === 'two');
       assert.equal((await app.state()).address, at('/pushed'));
     }),
+    check('a page that closes the only tab leaves an empty one', '/a', async app => {
+      await app.js('window.close(); 0'); await until('empty', async () => (await app.state()).tabs[0].url !== at('/a')); const { tabs } = await app.state(); assert.equal(tabs.length, 1); await app.send(`do go ${at('/b')}`); await app.loaded(at('/b'));
+    }),
     check('a link to a new window opens a tab that knows its opener and can close itself', '/a', async app => {
       await app.click('#own'); await app.loaded(at('/b'));
       assert.equal((await app.state()).tabs.length, 2); assert.equal(await app.js('String(!!window.opener)'), 'true');

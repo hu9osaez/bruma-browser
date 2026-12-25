@@ -1,5 +1,5 @@
 // What a hostile or odd page can do to a person. Needs bench/setup.sh and bundle.sh. Run: node --test 'tests/*.test.mjs'
-import { test, before, after } from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs'; import https from 'node:https'; import path from 'node:path'; import { execFileSync } from 'node:child_process'; import { once } from 'node:events';
+import { test, before, after } from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs'; import http from 'node:http'; import https from 'node:https'; import net from 'node:net'; import path from 'node:path'; import { execFileSync } from 'node:child_process'; import { once } from 'node:events';
 import { launch, sleep, temporary, until } from '../bench/app.mjs'; import { listen } from '../bench/server.mjs';
 
 const big = 'style="display:block;width:300px;height:100px"', script = code => `<script>${code}</script>`;
@@ -18,7 +18,7 @@ const pages = {
   '/loop': page('P', `window.ask = () => setTimeout(() => { let n = 0; while (n < 9) { document.title = 'n' + ++n; alert(n) } document.title = 'free' }, 50)`),
   '/frame': page('P', '', `<iframe sandbox="allow-scripts allow-modals" srcdoc="<script>setTimeout(() => alert('Tu clave'), 100)</script>"></iframe>`),
 };
-let server, router, at, home;
+let server, router, way, at, home;
 before(async () => {
   server = await listen((q, s) => {
     const url = q.url.split('?')[0], html = { 'content-type': 'text/html' };
@@ -30,10 +30,12 @@ before(async () => {
   const folder = temporary('certificate'), [key, cert] = ['key.pem', 'cert.pem'].map(name => path.join(folder, name));
   execFileSync('/usr/bin/openssl', ['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', key, '-out', cert, '-days', '300', '-subj', '/CN=localhost', '-addext', 'subjectAltName=DNS:localhost'], { stdio: 'ignore' });
   router = https.createServer({ key: fs.readFileSync(key), cert: fs.readFileSync(cert) }, (q, s) => s.writeHead(200, { 'content-type': 'text/html' }).end('<title>Router</title><img src=/x>')).listen(0, 'localhost'); await once(router, 'listening');
+  // Every site is the router for who goes through here, so nothing reaches the network.
+  way = http.createServer().on('connect', (q, from) => { const to = net.connect(q.url.endsWith(':443') ? router.address().port : server.port, 'localhost', () => { from.write('HTTP/1.1 200 OK\r\n\r\n'); from.pipe(to).pipe(from); }); for (const s of [from, to]) s.on('error', () => {}); }).listen(0, '127.0.0.1'); await once(way, 'listening');
   home = `https://localhost:${router.address().port}/`;
   pages['/opener'] = page('P', `let w; go.onclick = () => { w = window.open('${home}'); setInterval(() => w.location = 'bruma-certificate:', 200) }`);
 });
-after(() => { server.close(); router.closeAllConnections(); router.close(); });
+after(() => { server.close(); router.closeAllConnections(); router.close(); way.closeAllConnections(); way.close(); });
 
 const titles = async app => (await app.state()).tabs.map(t => t.title).join();
 const shows = (app, wanted) => until(wanted, async () => await titles(app) === wanted).catch(async () => assert.equal(await titles(app), wanted));
@@ -42,7 +44,7 @@ const ask = app => app.js('ask(); 0');
 const open = async (app, p) => { await app.send(`do new-tab ${at(p)}`); await app.loaded(at(p)); };
 
 test('Traps', { concurrency: 4 }, async t => {
-  const check = (name, first, body, config = {}) => t.test(name, async () => { const app = await launch(config, at(first)); try { await app.loaded(at(first)); await body(app); } finally { await app.kill(); } });
+  const check = (name, first, body, config = {}) => t.test(name, async () => { const app = await launch(typeof config === 'function' ? config() : config, at(first)); try { await app.loaded(at(first)); await body(app); } finally { await app.kill(); } });
   await Promise.all([
     check('a command-click opens one tab, whatever the page does with it', '/again', async app => {
       await app.click('#go', 'command'); await sleep(1500); assert.equal(await titles(app), 'P,B');
@@ -94,6 +96,19 @@ test('Traps', { concurrency: 4 }, async t => {
       await app.send(`do go ${at('/b')}`); await app.loaded(at('/b')); assert.equal((await app.state()).unsafe, false);
       const other = await launch({}, home); try { await until('error page', async () => /certificado/.test(await other.js('document.body?.innerText ?? ""'))); } finally { await other.kill(); }
     }),
+    check('what the person lets in from a private tab is only for the private ones, and ends with them', '/b', async app => {
+      const refused = () => until('error page', async () => /certificado/.test(await app.js('document.body?.innerText ?? ""')));
+      await app.send(`do new-private-tab ${home}`); await refused(); await app.click('button:last-of-type'); await shows(app, 'B,Router');
+      await app.send('do select-tab 0'); await app.send(`do go ${home}`); await refused(); assert.equal((await app.state()).unsafe, false);
+      await app.send('do select-tab 1'); await app.send('do close-tab'); await app.send(`do new-private-tab ${home}`); await refused();
+    }),
+    check('nobody enters a site that only admits a good certificate, not even the person', '/b', async app => {
+      // macOS brings the first name in its list of such sites. The second is of nobody.
+      for (const [host, buttons] of [['www.paypal.com', 1], ['router.lan', 2]]) {
+        await app.send(`do go https://${host}/`); await until('error page', async () => (await app.js('location.href')).includes(host) && await app.js('document.title') === 'No se puede abrir la página');
+        assert.equal(await app.js('String(document.querySelectorAll("button").length)'), String(buttons), host);
+      }
+    }, () => ({ proxy: way.address().port })),
     check('another page cannot let in a server for the person', '/opener', async app => {
       await app.click('#go'); await until('error page', async () => /certificado/.test(await app.js('document.body?.innerText ?? ""'))); await sleep(1500); assert.notEqual(await titles(app), 'P,Router'); assert.equal((await app.state()).unsafe, false);
     }),

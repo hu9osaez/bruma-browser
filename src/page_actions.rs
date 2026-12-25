@@ -31,7 +31,7 @@ pub fn new_clipboard(ephemeral: bool) -> Retained<NSPasteboard> {
 impl Browser {
     /// The address of the page in front, to give to somebody else.
     fn address_to_give(&self) -> Result<Retained<NSString>, &'static str> {
-        let url = tab::url(&self.page());
+        let url = tab::text(self.url_of(&self.page()).as_deref());
         if url.is_empty() {
             return Err(NO_PAGE);
         }

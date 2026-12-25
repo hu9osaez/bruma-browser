@@ -4,6 +4,7 @@ use std::time::Instant;
 
 use objc2::rc::{Retained, Weak};
 use objc2::runtime::AnyObject;
+use objc2::{msg_send, sel};
 use objc2_foundation::*;
 use objc2_web_kit::{WKFrameInfo, WKNavigation, WKWebView};
 
@@ -73,6 +74,10 @@ pub struct Awake {
     pub dialogs: Row,
     /// What the error page of the tab can let in.
     pub refused: Option<Box<Refused>>,
+    /// Where the person is going, until something arrives. A page that goes somewhere on its own is not there yet.
+    pub going: Option<Retained<WKNavigation>>,
+    /// Whether the page that opened this one can write in it before anything arrives.
+    pub is_written_by_opener: bool,
     /// Whether a navigation of the main frame is waiting for its answer, maybe after some redirects.
     pub started: bool,
     /// How many redirects started over since something arrived.
@@ -130,6 +135,8 @@ impl Awake {
             gesture: Gesture::default(),
             dialogs: Row::default(),
             refused: None,
+            going: None,
+            is_written_by_opener: false,
             started: false,
             restarts: 0,
             was_chrome: false,
@@ -138,6 +145,25 @@ impl Awake {
             reader: None,
         }
     }
+
+    /// The address of what the tab shows. The `URL` of a page is already the next one while a page that went there on its
+    /// own is still on the screen, for as long as the other server wants.
+    pub fn url(&self) -> Option<Retained<NSURL>> {
+        let next = || unsafe { self.page.URL() };
+        if self.going.is_some() {
+            return next();
+        }
+        url_on_screen(&self.page).or_else(|| next().filter(|_| !self.is_written_by_opener))
+    }
+}
+
+/// `None` while nothing arrived.
+pub fn url_on_screen(page: &WKWebView) -> Option<Retained<NSURL>> {
+    if !page.respondsToSelector(sel!(_committedURL)) {
+        return unsafe { page.URL() };
+    }
+    // SAFETY: the method takes nothing and returns a URL or null.
+    unsafe { msg_send![page, _committedURL] }
 }
 
 /// A group comes back the next time, and its name would tell what was in it.
@@ -191,7 +217,7 @@ impl Tab {
     /// Empty for a tab where nothing was loaded.
     pub fn url(&self) -> Retained<NSString> {
         match &self.state {
-            State::Awake(awake) => url(&awake.page),
+            State::Awake(awake) => text(awake.url().as_deref()),
             State::Asleep(asleep) => text(asleep.url.as_deref()),
         }
     }
@@ -207,7 +233,7 @@ impl Tab {
     /// What goes before its title.
     pub fn mark(&self) -> Mark {
         let url = match &self.state {
-            State::Awake(awake) => unsafe { awake.page.URL() },
+            State::Awake(awake) => awake.url(),
             State::Asleep(asleep) => asleep.url.clone(),
         };
         let site = blocker::site(url.as_deref());
@@ -316,10 +342,6 @@ impl Asleep {
     }
 }
 
-pub fn url(page: &WKWebView) -> Retained<NSString> {
-    text(unsafe { page.URL() }.as_deref())
-}
-
 /// The extension that `url` is a page of.
 pub fn extension_of(url: Option<&NSURL>) -> Option<Id> {
     let is_page = |url: &&NSURL| {
@@ -335,7 +357,7 @@ pub fn is_written_by_another(url: Option<&NSURL>) -> bool {
         .is_some_and(|scheme| ["about", "blob"].contains(&scheme.to_string().as_str()))
 }
 
-fn text(url: Option<&NSURL>) -> Retained<NSString> {
+pub fn text(url: Option<&NSURL>) -> Retained<NSString> {
     url.and_then(|url| url.absoluteString()).unwrap_or_default()
 }
 

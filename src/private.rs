@@ -190,6 +190,7 @@ impl Browser {
             );
         }
         self.downloads().forget_private();
+        self.certificates().forget_private();
         self.forget_usage();
     }
 

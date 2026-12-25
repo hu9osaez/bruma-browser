@@ -14,6 +14,7 @@ const html = {
   '/editor': `<title>editor</title><div id=f contenteditable></div><script>${typing}</script>`,
   '/shadow': `<title>shadow</title><div id=host></div><script>${typing}; host.attachShadow({ mode: 'open' }).innerHTML = '<input id=f>'; f = host.shadowRoot.querySelector('input')</script>`,
   '/search': `<title>search</title><input id=f type=search><script>${typing}</script>`,
+  '/login': `<title>login</title><form action=/in><input id=user name=user><input id=key name=key type=password><button id=send>x</button></form><script>${typing}</script>`, '/in?user=ana&key=secreto': '<title>in</title>',
   '/typed-frame': `<input id=f><script>f.value = 'hola'; f.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true })); onmessage = () => f.value = ''; parent.postMessage('typed', '*')</script>`,
   '/audio': '<title>audio</title><audio id=f loop src=/silence.wav></audio>',
   '/form': '<title>form</title><form method=post action=/buy></form>',
@@ -108,9 +109,16 @@ test('Memory', { concurrency: 4 }, async t => {
       await until('typed', async () => await app.js('document.title') === 'typed'); await open(app, '/a', '/b'); await shows(app, 'typed (A) B'); await sleep(LATER); assert.equal(await strip(app), 'typed (A) B');
       await app.send('do select-tab 0'); await app.js('frames[0].postMessage("clear", "*"); 0'); await sleep(200); await app.send('do select-tab 2'); await shows(app, '(typed) (A) B');
     }),
-    check('text left behind by going to another page does not count, nor does a search', EAGER, '/input', async app => {
-      await app.js('type(f, "hola"); 0'); await app.send(`do go ${at('/search')}`); await app.loaded(at('/search')); await app.js('type(f, "zapatos"); 0');
-      await open(app, '/a'); await shows(app, '(search) A');
+    ...[['of the same site', at], ['of another site', elsewhere]].map(([where, to]) => check(`text on the page before one ${where} keeps the tab awake while the way back has it`, EAGER, '/input', async app => {
+      const go = async p => { await app.send(`do go ${to(p)}`); await app.loaded(to(p)); };
+      await app.js('type(f, "hola"); 0'); await go('/b'); await open(app, '/a'); await sleep(LATER); assert.equal(await strip(app), 'B A');
+      await app.send('do select-tab 0'); await app.send('do back'); await app.loaded(at('/input')); assert.equal(await app.js('f.value'), 'hola');
+      for (const p of ['/b', '/c', '/d', '/e']) await go(p); await app.send('do select-tab 1'); await shows(app, '(E) A');
+    })),
+    check('a search, a form that was sent and what WebKit empties do not keep the tab awake from an earlier page', EAGER, '/search', async app => {
+      const go = async p => { await app.send(`do go ${at(p)}`); await app.loaded(at(p)); };
+      await app.js('type(f, "zapatos"); 0'); await go('/login'); await app.js('type(user, "ana"); type(key, "secreto"); send.click(); 0'); await app.loaded(at('/in?user=ana&key=secreto'));
+      await go('/login'); await app.js('type(key, "secreto"); 0'); await go('/b'); await open(app, '/a'); await shows(app, '(B) A');
     }),
     check('a tab that plays sound stays awake until it stops', EAGER, '/audio', async app => {
       await app.js('f.play(); 0'); await until('sound', async () => await app.js('String(f.currentTime > 0)') === 'true');

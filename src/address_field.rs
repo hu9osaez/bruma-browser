@@ -3,10 +3,14 @@
 use std::cell::{Cell, RefCell};
 
 use objc2::rc::Retained;
+use objc2::runtime::AnyObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::*;
-use objc2_foundation::{NSPoint, NSRange, NSRect, NSSize, NSString, NSUInteger, ns_string};
+use objc2_foundation::{
+    NSDictionary, NSPoint, NSRange, NSRect, NSSize, NSString, NSUInteger, ns_string,
+};
 
+use crate::address::{with_end_of_host, without_password};
 use crate::command::Command;
 use crate::menu;
 use crate::private_notice::symbol;
@@ -26,6 +30,8 @@ type View = Retained<NSView>;
 #[derive(Default)]
 pub struct Ivars {
     has_grown: Cell<bool>,
+    /// The whole address, when only a part of it is in the field.
+    whole: RefCell<Option<String>>,
     /// Before the text, only while a private tab is in front.
     mark: RefCell<Option<View>>,
     /// Before the text, while what the page shows can be from somebody else.
@@ -51,6 +57,15 @@ define_class!(
             if !was_editing && self.currentEditor().is_some_and(nothing_selected) {
                 unsafe { self.selectText(None) };
             }
+        }
+
+        /// Whoever edits or copies the address wants all of it.
+        #[unsafe(method(becomeFirstResponder))]
+        fn become_first(&self) -> bool {
+            if let Some(whole) = self.ivars().whole.take() {
+                self.setStringValue(&NSString::from_str(&whole));
+            }
+            unsafe { msg_send![super(self), becomeFirstResponder] }
         }
 
         /// AppKit asks before every change, whatever makes it: a key, a menu or a drop.
@@ -115,6 +130,24 @@ impl AddressField {
     /// Whether the last change put something in, and not only took something away.
     pub fn has_grown(&self) -> bool {
         self.ivars().has_grown.get()
+    }
+
+    /// Without the user that an address can have before its server, which looks like another server.
+    pub fn show(&self, address: &str) {
+        let address = without_password(address);
+        let shown = with_end_of_host(&address, |text| self.fits(text));
+        self.setStringValue(&NSString::from_str(shown.as_ref().unwrap_or(&address)));
+        self.ivars().whole.replace(shown.map(|_| address));
+    }
+
+    fn fits(&self, text: &str) -> bool {
+        let font = self.font().expect("a text field has a font");
+        let font: &AnyObject = &font;
+        // SAFETY: the name goes with a font.
+        let look = unsafe { NSDictionary::from_slices(&[NSFontAttributeName], &[font]) };
+        let size = unsafe { NSString::from_str(text).sizeWithAttributes(Some(&look)) };
+        // The text has a margin of two points at each side.
+        size.width + 4.0 <= self.frame().size.width
     }
 
     /// Says before the address that the tab in front is private.

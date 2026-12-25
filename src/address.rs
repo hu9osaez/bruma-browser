@@ -105,12 +105,38 @@ pub fn without_password(url: &str) -> String {
     format!("{scheme}://{host}{path}")
 }
 
+/// What to show of an address when the name of its server does not fit. Who the server belongs to is at the end of the name,
+/// so the start goes. `None` when the whole name fits.
+pub fn with_end_of_host(url: &str, fits: impl Fn(&str) -> bool) -> Option<String> {
+    let (scheme, rest) = url.split_once("://")?;
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let (host, path) = rest.split_at(end);
+    if fits(&url[..url.len() - path.len()]) {
+        return None;
+    }
+    let cut = |from: usize| format!("{scheme}://…{}", &host[from..]);
+    let starts: Vec<_> = host.char_indices().map(|(at, _)| at).collect();
+    let first = starts.partition_point(|from| !fits(&cut(*from)));
+    Some(cut(*starts.get(first)?) + path)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn typed(text: &str) -> String {
         Address::from_typed(text).unwrap().0
+    }
+
+    #[test]
+    fn a_long_server_shows_its_end() {
+        let shown = |url: &str| with_end_of_host(url, |text| text.chars().count() <= 24);
+        assert_eq!(shown("https://example.com/a/long/path/that/goes/on"), None);
+        assert_eq!(
+            shown("https://www.bank.com.sign-in.evil.test/www.bank.com").as_deref(),
+            Some("https://…gn-in.evil.test/www.bank.com")
+        );
+        assert_eq!(shown("about:blank"), None);
     }
 
     #[test]

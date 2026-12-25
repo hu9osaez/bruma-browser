@@ -205,7 +205,7 @@ impl Browser {
     }
 
     pub fn can_read(&self, page: &WKWebView) -> bool {
-        unsafe { page.URL() }.is_some_and(|url| is_web(&url))
+        self.url_of(page).is_some_and(|url| is_web(&url))
     }
 
     pub fn toggle_reader(&self) -> Result<(), &'static str> {
@@ -213,7 +213,7 @@ impl Browser {
         if self.leave_reader(&page) {
             return Ok(());
         }
-        let url = unsafe { page.URL() }.filter(|url| is_web(url));
+        let url = self.url_of(&page).filter(|url| is_web(url));
         let url = url.ok_or("no page to read")?;
         let (this, from) = (self.retain(), page.clone());
         let done = RcBlock::new(move |answer: *mut AnyObject, _error: *mut NSError| {
@@ -222,7 +222,7 @@ impl Browser {
                 unsafe { answer.as_ref() }.and_then(|answer| answer.downcast_ref::<NSString>());
             let article = answer.and_then(|json| Article::read(&json.to_string()));
             // The person may have gone somewhere else, or asked twice.
-            let is_here = *this.page() == *from && unsafe { from.URL() }.as_ref() == Some(&url);
+            let is_here = *this.page() == *from && this.url_of(&from).as_ref() == Some(&url);
             match article {
                 Some(article) if is_here && !this.is_reading() => {
                     let reader = Reader::new(&this, &from, url.clone(), &article);
@@ -267,7 +267,7 @@ impl Browser {
 
     /// A page can go somewhere else without a load.
     pub fn follow_article(&self, page: &Page) {
-        let Some(url) = (unsafe { page.URL() }) else {
+        let Some(url) = self.url_of(page) else {
             return;
         };
         if unsafe { page.isLoading() } {
@@ -294,7 +294,7 @@ impl Browser {
         let (this, page) = (self.retain(), page.clone());
         let look = RcBlock::new(move |_| {
             this.awake(&page, |awake| awake.probe.waits = false);
-            let url = unsafe { page.URL() }.filter(|_| unsafe { !page.isLoading() });
+            let url = this.url_of(&page).filter(|_| unsafe { !page.isLoading() });
             // A person who comes back to it makes it wait again.
             if let Some(url) = url.filter(|_| this.page() == page && !this.is_reading()) {
                 this.ask_for_article(&page, url);

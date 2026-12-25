@@ -68,6 +68,9 @@ test('Reading mode', { concurrency: 4 }, async t => {
       await press(app, inside, 'a[href$="/other"]'); await app.loaded(at('/other')); await has(app, 'reading', false);
       await app.send('do back'); await app.loaded(at('/long')); assert.equal((await app.state()).reading, false); assert.equal(await app.js('document.title'), 'Un artículo');
     }),
+    check('a command-click opens a tab and stays in the article', '/long', async (app, inside) => {
+      await read(app); await press(app, inside, 'a[href$="/other"]', 'command'); await until('its tab', async () => (await app.state()).tabs.length === 2); const s = await app.state(); assert.deepEqual([s.active, s.reading, s.tabs[0].url], [0, true, at('/long')]);
+    }),
     check('a note is inside of the article, and back returns to where it was', '/long', async (app, inside) => {
       await read(app); await press(app, inside, 'a[href="#nota"]'); const y = async () => +await inside('scrollY'); await until('the note', async () => await inside('location.hash') === '#nota');
       const there = await y(); assert.ok((await app.state()).canGoBack); await app.send('do back'); await until('back', async () => await y() < there); assert.equal((await app.state()).reading, true);

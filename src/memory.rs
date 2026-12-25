@@ -17,24 +17,36 @@ const KEPT: u8 = 2;
 #[derive(Clone, Copy, Default)]
 pub struct Left {
     since: Option<Instant>,
-    /// How many more pages have to come before WebKit forgets the last one that would not come back the same.
-    holds: u8,
+    /// How many more pages have to come before WebKit forgets the last one that was the answer to a form.
+    answer: u8,
+    /// And the last one with text that nobody sent.
+    text: u8,
 }
 
 impl Left {
-    /// Another page came. `comes_back` is whether the address of the one before is enough to see it again as it was.
-    pub fn leave(&mut self, comes_back: bool, now: Instant) {
+    /// Another page came. `can_return` is whether the address of the one before is enough to load it again.
+    pub fn leave(&mut self, can_return: bool, now: Instant) {
         self.since = Some(now);
-        self.holds = if comes_back {
-            self.holds.saturating_sub(1)
+        self.text = self.text.saturating_sub(1);
+        self.answer = if can_return {
+            self.answer.saturating_sub(1)
         } else {
             KEPT
         };
     }
 
+    /// The page that somebody is leaving has text that was not sent. It is known a moment before the other page comes, or after.
+    pub fn leave_text(&mut self) {
+        self.text = KEPT + 1;
+    }
+
+    pub fn has_text(self) -> bool {
+        self.text > 0
+    }
+
     /// Since when nobody used them. `None` when there are none, or when one of them has to stay.
     pub fn since(self) -> Option<Instant> {
-        self.since.filter(|_| self.holds == 0)
+        self.since.filter(|_| self.answer == 0 && self.text == 0)
     }
 
     pub fn forget(&mut self) {

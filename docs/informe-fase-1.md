@@ -312,6 +312,8 @@ Son prototipos con la misma tira, 5 repeticiones. **Bruma usa GPUI solo para la 
 | Bajar un enlace o una imagen desde su menú | `_webView:contextMenuDidCreateDownload:` | Esa opción del menú no hace nada |
 | Guardar un PDF abierto | `_webView:saveDataToFile:suggestedFilename:mimeType:originatingURL:` | El botón de guardar del visor no hace nada |
 | Soltar las páginas anteriores de una pestaña | `_clearBackForwardCache` | Esas páginas siguen en memoria |
+| Dirección de lo que está en pantalla | `_committedURL`, `_hasOpener` | La dirección cambia cuando una página pide ir a otro sitio, antes de que llegue |
+| Sitios que exigen un certificado bueno | `_WKWebsiteDataTypeHSTSCache` | Solo se reconocen los de la lista que trae macOS |
 | Ruido en las pestañas privadas | `_setNetworkConnectionIntegrityPolicy:` | Un sitio puede reconocer este equipo en una privada |
 | Icono de cada sitio | `_setIconLoadingDelegate:`, `_decodeImageData:preferredSize:completionHandler:` | Todas las pestañas muestran el globo |
 | Video flotante | `_setAllowsPictureInPictureMediaPlayback:`, `_allMediaPresentationsClosed` | ⇧⌘P no hace nada |

@@ -33,7 +33,7 @@ pub fn is_on(sites: &Sites, site: &str, rule: Rule) -> bool {
 impl Browser {
     /// The site of `page`, or why it has none.
     pub fn site_of(&self, page: &WKWebView) -> Result<String, &'static str> {
-        let url = unsafe { page.URL() };
+        let url = self.url_of(page);
         let is_error = self.awake(page, |awake| {
             let document = awake.document.as_ref();
             document.is_some_and(|document| document.is_error)

@@ -20,14 +20,28 @@
     return e.textContent.trim() || (e.querySelector('img[src]') ? 'image' : '');
   };
 
-  const tell = () => webkit.messageHandlers.edited.postMessage(null);
+  /** The last form that somebody sent and did not edit again. */
+  let sent = null;
+  addEventListener('submit', event => { sent = event; }, true);
+
+  const tell = isLeaving => webkit.messageHandlers.edited.postMessage(isLeaving);
   addEventListener('input', event => {
     const element = event.composedPath()[0];
-    if (!edited.size) tell();
+    if (!edited.size) tell(false);
+    if (sent && element.form === sent.target) sent = null;
     if (!edited.has(element)) edited.set(element, first(element));
   }, true);
   // Going back can bring a whole document from memory. By then the app has forgotten it.
-  addEventListener('pageshow', event => { if (event.persisted && edited.size) tell(); });
+  addEventListener('pageshow', event => { if (event.persisted && edited.size) tell(false); });
 
-  globalThis.brumaUnsent = () => [...edited].some(([e, before]) => e.isConnected && !e.closest(SEARCH) && now(e) !== before);
+  const unsent = () => [...edited].filter(([e, before]) => e.isConnected && !e.closest(SEARCH) && now(e) !== before).map(([e]) => e);
+  globalThis.brumaUnsent = () => unsent().length > 0;
+
+  // The document waits in memory for the way back. Loaded again it would come without the text.
+  addEventListener('pagehide', event => {
+    const form = sent && !sent.defaultPrevented ? sent.target : undefined;
+    // WebKit empties these by itself on the way back.
+    const isEmptied = e => e.type === 'password' || e.localName === 'input' && e.autocomplete === 'off' || e.form?.autocomplete === 'off';
+    if (event.persisted && unsent().some(e => !isEmptied(e) && !(form && e.form === form))) tell(true);
+  });
 })();

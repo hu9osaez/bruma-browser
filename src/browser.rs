@@ -342,7 +342,6 @@ define_class!(
 
         #[unsafe(method(webView:decidePolicyForNavigationResponse:decisionHandler:))]
         fn decide_response_policy(&self, _page: &WKWebView, response: &WKNavigationResponse, decide: &DynBlock<dyn Fn(WKNavigationResponsePolicy)>) {
-            self.learn_strict(response);
             decide.call((self.response_policy(response),));
         }
 
@@ -359,8 +358,13 @@ define_class!(
         }
 
         #[unsafe(method(webView:didStartProvisionalNavigation:))]
-        fn navigation_started(&self, page: &WKWebView, _navigation: Option<&WKNavigation>) {
-            self.awake(page, |awake| awake.started = true);
+        fn navigation_started(&self, page: &WKWebView, navigation: Option<&WKNavigation>) {
+            self.awake(page, |awake| {
+                awake.started = true;
+                let is_own = |going: &mut Retained<WKNavigation>| navigation.is_some_and(|new| ptr::eq(new, &**going));
+                awake.going.take_if(|going| !is_own(going))
+            });
+            self.sync();
         }
 
         #[unsafe(method(webView:didCommitNavigation:))]
@@ -383,7 +387,7 @@ define_class!(
                     awake.refused = None;
                 }
                 if let Some(last) = &awake.document {
-                    awake.left.leave(last.can_return && last.edited.is_empty(), Instant::now());
+                    awake.left.leave(last.can_return, Instant::now());
                 }
                 awake.document = Some(Document { can_return, is_error, edited: Vec::new(), blocked: Blocked::default(), icon: 0 });
                 awake.probe = Probe::default();
@@ -452,7 +456,12 @@ define_class!(
 
         #[unsafe(method(webViewDidClose:))]
         fn page_closed(&self, page: &WKWebView) {
-            let index = self.tabs().0.iter().position(|tab| tab.page().is_some_and(|p| **p == *page));
+            let tabs = self.tabs().0;
+            let index = tabs.iter().position(|tab| tab.page().is_some_and(|p| **p == *page));
+            // Only a person closes the window.
+            if index.is_some() && tabs.len() == 1 {
+                self.open_url(None, Placement::Last);
+            }
             if index.is_some_and(|index| self.close(index).is_ok()) {
                 self.sync();
             }
@@ -502,13 +511,21 @@ define_class!(
     }
 
     unsafe impl WKScriptMessageHandler for Browser {
-        /// `unsent.js` sends it when something is edited for the first time in a document.
+        /// `unsent.js` sends `false` when something is edited for the first time in a document, and `true` when somebody leaves one with text.
         #[unsafe(method(userContentController:didReceiveScriptMessage:))]
         fn frame_edited(&self, _controller: &WKUserContentController, message: &WKScriptMessage) {
-            let (page, frame) = unsafe { (message.webView(), message.frameInfo()) };
-            if let Some(page) = page {
-                self.awake(&page, |awake| awake.document.as_mut().map(|document| document.edited.push(frame)));
-            }
+            let (page, frame, body) = unsafe { (message.webView(), message.frameInfo(), message.body()) };
+            let is_leaving = body.downcast_ref::<NSNumber>().is_some_and(NSNumber::as_bool);
+            let Some(page) = page else {
+                return;
+            };
+            self.awake(&page, |awake| {
+                if is_leaving {
+                    awake.left.leave_text();
+                } else if let Some(document) = &mut awake.document {
+                    document.edited.push(frame);
+                }
+            });
         }
     }
 );
@@ -705,7 +722,7 @@ impl Browser {
 
     /// Whether the site of `page` has `rule`.
     pub fn site_has(&self, page: &WKWebView, rule: Rule) -> bool {
-        let site = blocker::site(unsafe { page.URL() }.as_deref());
+        let site = blocker::site(self.url_of(page).as_deref());
         site.is_some_and(|site| {
             let applies = |sites: &Sites| quirks::applies(sites, &site, rule);
             self.with_sites(self.privacy_of(page), applies)
@@ -953,6 +970,17 @@ impl Browser {
         awake.find(|awake| ptr::eq(&*awake.page, page)).map(change)
     }
 
+    /// The address of what `page` shows, which is not yet the one where it is going.
+    pub fn url_of(&self, page: &WKWebView) -> Option<Retained<NSURL>> {
+        let own = self.awake(page, |awake| awake.url());
+        own.unwrap_or_else(|| unsafe { page.URL() })
+    }
+
+    /// The person takes `page` somewhere, so its address can say it at once.
+    fn go(&self, page: &WKWebView, going: Option<Retained<WKNavigation>>) {
+        self.awake(page, |awake| awake.going = going);
+    }
+
     /// Changes what the tab of `page` holds. Returns false when there is none.
     pub fn replace(&self, page: &WKWebView, state: State) -> bool {
         // Outlives the borrow, because letting a page go calls WebKit.
@@ -984,7 +1012,7 @@ impl Browser {
     }
 
     pub fn blocking(&self, page: &WKWebView) -> Status {
-        self.blocking_at(page, unsafe { page.URL() }.as_deref())
+        self.blocking_at(page, self.url_of(page).as_deref())
     }
 
     fn blocking_at(&self, page: &WKWebView, url: Option<&NSURL>) -> Status {
@@ -1129,7 +1157,8 @@ impl Browser {
             Command::CloseGroup(id) => self.close_group(id)?,
             Command::Go(address) => {
                 let request = request(&address)?;
-                unsafe { page.loadRequest(&request) };
+                let going = unsafe { page.loadRequest(&request) };
+                self.go(&page, going);
                 self.focus_page();
             }
             Command::EditAddress => self.ivars().address.edit(),
@@ -1138,11 +1167,15 @@ impl Browser {
             Command::CopyAddress => self.copy_address()?,
             Command::PasteAndGo => self.paste_and_go()?,
             Command::Share => self.share()?,
-            Command::Back => drop(unsafe { page.goBack() }),
-            Command::Forward => drop(unsafe { page.goForward() }),
+            Command::Back => self.go(&page, unsafe { page.goBack() }),
+            Command::Forward => self.go(&page, unsafe { page.goForward() }),
             Command::Reload => drop(unsafe { page.reload() }),
             Command::ReloadWithoutCache => drop(unsafe { page.reloadFromOrigin() }),
-            Command::Stop => unsafe { page.stopLoading() },
+            Command::Stop => {
+                unsafe { page.stopLoading() };
+                // Nothing says that it ended when it had not begun.
+                self.navigation_ended(&page);
+            }
             Command::ToggleRule(rule) => {
                 if !self.can_run(&command) {
                     return Err("no site, or no lists to block with yet");
@@ -1442,10 +1475,14 @@ impl Browser {
                 Placement::Front,
             )
         })?;
-        self.awake(&page, |awake| awake.opener = Weak::new(opener));
+        self.awake(&page, |awake| {
+            awake.opener = Weak::new(opener);
+            awake.is_written_by_opener = is_written_by_opener(action);
+        });
         // A pop-up that its opener fills in never navigates.
-        self.block(&page, unsafe { opener.URL() }.as_deref());
-        self.present(&page, unsafe { opener.URL() }.as_deref());
+        let url = self.url_of(opener);
+        self.block(&page, url.as_deref());
+        self.present(&page, url.as_deref());
         self.sync();
         self.focus_page();
         Some(page)
@@ -1591,9 +1628,19 @@ impl Browser {
             .userInfo()
             .objectForKey(unsafe { NSURLErrorFailingURLErrorKey });
         if let Some(url) = url.and_then(|url| url.downcast::<NSURL>().ok()) {
-            let refused = self.refused_certificate(error, &url);
-            self.awake(page, |awake| awake.refused = refused.map(Box::new));
-            self.show_error(page, &url, &error.localizedDescription().to_string());
+            let reason = error.localizedDescription().to_string();
+            let Some(refused) = self.refused_certificate(error, &url) else {
+                self.awake(page, |awake| awake.refused = None);
+                return self.show_error(page, &url, &reason);
+            };
+            let (this, own) = (self.retain(), page.retain());
+            self.is_strict(page, refused.host.clone(), move |is_strict| {
+                let refused = (!is_strict).then(|| Box::new(refused.clone()));
+                let is_there = this.awake(&own, |awake| awake.refused = refused).is_some();
+                if is_there && !unsafe { own.isLoading() } {
+                    this.show_error(&own, &url, &reason);
+                }
+            });
         }
     }
 
@@ -1642,7 +1689,7 @@ impl Browser {
             if loading { STOP } else { RELOAD },
             None,
         );
-        let site = blocker::site(unsafe { page.URL() }.as_deref());
+        let site = blocker::site(self.url_of(page).as_deref());
         let (shield, site) = match self.blocking(page) {
             Status::Preparing => (SHIELD_PREPARING, None),
             Status::On => (SHIELD, site),
@@ -1708,7 +1755,7 @@ impl Browser {
 
     fn show_address(&self) {
         let (page, address) = (self.page(), &self.ivars().address);
-        address.setStringValue(&tab::url(&page));
+        address.show(&tab::text(self.url_of(&page).as_deref()).to_string());
         let is_error = self.awake(&page, |awake| awake.refused.is_some());
         address.warn(is_error != Some(true) && self.is_unsafe(&page));
     }
@@ -1803,6 +1850,15 @@ impl Browser {
         let load = unsafe { page.loadSimulatedRequest_responseHTMLString(&request, &html) };
         self.awake(page, |awake| awake.failure = Some(load));
     }
+}
+
+/// A script can write in the window that it opens, but a link lets go of it.
+fn is_written_by_opener(action: &WKNavigationAction) -> bool {
+    if !action.respondsToSelector(sel!(_hasOpener)) {
+        return true;
+    }
+    // SAFETY: the method takes nothing and returns a BOOL.
+    unsafe { msg_send![action, _hasOpener] }
 }
 
 fn request(address: &Address) -> Result<Retained<NSURLRequest>, &'static str> {

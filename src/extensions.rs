@@ -17,6 +17,7 @@ use objc2_web_kit::*;
 use crate::bar::{BarButton, open_under};
 use crate::browser::Browser;
 use crate::dialogs::Question;
+use crate::held::wait_until_seen;
 use crate::library::{Library, Record};
 use crate::notices::Notices;
 use crate::offscreen::Hidden;
@@ -521,12 +522,35 @@ impl Browser {
                 return self.say_not_installed(reason);
             }
         };
-        let is_update = extensions.find(&package.id).is_some();
-        let accept = if is_update { "Actualizar" } else { "Instalar" };
-        let powers = package::explain(&package.permissions, &package.sites);
+        // It gets what the old one has, and nobody checks that both come from the same people.
+        let old = extensions.find(&package.id).map(|old| old.record.package);
+        let (mut permissions, mut sites) = (package.permissions.clone(), package.sites.clone());
+        if let Some(old) = &old {
+            add_missing(&mut permissions, &old.permissions);
+            add_missing(&mut sites, &old.sites);
+        }
+        let powers = package::explain(&permissions, &sites);
         let detail = format!("Versión {}\n\n{powers}", package.version);
+        let old = old.map(|old| old.name);
+        let (accept, title, detail) = match old {
+            None => ("Instalar", format!("¿Instalar «{}»?", package.name), detail),
+            Some(old) if old == package.name => (
+                "Actualizar",
+                format!("¿Actualizar «{old}»?"),
+                format!(
+                    "{detail}\n\nRecibe los datos y los permisos de la que ya tienes. Bruma no puede comprobar quién hizo el archivo."
+                ),
+            ),
+            Some(old) => (
+                "Reemplazar",
+                format!("¿Reemplazar «{old}» por «{}»?", package.name),
+                format!(
+                    "{detail}\n\nEste archivo dice ser «{old}» con otro nombre. Si aceptas, recibe sus datos y sus permisos, y «{old}» desaparece."
+                ),
+            ),
+        };
         let question = Question {
-            title: format!("¿{accept} «{}»?", package.name),
+            title,
             detail: &NSString::from_str(&detail),
             accept,
             can_refuse: true,
@@ -855,7 +879,10 @@ impl Browser {
             can_refuse: true,
             field: None,
         };
-        self.show_sheet(question, move |yes| answer(yes.is_some()));
+        // Nobody expects it, and a key that was for the page must not answer.
+        let alert = self.new_alert(&question);
+        wait_until_seen(&alert);
+        self.show_alert(&alert, move |button| answer(button == Some(0)));
     }
 
     /// Makes what WebKit says that the person granted last until the next run.
