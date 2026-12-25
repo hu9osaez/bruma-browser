@@ -206,6 +206,12 @@ Los comandos son `node --test tests/sites.test.mjs` y una visita a cada sitio co
 - **El cambio vale desde la primera petición.** WebKit toma el user agent mientras se decide la navegación. En una redirección entre sitios conserva el anterior, así que Bruma la empieza de nuevo, hasta 20 veces.
 - **Dos casos no se pueden corregir.** Un formulario que otro sitio redirige, y una redirección al recargar o al volver atrás, mandan el user agent anterior en su primera petición.
 
+### 2.10 Consumo por pestaña [M]
+
+- **El total coincide con el medidor externo.** La diferencia con `build/memtree` tiene una mediana de 0,12% (0,09 a 0,14%) en 5 lecturas.
+- **Mirar cuesta poco.** El proceso de Bruma usa entre 0,13 y 0,41% de un núcleo con la ventana a la vista, y entre 0,03 y 0,25% con ella cerrada.
+- **Apareció una fuga y se corrigió.** Las pestañas que se abrían junto con Bruma conservaban su proceso hasta salir, aunque se durmieran o se cerraran.
+
 ## 3. Arquitectura propuesta
 
 ```
@@ -233,6 +239,8 @@ Los comandos son `node --test tests/sites.test.mjs` y una visita a cada sitio co
 | Para qué | Nombre | Si Apple lo quita |
 |---|---|---|
 | Memoria de cada extensión | `_backgroundWebView`, `_webProcessIdentifier` | La ventana Extensiones no muestra ese número |
+| Consumo de cada pestaña | `_webProcessIdentifier`, `_webContentProcessInfo`, `_networkingProcessInfo`, `_gpuProcessInfo` | La ventana Consumo pierde esas filas |
+| Consumo de los ayudantes de gráficos y sonido | `responsibility_get_pid_responsible_for_pid`, de macOS | El total pierde unos 16 MB y la ventana lo dice |
 | Saber si una pestaña suena | `_isPlayingAudio` | Las pestañas dejan de dormirse |
 | Botón de imprimir de un sitio | `_webView:printFrame:pdfFirstPageSize:completionHandler:`, `_printOperationWithPrintInfo:forFrame:` | Ese botón no hace nada. ⌘P sigue igual |
 | Bajar un enlace o una imagen desde su menú | `_webView:contextMenuDidCreateDownload:` | Esa opción del menú no hace nada |

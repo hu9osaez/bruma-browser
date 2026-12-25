@@ -26,6 +26,7 @@ Para que los enlaces de otras apps lleguen a Bruma, elígelo en Ajustes del Sist
 | ⌥⌘L | Muestra las descargas, con su avance |
 | ⌘S, ⌘P | Guarda o imprime la página |
 | ⌘, | Abre la configuración |
+| ⌃⌘U | Muestra cuánta memoria y procesador usa cada pestaña |
 
 **Al abrir Bruma vuelven las pestañas de la última vez**, dormidas menos la que estaba al frente. Cada una conserva sus páginas anteriores y el lugar donde ibas. Bruma guarda los cambios cada 5 segundos, así que un cierre forzado pierde como mucho eso.
 
@@ -46,6 +47,8 @@ La conversión de las listas ocurre en un proceso aparte (`bruma --update-lists`
 Las 10 pestañas que usaste por última vez quedan despiertas. Cualquier otra se duerme tras 5 minutos sin uso: su página y su proceso desaparecen, y vuelven al mostrarla. Si el sistema se queda sin memoria, solo quedan despiertas 3.
 
 No se duerme una pestaña con texto escrito sin enviar, con sonido, cámara o micrófono, en pantalla completa, cargando, o que muestra la respuesta a un formulario enviado. Bruma tampoco reenvía un formulario sin preguntarte.
+
+**La ventana Consumo (⌃⌘U) muestra lo que usa cada pestaña y cada extensión**, y permite dormir una pestaña sin esperar los 5 minutos. Si algo se perdería, Bruma la deja despierta y dice por qué. Dos pestañas del mismo sitio pueden compartir un proceso. Entonces la cifra aparece en una sola y la otra dice dónde se cuenta. La ventana solo mide mientras está a la vista. Si abres Bruma desde una terminal, macOS atribuye parte de sus procesos a la terminal, y la ventana avisa que el total está incompleto.
 
 ## Ajustes por sitio
 
@@ -88,7 +91,7 @@ cargo run --release --example history -- <carpeta nueva> 100000   # el historial
 
 | Carpeta | Contenido |
 |---|---|
-| `src/` | La app. `browser.rs` es dueño de la ventana y ejecuta cada `Command`. `blocker.rs` aplica las reglas de bloqueo y `update.rs` las prepara. `sleep.rs` duerme las pestañas según `memory.rs`, y `unsent.js` detecta el texto sin enviar. `extensions.rs` instala y ejecuta las extensiones, `package.rs` lee sus paquetes, `library.rs` guarda cuáles hay, `web_tab.rs` les muestra las pestañas y `manager.rs` es su ventana. `session.rs` guarda las pestañas y `reopen.rs` las devuelve. `history.rs` es la base de datos de páginas, `visits.rs` anota cada visita, y `history_window.rs` y `suggestions.rs` las muestran. `downloading.rs` decide qué se baja, `downloads.rs` lo baja y `download_list.rs` lo muestra. `site_panel.rs` es el panel del escudo, `settings_window.rs` la configuración, `site_rules.rs` aplica lo que decides para un sitio, `quirks.rs` tiene lo que trae Bruma y `user_agent.rs` dice qué browser ve cada página. `settings.rs` guarda lo que decides y `disk.rs` escribe los archivos. `find.rs`, `print.rs` y `sign_in.rs` hacen lo que dice su nombre. `tabs.rs`, `memory.rs`, `address.rs`, `filters.rs`, `sites.rs`, `quirks.rs`, `settings.rs`, `disk.rs`, `package.rs`, `library.rs`, `session.rs`, `history.rs` y `file_name.rs` no dependen de la interfaz de macOS |
+| `src/` | La app. `browser.rs` es dueño de la ventana y ejecuta cada `Command`. `blocker.rs` aplica las reglas de bloqueo y `update.rs` las prepara. `sleep.rs` duerme las pestañas según `memory.rs`, y `unsent.js` detecta el texto sin enviar. `usage.rs` mide cada proceso y `usage_window.rs` es la ventana Consumo. `extensions.rs` instala y ejecuta las extensiones, `package.rs` lee sus paquetes, `library.rs` guarda cuáles hay, `web_tab.rs` les muestra las pestañas y `manager.rs` es su ventana. `session.rs` guarda las pestañas y `reopen.rs` las devuelve. `history.rs` es la base de datos de páginas, `visits.rs` anota cada visita, y `history_window.rs` y `suggestions.rs` las muestran. `downloading.rs` decide qué se baja, `downloads.rs` lo baja y `download_list.rs` lo muestra. `site_panel.rs` es el panel del escudo, `settings_window.rs` la configuración, `site_rules.rs` aplica lo que decides para un sitio, `quirks.rs` tiene lo que trae Bruma y `user_agent.rs` dice qué browser ve cada página. `settings.rs` guarda lo que decides y `disk.rs` escribe los archivos. `find.rs`, `print.rs` y `sign_in.rs` hacen lo que dice su nombre. `tabs.rs`, `memory.rs`, `address.rs`, `filters.rs`, `sites.rs`, `quirks.rs`, `settings.rs`, `disk.rs`, `package.rs`, `library.rs`, `session.rs`, `history.rs` y `file_name.rs` no dependen de la interfaz de macOS |
 | `bench/` | Medidores, páginas de prueba y presupuesto |
 | `tests/` | Lo que una persona puede observar en la app real |
 | `research/` | Experimentos que justifican las decisiones. No es producto |
