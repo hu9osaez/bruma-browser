@@ -35,24 +35,26 @@
   };
   const prune = (value, { paths, needs }) => needs.every(path => has(value, path)) && paths.map(path => cut(value, path)).includes(true);
 
-  /** The followers of each property that holds the rest of a chain. */
+  /** Calls `act` with what `owner[key]` holds, now and each time that it changes. */
   const held = new WeakMap();
-  const hold = (owner, [key, ...rest], value) => {
-    const about = getOwnPropertyDescriptor(owner, key);
-    if (!rest.length) {
-      if (value === undefined || !about || typeof owner[key] === typeof value) defineProperty(owner, key, { get: () => value, set() {}, configurable: true, enumerable: false });
-      return;
-    }
+  const follow = (owner, key, act) => {
     if (!held.has(owner)) held.set(owner, new Map());
-    const followers = held.get(owner).get(key) ?? [], follow = next => { if (isObject(next) || typeof next === 'function') hold(next, rest, value); };
-    if (!followers.length) {
+    const all = held.get(owner), followers = all.get(key) ?? [];
+    if (!all.has(key)) {
       let now = owner[key];
-      const get = () => now, set = next => { now = next; for (const follow of followers) try { follow(next); } catch {} };
+      const get = () => now, set = next => { now = next; for (const act of followers) try { act(next); } catch {} };
       if (!defineProperty(owner, key, { get, set, configurable: true, enumerable: true })) return;
-      held.get(owner).set(key, followers);
+      all.set(key, followers);
     }
-    followers.push(follow);
-    follow(owner[key]);
+    followers.push(act);
+    act(owner[key]);
+  };
+  /** Makes the end of `chain` be `value`, whatever the page puts there. */
+  const hold = (owner, [key, ...rest], value) => {
+    if (rest.length) return follow(owner, key, next => { if (isObject(next) || typeof next === 'function') hold(next, rest, value); });
+    const about = getOwnPropertyDescriptor(owner, key);
+    if (value !== undefined && about && typeof owner[key] !== typeof value) return;
+    defineProperty(owner, key, { get: () => value, set() {}, configurable: true, enumerable: false });
   };
 
   const matcher = text => {
@@ -76,6 +78,41 @@
   };
   const clean = (text, edits) => edits.reduce((text, edit) => { try { return edit(text); } catch { return text; } }, text);
 
+  /** YouTube makes who takes out its ads wait as long as they last. It does not when it is asked as for a preview, which has none,
+   *  so an answer with ads gets the video of a second one. All else stays, like the addresses that keep the history of the person. */
+  const again = own.find(rule => rule.do === 'again'), ask = fetch, Request = window.Request;
+  const isAgain = again ? matcher(again.url) : () => false;
+  const join = (first, second) => {
+    if (second.playabilityStatus?.status !== 'OK' || second.videoDetails?.videoId !== first.videoDetails?.videoId || again.sign in second || !second.streamingData) return;
+    const start = first.playerConfig?.playbackStartConfig;
+    first.streamingData = second.streamingData;
+    first.playerConfig = start ? { ...second.playerConfig, playbackStartConfig: start } : second.playerConfig;
+  };
+  /** The answer in the page is needed at once, before the script that comes after it. */
+  const improve = first => {
+    if (!isObject(first) || !(again.sign in first)) return;
+    const get = name => window.ytcfg?.get?.(name), request = new XMLHttpRequest();
+    request.open('POST', '/youtubei/v1/player?prettyPrint=false', false);
+    request.setRequestHeader('content-type', 'application/json');
+    request.setRequestHeader('x-goog-visitor-id', get('VISITOR_DATA') ?? '');
+    request.send(stringify({
+      context: get('INNERTUBE_CONTEXT'), videoId: first.videoDetails.videoId, params: again.params,
+      playbackContext: { contentPlaybackContext: { signatureTimestamp: get('STS'), html5Preference: 'HTML5_PREF_WANTS' } },
+    }));
+    join(first, parse(request.responseText));
+  };
+  /** `request` is a copy of what the page sent, which may be compressed. */
+  const askAgain = async (request, first) => {
+    let body = new Blob([await request.arrayBuffer()]).stream();
+    const headers = new Headers(request.headers), { url, credentials } = request;
+    if (headers.get('content-encoding') === 'gzip') body = body.pipeThrough(new DecompressionStream('gzip'));
+    headers.delete('content-encoding');
+    const question = { ...await new Response(body).json(), params: again.params };
+    const second = await ask(url, { method: 'POST', headers, credentials, body: stringify(question), signal: AbortSignal.timeout(3000) });
+    join(first, await second.json());
+  };
+
+  if (again) try { follow(window, 'ytInitialPlayerResponse', improve); } catch {}
   for (const { chain, value } of own.filter(rule => rule.do === 'set')) try { hold(window, chain, value); } catch {}
 
   const pruned = own.filter(rule => rule.do === 'prune' && !rule.by);
@@ -85,21 +122,31 @@
     wrap(Response.prototype, 'json', 'value', (native, self, args) => apply(native, self, args).then(pruneAll));
   }
 
-  const ofFetch = editors('fetch');
-  const another = async (answer, edits) => {
+  const ofFetch = editors('fetch') || (() => []);
+  const another = async (answer, edits, request) => {
     try {
-      const text = await answer.clone().text(), left = clean(text, edits);
+      const text = await answer.clone().text();
+      let left = clean(text, edits);
+      if (request && text.includes(`"${again.sign}"`)) try {
+        const first = parse(left);
+        await askAgain(request, first);
+        left = stringify(first);
+      } catch {}
       if (left === text) return answer;
       const other = new Response(left, answer);
       for (const name of ['url', 'type', 'redirected']) defineProperty(other, name, { value: answer[name] });
       return other;
     } catch { return answer; }
   };
-  if (ofFetch) wrap(window, 'fetch', 'value', (native, self, args) => {
+  if (again || own.some(rule => rule.by === 'fetch')) wrap(window, 'fetch', 'value', (native, self, args) => {
+    let edits = [], request;
+    try {
+      const [input, options] = args, address = input?.url ?? input;
+      edits = ofFetch(address);
+      if (isAgain(String(address))) request = input instanceof Request ? input.clone() : new Request(input, options);
+    } catch {}
     const answer = apply(native, self, args);
-    let edits = [];
-    try { edits = ofFetch(args[0]?.url ?? args[0]); } catch {}
-    return edits.length ? answer.then(answer => another(answer, edits)) : answer;
+    return edits.length || request ? answer.then(answer => another(answer, edits, request)) : answer;
   });
 
   const ofRequest = editors('xhr'), asked = new WeakMap();

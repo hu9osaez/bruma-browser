@@ -91,6 +91,8 @@ fn script(rules: &[Value], mtm: MainThreadMarker) -> Option<Retained<WKUserScrip
 pub fn choose(texts: &[String]) -> Vec<String> {
     let lines = texts.iter().flat_map(|text| lines_for_webkit(text));
     lines
+        // The ones that ask a site for something are not for a list.
+        .filter(|line| !line.contains("bruma-"))
         .filter(|line| line.contains("+js(") && SITES.iter().any(|site| line.contains(site)))
         .filter(|line| Filter::parse(line).is_some())
         .map(String::from)
@@ -288,6 +290,9 @@ fn action(arguments: &[String]) -> Option<Value> {
                 "do": "pattern", "by": by, "url": url, "pattern": pattern, "flags": flags, "keep": keep,
             }))
         }
+        "bruma-ask-again" if is_short(3) => Some(json!({
+            "do": "again", "sign": argument(0), "params": argument(1), "url": address(argument(2))?,
+        })),
         _ => None,
     }
 }

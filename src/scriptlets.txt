@@ -16,3 +16,6 @@ www.youtube.com,m.youtube.com,music.youtube.com,tv.youtube.com,youtubekids.com,y
 
 ! The next Shorts.
 www.youtube.com,m.youtube.com##+js(json-prune-fetch-response, entries.[-].command.reelWatchEndpoint.adClientParams.isAd, , , propsToMatch, /reel_watch_sequence)
+
+! Asks again for a video that came with ads. Only Bruma has this one.
+www.youtube.com,m.youtube.com,music.youtube.com,youtubekids.com,youtube-nocookie.com##+js(bruma-ask-again, adSlots, eAFgAQ, /\/youtubei\/v1\/player\?/)
