@@ -29,8 +29,8 @@ use objc2_app_kit::*;
 use objc2_foundation::*;
 use objc2_web_kit::*;
 
-use bruma_core::address::inner::Inner;
 use bruma_core::address::Address;
+use bruma_core::address::inner::Inner;
 use bruma_core::lasting::{Lasting, Privacy};
 use bruma_core::settings;
 use bruma_core::settings::Settings;

@@ -114,7 +114,10 @@ mod tests {
         let own = json!({ "speedDial": root(json!([page("a")])), "trash": root(json!([page("b")])), "unsorted": root(json!([page("c")])) });
         let file = json!({ "roots": { "bookmark_bar": root(json!([])), "custom_root": own } });
         let read = read(&[file.to_string().into_bytes()]).unwrap();
-        assert_eq!(drawn(&read.other), "a <https://a.test/>, c <https://c.test/>");
+        assert_eq!(
+            drawn(&read.other),
+            "a <https://a.test/>, c <https://c.test/>"
+        );
     }
 
     #[test]

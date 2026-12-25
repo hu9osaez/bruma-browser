@@ -452,7 +452,10 @@ mod tests {
                 "Chrome: llegaron 42 marcadores.\nConservan las carpetas que tenían.",
             ),
             (
-                vec![("Arc", done(3, 2, Place::Folder)), ("Edge", Outcome::Empty { skipped: 0 })],
+                vec![
+                    ("Arc", done(3, 2, Place::Folder)),
+                    ("Edge", Outcome::Empty { skipped: 0 }),
+                ],
                 "Arc: 3 nuevos y 2 que ya tenías.\nEdge: no tiene marcadores.\nEstán en la carpeta «Importado de Arc», dentro de «Otros marcadores».",
             ),
             (
