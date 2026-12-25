@@ -34,6 +34,7 @@ use crate::ask::Asked;
 use crate::browser::Browser;
 use crate::browser::command::Command;
 use crate::page::dialogs::Question;
+use crate::ui::dates::has_twelve_hours;
 
 /// What `Browser` keeps for the new tabs. Everything starts with the first one.
 pub struct Start {
@@ -143,16 +144,8 @@ impl Start {
         }
     }
 
-    /// Whether the person reads 5:20 and not 17:20.
     fn has_twelve_hours(&self) -> bool {
-        *self.has_twelve_hours.get_or_init(|| {
-            let format = NSDateFormatter::dateFormatFromTemplate_options_locale(
-                ns_string!("j"),
-                0,
-                Some(&NSLocale::currentLocale()),
-            );
-            format.is_some_and(|format| format.to_string().contains('a'))
-        })
+        *self.has_twelve_hours.get_or_init(has_twelve_hours)
     }
 }
 

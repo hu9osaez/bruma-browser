@@ -16,13 +16,15 @@ use crate::browser::Browser;
 use crate::browser::command::Command;
 use crate::inner::InnerPage;
 use crate::ui::button::HandButton;
-use crate::ui::dates::Dates;
+use crate::ui::dates::{Dates, has_twelve_hours};
 use crate::ui::layout::{Ground, Layout, activate, label};
 use crate::ui::list::{Edge, List, ListCell, Parts, TITLE_HEIGHT};
 
 const ROW_HEIGHT: f64 = 36.0;
 const SEARCH_WIDTH: f64 = 260.0;
 const TIME_WIDTH: f64 = 40.0;
+/// With "a. m." or "p. m.".
+const LONG_TIME_WIDTH: f64 = 70.0;
 const ICON_SIDE: f64 = 16.0;
 /// From the edge of the card.
 const INSET: f64 = 12.0;
@@ -525,6 +527,11 @@ impl HistoryPage {
         });
         let time = label("", &digits, mtm);
         time.setAlignment(NSTextAlignment::Right);
+        let time_width = if has_twelve_hours() {
+            LONG_TIME_WIDTH
+        } else {
+            TIME_WIDTH
+        };
         let title = label("", &NSFont::systemFontOfSize(size), mtm);
         let site = label("", &NSFont::systemFontOfSize(size - 1.0), mtm);
         for text in [&time, &site] {
@@ -565,7 +572,7 @@ impl HistoryPage {
         }
         row.setCustomSpacing_afterView(2.0, &quiet[0]);
         activate(&[
-            time.widthAnchor().constraintEqualToConstant(TIME_WIDTH),
+            time.widthAnchor().constraintEqualToConstant(time_width),
             icon.widthAnchor().constraintEqualToConstant(ICON_SIDE),
             icon.heightAnchor().constraintEqualToConstant(ICON_SIDE),
         ]);

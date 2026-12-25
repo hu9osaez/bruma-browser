@@ -10,6 +10,14 @@ pub struct Dates {
     time: Retained<NSDateFormatter>,
 }
 
+/// Whether this Mac writes 5:20 and not 17:20.
+pub fn has_twelve_hours() -> bool {
+    let locale = NSLocale::currentLocale();
+    let format =
+        NSDateFormatter::dateFormatFromTemplate_options_locale(ns_string!("j"), 0, Some(&locale));
+    format.is_some_and(|format| format.to_string().contains('a'))
+}
+
 impl Dates {
     pub fn new() -> Self {
         let formatter = |format: &str| {
@@ -23,7 +31,7 @@ impl Dates {
             calendar: NSCalendar::currentCalendar(),
             day: formatter("EEEE d 'de' MMMM"),
             day_of_a_year: formatter("EEEE d 'de' MMMM 'de' yyyy"),
-            time: formatter("H:mm"),
+            time: formatter(if has_twelve_hours() { "h:mm a" } else { "H:mm" }),
         }
     }
 
