@@ -179,6 +179,10 @@ test('The history', { concurrency: 4 }, async t => {
       await app.send('do find'); assert.equal((await app.state()).finding, false); ({ state } = await app.send('inner write old 449')); assert.deepEqual(state.rows.filter(r => r.url).map(r => r.title), ['Old 449']); assert.match(state.rows[0].day, /^[A-ZÁÉÍÓÚ].* de /);
       const none = await app.send('inner write lluvia'); assert.deepEqual([none.state.rows, none.texts.at(-1)], [[], 'Ninguna página tiene esas palabras.']);
     }),
+    check('the page shows a visit that arrives while it is in front', async (start, profile) => {
+      const app = await old(start, profile); await app.send('do show-history'); await app.send('inner press Abrir en otra pestaña: Old 5');
+      await until('the new visit first', async () => (await page(app)).find(r => r.url)?.url === at('/old/5'));
+    }),
     check('its buttons delete one page or the chosen ones, and open behind', async (start, profile) => {
       const app = await old(start, profile), first = async () => (await page(app)).filter(r => r.url).slice(0, 2).map(r => r.title); await app.send('do show-history'); assert.deepEqual(await first(), ['Old 0', 'Old 1']);
       await app.send('inner press Quitar: Old 0'); assert.deepEqual(await first(), ['Old 1', 'Old 2']);

@@ -124,6 +124,7 @@ impl Browser {
             let history = &self.visits().history;
             history.visit(&address, &title.to_string(), history::now());
             self.visit_counted();
+            self.inner_changed(Inner::History);
         }
     }
 
@@ -145,6 +146,7 @@ impl Browser {
         let privacy = self.privacy_of(page);
         if let Some(address) = counted.and_then(|then| privacy.lasting(then)) {
             self.visits().history.name(&address, &title.to_string());
+            self.inner_changed(Inner::History);
         }
     }
 
