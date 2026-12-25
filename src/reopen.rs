@@ -171,6 +171,11 @@ impl Browser {
         }
     }
 
+    /// A closed tab has the pages that it showed, so it goes with them.
+    pub fn forget_closed(&self, is_gone: impl Fn(&Asleep) -> bool) {
+        self.kept().closed.borrow_mut().retain(|tab| !is_gone(tab));
+    }
+
     pub fn can_reopen(&self) -> bool {
         !self.kept().closed.borrow().is_empty()
     }

@@ -99,6 +99,12 @@ test('The history', { concurrency: 4 }, async t => {
       const kept = await visits(app); assert.deepEqual(kept.map(p => p.split(' ')[0]), ['/c', '/blob', '/two', '/login', '/a', '/buy']);
       await app.quit(); for (const text of [SECRET, 'someone', 'bought', 'Made here', 'about:', 'blob:']) assert.deepEqual(databases(holding(profile, text)), [], text);
     }),
+    check('a closed tab whose page is deleted does not come back', async start => {
+      const app = await start(at('/a')); await app.loaded(at('/a'));
+      for (const p of ['/b', '/c']) { await open(app, p); await app.send('do close-tab'); }
+      await app.send(`do forget-page ${at('/c')}`); await app.send('do reopen-tab'); await app.loaded(at('/b')); await assert.rejects(app.send('do reopen-tab'), /no closed tab/);
+      await app.send('do close-tab'); await app.send('do clear-history hour'); await assert.rejects(app.send('do reopen-tab'), /no closed tab/);
+    }),
     check('it is there the next time, and what is deleted is in no file, without touching the tabs', async (start, profile) => {
       let app = await start(at('/a')); await app.loaded(at('/a')); await open(app, '/private'); await app.send('do close-tab'); await app.quit();
       app = await start(); await keeps(app, '/private «Hidden title» 1', '/a «A» 1'); assert.deepEqual(databases(holding(profile, 'Hidden title')).length > 0, true);

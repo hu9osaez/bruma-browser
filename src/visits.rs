@@ -154,11 +154,16 @@ impl Browser {
             Span::All => i64::MIN,
         };
         self.visits().history.forget_since(start);
+        self.forget_closed(|_| true);
         self.history_changed();
     }
 
     pub fn forget_pages(&self, addresses: &[String]) {
         self.visits().history.forget_pages(addresses);
+        self.forget_closed(|tab| {
+            let address = tab.url.as_deref().and_then(address_of);
+            address.is_some_and(|address| addresses.contains(&address))
+        });
         self.history_changed();
     }
 
