@@ -25,6 +25,7 @@ Para que los enlaces de otras apps lleguen a Bruma, elígelo en Ajustes del Sist
 | ⌘Y | Muestra el historial, donde puedes buscar y borrar |
 | ⌥⌘L | Muestra las descargas, con su avance |
 | ⌘S, ⌘P | Guarda o imprime la página |
+| ⌘, | Abre la configuración |
 
 **Al abrir Bruma vuelven las pestañas de la última vez**, dormidas menos la que estaba al frente. Cada una conserva sus páginas anteriores y el lugar donde ibas. Bruma guarda los cambios cada 5 segundos, así que un cierre forzado pierde como mucho eso.
 
@@ -36,7 +37,7 @@ Para que los enlaces de otras apps lleguen a Bruma, elígelo en Ajustes del Sist
 
 ## Bloqueo de anuncios
 
-Bruma baja EasyList, EasyPrivacy y EasyList Spanish la primera vez que se abre y las renueva cada 4 días. Hasta que termina esa primera descarga los anuncios se ven. Tarda unos 10 segundos, y hasta un minuto con el equipo ocupado. El escudo de la barra apaga el bloqueo en el sitio que estás viendo.
+Bruma baja EasyList, EasyPrivacy y EasyList Spanish la primera vez que se abre y las renueva cada 4 días. Hasta que termina esa primera descarga los anuncios se ven. Tarda unos 10 segundos, y hasta un minuto con el equipo ocupado. El escudo que está junto a la dirección lo apaga en el sitio que estás viendo.
 
 La conversión de las listas ocurre en un proceso aparte (`bruma --update-lists`) porque deja unos 170 MB ocupados en el proceso que la hace.
 
@@ -45,6 +46,18 @@ La conversión de las listas ocurre en un proceso aparte (`bruma --update-lists`
 Las 10 pestañas que usaste por última vez quedan despiertas. Cualquier otra se duerme tras 5 minutos sin uso: su página y su proceso desaparecen, y vuelven al mostrarla. Si el sistema se queda sin memoria, solo quedan despiertas 3.
 
 No se duerme una pestaña con texto escrito sin enviar, con sonido, cámara o micrófono, en pantalla completa, cargando, o que muestra la respuesta a un formulario enviado. Bruma tampoco reenvía un formulario sin preguntarte.
+
+## Ajustes por sitio
+
+El escudo abre un panel con tres interruptores para el sitio que estás viendo y sus subdominios:
+
+- **Bloquear anuncios.**
+- **Mantener despierto:** sus pestañas nunca se duermen y no cuentan entre las 10.
+- **Presentarse como Chrome:** para un sitio que rechaza a Bruma por su nombre. Solo cambia el user agent, así que un sitio que revisa otras funciones de Chrome igual lo nota.
+
+La ventana Configuración muestra todos los sitios con ajustes y permite quitarlos. Quedan en `settings.json`, en la misma carpeta que las pestañas.
+
+Bruma puede traer ajustes propios para sitios que no funcionan sin ellos, cada uno con su motivo y su fecha de revisión, en `quirks.rs`. Hoy no trae ninguno: de 39 sitios probados, ninguno rechazó a Bruma. Lo que decidas tú va primero.
 
 ## Extensiones
 
@@ -75,7 +88,7 @@ cargo run --release --example history -- <carpeta nueva> 100000   # el historial
 
 | Carpeta | Contenido |
 |---|---|
-| `src/` | La app. `browser.rs` es dueño de la ventana y ejecuta cada `Command`. `blocker.rs` aplica las reglas de bloqueo y `update.rs` las prepara. `sleep.rs` duerme las pestañas según `memory.rs`, y `unsent.js` detecta el texto sin enviar. `extensions.rs` instala y ejecuta las extensiones, `package.rs` lee sus paquetes, `library.rs` guarda cuáles hay, `web_tab.rs` les muestra las pestañas y `manager.rs` es su ventana. `session.rs` guarda las pestañas y `reopen.rs` las devuelve. `history.rs` es la base de datos de páginas, `visits.rs` anota cada visita, y `history_window.rs` y `suggestions.rs` las muestran. `downloading.rs` decide qué se baja, `downloads.rs` lo baja y `download_list.rs` lo muestra. `find.rs`, `print.rs` y `sign_in.rs` hacen lo que dice su nombre. `tabs.rs`, `memory.rs`, `address.rs`, `filters.rs`, `sites.rs`, `package.rs`, `library.rs`, `session.rs`, `history.rs` y `file_name.rs` no dependen de la interfaz de macOS |
+| `src/` | La app. `browser.rs` es dueño de la ventana y ejecuta cada `Command`. `blocker.rs` aplica las reglas de bloqueo y `update.rs` las prepara. `sleep.rs` duerme las pestañas según `memory.rs`, y `unsent.js` detecta el texto sin enviar. `extensions.rs` instala y ejecuta las extensiones, `package.rs` lee sus paquetes, `library.rs` guarda cuáles hay, `web_tab.rs` les muestra las pestañas y `manager.rs` es su ventana. `session.rs` guarda las pestañas y `reopen.rs` las devuelve. `history.rs` es la base de datos de páginas, `visits.rs` anota cada visita, y `history_window.rs` y `suggestions.rs` las muestran. `downloading.rs` decide qué se baja, `downloads.rs` lo baja y `download_list.rs` lo muestra. `site_panel.rs` es el panel del escudo, `settings_window.rs` la configuración, `site_rules.rs` aplica lo que decides para un sitio, `quirks.rs` tiene lo que trae Bruma y `user_agent.rs` dice qué browser ve cada página. `settings.rs` guarda lo que decides y `disk.rs` escribe los archivos. `find.rs`, `print.rs` y `sign_in.rs` hacen lo que dice su nombre. `tabs.rs`, `memory.rs`, `address.rs`, `filters.rs`, `sites.rs`, `quirks.rs`, `settings.rs`, `disk.rs`, `package.rs`, `library.rs`, `session.rs`, `history.rs` y `file_name.rs` no dependen de la interfaz de macOS |
 | `bench/` | Medidores, páginas de prueba y presupuesto |
 | `tests/` | Lo que una persona puede observar en la app real |
 | `research/` | Experimentos que justifican las decisiones. No es producto |

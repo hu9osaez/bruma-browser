@@ -35,6 +35,9 @@ node ../bench/server.mjs speedometer &                                   # puert
 | Pestañas inactivas | `node bench/idle.mjs discard`, `mixed`, `timers` o `rules <reglas>...` |
 | Pestañas nativas de macOS o tira propia | `SHELL_BIN=<window-tabs> [NATIVE=1] node bench/tabs.mjs webkit 1,10,30 5 3` |
 | Sitios reales | `node bench/web.mjs webkit`, `webkit <reglas>...` o `chrome` |
+| Kits de interfaz para Rust | `cargo build --release` en cada carpeta de `ui`, `clang -fobjc-arc -framework Cocoa -framework WebKit ui/appkit-page.m -o <salida>`, luego `node ui/measure.mjs 5 <nombre>=<binario>...` |
+
+En `ui`, la ventana de GPUI con una página es su ejemplo [`native_view`](https://github.com/zed-industries/gpui). Las otras son nuestras.
 
 `requests.json` es el corpus público de [adblock-rust](https://github.com/brave/adblock-rust/tree/master/data).
 No tapes las ventanas mientras mide: un browser oculto trabaja menos.

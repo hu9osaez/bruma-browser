@@ -196,6 +196,16 @@ Comando del historial: `cargo run --release --example history -- <carpeta nueva>
 - **Las reglas de red llegan tarde.** En 1 de 8 inicios normales, la primera página cargó sin las reglas de red de la extensión. El bloqueo propio de Bruma no tiene ese retraso.
 - **Un mensaje se puede perder.** Si abres el menú de una extensión en el instante en que arranca, su primer mensaje puede quedar sin respuesta. Pasó en 2 de 72 intentos, con el equipo cargado. Bruma no lo repite, porque la extensión podría hacer dos veces lo mismo.
 
+### 2.9 Ajustes por sitio [M]
+
+Los comandos son `node --test tests/sites.test.mjs` y una visita a cada sitio con la app, el 25-12-2026, en macOS 26.6.2.
+
+- **Ningún sitio rechazó a Bruma.** De 39 sitios probados, en 41 direcciones, ninguno mostró un rechazo ni un aviso por el browser. Son 28 apps web, como WhatsApp Web, Slack, Teams, Meet, Figma y Netflix, y 11 sitios de uso en Chile, como los bancos y el SII. Se juzgó por el texto de cada página, y por una captura en algunas. Solo se probaron páginas públicas, así que lo que aparece después de iniciar sesión no está probado. Por eso el registro de quirks va vacío.
+- **WebKit ya trae ajustes propios.** A `teams.live.com` le dice que es Chrome sin que Bruma haga nada.
+- **Presentarse como Chrome puede empeorar un sitio.** Mercado Libre pidió verificar la cuenta cuando Bruma dijo ser Chrome, y no la pidió como Bruma. Por eso es un ajuste por sitio y no uno general.
+- **El cambio vale desde la primera petición.** WebKit toma el user agent mientras se decide la navegación. En una redirección entre sitios conserva el anterior, así que Bruma la empieza de nuevo, hasta 20 veces.
+- **Dos casos no se pueden corregir.** Un formulario que otro sitio redirige, y una redirección al recargar o al volver atrás, mandan el user agent anterior en su primera petición.
+
 ## 3. Arquitectura propuesta
 
 ```
@@ -214,7 +224,7 @@ Comando del historial: `cargo run --release --example history -- <carpeta nueva>
 ```
 
 - **Casi solo API pública.** WebKit se actualiza con macOS, así que los parches de seguridad del motor no dependen de Bruma [I]. Las excepciones están en la tabla de abajo.
-- **La interfaz es nativa.** Una interfaz hecha en HTML sumaría otro proceso de contenido, unos 27 MB [I].
+- **La interfaz es nativa.** Una interfaz hecha en HTML sumaría otro proceso de contenido, unos 27 MB [I]. Un kit de Rust también cuesta más. Con una página abierta en la pantalla Retina, la ventana de GPUI 0.3.0 ocupa 72,5 MB (72,1 a 114,8) y la de AppKit 28,5 MB (28,4 a 29,3), con 5 repeticiones cada una [M]. Las pruebas están en `research/ui`. GPUI conviene si Bruma sale de macOS.
 - **El gestor de memoria es el núcleo del producto.** Duerme las pestañas que no usas, y más cuando macOS se queda sin memoria. Nunca toca las que tienen audio, cámara, texto sin enviar o la respuesta a un formulario. Una descarga sigue aunque su pestaña se duerma o se cierre.
 - **Las extensiones muestran su costo.** El usuario debe ver cuánta memoria usa cada una.
 
