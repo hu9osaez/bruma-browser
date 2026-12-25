@@ -83,6 +83,14 @@ test('Memory', { concurrency: 4 }, async t => {
       await open(app, '/a', '/b'); await shows(app, 'audio (A) B'); await sleep(LATER); assert.equal(await strip(app), 'audio (A) B');
       await app.send('do select-tab 0'); await app.js('f.pause(); 0'); await app.send('do select-tab 2'); await shows(app, '(audio) (A) B');
     }),
+    check('a tab with sound that nobody started, or without volume, goes to sleep', EAGER, '/audio', async app => {
+      await open(app, '/a', '/b'); await shows(app, '(audio) (A) B');
+      await app.send('do select-tab 0'); await app.loaded(at('/audio')); await app.js('f.muted = true; f.play(); 0'); await app.send('do select-tab 2'); await shows(app, '(audio) (A) B');
+    }),
+    check('a tab that plays something that is not in the page stays awake', EAGER, '/audio', async app => {
+      await app.js('f.play().then(() => { f.pause(); music = new Audio(f.src); music.loop = true; music.play(); }); 0'); await until('sound', async () => await app.js('String(globalThis.music?.currentTime > 0)') === 'true');
+      await open(app, '/a', '/b'); await shows(app, 'audio (A) B'); await sleep(LATER); assert.equal(await strip(app), 'audio (A) B');
+    }),
     check('a tab that is still loading stays awake', EAGER, '/a', async app => {
       await app.send(`do new-tab ${at('/slow')}`); await until('request', () => held.length); await open(app, '/b'); await sleep(LATER);
       assert.deepEqual((await app.state()).tabs.map(t => t.asleep), [true, false, false]); held.splice(0).forEach(go => go()); await shows(app, '(A) (slow) B');

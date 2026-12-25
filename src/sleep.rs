@@ -11,8 +11,8 @@ use dispatch2::{
     dispatch_source_memorypressure_flags_t as Pressure,
 };
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, ProtocolObject};
-use objc2::{MainThreadMarker, MainThreadOnly, Message};
+use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
+use objc2::{MainThreadMarker, MainThreadOnly, Message, msg_send, sel};
 use objc2_foundation::*;
 use objc2_web_kit::*;
 
@@ -71,7 +71,11 @@ impl Browser {
             if is_busy(&page) {
                 self.keep(&page);
             } else if self.may_sleep(&page, used) {
-                self.sleep_unless_playing(page, used);
+                let edited = self.awake(&page, |awake| {
+                    awake.document.as_ref().map(|d| d.edited.clone())
+                });
+                let edited = edited.flatten().unwrap_or_default();
+                self.sleep_unless_unsent(page, used, edited);
             }
         }
     }
@@ -92,22 +96,6 @@ impl Browser {
                 State::Asleep(_) => false,
             });
         unused && !unsafe { page.isLoading() } && !is_busy(page)
-    }
-
-    fn sleep_unless_playing(&self, page: Page, used: Instant) {
-        let this = self.retain();
-        let asked = page.clone();
-        let done = RcBlock::new(move |state| {
-            if state == WKMediaPlaybackState::Playing {
-                return this.keep(&page);
-            }
-            let edited = this.awake(&page, |awake| {
-                awake.document.as_ref().map(|d| d.edited.clone())
-            });
-            let edited = edited.flatten().unwrap_or_default();
-            this.sleep_unless_unsent(page.clone(), used, edited);
-        });
-        unsafe { asked.requestMediaPlaybackStateWithCompletionHandler(&done) };
     }
 
     /// Asks the `edited` frames one after the other.
@@ -201,7 +189,14 @@ fn is_busy(page: &WKWebView) -> bool {
         page.cameraCaptureState() != WKMediaCaptureState::None
             || page.microphoneCaptureState() != WKMediaCaptureState::None
             || page.fullscreenState() != WKFullscreenState::NotInFullscreen
+            || plays_sound(page)
     }
+}
+
+/// Not public. The public answer is yes for a video that nobody started, and no for music that is not in the document.
+fn plays_sound(page: &WKWebView) -> bool {
+    // Without an answer it stays awake, which costs memory and not what somebody hears.
+    !page.respondsToSelector(sel!(_isPlayingAudio)) || unsafe { msg_send![page, _isPlayingAudio] }
 }
 
 fn is_gone(error: &NSError) -> bool {
