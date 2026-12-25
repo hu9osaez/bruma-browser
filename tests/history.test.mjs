@@ -1,6 +1,6 @@
 // What the history keeps, what it must never keep, and what is left after deleting it. Needs bench/setup.sh and bundle.sh. Run: node --test 'tests/*.test.mjs'
 import { test, before, after } from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs'; import path from 'node:path'; import { execFileSync } from 'node:child_process';
-import { launch, sleep, temporary, until } from '../bench/app.mjs'; import { listen } from '../bench/server.mjs';
+import { launch, sleep, temporary, until } from '../bench/app.mjs'; import { listen, proxy } from '../bench/server.mjs';
 
 const SECRET = 'correct-horse-battery';
 const html = {
@@ -10,15 +10,16 @@ const html = {
   '/login': '<title>Login</title><form method=post action=/enter></form>',
   '/blob': '<title>Blob</title><script>const go = () => location = URL.createObjectURL(new Blob(["<title>Made here</title>blob"], { type: "text/html" }))</script>',
 };
-let server;
+let server, web;
 before(async () => {
-  server = await listen((q, s) => {
+  const answer = (q, s) => {
     if (q.url === '/hop') return s.writeHead(302, { location: '/hop2' }).end();
     if (q.url === '/hop2' || q.url === '/enter') return s.writeHead(302, { location: '/two' }).end();
     const body = html[q.url]; body ? s.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(body) : s.writeHead(404).end();
-  });
+  };
+  server = await listen(answer); web = await proxy(answer);
 });
-after(() => server.close());
+after(() => { server.close(); web.close(); });
 const at = p => `http://localhost:${server.port}${p}`;
 
 // Nothing here may touch the home folder of the person, not even by mistake.
@@ -128,9 +129,25 @@ test('The history', { concurrency: 4 }, async t => {
       for (const text of ['cancion bruma', 'BRUMA', 'song canción']) assert.deepEqual(await visits(app, text), ['/song «La bruma — Canción» 1'], text);
       assert.deepEqual(await visits(app, 'cancion lluvia'), []);
     }),
+    check('the start of a site that somebody visited is enough to go there, and the rest still searches', async start => {
+      const site = 'site.test', on = p => `http://${site}${p}`, app = await start(on('/a')); await app.loaded(on('/a')); await app.send(`do go ${on('/song')}`); await app.loaded(on('/song')); const type = text => app.send(`type ${text}`);
+      let s = await type('sit'); assert.deepEqual([s.address, s.selected], [site, site.slice(3)]); assert.deepEqual(s.suggestions.map(p => p.url.replace(on(''), '')).sort(), ['/a', '/song']);
+      // What was deleted does not come back until something else is typed.
+      s = await app.send('key delete'); assert.deepEqual([s.address, s.selected], ['sit', '']); s = await app.send('key delete'); assert.equal(s.address, 'si'); s = await type('t'); assert.equal(s.address, site);
+      await app.send('key return'); await app.loaded(on('/'));
+      // Escape leaves only what was typed, and once more the address of the page.
+      s = await type('sit'); s = await app.send('key escape'); assert.deepEqual([s.address, s.suggestions], ['sit', []]); s = await app.send('key escape'); assert.equal(s.address, on('/'));
+      // The arrows go through the pages and back to the text.
+      s = await type('cancion'); assert.deepEqual([s.address, s.row, s.suggestions.map(p => p.title)], ['cancion', null, ['La bruma — Canción']]);
+      s = await app.send('key down'); assert.deepEqual([s.address, s.row], [on('/song'), 0]); s = await app.send('key down'); assert.deepEqual([s.address, s.row], ['cancion', null]); await app.send('key up'); await app.send('key return'); await app.loaded(on('/song'));
+      // Nothing is put after a whole name, a text with spaces or one that nobody visited.
+      for (const text of ['site.test', 'sit a', 'nothing like this']) { s = await type(text); assert.deepEqual([s.address, s.selected], [text, '']); await app.send('key escape'); if (s.suggestions.length) await app.send('key escape'); }
+      await type('nothing like this'); await app.send('key return'); await until('search', async () => (await app.state()).address === 'https://duckduckgo.com/?q=nothing%20like%20this');
+      await app.send('do clear-history all'); s = await type('sit'); assert.deepEqual([s.address, s.suggestions], ['sit', []]);
+    }, { proxy: web.port }),
     check('the window goes down as far as the history does, and its keys open and delete', async (start, profile) => {
       let app = await start(); await keeps(app); await app.quit();
-      const rows = Array.from({ length: 450 }, (_, i) => `('${at(`/old/${i}`)}', 'Old ${i}', 'old ${i}', 1, ${Date.now()} - ${i} * 3600000)`); execFileSync('sqlite3', [path.join(profile, 'history.db'), `INSERT INTO page (address, title, folded, visits, last) VALUES ${rows}`]);
+      const rows = Array.from({ length: 450 }, (_, i) => `('${at(`/old/${i}`)}', 'Old ${i}', 'old ${i}', 'localhost', 1, ${Date.now()} - ${i} * 3600000)`); execFileSync('sqlite3', [path.join(profile, 'history.db'), `INSERT INTO page (address, title, folded, site, visits, last) VALUES ${rows}`]);
       app = await start(); const tabs = async () => (await app.state()).tabs.map(t => t.url.replace(at(''), '')).join();
       await app.send('do show-history'); await app.send('key down'); await app.send('key return command'); await until('new tab', async () => await tabs() === ',/old/0');
       await app.send('key delete'); assert.equal((await visits(app, 'old'))[0], '/old/1 «Old 1» 1');

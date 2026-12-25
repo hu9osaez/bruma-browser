@@ -23,6 +23,7 @@ mod sign_in;
 mod sites;
 mod sleep;
 mod strip;
+mod suggestions;
 mod tab;
 mod tabs;
 mod update;

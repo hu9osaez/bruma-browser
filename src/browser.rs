@@ -33,6 +33,7 @@ use crate::package::Id;
 use crate::print::Printing;
 use crate::reopen::Kept;
 use crate::strip::{Strip, Title};
+use crate::suggestions::Suggestions;
 use crate::tab::{self, Asleep, Awake, Document, EXTENSION_SCHEME, Page, State, Tab, extension_of};
 use crate::tabs::{Closed, Placement, Tabs};
 use crate::visits::{Visit, Visits};
@@ -111,6 +112,7 @@ pub struct Ivars {
     kept: Kept,
     printing: Printing,
     visits: Visits,
+    suggestions: Suggestions,
 }
 
 define_class!(
@@ -191,6 +193,16 @@ define_class!(
         fn window_will_close(&self, _notification: &NSNotification) {
             NSApplication::sharedApplication(self.mtm()).terminate(None);
         }
+
+        #[unsafe(method(windowDidResize:))]
+        fn window_did_resize(&self, _notification: &NSNotification) {
+            self.close_suggestions();
+        }
+
+        #[unsafe(method(windowDidResignKey:))]
+        fn window_did_resign_key(&self, _notification: &NSNotification) {
+            self.close_suggestions();
+        }
     }
 
     unsafe impl NSToolbarDelegate for Browser {
@@ -213,7 +225,9 @@ define_class!(
     unsafe impl NSControlTextEditingDelegate for Browser {
         #[unsafe(method(control:textView:doCommandBySelector:))]
         fn address_key(&self, _control: &NSControl, editor: &NSTextView, action: Sel) -> bool {
-            if action == sel!(insertNewline:) {
+            if self.press_in_suggestions(editor, action) {
+                true
+            } else if action == sel!(insertNewline:) {
                 if let Some(address) = Address::from_typed(&editor.string().to_string()) {
                     self.run_from_window(Command::Go(address));
                 }
@@ -228,8 +242,14 @@ define_class!(
             }
         }
 
+        #[unsafe(method(controlTextDidChange:))]
+        fn address_changed(&self, _notification: &NSNotification) {
+            self.address_typed();
+        }
+
         #[unsafe(method(controlTextDidEndEditing:))]
         fn address_left(&self, _notification: &NSNotification) {
+            self.close_suggestions();
             self.show_address();
         }
     }
@@ -445,6 +465,7 @@ impl Browser {
             last_crash: Cell::new(None),
             kept: Kept::default(),
             visits: Visits::open(profile.as_deref()),
+            suggestions: Suggestions::default(),
         });
         // SAFETY: the signature of NSObject's initializer.
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
@@ -528,6 +549,14 @@ impl Browser {
 
     pub fn visits(&self) -> &Visits {
         &self.ivars().visits
+    }
+
+    pub fn suggestions(&self) -> &Suggestions {
+        &self.ivars().suggestions
+    }
+
+    pub fn address_field(&self) -> &AddressField {
+        &self.ivars().address
     }
 
     /// Of the toolbar, with the ones of the extensions before the last.
@@ -707,6 +736,7 @@ impl Browser {
 
     pub fn run(&self, command: Command) -> Result<(), &'static str> {
         self.dismiss_sheet();
+        self.close_suggestions();
         let page = self.page();
         let select = |index| {
             let exists = self.change_tabs(|tabs| tabs.select(index));

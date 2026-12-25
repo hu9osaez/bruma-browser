@@ -1,9 +1,11 @@
 //! The text field of the toolbar, inside a capsule that matches the buttons next to it.
 
+use std::cell::Cell;
+
 use objc2::rc::Retained;
-use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::*;
-use objc2_foundation::{NSPoint, NSRect, NSSize, ns_string};
+use objc2_foundation::{NSPoint, NSRange, NSRect, NSSize, NSString, ns_string};
 
 const HEIGHT: f64 = 36.0;
 const TEXT_HEIGHT: f64 = 18.0;
@@ -13,6 +15,7 @@ define_class!(
     // SAFETY: NSTextField has no subclassing requirements, and `AddressField` does not implement `Drop`.
     #[unsafe(super(NSTextField))]
     #[thread_kind = MainThreadOnly]
+    #[ivars = Cell<bool>]
     pub struct AddressField;
 
     impl AddressField {
@@ -25,6 +28,13 @@ define_class!(
             if !was_editing && self.currentEditor().is_some_and(nothing_selected) {
                 unsafe { self.selectText(None) };
             }
+        }
+
+        /// AppKit asks before every change, whatever makes it: a key, a menu or a drop.
+        #[unsafe(method(textView:shouldChangeTextInRange:replacementString:))]
+        fn should_change(&self, editor: &NSTextView, range: NSRange, text: Option<&NSString>) -> bool {
+            self.ivars().set(text.is_some_and(|text| !text.is_empty()));
+            unsafe { msg_send![super(self), textView: editor, shouldChangeTextInRange: range, replacementString: text] }
         }
 
         #[unsafe(method(focusRingMaskBounds))]
@@ -43,8 +53,8 @@ define_class!(
 impl AddressField {
     pub fn new(mtm: MainThreadMarker) -> Retained<Self> {
         // SAFETY: the signature of NSView's designated initializer.
-        let field: Retained<Self> =
-            unsafe { msg_send![Self::alloc(mtm), initWithFrame: NSRect::ZERO] };
+        let field = Self::alloc(mtm).set_ivars(Cell::new(false));
+        let field: Retained<Self> = unsafe { msg_send![super(field), initWithFrame: NSRect::ZERO] };
         field.setPlaceholderString(Some(ns_string!("Busca o escribe una dirección")));
         field.setAccessibilityLabel(Some(ns_string!("Dirección")));
         field.setBezeled(false);
@@ -53,6 +63,17 @@ impl AddressField {
         field.setUsesSingleLineMode(true);
         field.setAutomaticTextCompletionEnabled(false);
         field
+    }
+
+    /// Whether the last change put something in, and not only took something away.
+    pub fn has_grown(&self) -> bool {
+        self.ivars().get()
+    }
+
+    pub fn capsule_on_screen(&self) -> NSRect {
+        let rect = self.convertRect_toView(self.capsule_rect(), None);
+        let window = self.window().expect("the address is in the toolbar");
+        window.convertRectToScreen(rect)
     }
 
     /// Selects everything in it, what was being typed included.

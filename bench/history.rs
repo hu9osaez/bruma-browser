@@ -46,6 +46,11 @@ fn main() {
             history.find(text, None, 200)
         });
     }
+    for text in ["s", "site7", "cancion", "nothing"] {
+        measure(&format!("suggestions for «{text}»"), || {
+            (history.complete(text, now), history.suggest(text, 6, now))
+        });
+    }
     measure("visit", || history.visit("https://new.test/", "New", now));
     history.forget_pages(&["https://new.test/".into()]);
     drop(history);

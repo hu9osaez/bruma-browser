@@ -89,6 +89,8 @@ pub enum Request {
         y: f64,
         command: bool,
     },
+    /// Each letter in the address bar, where the cursor is or in the place of the address.
+    Type(String),
     /// A key pressed in the window with the history, or in the one of the browser when that one is closed.
     Key {
         key: Key,
@@ -122,6 +124,7 @@ impl Request {
             "fill" => Ok(Self::Fill(rest.split(' ').map(Into::into).collect())),
             "close-sheet" => Ok(Self::CloseSheet),
             "click" => parse_click(rest).ok_or("click <x> <y> [command]".into()),
+            "type" => Ok(Self::Type(rest.into())),
             "key" => parse_key(rest).ok_or("key <down|up|return|escape|delete> [command]".into()),
             _ => Err(format!("unknown request: {verb}")),
         }
@@ -237,6 +240,7 @@ mod tests {
             (&remove, Request::Do(Command::RemoveExtension(extension()))),
             (&press, Request::Do(Command::PressExtension(extension()))),
             ("do reopen-tab", Request::Do(Command::ReopenTab)),
+            ("type a b ", Request::Type("a b ".into())),
             ("history", Request::History(String::new())),
             ("history a b", Request::History("a b".into())),
             ("do show-history", Request::Do(Command::ShowHistory)),

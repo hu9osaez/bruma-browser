@@ -394,7 +394,12 @@ impl HistoryWindow {
                 .constraintEqualToAnchor_constant(&content.bottomAnchor(), -12.0),
         ]));
         iv.window.setInitialFirstResponder(Some(&iv.search));
-        iv.window.recalculateKeyViewLoop();
+        // Tab goes through these. AppKit can find out on its own, but that takes as long as making the window.
+        let stops: [&NSView; 4] = [&iv.search, &iv.table, &iv.remove, &clear];
+        for (index, stop) in stops.iter().enumerate() {
+            // SAFETY: all of them live as long as the window.
+            unsafe { stop.setNextKeyView(Some(stops[(index + 1) % stops.len()])) };
+        }
     }
 
     pub fn window(&self) -> &NSWindow {

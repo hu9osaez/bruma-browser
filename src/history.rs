@@ -38,10 +38,15 @@ const SETUP: &str = "
         visits INTEGER NOT NULL,
         last INTEGER NOT NULL,
         address TEXT NOT NULL UNIQUE,
-        title TEXT NOT NULL
+        title TEXT NOT NULL,
+        site TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS page_last ON page (last);
+    CREATE INDEX IF NOT EXISTS page_site ON page (site, visits, last);
 ";
+
+/// How much somebody uses a page: its visits, or half of them after a week and a third after two.
+const WORTH: &str = "visits / (1.0 + max(0, ?1 - last) / 604800000.0)";
 
 pub struct History {
     /// `None` for one that lives in memory.
@@ -57,6 +62,14 @@ pub struct Visited {
     pub visits: i64,
     /// Of the last visit, in milliseconds since 1970.
     pub last: i64,
+}
+
+/// The end of what somebody started to type.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Completion {
+    pub rest: String,
+    /// Where the whole text goes, with the scheme and the `www.` that worked.
+    pub address: String,
 }
 
 impl Visited {
@@ -112,9 +125,9 @@ impl History {
     pub fn visit(&self, address: &str, title: &str, now: i64) {
         self.with(|db| {
             db.execute(
-                "INSERT INTO page (address, title, folded, visits, last) VALUES (?1, ?2, ?3, 1, ?4)
+                "INSERT INTO page (address, title, folded, site, visits, last) VALUES (?1, '', ?2, ?3, 1, ?4)
                  ON CONFLICT (address) DO UPDATE SET visits = visits + 1, last = excluded.last",
-                params![address, "", searchable(address, ""), now],
+                params![address, searchable(address, ""), site(address), now],
             )
         });
         self.name(address, title);
@@ -153,6 +166,65 @@ impl History {
             db.prepare(&sql)?
                 .query_map(params_from_iter(values), Visited::from_row)?
                 .collect()
+        })
+    }
+
+    /// The pages that somebody who typed `text` may want: first the ones with an address that starts like it.
+    pub fn suggest(&self, text: &str, limit: usize, now: i64) -> Vec<Visited> {
+        let text = without_start(text.trim_start());
+        let (start, words) = (fold(text), words(text));
+        if words.is_empty() {
+            return Vec::new();
+        }
+        let has_words: String = (0..words.len())
+            .map(|index| format!("AND instr(folded, ?{}) ", index + 4))
+            .collect();
+        let sql = format!(
+            "SELECT * FROM page WHERE true {has_words}
+             ORDER BY instr(folded, ?2) = 1 DESC, {WORTH} DESC LIMIT ?3"
+        );
+        let limit = limit as i64;
+        let mut values: Vec<&dyn ToSql> = vec![&now, &start, &limit];
+        values.extend(words.iter().map(|word| word as &dyn ToSql));
+        self.with(|db| {
+            db.prepare(&sql)?
+                .query_map(params_from_iter(values), Visited::from_row)?
+                .collect()
+        })
+    }
+
+    /// The site that somebody who typed `text` wants the most, if any starts like it.
+    pub fn complete(&self, text: &str, now: i64) -> Option<Completion> {
+        let start = text.to_ascii_lowercase();
+        let start = start.strip_prefix("www.").unwrap_or(&start);
+        if start.is_empty() {
+            return None;
+        }
+        let best_site = format!(
+            "SELECT site FROM page WHERE site >= ?2 AND site < ?2 || char(0x10ffff)
+             GROUP BY site ORDER BY sum({WORTH}) DESC LIMIT 1"
+        );
+        let sql = format!(
+            "SELECT address FROM page WHERE site = ({best_site}) ORDER BY {WORTH} DESC LIMIT 1"
+        );
+        let address: String = self.with(|db| {
+            db.prepare(&sql)?
+                .query_map(params![now, start], |row| row.get(0))?
+                .next()
+                .transpose()
+        })?;
+        let (scheme, rest) = address.split_once("://")?;
+        let host = rest.split(['/', '?', '#']).next()?;
+        let whole = if start.len() < text.len() {
+            host
+        } else {
+            site(&address)
+        };
+        let typed = whole.get(..text.len())?;
+        let rest = &whole[text.len()..];
+        (typed.eq_ignore_ascii_case(text) && !rest.is_empty()).then(|| Completion {
+            rest: rest.into(),
+            address: format!("{scheme}://{host}/"),
         })
     }
 
@@ -271,7 +343,7 @@ pub fn site(address: &str) -> &str {
 }
 
 /// Without what nobody types.
-fn without_start(address: &str) -> &str {
+pub fn without_start(address: &str) -> &str {
     let rest = address.split_once("://").map_or(address, |(_, rest)| rest);
     rest.strip_prefix("www.").unwrap_or(rest)
 }
@@ -371,6 +443,75 @@ mod tests {
         );
         for text in ["cancion lluvia", "www", "https", "%", "_"] {
             assert!(found(&history, text).is_empty(), "{text}");
+        }
+    }
+
+    #[test]
+    fn suggests_first_what_starts_like_the_text_and_then_what_is_used_the_most() {
+        let history = History::open(None, NOW);
+        let visit = |address: &str, title: &str, times: usize, days: i64| {
+            for _ in 0..times {
+                history.visit(address, title, NOW - days * 24 * HOUR);
+            }
+        };
+        visit("https://www.youtube.com/", "YouTube", 3, 0);
+        visit("https://www.youtube.com/watch?v=1", "Canción", 1, 0);
+        visit("https://news.test/you", "News", 50, 0);
+        visit("https://old.test/you", "Old", 60, 300);
+        let suggested = |text: &str| {
+            let pages = history.suggest(text, 3, NOW).into_iter();
+            pages.map(|page| page.address).collect::<Vec<_>>()
+        };
+        let wanted = [
+            "https://www.youtube.com/",
+            "https://www.youtube.com/watch?v=1",
+            "https://news.test/you",
+        ];
+        for text in ["you", "You", "www.you", "https://www.you", " you"] {
+            assert_eq!(suggested(text), wanted, "{text}");
+        }
+        assert_eq!(suggested("cancion youtube"), [wanted[1]]);
+        assert_eq!(suggested("news.test/y"), [wanted[2]]);
+        for text in ["", " ", "www.", "https://", "nothing", "%"] {
+            assert!(suggested(text).is_empty(), "{text}");
+        }
+    }
+
+    #[test]
+    fn completes_the_site_that_is_used_the_most_and_goes_where_it_was() {
+        let history = History::open(None, NOW);
+        for (address, times) in [
+            ("https://www.youtube.com/watch?v=1", 2),
+            ("https://www.youtube.com/watch?v=2", 2),
+            ("https://young.test/", 3),
+            ("http://router.test:8080/x", 1),
+        ] {
+            for _ in 0..times {
+                history.visit(address, "", NOW);
+            }
+        }
+        for (text, rest, address) in [
+            ("y", "outube.com", "https://www.youtube.com/"),
+            ("You", "tube.com", "https://www.youtube.com/"),
+            ("www.y", "outube.com", "https://www.youtube.com/"),
+            ("youn", "g.test", "https://young.test/"),
+            ("rout", "er.test:8080", "http://router.test:8080/"),
+        ] {
+            let completion = history.complete(text, NOW).unwrap();
+            assert_eq!((&*completion.rest, &*completion.address), (rest, address));
+        }
+        for text in [
+            "",
+            "www.",
+            "www.young",
+            "young.test",
+            "watch",
+            "https://y",
+            "ý",
+            "youtube.com/w",
+            "you tube",
+        ] {
+            assert_eq!(history.complete(text, NOW), None, "{text}");
         }
     }
 

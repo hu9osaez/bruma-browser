@@ -26,6 +26,11 @@ impl Address {
         }))
     }
 
+    /// Whether `text` is the whole name of a host, with no need to search for it.
+    pub fn is_host(text: &str) -> bool {
+        host_kind(text).is_some()
+    }
+
     pub fn as_str(&self) -> &str {
         &self.0
     }

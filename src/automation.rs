@@ -16,9 +16,11 @@ use objc2::runtime::AnyObject;
 use objc2::{MainThreadMarker, MainThreadOnly, Message, msg_send};
 use objc2_app_kit::{
     NSApplication, NSApplicationDelegate, NSEvent, NSEventModifierFlags, NSEventType,
-    NSModalResponseCancel, NSTextField,
+    NSModalResponseCancel, NSTextField, NSTextInputClient,
 };
-use objc2_foundation::{NSArray, NSError, NSPoint, NSProcessInfo, NSString, NSURL, ns_string};
+use objc2_foundation::{
+    NSArray, NSError, NSNotFound, NSPoint, NSProcessInfo, NSRange, NSString, NSURL, ns_string,
+};
 use objc2_web_kit::WKContentWorld;
 use serde_json::{Value, json};
 
@@ -234,7 +236,11 @@ fn answer_line(browser: &Browser, line: &str, reply: mpsc::Sender<Value>) {
         }
         Ok(Request::Key { key, command }) => {
             press(browser, key, command);
-            json!({ "ok": true })
+            typing(browser)
+        }
+        Ok(Request::Type(text)) => {
+            type_text(browser, &text);
+            typing(browser)
         }
         Err(error) => json!({ "error": error }),
     };
@@ -292,6 +298,37 @@ fn press(browser: &Browser, key: Key, command: bool) {
     if let Some(focus) = window.firstResponder() {
         focus.keyDown(&event);
     }
+}
+
+fn type_text(browser: &Browser, text: &str) {
+    if browser.address_editor().is_none() {
+        browser.address_field().edit();
+    }
+    let editor = browser.address_editor().expect("the address has the focus");
+    let here = NSRange::new(NSNotFound as usize, 0);
+    for letter in text.chars() {
+        // SAFETY: the method takes a string.
+        unsafe {
+            editor.insertText_replacementRange(&NSString::from_str(&letter.to_string()), here)
+        };
+    }
+}
+
+/// What a person sees in the address bar, and in the panel below it.
+fn typing(browser: &Browser) -> Value {
+    let editor = browser.address_editor();
+    let selected = editor.map_or_else(NSString::new, |editor| {
+        editor.string().substringWithRange(editor.selectedRange())
+    });
+    let (pages, row) = browser.suggested_pages();
+    let pages = pages.into_iter();
+    let pages = pages.map(|page| json!({ "url": page.address, "title": page.title }));
+    json!({
+        "address": browser.address_text(),
+        "selected": selected.to_string(),
+        "suggestions": pages.collect::<Value>(),
+        "row": row,
+    })
 }
 
 fn flags(command: bool) -> NSEventModifierFlags {
