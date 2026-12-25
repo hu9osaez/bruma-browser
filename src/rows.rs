@@ -23,7 +23,9 @@ impl Rows {
         let height = second.frame().size.height;
         let fixed = second.heightAnchor().constraintEqualToConstant(height);
         fixed.setActive(true);
-        add(window, second, NSLayoutAttribute::Bottom, mtm);
+        let second = add(window, second, NSLayoutAttribute::Bottom, mtm);
+        // Full screen would hide it, and a person who opens a tab there would type without seeing the address.
+        second.setFullScreenMinHeight(height);
         Self { first }
     }
 

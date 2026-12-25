@@ -40,7 +40,7 @@ use crate::settings::Settings;
 use crate::settings_window::SettingsWindow;
 use crate::site_panel::SitePanel;
 use crate::sites::{Rule, Sites};
-use crate::strip::{Strip, Title};
+use crate::strip::{Shown, Strip, Title};
 use crate::suggestions::Suggestions;
 use crate::tab::{self, Asleep, Awake, Document, EXTENSION_SCHEME, Page, State, Tab, extension_of};
 use crate::tabs::{Closed, Group, GroupId, Placement, Tabs};
@@ -60,7 +60,7 @@ const OBSERVED: [&str; 6] = [
 ];
 
 /// Symbol, label and command of the buttons next to the address, in their order. The tag of a button is its position here.
-const BUTTONS: [(&str, &str, Command); 8] = [
+const BUTTONS: [(&str, &str, Command); 7] = [
     ("chevron.left", "Atrás", Command::Back),
     ("chevron.right", "Adelante", Command::Forward),
     ("arrow.clockwise", "Recargar", Command::Reload),
@@ -69,7 +69,6 @@ const BUTTONS: [(&str, &str, Command); 8] = [
         "Bloqueo de anuncios activado",
         Command::ShowSite,
     ),
-    ("plus", "Nueva pestaña", Command::NewTab(None)),
     // The ones below take the place of one above.
     ("xmark", "Detener", Command::Stop),
     (
@@ -85,10 +84,9 @@ const BUTTONS: [(&str, &str, Command); 8] = [
 ];
 const RELOAD: usize = 2;
 const SHIELD: usize = 3;
-const PLUS: usize = 4;
-const STOP: usize = 5;
-const SHIELD_OFF: usize = 6;
-const SHIELD_PREPARING: usize = 7;
+const STOP: usize = 4;
+const SHIELD_OFF: usize = 5;
+const SHIELD_PREPARING: usize = 6;
 
 const ZOOM_STEP: f64 = 1.1;
 const PROGRESS_HEIGHT: f64 = 2.0;
@@ -178,16 +176,6 @@ define_class!(
             if let Some(id) = button.identifier().and_then(|id| Id::parse(&id.to_string())) {
                 self.run_from_window(Command::PressExtension(id));
             }
-        }
-
-        #[unsafe(method(selectTab:))]
-        fn select_tab(&self, button: &NSButton) {
-            self.run_from_window(Command::SelectTab(button.tag() as usize));
-        }
-
-        #[unsafe(method(closeTab:))]
-        fn close_tab(&self, button: &NSButton) {
-            self.run_from_window(Command::CloseTab(button.tag() as usize));
         }
 
         /// "Download Image" and "Download Linked File" of the menu of a page. The name is private: without it they do nothing.
@@ -523,7 +511,7 @@ impl Browser {
         let this = Self::alloc(mtm).set_ivars(Ivars {
             rows: Rows::new(&window, &strip, bar.view()),
             bar,
-            buttons: (0..=PLUS).map(button).collect(),
+            buttons: (0..=SHIELD).map(button).collect(),
             capsule: address.capsule(),
             window,
             address,
@@ -558,6 +546,7 @@ impl Browser {
         this.connect(app);
         this.ivars().download_list.connect_browser(&this, ephemeral);
         this.ivars().site_panel.connect_browser(&this, ephemeral);
+        this.ivars().strip.connect_browser(&this, ephemeral);
         this.watch_actions();
 
         let urls = addresses
@@ -631,6 +620,10 @@ impl Browser {
         &self.ivars().printing
     }
 
+    pub fn strip(&self) -> &Strip {
+        &self.ivars().strip
+    }
+
     pub fn finder(&self) -> &Finder {
         &self.ivars().finder
     }
@@ -659,24 +652,22 @@ impl Browser {
         &self.ivars().download_list
     }
 
-    /// The row with the address, with the buttons of the extensions and the downloads before the last.
+    /// The row with the address, and after it the buttons of the extensions and the downloads.
     fn bar_views(&self) -> Vec<Retained<NSView>> {
         let iv = self.ivars();
         let view = |button: Retained<BarButton>| {
             Retained::into_super(Retained::into_super(Retained::into_super(button)))
         };
-        let mut buttons = iv.buttons.iter().cloned().map(view);
-        let mut views: Vec<_> = buttons.by_ref().take(PLUS).collect();
+        let mut views: Vec<_> = iv.buttons.iter().cloned().map(view).collect();
         views.push(iv.capsule.clone());
         let extensions = self.installed_extensions().map(Extensions::buttons);
         let extensions = extensions.unwrap_or_default().into_iter();
         views.extend(extensions.chain(self.download_list().button()).map(view));
-        views.extend(buttons);
         views
     }
 
-    /// What is always at the end of the row with the address.
-    pub fn last_button(&self) -> Retained<NSView> {
+    /// What is at the end of the row with the address.
+    pub fn last_in_bar(&self) -> Retained<NSView> {
         self.bar_views().pop().expect("the row is not empty")
     }
 
@@ -899,6 +890,10 @@ impl Browser {
                 change(&|tabs| tabs.rename(id, name.clone()), NO_GROUP)?
             }
             Command::PaintGroup(id, color) => change(&|tabs| tabs.paint(id, color), NO_GROUP)?,
+            Command::EditGroup(id) => {
+                change(&|tabs| tabs.group(id).is_some(), NO_GROUP)?;
+                self.ivars().strip.edit_group(id)
+            }
             Command::Ungroup(id) => change(&|tabs| tabs.ungroup(id), NO_GROUP)?,
             Command::CloseGroup(id) => self.close_group(id)?,
             Command::Go(address) => {
@@ -1284,12 +1279,19 @@ impl Browser {
         let titles: Vec<_> = tabs
             .iter()
             .map(|tab| Title {
+                key: Retained::as_ptr(&tab.web) as usize,
                 text: tab.label(),
                 asleep: tab.page().is_none(),
             })
             .collect();
         iv.window.setTitle(&titles[active].text);
-        iv.strip.show(&titles, active, self);
+        let (groups, own) = self.groups();
+        iv.strip.show(Shown {
+            tabs: titles,
+            own,
+            groups,
+            active,
+        });
         if iv.address.currentEditor().is_none() {
             self.show_address();
         }

@@ -10,7 +10,7 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_clas
 use objc2_app_kit::*;
 use objc2_foundation::*;
 
-use crate::bar::{BarButton, open_under};
+use crate::bar::{BarButton, open_under, open_under_end};
 use crate::browser::Browser;
 use crate::command::Command;
 use crate::downloads::{Download, Reason, State};
@@ -252,7 +252,7 @@ impl DownloadList {
             // SAFETY: the popover takes any sender.
             return unsafe { iv.popover.performClose(None) };
         }
-        let last = self.browser().last_button();
+        let last = self.browser().last_in_bar();
         self.resize();
         if iv.popover.behavior() == NSPopoverBehavior::ApplicationDefined {
             // An automated run starts behind the other windows.
@@ -260,7 +260,7 @@ impl DownloadList {
         }
         match self.button() {
             Some(button) => open_under(&iv.popover, &button),
-            None => open_under(&iv.popover, &last),
+            None => open_under_end(&iv.popover, &last),
         }
         self.refresh();
         if let Some(window) = iv.table.window() {

@@ -30,6 +30,8 @@ pub enum Command {
     ToggleGroup(GroupId),
     NameGroup(GroupId, String),
     PaintGroup(GroupId, Color),
+    /// Opens its name and its color.
+    EditGroup(GroupId),
     /// Its tabs stay.
     Ungroup(GroupId),
     /// With its tabs.
@@ -132,6 +134,24 @@ pub enum Request {
         y: f64,
         command: bool,
     },
+    /// A real mouse over the strip of tabs, in its own points.
+    Mouse {
+        mouse: Mouse,
+        x: f64,
+        y: f64,
+    },
+    /// The menu of what is at a point of the strip, or what one of its items does.
+    Menu {
+        x: f64,
+        y: f64,
+        title: Option<String>,
+    },
+    /// Light or dark, whatever the system has.
+    Look {
+        dark: bool,
+    },
+    /// Enters full screen, or leaves it.
+    FullScreen,
     /// Each letter in the address bar, where the cursor is or in the place of the address.
     Type(String),
     /// A key pressed in the window with the history or the consumption, or in the one of the browser when they are closed.
@@ -139,6 +159,17 @@ pub enum Request {
         key: Key,
         command: bool,
     },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Mouse {
+    Down,
+    Drag,
+    Up,
+    /// A click with the button in the middle.
+    Middle,
+    /// Without any button.
+    Move,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -169,6 +200,11 @@ impl Request {
             "fill" => Ok(Self::Fill(rest.split(' ').map(Into::into).collect())),
             "close-sheet" => Ok(Self::CloseSheet),
             "click" => parse_click(rest).ok_or("click <x> <y> [command]".into()),
+            "mouse" => parse_mouse(rest).ok_or("mouse <down|drag|up|middle|move> <x> <y>".into()),
+            "menu" => parse_menu(rest).ok_or("menu <x> <y> [title]".into()),
+            "look" if rest == "light" => Ok(Self::Look { dark: false }),
+            "look" if rest == "dark" => Ok(Self::Look { dark: true }),
+            "full-screen" => Ok(Self::FullScreen),
             "type" => Ok(Self::Type(rest.into())),
             "key" => parse_key(rest).ok_or("key <down|up|return|escape|delete> [command]".into()),
             _ => Err(format!("unknown request: {verb}")),
@@ -182,6 +218,29 @@ fn parse_click(text: &str) -> Option<Request> {
     let y = words.next()?.parse().ok()?;
     let command = parse_modifier(words.next())?;
     Some(Request::Click { x, y, command })
+}
+
+fn parse_mouse(text: &str) -> Option<Request> {
+    let (name, point) = text.split_once(' ')?;
+    let mouse = match name {
+        "down" => Mouse::Down,
+        "drag" => Mouse::Drag,
+        "up" => Mouse::Up,
+        "middle" => Mouse::Middle,
+        "move" => Mouse::Move,
+        _ => return None,
+    };
+    let (x, y) = point.split_once(' ')?;
+    let (x, y) = (x.parse().ok()?, y.parse().ok()?);
+    Some(Request::Mouse { mouse, x, y })
+}
+
+fn parse_menu(text: &str) -> Option<Request> {
+    let mut words = text.splitn(3, ' ');
+    let x = words.next()?.parse().ok()?;
+    let y = words.next()?.parse().ok()?;
+    let title = words.next().map(Into::into);
+    Some(Request::Menu { x, y, title })
 }
 
 fn parse_key(text: &str) -> Option<Request> {
@@ -248,6 +307,7 @@ fn parse_command(text: &str) -> Result<Command, String> {
             let color = words().nth(1).and_then(Color::named);
             Command::PaintGroup(group(0)?, color.ok_or("paint-group <group> <color>")?)
         }
+        "edit-group" => Command::EditGroup(group(0)?),
         "ungroup" => Command::Ungroup(group(0)?),
         "close-group" => Command::CloseGroup(group(0)?),
         "go" => Command::Go(Address::from_typed(argument).ok_or("go <address>")?),
@@ -386,6 +446,22 @@ mod tests {
                 },
             ),
             (
+                "mouse drag 10 2.5",
+                Request::Mouse {
+                    mouse: Mouse::Drag,
+                    x: 10.0,
+                    y: 2.5,
+                },
+            ),
+            (
+                "menu 1 2 Cerrar grupo",
+                Request::Menu {
+                    x: 1.0,
+                    y: 2.0,
+                    title: Some("Cerrar grupo".into()),
+                },
+            ),
+            (
                 "do cancel-download 3",
                 Request::Do(Command::CancelDownload(3)),
             ),
@@ -427,6 +503,8 @@ mod tests {
             "do resume-download",
             "do remove-extension ../..",
             "click 1",
+            "mouse jump 1 2",
+            "menu 1",
             "click 1 2 x",
             "key",
             "key x",

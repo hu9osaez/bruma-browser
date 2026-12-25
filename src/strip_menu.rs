@@ -1,0 +1,122 @@
+//! The menus of a tab and of the chip of a group.
+
+use objc2::rc::Retained;
+use objc2::{DefinedClass, MainThreadOnly, sel};
+use objc2_app_kit::{NSImage, NSImageSymbolConfiguration, NSMenu, NSMenuItem};
+use objc2_foundation::{NSArray, NSInteger, NSString, ns_string};
+
+use crate::command::Command;
+use crate::layout::Item;
+use crate::strip::Strip;
+use crate::strip_cell::chip_color;
+use crate::tabs::{Group, GroupId};
+
+impl Strip {
+    pub fn menu_of(&self, item: Item) -> Option<Retained<NSMenu>> {
+        self.ivars().offered.take();
+        match item {
+            Item::Tab(index) => Some(self.tab_menu(index)),
+            Item::Chip(id) => self.group(id).map(|group| self.group_menu(&group)),
+        }
+    }
+
+    fn tab_menu(&self, index: usize) -> Retained<NSMenu> {
+        let shown = self.shown();
+        let own = shown.own[index];
+        let menu = NSMenu::new(self.mtm());
+        if let Some(id) = own {
+            self.offer(
+                &menu,
+                "Nueva pestaña en el grupo",
+                Command::NewTabInGroup(id),
+            );
+            menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
+        }
+        self.offer(&menu, "Agregar a un grupo nuevo", Command::GroupTab(index));
+        let others: Vec<_> = shown.groups.iter().filter(|g| Some(g.id) != own).collect();
+        if !others.is_empty() {
+            let list = NSMenu::new(self.mtm());
+            for group in others {
+                let name = match group.look.name.trim() {
+                    "" => "Grupo sin nombre",
+                    name => name,
+                };
+                let item = self.offer(&list, name, Command::JoinGroup(index, group.id));
+                item.setImage(dot(group).as_deref());
+            }
+            let holder = NSMenuItem::new(self.mtm());
+            holder.setTitle(ns_string!("Agregar al grupo"));
+            holder.setSubmenu(Some(&list));
+            menu.addItem(&holder);
+        }
+        if own.is_some() {
+            self.offer(&menu, "Quitar del grupo", Command::LeaveGroup(index));
+        }
+        menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
+        self.offer(&menu, "Cerrar pestaña", Command::CloseTab(index));
+        menu
+    }
+
+    fn group_menu(&self, group: &Group) -> Retained<NSMenu> {
+        let id = group.id;
+        let menu = NSMenu::new(self.mtm());
+        let toggle = if group.look.collapsed {
+            "Mostrar pestañas"
+        } else {
+            "Ocultar pestañas"
+        };
+        for (title, command) in [
+            ("Nueva pestaña en el grupo", Command::NewTabInGroup(id)),
+            ("Cambiar nombre y color…", Command::EditGroup(id)),
+            (toggle, Command::ToggleGroup(id)),
+        ] {
+            self.offer(&menu, title, command);
+        }
+        menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
+        self.offer(&menu, "Desagrupar", Command::Ungroup(id));
+        self.offer(&menu, "Cerrar grupo", Command::CloseGroup(id));
+        menu
+    }
+
+    fn offer(&self, menu: &NSMenu, title: &str, command: Command) -> Retained<NSMenuItem> {
+        let mut offered = self.ivars().offered.borrow_mut();
+        let item = NSMenuItem::new(self.mtm());
+        item.setTitle(&NSString::from_str(title));
+        item.setTag(offered.len() as NSInteger);
+        // SAFETY: the strip implements the action.
+        unsafe {
+            item.setTarget(Some(self));
+            item.setAction(Some(sel!(runMenuItem:)));
+        }
+        menu.addItem(&item);
+        offered.push(command);
+        item
+    }
+
+    /// Runs what an item of the last menu does. A new group asks for its name at once.
+    pub fn run_offered(&self, tag: usize) {
+        let Some(command) = self.ivars().offered.borrow().get(tag).cloned() else {
+            return;
+        };
+        let ids = |strip: &Self| -> Vec<GroupId> {
+            let groups = strip.shown().groups;
+            groups.iter().map(|group| group.id).collect()
+        };
+        let before = ids(self);
+        let makes_group = matches!(command, Command::GroupTab(_));
+        self.run(command);
+        let new = ids(self).into_iter().find(|id| !before.contains(id));
+        if let Some(id) = new.filter(|_| makes_group) {
+            self.run(Command::EditGroup(id));
+        }
+    }
+}
+
+/// The color of a group, for a menu.
+fn dot(group: &Group) -> Option<Retained<NSImage>> {
+    let symbol = ns_string!("circle.fill");
+    let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(symbol, None)?;
+    let colors = NSArray::from_retained_slice(&[chip_color(group.look.color)]);
+    let palette = NSImageSymbolConfiguration::configurationWithPaletteColors(&colors);
+    image.imageWithSymbolConfiguration(&palette)
+}

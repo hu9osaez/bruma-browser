@@ -1,42 +1,105 @@
-//! The row of tabs next to the buttons of the window. It knows titles and positions, nothing about pages.
+//! The strip with the tabs and the chips of their groups. It shows what the browser says and sends it commands, and
+//! knows nothing about pages. `layout` decides where everything goes.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell as Slot, OnceCell, RefCell};
+use std::ptr;
 
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
-use objc2_app_kit::*;
-use objc2_foundation::{
-    NSInteger, NSNumber, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString, ns_string,
+use objc2::{
+    AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel,
 };
+use objc2_app_kit::*;
+use objc2_foundation::*;
+
+use crate::browser::Browser;
+use crate::command::Command;
+use crate::group_editor::GroupEditor;
+use crate::layout::{Chip, Item, Layout, Measures, Placed, lines};
+use crate::strip_cell::{Cell, Face, Quiet, chip_color, chip_size};
+use crate::strip_drag::Press;
+use crate::tabs::{Group, GroupId};
 
 const HEIGHT: f64 = 40.0;
-const MARGIN: f64 = 8.0;
-const TAB_HEIGHT: f64 = 26.0;
-const CLOSE_SIZE: f64 = 18.0;
-const CLOSE_INSET: f64 = 4.0;
-/// Narrower tabs keep their room for the title: only the active one shows its close button.
-const ROOM_FOR_CLOSE: f64 = 90.0;
-/// Fainter than the other tabs, and still stronger than a disabled control.
-const ASLEEP_ALPHA: f64 = 0.75;
+const TAB: f64 = 28.0;
+const TOP: f64 = 5.0;
+const CHIP: f64 = 20.0;
+/// The line of a group, right below its tabs.
+const LINE: f64 = 2.0;
+const PLUS: f64 = 28.0;
+const ROW: Measures = Measures {
+    margin: 8.0,
+    gap: 4.0,
+    // The least has room for the close button and the start of the title.
+    tab: (76.0, 220.0),
+    plus: PLUS,
+    free: 40.0,
+};
+/// In seconds.
+const MOVEMENT: f64 = 0.15;
 
+/// All that the strip shows.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Shown {
+    pub tabs: Vec<Title>,
+    /// The group of each tab.
+    pub own: Vec<Option<GroupId>>,
+    pub groups: Vec<Group>,
+    pub active: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct Title {
+    /// The same for a tab wherever it goes, and different for each.
+    pub key: usize,
     pub text: Retained<NSString>,
     pub asleep: bool,
 }
 
-/// The views of the tab at one position. They are reused for whatever tab is there.
-#[derive(Clone)]
-struct Tab {
-    title: Retained<NSButton>,
-    close: Retained<NSButton>,
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Key {
+    Tab(usize),
+    Chip(GroupId),
 }
 
-#[derive(Default)]
 pub struct Ivars {
-    tabs: RefCell<Vec<Tab>>,
-    active: Cell<usize>,
+    browser: OnceCell<Retained<Browser>>,
+    /// What scrolls. It cuts what does not fit.
+    lane: Retained<Lane>,
+    plus: OnceCell<Retained<Quiet>>,
+    /// The part without tabs, where the window has its title bar.
+    free: Retained<NSView>,
+    cells: RefCell<Vec<(Key, Retained<Cell>)>>,
+    lines: RefCell<Vec<(GroupId, Retained<NSBox>)>>,
+    shown: RefCell<Shown>,
+    layout: RefCell<Layout>,
+    scroll: Slot<f64>,
+    hovered: Slot<Option<Item>>,
+    pub press: RefCell<Option<Press>>,
+    /// What the items of the open menu do, by their tags.
+    pub offered: RefCell<Vec<Command>>,
+    editor: Retained<GroupEditor>,
 }
+
+define_class!(
+    /// The part of the strip with the tabs.
+    // SAFETY: NSView has no subclassing requirements, and `Lane` does not implement `Drop`.
+    #[unsafe(super(NSView))]
+    #[thread_kind = MainThreadOnly]
+    pub struct Lane;
+
+    impl Lane {
+        #[unsafe(method(isFlipped))]
+        fn is_flipped(&self) -> bool {
+            true
+        }
+
+        #[unsafe(method(mouseDownCanMoveWindow))]
+        fn moves_window(&self) -> bool {
+            false
+        }
+    }
+);
 
 define_class!(
     // SAFETY: NSView has no subclassing requirements, and `Strip` does not implement `Drop`.
@@ -48,15 +111,18 @@ define_class!(
     unsafe impl NSObjectProtocol for Strip {}
 
     impl Strip {
-        #[unsafe(method(layout))]
-        fn layout(&self) {
-            let _: () = unsafe { msg_send![super(self), layout] };
-            self.place_tabs();
+        #[unsafe(method(isFlipped))]
+        fn is_flipped(&self) -> bool {
+            true
         }
 
-        #[unsafe(method(drawRect:))]
-        fn draw(&self, _dirty: NSRect) {
-            self.draw_track();
+        #[unsafe(method(setFrameSize:))]
+        fn set_size(&self, size: NSSize) {
+            let old = self.frame().size;
+            let _: () = unsafe { msg_send![super(self), setFrameSize: size] };
+            if old != size {
+                self.fit();
+            }
         }
 
         #[unsafe(method(mouseDownCanMoveWindow))]
@@ -64,203 +130,687 @@ define_class!(
             false
         }
 
-        /// The few points of a tab that neither of its buttons covers.
+        #[unsafe(method(acceptsFirstMouse:))]
+        fn accepts_first_mouse(&self, _event: Option<&NSEvent>) -> bool {
+            true
+        }
+
+        /// Takes the clicks of the tabs and the chips. The buttons and the free part keep theirs.
+        #[unsafe(method_id(hitTest:))]
+        fn hit_test(&self, point: NSPoint) -> Option<Retained<NSView>> {
+            let hit: Option<Retained<NSView>> = unsafe { msg_send![super(self), hitTest: point] };
+            hit.map(|view| {
+                let has_its_own = view.downcast_ref::<Quiet>().is_some() || view == self.ivars().free;
+                if has_its_own { view } else { self.retain().into_super() }
+            })
+        }
+
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, event: &NSEvent) {
-            if let Some(tab) = self.tab_at(event) {
-                press(&tab.title);
+            if !self.press(self.along(event)) {
+                // The free part: the title bar knows what to do with one click and with two.
+                let _: () = unsafe { msg_send![super(self), mouseDown: event] };
+            }
+        }
+
+        #[unsafe(method(mouseDragged:))]
+        fn mouse_dragged(&self, event: &NSEvent) {
+            self.follow(self.along(event));
+        }
+
+        #[unsafe(method(mouseUp:))]
+        fn mouse_up(&self, event: &NSEvent) {
+            if !self.release() {
+                let _: () = unsafe { msg_send![super(self), mouseUp: event] };
             }
         }
 
         #[unsafe(method(otherMouseUp:))]
         fn other_mouse_up(&self, event: &NSEvent) {
-            if event.buttonNumber() == 2 && let Some(tab) = self.tab_at(event) {
-                press(&tab.close);
+            if event.buttonNumber() == 2 {
+                self.close_at(self.along(event));
             }
+        }
+
+        #[unsafe(method(mouseMoved:))]
+        fn mouse_moved(&self, event: &NSEvent) {
+            self.hover(self.item_at(self.along(event)));
+        }
+
+        #[unsafe(method(mouseEntered:))]
+        fn mouse_entered(&self, event: &NSEvent) {
+            self.hover(self.item_at(self.along(event)));
+        }
+
+        #[unsafe(method(mouseExited:))]
+        fn mouse_exited(&self, _event: &NSEvent) {
+            self.hover(None);
+        }
+
+        #[unsafe(method(scrollWheel:))]
+        fn scroll_wheel(&self, event: &NSEvent) {
+            let (x, y) = (event.scrollingDeltaX(), event.scrollingDeltaY());
+            let delta = if x.abs() > y.abs() { x } else { y };
+            let delta = if event.hasPreciseScrollingDeltas() { delta } else { delta * 10.0 };
+            self.scroll_by(-delta);
+            self.hover(self.item_at(self.along(event)));
+        }
+
+        #[unsafe(method_id(menuForEvent:))]
+        fn menu_for(&self, event: &NSEvent) -> Option<Retained<NSMenu>> {
+            self.item_at(self.along(event)).and_then(|item| self.menu_of(item))
+        }
+
+        /// From the keyboard or VoiceOver.
+        #[unsafe(method(pressCell:))]
+        fn press_cell(&self, cell: &Cell) {
+            match self.item_of(cell) {
+                Some(Item::Tab(index)) => self.run(Command::SelectTab(index)),
+                Some(Item::Chip(id)) => self.run(Command::ToggleGroup(id)),
+                None => {}
+            }
+        }
+
+        #[unsafe(method(openMenuOf:))]
+        fn open_menu_of(&self, cell: &Cell) {
+            if let Some(menu) = self.item_of(cell).and_then(|item| self.menu_of(item)) {
+                let below = NSPoint::new(0.0, cell.bounds().size.height);
+                menu.popUpMenuPositioningItem_atLocation_inView(None, below, Some(cell));
+            }
+        }
+
+        #[unsafe(method(closeTab:))]
+        fn close_tab(&self, button: &Quiet) {
+            // SAFETY: a view that is in the window.
+            let cell = unsafe { button.superview() }.and_then(|view| view.downcast::<Cell>().ok());
+            if let Some(Item::Tab(index)) = cell.and_then(|cell| self.item_of(&cell)) {
+                self.run(Command::CloseTab(index));
+            }
+        }
+
+        #[unsafe(method(newTab:))]
+        fn new_tab(&self, _sender: &AnyObject) {
+            self.run(Command::NewTab(None));
+        }
+
+        #[unsafe(method(runMenuItem:))]
+        fn run_menu_item(&self, item: &NSMenuItem) {
+            self.run_offered(item.tag() as usize);
         }
     }
 );
 
-fn press(button: &NSButton) {
-    // SAFETY: the action and the target are the ones the button was created with.
-    unsafe { button.sendAction_to(button.action(), button.target().as_deref()) };
-}
-
 impl Strip {
     pub fn new(mtm: MainThreadMarker) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(Ivars::default());
+        // SAFETY: the signature of NSView's initializer.
+        let lane: Retained<Lane> = unsafe { msg_send![Lane::alloc(mtm), init] };
+        lane.setClipsToBounds(true);
+        let this = Self::alloc(mtm).set_ivars(Ivars {
+            browser: OnceCell::new(),
+            lane,
+            plus: OnceCell::new(),
+            free: NSView::new(mtm),
+            cells: RefCell::default(),
+            lines: RefCell::default(),
+            shown: RefCell::default(),
+            layout: RefCell::default(),
+            scroll: Slot::default(),
+            hovered: Slot::default(),
+            press: RefCell::default(),
+            offered: RefCell::default(),
+            editor: GroupEditor::new(mtm),
+        });
         let frame = NSRect::new(NSPoint::ZERO, NSSize::new(0.0, HEIGHT));
         // SAFETY: the signature of NSView's designated initializer.
         let this: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: frame] };
+        let iv = this.ivars();
+        let plus = Quiet::new("plus", "Nueva pestaña", 12.0, &this, sel!(newTab:), mtm);
+        this.addSubview(&iv.lane);
+        this.addSubview(&iv.free);
+        this.addSubview(&plus);
+        let _ = iv.plus.set(plus);
         // SAFETY: a role that AppKit defines.
         this.setAccessibilityRole(Some(unsafe { NSAccessibilityTabGroupRole }));
         this.setAccessibilityLabel(Some(ns_string!("Pestañas")));
         this.setAccessibilityElement(true);
+        let options = NSTrackingAreaOptions::MouseEnteredAndExited
+            | NSTrackingAreaOptions::MouseMoved
+            | NSTrackingAreaOptions::ActiveInActiveApp
+            | NSTrackingAreaOptions::InVisibleRect;
+        // SAFETY: the strip handles these events.
+        let area = unsafe {
+            NSTrackingArea::initWithRect_options_owner_userInfo(
+                NSTrackingArea::alloc(),
+                NSRect::ZERO,
+                options,
+                Some(&this),
+                None,
+            )
+        };
+        this.addTrackingArea(&area);
         this
     }
 
-    /// Shows one tab per title. Their buttons send `selectTab:` and `closeTab:` to `target`, with the position as tag.
-    pub fn show(&self, titles: &[Title], active: usize, target: &AnyObject) {
-        let mut tabs = self.ivars().tabs.take();
-        for tab in tabs.drain(titles.len().min(tabs.len())..) {
-            tab.title.removeFromSuperview();
-            tab.close.removeFromSuperview();
-        }
-        for index in tabs.len()..titles.len() {
-            tabs.push(self.add_tab(index as NSInteger, target));
-        }
-        for (index, (tab, title)) in tabs.iter().zip(titles).enumerate() {
-            let explained = if title.asleep {
-                let title = &title.text;
-                NSString::from_str(&format!("{title} (dormida para ahorrar memoria)"))
-            } else {
-                title.text.clone()
-            };
-            if tab.title.title() != title.text || tab.title.toolTip().as_ref() != Some(&explained) {
-                tab.title.setTitle(&title.text);
-                tab.title.setToolTip(Some(&explained));
-                tab.title.setAccessibilityLabel(Some(&explained));
-            }
-            let is_active = index == active;
-            let color = if is_active {
-                NSColor::labelColor()
-            } else {
-                NSColor::secondaryLabelColor()
-            };
-            tab.title.setContentTintColor(Some(&color));
-            tab.title
-                .setAlphaValue(if title.asleep { ASLEEP_ALPHA } else { 1.0 });
-            // SAFETY: assistive apps expect a number as the value of a tab.
-            unsafe {
-                tab.title
-                    .setAccessibilityValue(Some(&NSNumber::new_bool(is_active)))
-            };
-        }
-        self.ivars().tabs.replace(tabs);
-        self.ivars().active.set(active);
-        self.setNeedsLayout(true);
-        self.setNeedsDisplay(true);
+    /// Nobody touches the strip before this. In an automated run other apps do not close its popover.
+    pub fn connect_browser(&self, browser: &Browser, automated: bool) {
+        let _ = self.ivars().browser.set(browser.retain());
+        self.ivars().editor.connect_browser(browser, automated);
     }
 
-    fn add_tab(&self, tag: NSInteger, target: &AnyObject) -> Tab {
-        let mtm = self.mtm();
-        // SAFETY: the target implements both actions.
-        let title = unsafe {
-            NSButton::buttonWithTitle_target_action(
-                ns_string!(""),
-                Some(target),
-                Some(sel!(selectTab:)),
-                mtm,
-            )
+    pub fn browser(&self) -> &Browser {
+        self.ivars().browser.get().expect("the browser is open")
+    }
+
+    pub fn run(&self, command: Command) {
+        self.browser().run_from_window(command);
+    }
+
+    /// Opens the name and the color of a group under its chip.
+    pub fn edit_group(&self, id: GroupId) {
+        let group = self.group(id);
+        let cell = self.cell(Key::Chip(id));
+        if let Some((group, cell)) = group.zip(cell) {
+            self.scroll_to(Item::Chip(id));
+            self.ivars().editor.open(&group, &cell);
+        }
+    }
+
+    pub fn show(&self, shown: Shown) {
+        let iv = self.ivars();
+        if *iv.shown.borrow() == shown {
+            return;
+        }
+        let was_in_sight = {
+            let front = Item::Tab(iv.shown.borrow().active);
+            iv.layout.borrow().is_in_sight(front, iv.scroll.get())
         };
-        title.setBordered(false);
-        title.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-        title.setFont(Some(&NSFont::systemFontOfSize(
-            NSFont::smallSystemFontSize(),
-        )));
-        title.sendActionOn(NSEventMask::LeftMouseDown);
-        title.setTag(tag);
-        // SAFETY: a role and a subrole that AppKit defines.
-        title.setAccessibilityRole(Some(unsafe { NSAccessibilityRadioButtonRole }));
-        title.setAccessibilitySubrole(Some(unsafe { NSAccessibilityTabButtonSubrole }));
-
-        let label = ns_string!("Cerrar pestaña");
-        let cross = NSImage::imageWithSystemSymbolName_accessibilityDescription(
-            ns_string!("xmark"),
-            Some(label),
-        )
-        .expect("a system symbol");
-        // SAFETY: the target implements both actions.
-        let close = unsafe {
-            NSButton::buttonWithImage_target_action(
-                &cross,
-                Some(target),
-                Some(sel!(closeTab:)),
-                mtm,
-            )
-        };
-        close.setBordered(false);
-        close.setSymbolConfiguration(Some(
-            &NSImageSymbolConfiguration::configurationWithPointSize_weight(9.0, unsafe {
-                NSFontWeightSemibold
-            }),
-        ));
-        close.setToolTip(Some(label));
-        close.setTag(tag);
-
-        self.addSubview(&title);
-        self.addSubview(&close);
-        Tab { title, close }
-    }
-
-    fn track(&self) -> NSRect {
-        let bounds = self.bounds().size;
-        NSRect::new(
-            NSPoint::new(MARGIN, (HEIGHT - TAB_HEIGHT) / 2.0),
-            NSSize::new(bounds.width - 2.0 * MARGIN, TAB_HEIGHT),
-        )
-    }
-
-    fn tab_rect(&self, index: usize) -> NSRect {
-        let mut rect = self.track();
-        rect.size.width /= self.ivars().tabs.borrow().len() as f64;
-        rect.origin.x += rect.size.width * index as f64;
-        rect
-    }
-
-    fn tab_at(&self, event: &NSEvent) -> Option<Tab> {
-        let point = self.convertPoint_fromView(event.locationInWindow(), None);
-        let position = (point.x - MARGIN) / self.tab_rect(0).size.width;
-        let tabs = self.ivars().tabs.borrow();
-        if position < 0.0 {
-            None
+        let old = iv.shown.replace(shown.clone());
+        if !shown.has_the_order_of(&old) {
+            // What moves is not where it was any more.
+            self.forget_press();
+        }
+        self.keep_cells(&shown);
+        for (key, cell) in self.cells() {
+            let (label, help) = shown.explain(key);
+            cell.explain(&label, &help);
+        }
+        self.dress();
+        self.measure();
+        if was_in_sight || shown.front() != old.front() {
+            self.aim(Item::Tab(shown.active));
         } else {
-            tabs.get(position as usize).cloned()
+            self.limit_scroll();
+        }
+        self.place(true);
+        iv.editor.follow(&shown.groups);
+    }
+
+    /// One cell per tab and per group, and no others.
+    fn keep_cells(&self, shown: &Shown) {
+        let iv = self.ivars();
+        let tabs = shown.tabs.iter().map(|title| Key::Tab(title.key));
+        let chips = shown.groups.iter().map(|group| Key::Chip(group.id));
+        let keys: Vec<_> = chips.chain(tabs).collect();
+        let mut old = iv.cells.take();
+        let mut cells = Vec::with_capacity(keys.len());
+        for key in keys {
+            let own = old.iter().position(|(own, _)| *own == key);
+            let cell = own.map_or_else(|| self.new_cell(key), |own| old.swap_remove(own).1);
+            cells.push((key, cell));
+        }
+        for (_, cell) in old {
+            cell.removeFromSuperview();
+        }
+        iv.cells.replace(cells);
+
+        let order = shown.order().into_iter();
+        let mut children: Vec<Retained<AnyObject>> = order
+            .filter_map(|key| self.cell(key))
+            .map(|cell| {
+                cell.into_super()
+                    .into_super()
+                    .into_super()
+                    .into_super()
+                    .into()
+            })
+            .collect();
+        children.extend(iv.plus.get().map(|plus| {
+            let plus: Retained<NSButton> = plus.clone().into_super();
+            plus.into_super().into_super().into_super().into()
+        }));
+        // SAFETY: all of them are elements of accessibility.
+        unsafe { self.setAccessibilityChildren(Some(&NSArray::from_retained_slice(&children))) };
+    }
+
+    fn new_cell(&self, key: Key) -> Retained<Cell> {
+        let mtm = self.mtm();
+        let close = matches!(key, Key::Tab(_))
+            .then(|| Quiet::new("xmark", "Cerrar pestaña", 9.0, self, sel!(closeTab:), mtm));
+        let cell = Cell::new(close, self, mtm);
+        self.ivars().lane.addSubview(&cell);
+        cell
+    }
+
+    fn cells(&self) -> Vec<(Key, Retained<Cell>)> {
+        self.ivars().cells.borrow().clone()
+    }
+
+    fn cell(&self, key: Key) -> Option<Retained<Cell>> {
+        let cells = self.ivars().cells.borrow();
+        let found = cells.iter().find(|(own, _)| *own == key);
+        found.map(|(_, cell)| cell.clone())
+    }
+
+    fn cell_of(&self, item: Item) -> Option<Retained<Cell>> {
+        let key = self.ivars().shown.borrow().key(item)?;
+        self.cell(key)
+    }
+
+    fn item_of(&self, cell: &Cell) -> Option<Item> {
+        let cells = self.ivars().cells.borrow();
+        let (key, _) = cells.iter().find(|(_, own)| ptr::eq(&**own, cell))?;
+        self.ivars().shown.borrow().item(*key)
+    }
+
+    pub fn group(&self, id: GroupId) -> Option<Group> {
+        let shown = self.ivars().shown.borrow();
+        shown.groups.iter().find(|group| group.id == id).cloned()
+    }
+
+    pub fn close_at(&self, point: f64) {
+        if let Some(Item::Tab(index)) = self.item_at(point) {
+            self.run(Command::CloseTab(index));
         }
     }
 
-    fn place_tabs(&self) {
-        let tabs = self.ivars().tabs.borrow().clone();
-        for (index, tab) in tabs.iter().enumerate() {
-            let mut rect = self.tab_rect(index);
-            let closable = rect.size.width >= ROOM_FOR_CLOSE || index == self.ivars().active.get();
-            tab.close.setHidden(!closable);
-            tab.close.setFrame(NSRect::new(
-                NSPoint::new(
-                    rect.origin.x + CLOSE_INSET,
-                    rect.origin.y + (TAB_HEIGHT - CLOSE_SIZE) / 2.0,
-                ),
-                NSSize::new(CLOSE_SIZE, CLOSE_SIZE),
-            ));
-            let left = if closable {
-                CLOSE_INSET + CLOSE_SIZE
-            } else {
-                CLOSE_INSET
-            };
-            rect.origin.x += left;
-            rect.size.width -= left + CLOSE_INSET;
-            tab.title.setFrame(rect);
-        }
-    }
-
-    fn draw_track(&self) {
-        let fill = |rect, color: &NSColor| {
-            color.setFill();
-            let radius = TAB_HEIGHT / 2.0;
-            NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect, radius, radius).fill();
+    /// What is in the lane, where a person sees it: each item, and the close button of a tab that shows it.
+    pub fn frames(&self) -> Vec<(Item, NSRect, Option<NSRect>)> {
+        let layout = self.layout_now();
+        let seen = |mut frame: NSRect| {
+            frame.origin.x -= self.scroll();
+            frame
         };
-        fill(self.track(), &NSColor::secondarySystemFillColor());
-        let active = self.ivars().active.get();
-        fill(self.tab_rect(active), &NSColor::controlColor());
-        NSColor::separatorColor().setFill();
-        for index in 1..self.ivars().tabs.borrow().len() {
-            if index != active && index != active + 1 {
-                let x = self.tab_rect(index).origin.x;
-                NSBezierPath::fillRect(NSRect::new(
-                    NSPoint::new(x, self.track().origin.y + 6.0),
-                    NSSize::new(1.0, TAB_HEIGHT - 12.0),
-                ));
+        let frames = layout.placed.iter().map(|one| {
+            let frame = self.frame_of(one);
+            let cell = self.cell_of(one.item);
+            let close = cell.and_then(|cell| cell.close_in(frame));
+            (one.item, seen(frame), close.map(seen))
+        });
+        frames.collect()
+    }
+
+    pub fn plus_frame(&self) -> NSRect {
+        let start = NSPoint::new(self.layout_now().plus, TOP);
+        NSRect::new(start, NSSize::new(PLUS, TAB))
+    }
+
+    /// `None` when the popover of a group is not open.
+    pub fn edited_name(&self) -> Option<String> {
+        self.ivars().editor.name()
+    }
+
+    pub fn shown(&self) -> Shown {
+        self.ivars().shown.borrow().clone()
+    }
+
+    pub fn layout_now(&self) -> Layout {
+        self.ivars().layout.borrow().clone()
+    }
+
+    pub fn scroll(&self) -> f64 {
+        self.ivars().scroll.get()
+    }
+
+    /// Where an event is, along the strip.
+    fn along(&self, event: &NSEvent) -> f64 {
+        self.convertPoint_fromView(event.locationInWindow(), None).x
+    }
+
+    pub fn item_at(&self, point: f64) -> Option<Item> {
+        let layout = self.ivars().layout.borrow();
+        layout.at(point, self.scroll()).map(|one| one.item)
+    }
+
+    fn hover(&self, item: Option<Item>) {
+        if self.ivars().hovered.replace(item) != item {
+            self.dress();
+        }
+    }
+
+    /// Gives each cell its look.
+    pub fn dress(&self) {
+        let iv = self.ivars();
+        let shown = iv.shown.borrow().clone();
+        let hovered = iv.hovered.get();
+        let lifted = self.lifted();
+        let is_plain = |index: usize| {
+            index != shown.active && hovered != Some(Item::Tab(index)) && lifted.is_none()
+        };
+        for (key, cell) in self.cells() {
+            let Some(item) = shown.item(key) else {
+                continue;
+            };
+            let is_lifted = match (item, lifted) {
+                (Item::Tab(index), Some(Item::Chip(id))) => shown.own[index] == Some(id),
+                _ => lifted == Some(item),
+            };
+            cell.wear(match item {
+                Item::Tab(index) => Face {
+                    text: shown.tabs[index].text.clone(),
+                    color: None,
+                    active: index == shown.active,
+                    asleep: shown.tabs[index].asleep,
+                    hovered: hovered == Some(item) && lifted.is_none(),
+                    lifted: is_lifted,
+                    divided: index > 0
+                        && shown.own[index - 1] == shown.own[index]
+                        && is_plain(index - 1)
+                        && is_plain(index),
+                },
+                Item::Chip(id) => Face {
+                    text: shown.chip_text(id),
+                    color: shown.group(id).map(|group| group.look.color),
+                    hovered: hovered == Some(item),
+                    lifted: is_lifted,
+                    ..Face::default()
+                },
+            });
+        }
+    }
+
+    /// The strip has another size.
+    fn fit(&self) {
+        let front = Item::Tab(self.ivars().shown.borrow().active);
+        self.measure();
+        self.aim(front);
+        self.place(false);
+    }
+
+    fn measure(&self) {
+        let iv = self.ivars();
+        let shown = iv.shown.borrow();
+        let chips = shown.groups.iter().map(|group| Chip {
+            id: group.id,
+            len: chip_size(&shown.chip_text(group.id), CHIP).width,
+            collapsed: group.look.collapsed,
+        });
+        let chips: Vec<_> = chips.collect();
+        let room = self.bounds().size.width;
+        iv.layout
+            .replace(Layout::new(&shown.own, &chips, room, ROW));
+    }
+
+    /// Changes the scroll so that an item can be seen, without showing it yet.
+    fn aim(&self, item: Item) {
+        let scroll = self.ivars().layout.borrow().scroll_to(item, self.scroll());
+        self.ivars().scroll.set(scroll);
+    }
+
+    fn limit_scroll(&self) {
+        let furthest = self.ivars().layout.borrow().furthest_scroll();
+        let scroll = self.scroll().clamp(0.0, furthest);
+        self.ivars().scroll.set(scroll);
+    }
+
+    fn scroll_to(&self, item: Item) {
+        self.aim(item);
+        self.place(false);
+    }
+
+    /// Returns false when there is nothing more to see there.
+    pub fn scroll_by(&self, points: f64) -> bool {
+        let before = self.scroll();
+        self.ivars().scroll.set(before + points);
+        self.limit_scroll();
+        let has_moved = self.scroll() != before;
+        if has_moved {
+            self.place(false);
+        }
+        has_moved
+    }
+
+    /// Puts everything where it goes. What a person drags is where the pointer is.
+    pub fn place(&self, animated: bool) {
+        let iv = self.ivars();
+        let layout = self.layout_now();
+        let drag = iv.press.borrow().as_ref().and_then(Press::drag);
+        let lifted = self.lifted();
+        let placed = drag.as_ref().map_or(&layout.placed, |drag| &drag.placed);
+        // How far the ones that move are from the place that waits for them.
+        let away = |group: Option<GroupId>, item: Option<Item>| {
+            let is_moved = match lifted {
+                Some(Item::Chip(id)) => group == Some(id),
+                Some(tab) => item == Some(tab),
+                None => false,
+            };
+            let own = lifted.and_then(|item| placed.iter().find(|one| one.item == item));
+            let start = drag.as_ref().map(|drag| drag.start);
+            let away = start.zip(own).map(|(start, own)| start - own.start);
+            away.filter(|_| is_moved)
+        };
+
+        let is_still = NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion();
+        let time = if animated && !is_still { MOVEMENT } else { 0.0 };
+        within(time, || {
+            let mut size = NSSize::new(layout.seen, HEIGHT);
+            if drag.is_none() {
+                size.width = size.width.min(layout.end + ROW.gap);
+            }
+            iv.lane.setFrameSize(size);
+            let scroll = NSPoint::new(self.scroll(), 0.0);
+            iv.lane.animator().setBoundsOrigin(scroll);
+            if let Some(button) = iv.plus.get() {
+                button.animator().setFrame(self.plus_frame());
+            }
+            let start = layout.plus + PLUS + ROW.gap;
+            let room = (self.bounds().size.width - start).max(0.0);
+            iv.free.setFrame(NSRect::new(
+                NSPoint::new(start, 0.0),
+                NSSize::new(room, HEIGHT),
+            ));
+        });
+        for (key, cell) in self.cells() {
+            let item = iv.shown.borrow().item(key);
+            let Some(one) = placed.iter().find(|one| Some(one.item) == item) else {
+                cell.setHidden(true);
+                continue;
+            };
+            let away = away(one.group, item);
+            let mut frame = self.frame_of(one);
+            frame.origin.x += away.unwrap_or_default();
+            within(if away.is_some() { 0.0 } else { time }, || cell.go(frame));
+        }
+        self.place_lines(placed, time, |id| away(Some(id), None));
+    }
+
+    fn place_lines(&self, placed: &[Placed], time: f64, away: impl Fn(GroupId) -> Option<f64>) {
+        let iv = self.ivars();
+        let mut old = iv.lines.take();
+        let mut now = Vec::new();
+        for (id, start, end) in lines(placed, true) {
+            let own = old.iter().position(|(own, _)| *own == id);
+            let (is_new, line) = match own {
+                Some(own) => (false, old.swap_remove(own).1),
+                None => (true, self.new_line()),
+            };
+            if let Some(group) = self.group(id) {
+                line.setFillColor(&chip_color(group.look.color));
+            }
+            let away = away(id);
+            let frame = NSRect::new(
+                NSPoint::new(start + away.unwrap_or_default(), TOP + TAB + 2.0),
+                NSSize::new(end - start, LINE),
+            );
+            if is_new {
+                line.setFrame(frame);
+            } else {
+                let time = if away.is_some() { 0.0 } else { time };
+                within(time, || line.animator().setFrame(frame));
+            }
+            now.push((id, line));
+        }
+        for (_, line) in old {
+            line.removeFromSuperview();
+        }
+        iv.lines.replace(now);
+    }
+
+    fn new_line(&self) -> Retained<NSBox> {
+        let line = NSBox::new(self.mtm());
+        line.setBoxType(NSBoxType::Custom);
+        line.setBorderWidth(0.0);
+        line.setCornerRadius(LINE / 2.0);
+        let lane = &self.ivars().lane;
+        lane.addSubview_positioned_relativeTo(&line, NSWindowOrderingMode::Below, None);
+        line
+    }
+
+    /// In the lane.
+    fn frame_of(&self, one: &Placed) -> NSRect {
+        let height = match one.item {
+            Item::Tab(_) => TAB,
+            Item::Chip(id) => chip_size(&self.ivars().shown.borrow().chip_text(id), CHIP).height,
+        };
+        NSRect::new(
+            NSPoint::new(one.start, TOP + (TAB - height) / 2.0),
+            NSSize::new(one.len, height),
+        )
+    }
+
+    /// Puts what moves over the others.
+    pub fn raise(&self, item: Item) {
+        let shown = self.shown();
+        let moved = shown.tabs.iter().zip(&shown.own);
+        let tabs = moved.enumerate().filter(|(index, (_, own))| match item {
+            Item::Tab(tab) => *index == tab,
+            Item::Chip(id) => **own == Some(id),
+        });
+        let tabs = tabs.map(|(index, _)| Item::Tab(index));
+        let chip = matches!(item, Item::Chip(_)).then_some(item);
+        for cell in chip.into_iter().chain(tabs).filter_map(|i| self.cell_of(i)) {
+            let lane = &self.ivars().lane;
+            lane.addSubview_positioned_relativeTo(&cell, NSWindowOrderingMode::Above, None);
+        }
+    }
+}
+
+/// Runs `change` with animations that take `time` seconds.
+fn within(time: f64, change: impl FnOnce()) {
+    NSAnimationContext::beginGrouping();
+    NSAnimationContext::currentContext().setDuration(time);
+    change();
+    NSAnimationContext::endGrouping();
+}
+
+impl Shown {
+    fn front(&self) -> Option<usize> {
+        self.tabs.get(self.active).map(|title| title.key)
+    }
+
+    pub fn group(&self, id: GroupId) -> Option<&Group> {
+        self.groups.iter().find(|group| group.id == id)
+    }
+
+    pub fn count(&self, id: GroupId) -> usize {
+        self.own.iter().filter(|own| **own == Some(id)).count()
+    }
+
+    fn has_the_order_of(&self, other: &Self) -> bool {
+        let is_collapsed = |shown: &Self| {
+            let groups = shown.groups.iter();
+            groups.map(|g| g.look.collapsed).collect::<Vec<_>>()
+        };
+        let keys = |shown: &Self| shown.tabs.iter().map(|t| t.key).collect::<Vec<_>>();
+        self.own == other.own
+            && keys(self) == keys(other)
+            && is_collapsed(self) == is_collapsed(other)
+    }
+
+    fn key(&self, item: Item) -> Option<Key> {
+        match item {
+            Item::Tab(index) => self.tabs.get(index).map(|title| Key::Tab(title.key)),
+            Item::Chip(id) => Some(Key::Chip(id)),
+        }
+    }
+
+    fn item(&self, key: Key) -> Option<Item> {
+        match key {
+            Key::Tab(key) => {
+                let index = self.tabs.iter().position(|title| title.key == key);
+                index.map(Item::Tab)
+            }
+            Key::Chip(id) => self.group(id).map(|_| Item::Chip(id)),
+        }
+    }
+
+    /// The chips and the tabs as a person finds them.
+    fn order(&self) -> Vec<Key> {
+        let mut order = Vec::new();
+        for (index, title) in self.tabs.iter().enumerate() {
+            let own = self.own[index];
+            if let Some(id) = own
+                && (index == 0 || self.own[index - 1] != own)
+            {
+                order.push(Key::Chip(id));
+            }
+            let is_hidden = own.and_then(|id| self.group(id));
+            if is_hidden.is_none_or(|group| !group.look.collapsed) {
+                order.push(Key::Tab(title.key));
             }
         }
+        order
+    }
+
+    /// The name, and how many tabs there are when nobody can see them.
+    pub fn chip_text(&self, id: GroupId) -> Retained<NSString> {
+        let Some(group) = self.group(id) else {
+            return NSString::new();
+        };
+        let name = group.look.name.trim();
+        let count = self.count(id);
+        NSString::from_str(&match (group.look.collapsed, name) {
+            (false, name) => name.into(),
+            (true, "") => count.to_string(),
+            (true, name) => format!("{name} · {count}"),
+        })
+    }
+
+    /// What VoiceOver says of a cell, and what the pointer does.
+    fn explain(&self, key: Key) -> (String, String) {
+        match self.item(key) {
+            Some(Item::Tab(index)) => {
+                let title = &self.tabs[index];
+                let mut help = title.text.to_string();
+                if title.asleep {
+                    help += " (dormida para ahorrar memoria)";
+                }
+                let group = self.own[index].and_then(|id| self.group(id));
+                let group = group.map(|group| format!(", {}", called(group)));
+                (format!("{help}{}", group.unwrap_or_default()), help)
+            }
+            Some(Item::Chip(id)) => {
+                let group = self.group(id).expect("the item exists");
+                let name = called(group);
+                let tabs = match self.count(id) {
+                    1 => "1 pestaña".into(),
+                    count => format!("{count} pestañas"),
+                };
+                let (state, help) = if group.look.collapsed {
+                    ("ocultas", "Mostrar")
+                } else {
+                    ("a la vista", "Ocultar")
+                };
+                let label = format!("{name}, {tabs}, {state}");
+                (label, format!("{help} las pestañas del {name}"))
+            }
+            None => Default::default(),
+        }
+    }
+}
+
+fn called(group: &Group) -> String {
+    match group.look.name.trim() {
+        "" => "grupo sin nombre".into(),
+        name => format!("grupo {name}"),
     }
 }

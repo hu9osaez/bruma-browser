@@ -1,0 +1,96 @@
+// What a person can observe of the strip of tabs with a mouse, in the real app.
+import assert from 'node:assert/strict';
+import { after, before, test } from 'node:test';
+import { launch, sleep, until, usage } from '../bench/app.mjs';
+import { listen } from '../bench/server.mjs';
+
+let web;
+before(async () => { web = await listen((q, s) => s.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html><title>${q.url.slice(1)}</title>${q.url.slice(1)}`)); });
+after(() => web.close());
+const at = p => `http://localhost:${web.port}/${p}`;
+const open = async (app, ...pages) => { for (const p of pages) { await app.send(`do new-tab ${at(p)}`); await app.loaded(at(p)); } };
+
+/** Titles in order: `name(…)` is a group and `name[…]` a collapsed one. A star for the tab in front. */
+const order = async app => {
+  const { tabs, groups, active } = await app.state();
+  return tabs.map((t, i) => {
+    const group = groups.find(g => g.id === t.group), starts = group && tabs[i - 1]?.group !== t.group, ends = group && tabs[i + 1]?.group !== t.group;
+    return `${starts ? group.name + (group.collapsed ? '[' : '(') : ''}${t.title}${i === active ? '*' : ''}${ends ? group.collapsed ? ']' : ')' : ''}`;
+  }).join(' ');
+};
+const shows = (app, wanted) => until(wanted, async () => await order(app) === wanted, 10_000).catch(async () => assert.equal(await order(app), wanted));
+/** The tab with this title, or the chip with this text. */
+const find = async (app, name) => {
+  const { tabs, strip } = await app.state(), one = strip.items.find(i => i.text === name || tabs[i.tab]?.title === name);
+  return one && { ...one, middle: one.x + one.width / 2, end: one.x + one.width };
+};
+const mouse = (app, what, x, y = 18) => app.send(`mouse ${what} ${x} ${y}`);
+const click = async (app, x, y) => { await mouse(app, 'down', x, y); await mouse(app, 'up', x, y); };
+/** Holds `name` by its middle and takes it there in some steps, without letting go. */
+const take = async (app, name, x) => {
+  const { middle } = await find(app, name); await mouse(app, 'down', middle);
+  for (let i = 1; i <= 5; i++) await mouse(app, 'drag', middle + (x - middle) * i / 5);
+  await until('a drag', async () => (await app.state()).strip.dragging);
+};
+const drag = async (app, name, x) => { await take(app, name, x); await mouse(app, 'up', x); };
+const group = async (app, name, ...indexes) => {
+  await app.send(`do group-tab ${indexes[0]}`); const id = (await app.state()).tabs[indexes[0]].group; await app.send(`do name-group ${id} ${name}`);
+  for (const i of indexes.slice(1)) await app.send(`do join-group ${i} ${id}`);
+  return id;
+};
+
+test('The strip', { concurrency: 4 }, async t => {
+  const check = (name, body, config = {}) => t.test(name, async () => { const app = await launch(config, at('a')); try { await app.loaded(at('a')); await body(app); } finally { await app.kill(); } });
+  await Promise.all([
+    check('a click selects a tab, and the buttons close one and open one', async app => {
+      await open(app, 'b', 'c'); await click(app, (await find(app, 'a')).middle); await shows(app, 'a* b c');
+      assert.equal((await find(app, 'c')).close, null); const { close } = await find(app, 'a'); await click(app, close.x + close.width / 2, close.y + close.height / 2); await shows(app, 'b* c');
+      await mouse(app, 'middle', (await find(app, 'c')).middle); await shows(app, 'b*');
+      const { plus } = (await app.state()).strip; await click(app, plus.x + 5); await until('a new tab', async () => (await app.state()).tabs.length === 2); assert.equal((await app.state()).active, 1);
+    }),
+    check('the tab under the pointer shows its close button', async app => {
+      await open(app, 'b', 'c'); await mouse(app, 'move', (await find(app, 'a')).middle); assert.ok((await find(app, 'a')).close); assert.equal((await find(app, 'b')).close, null);
+    }),
+    check('a tab goes where a person takes it, and Escape leaves it where it was', async app => {
+      await open(app, 'b', 'c'); await drag(app, 'a', (await find(app, 'c')).middle + 20); await shows(app, 'b c a*');
+      await drag(app, 'a', 0); await shows(app, 'a* b c');
+      await take(app, 'a', (await find(app, 'c')).middle + 20); await app.send('key escape'); assert.equal((await app.state()).strip.dragging, false); await mouse(app, 'up', 600); await sleep(200); await shows(app, 'a* b c');
+    }),
+    check('a tab enters a group and leaves it, and a group moves whole', async app => {
+      await open(app, 'b', 'c', 'd'); await group(app, 'x', 1, 2); await shows(app, 'a x(b c) d*');
+      await drag(app, 'd', (await find(app, 'c')).middle); await shows(app, 'a x(b d* c)');
+      await drag(app, 'd', (await find(app, 'c')).end + 40); await shows(app, 'a x(b c) d*');
+      await drag(app, 'a', (await find(app, 'b')).x - 30); await shows(app, 'x(a* b c) d');
+      await drag(app, 'x', (await find(app, 'd')).end); await shows(app, 'd x(a* b c)');
+    }),
+    check('a group never lands inside another', async app => {
+      await open(app, 'b', 'c', 'd', 'e'); await group(app, 'x', 0, 1); await group(app, 'y', 2, 3, 4); await shows(app, 'x(a b) y(c d e*)');
+      // Over the first tab of the other one, and then past the half of it.
+      await drag(app, 'x', 300); await shows(app, 'x(a b) y(c d e*)'); await drag(app, 'x', 500); await shows(app, 'y(c d e*) x(a b)');
+    }),
+    check('a click on a chip hides the tabs of the group and says how many there are', async app => {
+      await open(app, 'b', 'c'); await group(app, 'x', 0, 1); const chip = await find(app, 'x'); await click(app, chip.middle); await shows(app, 'x[a b] c*');
+      assert.equal(await find(app, 'a'), undefined); await click(app, (await find(app, 'x · 2')).middle); await shows(app, 'x(a b) c*');
+    }),
+    check('the menus do what they say, and a new group asks for its name', async app => {
+      await open(app, 'b', 'c'); const menu = async (name, title = '') => app.send(`menu ${(await find(app, name)).middle} 18 ${title}`.trim());
+      assert.deepEqual((await menu('b')).menu, ['Agregar a un grupo nuevo', 'Cerrar pestaña']); await menu('b', 'Agregar a un grupo nuevo'); await until('the name', async () => (await app.state()).strip.editing === '');
+      const { id } = (await app.state()).groups[0]; await app.send(`do name-group ${id} x`); await menu('a', 'x'); await shows(app, 'x(b a) c*');
+      await menu('a', 'Quitar del grupo'); await shows(app, 'x(b) a c*'); await menu('x', 'Ocultar pestañas'); await shows(app, 'x[b] a c*'); await menu('x · 1', 'Desagrupar'); await shows(app, 'b a c*');
+      await group(app, 'y', 0, 1); await menu('y', 'Cerrar grupo'); await shows(app, 'c*'); await assert.rejects(menu('c', 'Desagrupar'), /no such item/);
+    }),
+    check('with many tabs the one in front is in sight, and so is the button for another', async app => {
+      for (let i = 0; i < 29; i++) await app.send('do new-tab');
+      const seen = async index => { await app.send(`do select-tab ${index}`); const { strip } = await app.state(), one = strip.items.find(i => i.tab === index); assert.ok(one.x >= 0 && one.x + one.width <= strip.seen, `tab ${index} at ${one.x}`); assert.ok(one.close); return strip; };
+      for (const index of [29, 0, 15, 14, 28]) await seen(index);
+      const { plus, seen: end } = await seen(0); assert.ok(plus.x >= end && plus.x + plus.width < 1280);
+      // At the edge a drag scrolls, and goes on without more movement.
+      await mouse(app, 'down', 40); await mouse(app, 'drag', 60); await mouse(app, 'drag', end - 5); const first = async () => (await app.state()).strip.items[0].x; await until('some scroll', async () => await first() < -300); await mouse(app, 'up', end - 5); await until('its place', async () => (await app.state()).active > 14);
+    }, { memory: { awake: 3, idle_ms: 600_000 } }),
+    check('nothing runs while nobody does anything', async app => {
+      await open(app, 'b', 'c'); await group(app, 'x', 0, 1); await drag(app, 'c', 0); await shows(app, 'c* x(a b)'); await sleep(2500);
+      const spent = async () => usage(app.pid).procs.find(p => p.pid === app.pid); const one = await spent(); await sleep(3000); const other = await spent(); assert.ok(other, 'the app runs');
+      assert.ok(other.cpu_s - one.cpu_s < 0.02, `${other.cpu_s - one.cpu_s} s in 3 s`);
+    }),
+  ]);
+});

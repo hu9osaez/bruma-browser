@@ -8,7 +8,7 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_se
 use objc2_app_kit::*;
 use objc2_foundation::{NSEdgeInsets, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString};
 
-pub const HEIGHT: f64 = 44.0;
+const HEIGHT: f64 = 36.0;
 const MARGIN: f64 = 8.0;
 const GAP: f64 = 4.0;
 const BUTTON: NSSize = NSSize::new(30.0, 28.0);
@@ -141,4 +141,13 @@ impl BarButton {
 pub fn open_under(popover: &NSPopover, button: &NSView) {
     let edge = objc2_foundation::NSRectEdge::MaxY;
     popover.showRelativeToRect_ofView_preferredEdge(button.bounds(), button, edge);
+}
+
+/// Opens `popover` under the end of something long.
+pub fn open_under_end(popover: &NSPopover, view: &NSView) {
+    let mut end = view.bounds();
+    end.origin.x += end.size.width - BUTTON.width;
+    end.size.width = BUTTON.width;
+    let edge = objc2_foundation::NSRectEdge::MaxY;
+    popover.showRelativeToRect_ofView_preferredEdge(end, view, edge);
 }

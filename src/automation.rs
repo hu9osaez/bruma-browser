@@ -15,8 +15,9 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{MainThreadMarker, MainThreadOnly, Message, msg_send};
 use objc2_app_kit::{
-    NSApplication, NSApplicationDelegate, NSEvent, NSEventModifierFlags, NSEventType,
-    NSModalResponseCancel, NSTextField, NSTextInputClient,
+    NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication,
+    NSApplicationDelegate, NSEvent, NSEventModifierFlags, NSEventType, NSModalResponseCancel,
+    NSTextField, NSTextInputClient, NSWindowStyleMask,
 };
 use objc2_foundation::{
     NSArray, NSError, NSNotFound, NSPoint, NSProcessInfo, NSRange, NSString, NSURL, ns_string,
@@ -31,6 +32,7 @@ use crate::download_list::describe;
 use crate::downloads::{self, Download, Reason};
 use crate::extensions;
 use crate::memory::Policy;
+use crate::strip_automation;
 use crate::tab::Page;
 
 /// What `--automation` takes.
@@ -245,6 +247,31 @@ fn answer_line(browser: &Browser, line: &str, reply: mpsc::Sender<Value>) {
             click(browser, NSPoint::new(x, y), command);
             json!({ "ok": true })
         }
+        Ok(Request::Mouse { mouse, x, y }) => {
+            browser.person_acted();
+            strip_automation::act(browser.strip(), mouse, NSPoint::new(x, y));
+            json!({ "ok": true })
+        }
+        Ok(Request::Menu { x, y, title }) => {
+            strip_automation::menu(browser.strip(), NSPoint::new(x, y), title.as_deref())
+        }
+        Ok(Request::Look { dark }) => {
+            // SAFETY: the names are the ones of AppKit.
+            let name = unsafe {
+                if dark {
+                    NSAppearanceNameDarkAqua
+                } else {
+                    NSAppearanceNameAqua
+                }
+            };
+            let app = NSApplication::sharedApplication(browser.mtm());
+            app.setAppearance(NSAppearance::appearanceNamed(name).as_deref());
+            json!({ "ok": true })
+        }
+        Ok(Request::FullScreen) => {
+            browser.window().toggleFullScreen(None);
+            json!({ "ok": true })
+        }
         Ok(Request::Key { key, command }) => {
             press(browser, key, command);
             typing(browser)
@@ -311,6 +338,10 @@ fn press(browser: &Browser, key: Key, command: bool) {
         code,
     )
     .expect("a key event");
+    if browser.strip().lifted().is_some() {
+        // The strip listens to the app, because the page has the focus.
+        return NSApplication::sharedApplication(browser.mtm()).sendEvent(&event);
+    }
     if command && window.performKeyEquivalent(&event) {
         return;
     }
@@ -413,6 +444,7 @@ fn state(browser: &Browser) -> Value {
         "tabs": tabs,
         "groups": groups,
         "active": active,
+        "strip": strip_automation::state(browser.strip()),
         "canGoBack": unsafe { page.canGoBack() },
         "canGoForward": unsafe { page.canGoForward() },
         "address": browser.address_text(),
@@ -424,6 +456,7 @@ fn state(browser: &Browser) -> Value {
         "extensions": extensions,
         "downloads": downloads,
         "dialog": dialog,
+        "fullScreen": browser.window().styleMask().contains(NSWindowStyleMask::FullScreen),
         "covered": browser.window().attachedSheet().is_some(),
         "finding": browser.finder().is_open(),
         "foundNothing": browser.finder().found_nothing(),
