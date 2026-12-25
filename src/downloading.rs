@@ -2,9 +2,10 @@
 
 use std::mem;
 use std::ptr::NonNull;
+use std::time::Instant;
 
 use block2::RcBlock;
-use objc2::rc::{Retained, Weak};
+use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{AllocAnyThread, MainThreadOnly, Message};
 use objc2_app_kit::*;
@@ -154,14 +155,13 @@ impl Browser {
         if !self.can_ask(page) {
             return answered(Answer::Nobody);
         }
-        let sheet = self.show_alert(&self.new_alert(&question), move |button| {
+        self.show_for_page(&self.new_alert(&question), move |button| {
             answered(match button {
                 Some(0) => Answer::Yes,
                 Some(_) => Answer::No,
                 None => Answer::Nobody,
             });
         });
-        self.page_sheet().replace(Weak::new(&sheet));
     }
 
     /// A tab that opened only for a file goes away, and the one that opened it comes back.
@@ -194,38 +194,94 @@ impl Browser {
         }
     }
 
-    /// Notices every click and key in the page in front, wherever the page is: in full screen it has another window.
+    /// Notices every click and key in the window of the page in front, wherever it is: in full screen it has another one.
     pub fn watch_actions(&self) {
         let this = self.retain();
         let handler = RcBlock::new(move |event: NonNull<NSEvent>| {
             // SAFETY: AppKit passes a valid event.
-            let window = unsafe { event.as_ref() }.window(this.mtm());
-            let page = this.front_page();
-            if window.is_some() && page.and_then(|page| page.window()) == window {
-                this.person_acted();
-            }
+            this.notice_event(unsafe { event.as_ref() });
             event.as_ptr()
         });
         let actions = NSEventMask::LeftMouseDown
             | NSEventMask::RightMouseDown
             | NSEventMask::OtherMouseDown
+            | NSEventMask::LeftMouseUp
+            | NSEventMask::OtherMouseUp
             | NSEventMask::KeyDown;
         // SAFETY: the handler gives back the event that it gets.
         let monitor =
             unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(actions, &handler) };
         // It has to last as long as the app.
         mem::forget(monitor);
+
+        // The menu of a page opens links too. No event comes from there.
+        let this = self.retain();
+        let chosen = RcBlock::new(move |note: NonNull<NSNotification>| {
+            // SAFETY: AppKit passes a valid notification.
+            let menu = unsafe { note.as_ref() }.object();
+            let menu = menu.and_then(|menu| menu.downcast::<NSMenu>().ok());
+            if menu.is_some_and(|menu| !is_in_menu_bar(&menu)) {
+                this.person_pressed();
+            }
+        });
+        // SAFETY: the notification comes on the main thread, where the browser lives.
+        unsafe {
+            NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+                Some(NSMenuWillSendActionNotification),
+                None,
+                None,
+                &chosen,
+            );
+        }
+    }
+
+    fn notice_event(&self, event: &NSEvent) {
+        let window = event.window(self.mtm());
+        let Some(page) = self.front_page().filter(|_| window.is_some()) else {
+            return;
+        };
+        if page.window() != window {
+            return;
+        }
+        let is_key = event.r#type() == NSEventType::KeyDown;
+        let is_in_page = if is_key {
+            let focus = window.and_then(|window| window.firstResponder());
+            let focus = focus.and_then(|focus| focus.downcast::<NSView>().ok());
+            !event.isARepeat() && focus.is_some_and(|focus| focus.isDescendantOf(&page))
+        } else {
+            let point = page.convertPoint_fromView(event.locationInWindow(), None);
+            page.mouse_inRect(point, page.bounds())
+        };
+        if [NSEventType::LeftMouseUp, NSEventType::OtherMouseUp].contains(&event.r#type()) {
+            self.awake(&page, |awake| awake.gesture.release(Instant::now()));
+        } else if is_in_page {
+            self.person_pressed();
+        } else {
+            self.person_acted();
+        }
     }
 
     /// Without waking it up.
-    fn front_page(&self) -> Option<Retained<WKWebView>> {
+    pub fn front_page(&self) -> Option<Retained<WKWebView>> {
         let (tabs, front) = self.tabs();
         tabs[front].page().cloned()
     }
 
     pub fn person_acted(&self) {
         if let Some(page) = self.front_page() {
-            self.awake(&page, |awake| awake.downloads.act());
+            self.awake(&page, |awake| {
+                awake.downloads.act();
+                awake.gesture.act();
+                awake.dialogs.end();
+            });
+        }
+    }
+
+    /// In the page in front, and not only in its window.
+    pub fn person_pressed(&self) {
+        self.person_acted();
+        if let Some(page) = self.front_page() {
+            self.awake(&page, |awake| awake.gesture.press(Instant::now()));
         }
     }
 
@@ -405,6 +461,16 @@ fn html(archive: &NSData, url: &NSURL) -> Option<(String, Retained<NSData>)> {
         None,
     );
     Some((response.suggestedFilename()?.to_string(), bytes))
+}
+
+fn is_in_menu_bar(menu: &NSMenu) -> bool {
+    let bar = NSApplication::sharedApplication(menu.mtm()).mainMenu();
+    let mut top = menu.retain();
+    // SAFETY: a menu outlives the ones inside it.
+    while let Some(above) = unsafe { top.supermenu() } {
+        top = above;
+    }
+    Some(top) == bar
 }
 
 #[cfg(test)]

@@ -8,8 +8,12 @@ use objc2_foundation::*;
 use objc2_web_kit::{WKFrameInfo, WKNavigation, WKWebView};
 
 use crate::address::without_password;
+use crate::certificate::Refused;
 use crate::downloading::Allowance;
+use crate::gesture::Gesture;
+use crate::held::Row;
 use crate::package::Id;
+use crate::popups::Blocked;
 use crate::session::SavedTab;
 use crate::visits::Visit;
 use crate::web_tab::WebTab;
@@ -51,6 +55,10 @@ pub struct Awake {
     pub failure: Option<Retained<WKNavigation>>,
     pub visit: Visit,
     pub downloads: Allowance,
+    pub gesture: Gesture,
+    pub dialogs: Row,
+    /// What the error page of the tab can let in.
+    pub refused: Option<Box<Refused>>,
     /// Whether a navigation of the main frame is waiting for its answer, maybe after some redirects.
     pub started: bool,
     /// How many redirects started over since something arrived.
@@ -70,6 +78,7 @@ pub struct Document {
     pub is_error: bool,
     /// The frames where something was edited.
     pub edited: Vec<Retained<WKFrameInfo>>,
+    pub blocked: Blocked,
 }
 
 #[derive(Clone)]
@@ -98,6 +107,9 @@ impl Awake {
             failure: None,
             visit: Visit::None,
             downloads: Allowance::default(),
+            gesture: Gesture::default(),
+            dialogs: Row::default(),
+            refused: None,
             started: false,
             restarts: 0,
             was_chrome: false,

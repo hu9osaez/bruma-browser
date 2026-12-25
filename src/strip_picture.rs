@@ -22,6 +22,8 @@ pub const FONT: f32 = 12.0;
 pub const CHIP_FONT: f32 = 11.0;
 /// Fainter than the other tabs, and still stronger than a disabled control.
 const ASLEEP: f32 = 0.75;
+/// The mark of a question.
+const MARK: f32 = 7.0;
 const MOVEMENT: Duration = Duration::from_millis(150);
 const CROSS: &str = "cross";
 const PLUS: &str = "plus";
@@ -76,6 +78,8 @@ pub struct Face {
     pub color: Option<tabs::Color>,
     pub active: bool,
     pub asleep: bool,
+    /// With a mark, because its page waits for an answer.
+    pub asks: bool,
     pub hovered: bool,
     /// It follows the pointer over the others.
     pub lifted: bool,
@@ -117,6 +121,7 @@ pub struct Colors {
     pub second: Hsla,
     pub third: Hsla,
     pub window: Hsla,
+    pub orange: Hsla,
 }
 
 /// All that there is to paint.
@@ -265,7 +270,7 @@ impl Render for Picture {
         let things = things.iter().filter_map(|thing| {
             let place = seen(Part::Thing(thing.key))?;
             Some(match thing.face.color {
-                Some(color) => paint_chip(&thing.face, place, color, colors.dark),
+                Some(color) => paint_chip(&thing.face, place, color, colors),
                 None => paint_tab(&thing.face, place, colors),
             })
         });
@@ -321,7 +326,11 @@ fn paint_tab(face: &Face, place: Place, colors: &Colors) -> Div {
             };
             tab.child(line.holds(div()).bg(colors.third))
         })
-        .child(div().flex_1().min_w_0().truncate().child(face.text.clone()))
+        .when(face.asks, |tab| {
+            let mark = div().size(px(MARK)).mr(px(6.0)).flex_none();
+            tab.child(mark.rounded_full().bg(colors.orange))
+        })
+        .child(title(face))
         .when_some(face.close, |tab, (close, hovered)| {
             tab.child(
                 paint_button(close, hovered, colors)
@@ -331,7 +340,8 @@ fn paint_tab(face: &Face, place: Place, colors: &Colors) -> Div {
         })
 }
 
-fn paint_chip(face: &Face, place: Place, color: tabs::Color, dark: bool) -> Div {
+fn paint_chip(face: &Face, place: Place, color: tabs::Color, colors: &Colors) -> Div {
+    let dark = colors.dark;
     let (back, ink) = (
         chip(color, dark),
         rgb(palette::ink(palette::color(color, dark))),
@@ -350,7 +360,20 @@ fn paint_chip(face: &Face, place: Place, color: tabs::Color, dark: bool) -> Div 
         .text_color(ink)
         .text_size(px(CHIP_FONT))
         .font_weight(FontWeight::SEMIBOLD)
-        .child(div().flex_1().min_w_0().truncate().child(face.text.clone()))
+        .when(face.asks, |chip| {
+            let corner = Place {
+                x: place.width - MARK,
+                y: 0.0,
+                width: MARK,
+                height: MARK,
+            };
+            chip.child(corner.holds(div()).rounded_full().bg(colors.orange))
+        })
+        .child(title(face))
+}
+
+fn title(face: &Face) -> Div {
+    div().flex_1().min_w_0().truncate().child(face.text.clone())
 }
 
 fn paint_plus(plus: &Plus, place: Place, colors: &Colors) -> Div {

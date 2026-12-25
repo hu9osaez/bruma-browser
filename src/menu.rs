@@ -119,6 +119,12 @@ static MENUS: &[(&str, &[Entry])] = &[
                 "",
                 Command::ToggleRule(Rule::SeesChrome),
             ),
+            Run(
+                "Permitir ventanas en este sitio",
+                NONE,
+                "",
+                Command::ToggleRule(Rule::OpensWindows),
+            ),
             Separator,
             Run("Pestañas al costado", NONE, "", Command::ToggleColumn),
             Run("Inspector web", CMD_OPTION, "i", Command::ToggleInspector),

@@ -44,7 +44,7 @@ test('Blocking', { concurrency: 4 }, async t => {
     }),
     check('turning it off in one tab does not change a tab it opened', async ({ open, asked }) => {
       const app = await open(['good.txt'], 'http://news.test/'); await app.blocking('on'); await app.loaded('http://news.test/');
-      await app.js('window.open("http://other.test/"); 0'); await app.loaded('http://other.test/');
+      await app.js(`document.body.insertAdjacentHTML('afterbegin', '<button id=open onclick="window.open(\\'http://other.test/\\')">open</button>'); 0`); await app.click('#open'); await app.loaded('http://other.test/');
       await app.send('do select-tab 0'); await app.send('do toggle-rule shows-ads'); await app.blocking('off'); await app.loaded();
       await app.send('do select-tab 1'); asked.length = 0; await app.send('do reload'); await until('reload', () => asked.includes('cdn.test/site.js')); await sleep(300);
       assert.ok(!asked.includes('ads.test/ad.js')); assert.equal((await app.state()).blocking, 'on');

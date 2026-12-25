@@ -16,17 +16,25 @@ pub enum Rule {
     SeesChrome,
     /// It gets the one of Bruma, although Bruma ships something else for it.
     SeesBruma,
+    /// It opens windows without a click.
+    OpensWindows,
 }
 
 impl Rule {
-    const NAMES: [(Self, &str); 4] = [
+    const NAMES: [(Self, &str); 5] = [
         (Self::ShowsAds, "shows-ads"),
         (Self::StaysAwake, "stays-awake"),
         (Self::SeesChrome, "sees-chrome"),
         (Self::SeesBruma, "sees-bruma"),
+        (Self::OpensWindows, "opens-windows"),
     ];
-    /// The ones that a person turns on and off. The other one is the opposite of the last.
-    pub const SWITCHES: [Self; 3] = [Self::ShowsAds, Self::StaysAwake, Self::SeesChrome];
+    /// The ones that a person turns on and off. `SeesBruma` is the opposite of `SeesChrome`.
+    pub const SWITCHES: [Self; 4] = [
+        Self::ShowsAds,
+        Self::StaysAwake,
+        Self::SeesChrome,
+        Self::OpensWindows,
+    ];
 
     pub fn name(self) -> &'static str {
         let found = Self::NAMES.iter().find(|(rule, _)| *rule == self);

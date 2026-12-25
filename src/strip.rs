@@ -68,6 +68,8 @@ pub struct Title {
     pub key: usize,
     pub text: String,
     pub asleep: bool,
+    /// Its page waits for an answer.
+    pub asks: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -626,6 +628,7 @@ impl Strip {
                 color: None,
                 active: index == shown.active,
                 asleep: shown.tabs[index].asleep,
+                asks: shown.tabs[index].asks,
                 hovered: hovered == Some(item) && lifted.is_none(),
                 lifted: is_lifted,
                 divided: !self.is_column()
@@ -640,6 +643,7 @@ impl Strip {
                 color: shown.group(id).map(|group| group.look.color),
                 hovered: hovered == Some(item),
                 lifted: is_lifted,
+                asks: shown.hides_question(id),
                 ..Face::default()
             },
         }
@@ -871,6 +875,7 @@ fn colors(look: &NSAppearance) -> Colors {
             second: read(NSColor::secondaryLabelColor()),
             third: read(NSColor::tertiaryLabelColor()),
             window: read(NSColor::windowBackgroundColor()),
+            orange: read(NSColor::systemOrangeColor()),
         });
     });
     look.performAsCurrentDrawingAppearance(&read);
@@ -950,6 +955,13 @@ impl Shown {
         }
     }
 
+    /// Whether one of its tabs has a question and nobody can see that tab.
+    fn hides_question(&self, id: GroupId) -> bool {
+        let is_hidden = self.group(id).is_some_and(|group| group.look.collapsed);
+        let mut own = self.tabs.iter().zip(&self.own);
+        is_hidden && own.any(|(tab, own)| *own == Some(id) && tab.asks)
+    }
+
     /// What VoiceOver says of a cell, and what the pointer does.
     fn explain(&self, key: Key) -> (String, String) {
         match self.item(key) {
@@ -958,6 +970,9 @@ impl Shown {
                 let mut help = title.text.clone();
                 if title.asleep {
                     help += " (dormida para ahorrar memoria)";
+                }
+                if title.asks {
+                    help += " (tiene una pregunta para ti)";
                 }
                 let group = self.own[index].and_then(|id| self.group(id));
                 let group = group.map(|group| format!(", {}", called(group)));
@@ -975,7 +990,12 @@ impl Shown {
                 } else {
                     ("a la vista", "Ocultar")
                 };
-                let label = format!("{name}, {tabs}, {state}");
+                let question = if self.hides_question(id) {
+                    ", con una pregunta para ti"
+                } else {
+                    ""
+                };
+                let label = format!("{name}, {tabs}, {state}{question}");
                 (label, format!("{help} las pestañas del {name}"))
             }
             None => Default::default(),

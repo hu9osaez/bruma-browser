@@ -3,7 +3,7 @@ import { test, before, after } from 'node:test'; import assert from 'node:assert
 import { launch, until, usage, sleep } from '../bench/app.mjs'; import { listen } from '../bench/server.mjs';
 
 const pages = {
-  '/a': '<title>A</title><a id=blank target=_blank href=/b>new tab</a> <a id=plain href=/b>same tab</a>',
+  '/a': '<title>A</title><a id=blank target=_blank href=/b>new tab</a> <a id=plain href=/b>same tab</a> <button id=own onclick="window.open(\'/b\')">own tab</button>',
   '/b': '<title>B</title>b',
   '/late': '<title>one</title><script>onclick = () => { history.pushState(0, "", "/pushed"); document.title = "two" }</script>',
   '/words': '<!doctype html><title>Words</title><p>Niebla<p style="margin:4000px 0">otra cosa<p>Niebla',
@@ -55,7 +55,7 @@ test('Bruma', { concurrency: 4 }, async t => {
       assert.equal((await app.state()).address, at('/pushed'));
     }),
     check('a link to a new window opens a tab that knows its opener and can close itself', '/a', async app => {
-      await app.js('window.open("/b"); 0'); await app.loaded(at('/b'));
+      await app.click('#own'); await app.loaded(at('/b'));
       assert.equal((await app.state()).tabs.length, 2); assert.equal(await app.js('String(!!window.opener)'), 'true');
       await app.js('window.close(); 0'); await until('one tab', async () => (await app.state()).tabs.length === 1);
       await app.click('#blank'); await app.loaded(at('/b'));

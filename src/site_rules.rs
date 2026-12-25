@@ -19,6 +19,7 @@ pub fn title(rule: Rule) -> &'static str {
         Rule::ShowsAds => "Bloquear anuncios",
         Rule::StaysAwake => "Mantener despierto",
         Rule::SeesChrome | Rule::SeesBruma => "Presentarse como Chrome",
+        Rule::OpensWindows => "Permitir ventanas",
     }
 }
 

@@ -24,15 +24,19 @@ use crate::address_field::AddressField;
 use crate::automation::{self, Config};
 use crate::bar::{Bar, BarButton};
 use crate::blocker::{self, Blocker, Source, Status};
+use crate::certificate::{self, Certificates};
 use crate::column::Column;
 use crate::command::Command;
-use crate::dialogs::{Question, site};
+use crate::dialogs::Question;
 use crate::download_list::DownloadList;
 use crate::downloads::Downloads;
 use crate::extensions::Extensions;
 use crate::find::{Finder, Step};
+use crate::held::Held;
 use crate::manager::Manager;
 use crate::package::Id;
+use crate::popup_notice::Notice;
+use crate::popups::{Blocked, Popups};
 use crate::print::Printing;
 use crate::reopen::Kept;
 use crate::rows::Rows;
@@ -94,6 +98,8 @@ const PROGRESS_HEIGHT: f64 = 2.0;
 /// `WKNavigationAction.buttonNumber` for the middle button.
 const MIDDLE_BUTTON: NSInteger = 4;
 const CRASH_LOOP: Duration = Duration::from_secs(10);
+/// How long a click may take to open a tab behind.
+const CLICK: Duration = Duration::from_secs(1);
 pub const NO_TAB: &str = "no such tab";
 const NO_GROUP: &str = "no such group";
 
@@ -126,6 +132,11 @@ pub struct Ivars {
     /// The last question of a page.
     page_sheet: RefCell<Weak<NSWindow>>,
     clock: Clock,
+    held: Held,
+    popups: Popups,
+    /// Only while the page in front has something in it.
+    notice: RefCell<Option<Retained<Notice>>>,
+    certificates: Certificates,
     last_crash: Cell<Option<(*const WKWebView, Instant)>>,
     kept: Kept,
     printing: Printing,
@@ -245,6 +256,11 @@ define_class!(
             self.close_suggestions();
         }
 
+        #[unsafe(method(windowDidEndSheet:))]
+        fn sheet_ended(&self, _notification: &NSNotification) {
+            self.ask_held_soon();
+        }
+
         #[unsafe(method(windowShouldClose:))]
         fn window_should_close(&self, _window: &NSWindow) -> bool {
             self.close_when_allowed(|this| this.window().close());
@@ -298,6 +314,7 @@ define_class!(
 
         #[unsafe(method(webView:decidePolicyForNavigationResponse:decisionHandler:))]
         fn decide_response_policy(&self, _page: &WKWebView, response: &WKNavigationResponse, decide: &DynBlock<dyn Fn(WKNavigationResponsePolicy)>) {
+            self.learn_strict(response);
             decide.call((self.response_policy(response),));
         }
 
@@ -321,6 +338,8 @@ define_class!(
         #[unsafe(method(webView:didCommitNavigation:))]
         fn page_arrived(&self, page: &WKWebView, navigation: Option<&WKNavigation>) {
             self.navigation_ended(page);
+            // What the last document asked is about nothing now.
+            self.refuse_held(page);
             let url = unsafe { page.URL() };
             let written_by_another = tab::is_written_by_another(url.as_deref());
             let has_password = tab::has_password(url.as_deref());
@@ -328,10 +347,14 @@ define_class!(
                 awake.secret_in_history |= mem::take(&mut awake.form_on_its_way) || has_password;
                 let can_return = !awake.sending_form && !written_by_another;
                 awake.downloads.leave();
+                awake.gesture.leave();
                 awake.restarts = 0;
                 let failure = awake.failure.take();
                 let is_error = failure.is_some_and(|failure| navigation.is_some_and(|n| ptr::eq(n, &*failure)));
-                awake.document = Some(Document { can_return, is_error, edited: Vec::new() });
+                if !is_error {
+                    awake.refused = None;
+                }
+                awake.document = Some(Document { can_return, is_error, edited: Vec::new(), blocked: Blocked::default() });
             });
             self.count_visit(page);
         }
@@ -377,15 +400,8 @@ define_class!(
 
     unsafe impl WKUIDelegate for Browser {
         #[unsafe(method_id(webView:createWebViewWithConfiguration:forNavigationAction:windowFeatures:))]
-        fn create_page(&self, opener: &WKWebView, configuration: &WKWebViewConfiguration, _action: &WKNavigationAction, _features: &WKWindowFeatures) -> Option<Page> {
-            let page = self.open_page(configuration, self.extension_of_page(opener), Placement::Front);
-            self.awake(&page, |awake| awake.opener = Weak::new(opener));
-            // A pop-up that its opener fills in never navigates.
-            self.ivars().blocker.apply(&page, unsafe { opener.URL() }.as_deref());
-            self.present(&page, unsafe { opener.URL() }.as_deref());
-            self.sync();
-            self.focus_page();
-            Some(page)
+        fn create_page(&self, opener: &WKWebView, configuration: &WKWebViewConfiguration, action: &WKNavigationAction, _features: &WKWindowFeatures) -> Option<Page> {
+            self.window_for(opener, configuration, action)
         }
 
         #[unsafe(method(webViewDidClose:))]
@@ -399,26 +415,23 @@ define_class!(
         #[unsafe(method(webView:runJavaScriptAlertPanelWithMessage:initiatedByFrame:completionHandler:))]
         fn alert(&self, page: &WKWebView, message: &NSString, frame: &WKFrameInfo, done: &DynBlock<dyn Fn()>) {
             let done = done.copy();
-            let title = format!("{} dice:", site(frame));
-            let question = Question { title, detail: message, accept: "Aceptar", can_refuse: false, field: None };
-            self.ask(page, question, move |_| done.call(()));
+            let question = Question { title: String::new(), detail: message, accept: "Aceptar", can_refuse: false, field: None };
+            self.ask_from(page, frame, question, move |_| done.call(()));
         }
 
         #[unsafe(method(webView:runJavaScriptConfirmPanelWithMessage:initiatedByFrame:completionHandler:))]
         fn confirm(&self, page: &WKWebView, message: &NSString, frame: &WKFrameInfo, done: &DynBlock<dyn Fn(Bool)>) {
             let done = done.copy();
-            let title = format!("{} pregunta:", site(frame));
-            let question = Question { title, detail: message, accept: "Aceptar", can_refuse: true, field: None };
-            self.ask(page, question, move |answer| done.call((answer.is_some().into(),)));
+            let question = Question { title: String::new(), detail: message, accept: "Aceptar", can_refuse: true, field: None };
+            self.ask_from(page, frame, question, move |answer| done.call((answer.is_some().into(),)));
         }
 
         #[unsafe(method(webView:runJavaScriptTextInputPanelWithPrompt:defaultText:initiatedByFrame:completionHandler:))]
         fn prompt(&self, page: &WKWebView, message: &NSString, text: Option<&NSString>, frame: &WKFrameInfo, done: &DynBlock<dyn Fn(*mut NSString)>) {
             let done = done.copy();
-            let title = format!("{} pregunta:", site(frame));
             let field = Some(text.unwrap_or(ns_string!("")));
-            let question = Question { title, detail: message, accept: "Aceptar", can_refuse: true, field };
-            self.ask(page, question, move |answer| {
+            let question = Question { title: String::new(), detail: message, accept: "Aceptar", can_refuse: true, field };
+            self.ask_from(page, frame, question, move |answer| {
                 done.call((answer.as_ref().map_or(ptr::null_mut(), |text| Retained::as_ptr(text).cast_mut()),));
             });
         }
@@ -541,6 +554,10 @@ impl Browser {
             alerts: RefCell::default(),
             page_sheet: RefCell::default(),
             clock: Clock::new(idle),
+            held: Held::default(),
+            popups: Popups::default(),
+            notice: RefCell::default(),
+            certificates: Certificates::default(),
             printing: Printing::default(),
             last_crash: Cell::new(None),
             kept: Kept::default(),
@@ -630,6 +647,22 @@ impl Browser {
         &self.ivars().page_sheet
     }
 
+    pub fn held(&self) -> &Held {
+        &self.ivars().held
+    }
+
+    pub fn popups(&self) -> &Popups {
+        &self.ivars().popups
+    }
+
+    pub fn notice(&self) -> &RefCell<Option<Retained<Notice>>> {
+        &self.ivars().notice
+    }
+
+    pub fn certificates(&self) -> &Certificates {
+        &self.ivars().certificates
+    }
+
     pub fn printing(&self) -> &Printing {
         &self.ivars().printing
     }
@@ -686,6 +719,7 @@ impl Browser {
         };
         let mut views: Vec<_> = iv.buttons.iter().cloned().map(view).collect();
         views.push(iv.capsule.clone());
+        views.extend(self.notice_button());
         let extensions = self.installed_extensions().map(Extensions::buttons);
         let extensions = extensions.unwrap_or_default().into_iter();
         views.extend(extensions.chain(self.download_list().button()).map(view));
@@ -951,6 +985,8 @@ impl Browser {
                     window.drop_site(&site);
                 }
             }
+            Command::OpenBlocked(index) => self.open_blocked(index)?,
+            Command::AllowWindows => self.allow_windows()?,
             Command::ShowSite => self
                 .ivars()
                 .site_panel
@@ -1079,6 +1115,7 @@ impl Browser {
 
     /// Lets go of a page that is not in a tab any more.
     pub fn retire(&self, page: &WKWebView) {
+        self.refuse_held(page);
         for key in OBSERVED {
             // SAFETY: `adopt` added this observer.
             unsafe { page.removeObserver_forKeyPath(self, &NSString::from_str(key)) };
@@ -1096,7 +1133,7 @@ impl Browser {
         web
     }
 
-    fn load_in_new_page(&self, request: &NSURLRequest, placement: Placement) {
+    pub fn load_in_new_page(&self, request: &NSURLRequest, placement: Placement) {
         let (page, extension) = self.make_page(request.URL().as_deref());
         self.open_tab(&page, extension, placement);
         unsafe { page.loadRequest(request) };
@@ -1187,14 +1224,56 @@ impl Browser {
             || extensions.is_some_and(|extensions| extensions.offers(&id, &path))
     }
 
+    fn window_for(
+        &self,
+        opener: &WKWebView,
+        configuration: &WKWebViewConfiguration,
+        action: &WKNavigationAction,
+    ) -> Option<Page> {
+        let url = unsafe { action.request() }.URL();
+        if let Some(url) = url.filter(|url| self.is_for_another_app(url)) {
+            self.ask_to_leave(opener, url);
+            return None;
+        }
+        let page = self.open_window(opener, action, || {
+            self.open_page(
+                configuration,
+                self.extension_of_page(opener),
+                Placement::Front,
+            )
+        })?;
+        self.awake(&page, |awake| awake.opener = Weak::new(opener));
+        // A pop-up that its opener fills in never navigates.
+        self.ivars()
+            .blocker
+            .apply(&page, unsafe { opener.URL() }.as_deref());
+        self.present(&page, unsafe { opener.URL() }.as_deref());
+        self.sync();
+        self.focus_page();
+        Some(page)
+    }
+
+    fn is_for_another_app(&self, url: &NSURL) -> bool {
+        let scheme = url.scheme().unwrap_or_default();
+        let is_extension = scheme.to_string() == EXTENSION_SCHEME;
+        !scheme.is_empty()
+            && !is_extension
+            && !unsafe { WKWebView::handlesURLScheme(&scheme, self.mtm()) }
+    }
+
     fn policy(&self, page: &WKWebView, action: &WKNavigationAction) -> WKNavigationActionPolicy {
         let request = unsafe { action.request() };
         let Some(url) = request.URL() else {
             return WKNavigationActionPolicy::Allow;
         };
-        let scheme = url.scheme().unwrap_or_default();
-        let is_extension = scheme.to_string() == EXTENSION_SCHEME;
-        if !is_extension && !unsafe { WKWebView::handlesURLScheme(&scheme, self.mtm()) } {
+        if url
+            .scheme()
+            .is_some_and(|own| own.to_string() == certificate::ENTER)
+        {
+            self.enter_anyway(page, action);
+            return WKNavigationActionPolicy::Cancel;
+        }
+        if self.is_for_another_app(&url) {
             self.ask_to_leave(page, url);
             return WKNavigationActionPolicy::Cancel;
         }
@@ -1243,6 +1322,11 @@ impl Browser {
                 self.awake(page, |awake| awake.secret_in_history = true);
             }
             return WKNavigationActionPolicy::Allow;
+        }
+        // A page can press its own links with the keys of a real click.
+        let pressed = self.awake(page, |awake| awake.gesture.take(Instant::now(), CLICK));
+        if pressed != Some(true) {
+            return WKNavigationActionPolicy::Cancel;
         }
         let in_front = keys.contains(NSEventModifierFlags::Shift);
         self.load_in_new_page(
@@ -1304,6 +1388,8 @@ impl Browser {
             .userInfo()
             .objectForKey(unsafe { NSURLErrorFailingURLErrorKey });
         if let Some(url) = url.and_then(|url| url.downcast::<NSURL>().ok()) {
+            let refused = self.refused_certificate(error, &url);
+            self.awake(page, |awake| awake.refused = refused.map(Box::new));
             self.show_error(page, &url, &error.localizedDescription().to_string());
         }
     }
@@ -1313,14 +1399,18 @@ impl Browser {
         let iv = self.ivars();
         let page = &self.page();
         self.show(page);
+        self.ask_held();
+        self.show_blocked();
 
         let (tabs, active) = self.tabs();
         let titles: Vec<_> = tabs
             .iter()
-            .map(|tab| Title {
+            .enumerate()
+            .map(|(index, tab)| Title {
                 key: Retained::as_ptr(&tab.web) as usize,
                 text: tab.label().to_string(),
                 asleep: tab.page().is_none(),
+                asks: index != active && tab.page().is_some_and(|page| self.is_asking(page)),
             })
             .collect();
         iv.window
@@ -1400,7 +1490,10 @@ impl Browser {
     }
 
     fn show_address(&self) {
-        self.ivars().address.setStringValue(&tab::url(&self.page()));
+        let (page, address) = (self.page(), &self.ivars().address);
+        address.setStringValue(&tab::url(&page));
+        let is_error = self.awake(&page, |awake| awake.refused.is_some());
+        address.warn(is_error != Some(true) && self.is_unsafe(&page));
     }
 
     fn focus_page(&self) {
@@ -1474,7 +1567,8 @@ impl Browser {
     /// The tab keeps the address that failed, so reloading tries it again.
     fn show_error(&self, page: &WKWebView, url: &NSURL, reason: &str) {
         let shown = url.absoluteString().unwrap_or_default().to_string();
-        let html = NSString::from_str(&error_page::html(&shown, reason));
+        let can_enter = self.awake(page, |awake| awake.refused.is_some()) == Some(true);
+        let html = NSString::from_str(&error_page::html(&shown, reason, can_enter));
         let request = NSURLRequest::requestWithURL(url);
         let load = unsafe { page.loadSimulatedRequest_responseHTMLString(&request, &html) };
         self.awake(page, |awake| awake.failure = Some(load));
@@ -1558,7 +1652,8 @@ fn new_configuration(
         let agent = format!("Version/{} Safari/605.1.15", safari_version());
         configuration.setApplicationNameForUserAgent(Some(&NSString::from_str(&agent)));
         let preferences = configuration.preferences();
-        preferences.setJavaScriptCanOpenWindowsAutomatically(false);
+        // `open_window` decides. WebKit would block the ones that come late without a word.
+        preferences.setJavaScriptCanOpenWindowsAutomatically(true);
         preferences.setElementFullscreenEnabled(true);
         configuration
     }

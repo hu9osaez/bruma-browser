@@ -1,5 +1,5 @@
-//! Questions, as sheets. One from a page belongs to the page in front: a page that is not there gets no for an answer, and
-//! leaving the page answers no to what it was asking. That way WebKit always gets exactly one answer.
+//! Questions, as sheets. One from a page belongs to the page in front: the others wait until they are there, and leaving
+//! the page answers no to what it was asking. That way WebKit always gets exactly one answer.
 
 use block2::{DynBlock, RcBlock};
 use objc2::rc::{Retained, Weak};
@@ -10,6 +10,7 @@ use objc2_web_kit::{WKFrameInfo, WKOpenPanelParameters, WKWebView};
 
 use crate::browser::Browser;
 use crate::command::Command;
+use crate::held::wait_until_seen;
 
 pub struct Question<'a> {
     pub title: String,
@@ -28,12 +29,62 @@ impl Browser {
         question: Question,
         answer: impl Fn(Option<Retained<NSString>>) + 'static,
     ) {
-        if self.can_ask(page) {
-            let sheet = self.show_sheet(question, answer);
-            self.page_sheet().replace(Weak::new(&sheet));
-        } else {
-            answer(None);
+        let question = Own::new(question);
+        self.when_in_front(page, move |this, can| {
+            if !can {
+                return answer(None);
+            }
+            let (alert, field) = this.alert_with_field(&question.borrow());
+            this.show_for_page(&alert, move |button| {
+                answer((button == Some(0)).then(|| text(field.as_deref())));
+            });
+        });
+    }
+
+    /// For what the scripts of `frame` ask. The title says who asks. From the second one in a row the person can stop them.
+    pub fn ask_from(
+        &self,
+        page: &WKWebView,
+        frame: &WKFrameInfo,
+        question: Question,
+        answer: impl Fn(Option<Retained<NSString>>) + 'static,
+    ) {
+        let is_stopped = self.awake(page, |awake| awake.dialogs.is_stopped());
+        if is_stopped == Some(true) {
+            return answer(None);
         }
+        let verb = if question.can_refuse {
+            "pregunta"
+        } else {
+            "dice"
+        };
+        let title = format!("{} {verb}:", at_start(site(frame)));
+        let question = Own::new(Question { title, ..question });
+        let asking = page.retain();
+        self.when_in_front(page, move |this, can| {
+            if !can {
+                return answer(None);
+            }
+            let (alert, field) = this.alert_with_field(&question.borrow());
+            if this.awake(&asking, |awake| awake.dialogs.next()) == Some(true) {
+                alert.addButtonWithTitle(ns_string!("No mostrar más"));
+            }
+            let stop = 1 + usize::from(question.can_refuse);
+            let shown = this.retain();
+            this.show_for_page(&alert, move |button| {
+                if button == Some(stop) {
+                    shown.awake(&asking, |awake| awake.dialogs.stop());
+                }
+                answer((button == Some(0)).then(|| text(field.as_deref())));
+            });
+        });
+    }
+
+    /// Leaving the page takes `alert` away.
+    pub fn show_for_page(&self, alert: &Retained<NSAlert>, done: impl Fn(Option<usize>) + 'static) {
+        wait_until_seen(alert);
+        let sheet = self.show_alert(alert, done);
+        self.page_sheet().replace(Weak::new(&sheet));
     }
 
     /// For what a person started or an extension wants, which no page in front has to allow.
@@ -43,7 +94,17 @@ impl Browser {
         question: Question,
         answer: impl Fn(Option<Retained<NSString>>) + 'static,
     ) -> Retained<NSWindow> {
-        let alert = self.new_alert(&question);
+        let (alert, field) = self.alert_with_field(&question);
+        self.show_alert(&alert, move |button| {
+            answer((button == Some(0)).then(|| text(field.as_deref())));
+        })
+    }
+
+    fn alert_with_field(
+        &self,
+        question: &Question,
+    ) -> (Retained<NSAlert>, Option<Retained<NSTextField>>) {
+        let alert = self.new_alert(question);
         let field = question.field.map(|text| {
             let field = NSTextField::textFieldWithString(text, self.mtm());
             field.setFrameSize(NSSize::new(230.0, 24.0));
@@ -51,14 +112,7 @@ impl Browser {
             alert.window().setInitialFirstResponder(Some(&field));
             field
         });
-        self.show_alert(&alert, move |button| {
-            let text = || {
-                field
-                    .as_ref()
-                    .map_or_else(NSString::new, |f| f.stringValue())
-            };
-            answer((button == Some(0)).then(text));
-        })
+        (alert, field)
     }
 
     pub fn new_alert(&self, question: &Question) -> Retained<NSAlert> {
@@ -95,7 +149,11 @@ impl Browser {
         alert.window()
     }
 
+    /// Nothing happens when the page already asked and nobody did anything since.
     pub fn ask_to_leave(&self, page: &WKWebView, url: Retained<NSURL>) {
+        if !self.may_leave(page) {
+            return;
+        }
         let workspace = NSWorkspace::sharedWorkspace();
         let detail = url.absoluteString().unwrap_or_default();
         let app = workspace
@@ -189,13 +247,75 @@ impl Browser {
     }
 }
 
-/// Who is asking, for the title of a dialog.
+/// A question that can wait. What the page wrote is cut now, so that it does not take the memory meanwhile.
+struct Own {
+    title: String,
+    detail: Retained<NSString>,
+    accept: String,
+    can_refuse: bool,
+    field: Option<Retained<NSString>>,
+}
+
+impl Own {
+    fn new(question: Question) -> Self {
+        Self {
+            title: question.title,
+            detail: NSString::from_str(&shorten(&question.detail.to_string())),
+            accept: question.accept.into(),
+            can_refuse: question.can_refuse,
+            field: question.field.map(|text| text.copy()),
+        }
+    }
+
+    fn borrow(&self) -> Question<'_> {
+        Question {
+            title: self.title.clone(),
+            detail: &self.detail,
+            accept: &self.accept,
+            can_refuse: self.can_refuse,
+            field: self.field.as_deref(),
+        }
+    }
+}
+
+fn text(field: Option<&NSTextField>) -> Retained<NSString> {
+    field.map_or_else(NSString::new, |field| field.stringValue())
+}
+
+/// Who is asking, for the middle of a sentence. A frame without an origin must not speak for the page that has it.
 pub fn site(frame: &WKFrameInfo) -> String {
     let origin = unsafe { frame.securityOrigin() };
-    match unsafe { (origin.host().to_string(), origin.port()) } {
-        (host, _) if host.is_empty() => "Esta página".into(),
-        (host, 0) => host,
-        (host, port) => format!("{host}:{port}"),
+    let own = unsafe { name(&origin.host().to_string(), origin.port()) };
+    own.unwrap_or_else(|| {
+        if unsafe { frame.isMainFrame() } {
+            return "esta página".into();
+        }
+        let url = unsafe { frame.webView() }.and_then(|page| unsafe { page.URL() });
+        let around = url.and_then(|url| {
+            let port = url.port().map_or(0, |port| port.integerValue());
+            name(&url.host()?.to_string(), port)
+        });
+        let around = around.unwrap_or_else(|| "esta página".into());
+        format!("un contenido incrustado en {around}")
+    })
+}
+
+fn name(host: &str, port: isize) -> Option<String> {
+    match (host, port) {
+        ("", _) => None,
+        (host, 0) => Some(host.into()),
+        (host, port) => Some(format!("{host}:{port}")),
+    }
+}
+
+/// With a capital letter, unless it is a host.
+fn at_start(site: String) -> String {
+    match site.split_once(' ') {
+        Some((first, rest)) => {
+            let (letter, others) = first.split_at(1);
+            format!("{}{others} {rest}", letter.to_uppercase())
+        }
+        None => site,
     }
 }
 
@@ -213,7 +333,13 @@ fn shorten(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::shorten;
+    use super::{at_start, shorten};
+
+    #[test]
+    fn a_host_keeps_its_letters_at_the_start() {
+        assert_eq!(at_start("esta página".into()), "Esta página");
+        assert_eq!(at_start("a.test:80".into()), "a.test:80");
+    }
 
     #[test]
     fn long_messages_are_cut() {

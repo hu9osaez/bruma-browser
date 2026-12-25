@@ -39,6 +39,7 @@ pub enum Stays {
     Inspected,
     Linked,
     Unsent,
+    Asking,
 }
 
 impl Stays {
@@ -54,6 +55,7 @@ impl Stays {
             Self::Inspected => "tiene abierto el inspector",
             Self::Linked => "ella y otra pestaña se necesitan, como al iniciar sesión",
             Self::Unsent => "tiene texto que se perdería",
+            Self::Asking => "tiene una pregunta para ti",
         }
     }
 }
@@ -237,7 +239,9 @@ impl Browser {
         let Some((_, awake)) = unused else {
             return Some(Stays::InUse);
         };
-        if unsafe { page.isLoading() } {
+        if self.is_asking(page) {
+            Some(Stays::Asking)
+        } else if unsafe { page.isLoading() } {
             Some(Stays::Loading)
         } else if !awake.document.as_ref().is_some_and(|d| d.can_return) {
             Some(Stays::CannotReturn)

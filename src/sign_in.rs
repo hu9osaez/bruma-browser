@@ -1,8 +1,8 @@
 //! Sites that ask for a name and a password in a window of the browser, as a router does.
 
 use block2::DynBlock;
-use objc2::MainThreadOnly;
-use objc2::rc::{Retained, Weak};
+use objc2::rc::Retained;
+use objc2::{MainThreadOnly, Message};
 use objc2_app_kit::{
     NSSecureTextField, NSStackView, NSTextField, NSUserInterfaceLayoutOrientation,
 };
@@ -25,7 +25,13 @@ impl Browser {
         if !asks_for_password(&space) {
             // Certificates.
             let as_always = NSURLSessionAuthChallengeDisposition::PerformDefaultHandling;
-            return answer.call((as_always, std::ptr::null_mut()));
+            return match self.credential_for(page, &space) {
+                Some(credential) => answer.call((
+                    NSURLSessionAuthChallengeDisposition::UseCredential,
+                    Retained::as_ptr(&credential).cast_mut(),
+                )),
+                None => answer.call((as_always, std::ptr::null_mut())),
+            };
         }
         let answer = answer.copy();
         let reply = move |credential: Option<Retained<NSURLCredential>>| match credential {
@@ -38,9 +44,22 @@ impl Browser {
                 std::ptr::null_mut(),
             )),
         };
-        if !self.can_ask(page) {
-            return reply(None);
-        }
+        let challenge = challenge.retain();
+        self.when_in_front(page, move |this, can| {
+            if can {
+                this.ask_for_password(&challenge, reply);
+            } else {
+                reply(None);
+            }
+        });
+    }
+
+    fn ask_for_password(
+        &self,
+        challenge: &NSURLAuthenticationChallenge,
+        reply: impl Fn(Option<Retained<NSURLCredential>>) + 'static,
+    ) {
+        let space = challenge.protectionSpace();
         let (user, password) = (
             NSTextField::textFieldWithString(ns_string!(""), self.mtm()),
             NSSecureTextField::new(self.mtm()),
@@ -79,7 +98,7 @@ impl Browser {
         let alert = self.new_alert(&question);
         alert.setAccessoryView(Some(&fields));
         alert.window().setInitialFirstResponder(Some(&user));
-        let sheet = self.show_alert(&alert, move |button| {
+        self.show_for_page(&alert, move |button| {
             reply((button == Some(0)).then(|| {
                 NSURLCredential::credentialWithUser_password_persistence(
                     &user.stringValue(),
@@ -88,7 +107,6 @@ impl Browser {
                 )
             }));
         });
-        self.page_sheet().replace(Weak::new(&sheet));
     }
 }
 

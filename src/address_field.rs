@@ -10,6 +10,8 @@ use objc2_foundation::{NSPoint, NSRange, NSRect, NSSize, NSString, ns_string};
 const HEIGHT: f64 = 32.0;
 const TEXT_HEIGHT: f64 = 18.0;
 const TEXT_INSET: f64 = 14.0;
+/// The tag of the label of `warn`.
+const WARNING: isize = 1;
 
 define_class!(
     // SAFETY: NSTextField has no subclassing requirements, and `AddressField` does not implement `Drop`.
@@ -70,6 +72,42 @@ impl AddressField {
         self.ivars().get()
     }
 
+    /// Says before the address that what the page shows can be from somebody else.
+    pub fn warn(&self, is_unsafe: bool) {
+        // SAFETY: the capsule holds the field.
+        let Some(capsule) = (unsafe { self.superview() }) else {
+            return;
+        };
+        let views = capsule.subviews();
+        let old = views.iter().find(|view| view.tag() == WARNING);
+        if old.is_some() == is_unsafe {
+            return;
+        }
+        let mut start = TEXT_INSET;
+        if let Some(old) = old {
+            old.removeFromSuperview();
+        } else {
+            let label = NSTextField::labelWithString(ns_string!("No es segura"), self.mtm());
+            label.setTag(WARNING);
+            label.setTextColor(Some(&NSColor::systemRedColor()));
+            label.setToolTip(Some(ns_string!(
+                "Entraste aunque su certificado no es de confianza. Alguien podría leer lo que escribas."
+            )));
+            label.sizeToFit();
+            let mut own = label.frame();
+            // In the box of the address, so that both sit on one line.
+            own.origin = NSPoint::new(TEXT_INSET, self.frame().origin.y);
+            own.size.height = self.frame().size.height;
+            label.setFrame(own);
+            capsule.addSubview(&label);
+            start += own.size.width + 6.0;
+        }
+        let mut own = self.frame();
+        own.size.width = capsule.bounds().size.width - start - TEXT_INSET;
+        own.origin.x = start;
+        self.setFrame(own);
+    }
+
     pub fn capsule_on_screen(&self) -> NSRect {
         let rect = self.convertRect_toView(self.capsule_rect(), None);
         let window = self.window().expect("the address is in the window");
@@ -115,10 +153,8 @@ impl AddressField {
     }
 
     fn capsule_rect(&self) -> NSRect {
-        let size = self.bounds().size;
-        NSRect::new(
-            NSPoint::new(-TEXT_INSET, (size.height - HEIGHT) / 2.0),
-            NSSize::new(size.width + 2.0 * TEXT_INSET, HEIGHT),
-        )
+        // SAFETY: the capsule holds the field.
+        let capsule = unsafe { self.superview() }.expect("the address is in its capsule");
+        self.convertRect_fromView(capsule.bounds(), Some(&capsule))
     }
 }

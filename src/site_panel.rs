@@ -229,6 +229,7 @@ impl SitePanel {
                 (Rule::ShowsAds, _) if waits => "Preparando las listas de bloqueo…",
                 (Rule::ShowsAds, _) => "",
                 (Rule::StaysAwake, _) => "Sus páginas nunca se duermen.",
+                (Rule::OpensWindows, _) => "Las que abre sin que hagas nada.",
                 (_, Some(quirk)) => quirk.reason,
                 (_, None) => "Para sitios que rechazan a Bruma.",
             };

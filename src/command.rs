@@ -49,6 +49,10 @@ pub enum Command {
     ToggleRuleOf(String, Rule),
     /// Takes away all the rules of a site.
     ForgetSite(String),
+    /// One of the windows that the page in front could not open.
+    OpenBlocked(usize),
+    /// Lets the site in front open windows from now on.
+    AllowWindows,
     /// Opens the panel with the rules of the site in front, or closes it.
     ShowSite,
     ShowSettings,
@@ -340,13 +344,16 @@ fn parse_command(text: &str) -> Result<Command, String> {
         "toggle-rule" => {
             let rule = words().next().and_then(Rule::named);
             let rule = rule.filter(|rule| Rule::SWITCHES.contains(rule));
-            let rule = rule.ok_or("toggle-rule <shows-ads|stays-awake|sees-chrome> [site]")?;
+            let rule =
+                rule.ok_or("toggle-rule <shows-ads|stays-awake|sees-chrome|opens-windows> [site]")?;
             match words().nth(1) {
                 Some(site) => Command::ToggleRuleOf(site.into(), rule),
                 None => Command::ToggleRule(rule),
             }
         }
         "forget-site" if !argument.is_empty() => Command::ForgetSite(argument.into()),
+        "open-blocked" => Command::OpenBlocked(tab()?),
+        "allow-windows" => Command::AllowWindows,
         "show-site" => Command::ShowSite,
         "show-settings" => Command::ShowSettings,
         "toggle-column" => Command::ToggleColumn,

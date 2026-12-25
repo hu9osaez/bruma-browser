@@ -15,7 +15,7 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{MainThreadMarker, MainThreadOnly, Message, msg_send};
 use objc2_app_kit::{
-    NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication,
+    NSAlert, NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication,
     NSApplicationDelegate, NSEvent, NSEventModifierFlags, NSEventType, NSModalResponseCancel,
     NSTextField, NSTextInputClient, NSWindowStyleMask,
 };
@@ -206,12 +206,12 @@ fn answer_line(browser: &Browser, line: &str, reply: mpsc::Sender<Value>) {
             let buttons = browser.open_alert().map(|alert| alert.buttons().to_vec());
             let mut buttons = buttons.unwrap_or_default().into_iter();
             match buttons.find(|button| button.title().to_string() == title) {
-                Some(button) => {
+                Some(button) if button.isEnabled() => {
                     // SAFETY: the button takes any sender.
                     unsafe { button.performClick(None) };
                     json!({ "ok": true })
                 }
-                None => json!({ "error": "no such button" }),
+                _ => json!({ "error": "no such button" }),
             }
         }
         Ok(Request::Fill(words)) => {
@@ -236,7 +236,7 @@ fn answer_line(browser: &Browser, line: &str, reply: mpsc::Sender<Value>) {
             json!({ "ok": true })
         }
         Ok(Request::Click { x, y, command }) => {
-            browser.person_acted();
+            browser.person_pressed();
             click(browser, NSPoint::new(x, y), command);
             json!({ "ok": true })
         }
@@ -400,6 +400,7 @@ fn state(browser: &Browser) -> Value {
                 "title": tab.title().to_string(),
                 "loading": tab.is_loading(),
                 "asleep": tab.page().is_none(),
+                "asks": tab.page().is_some_and(|page| browser.is_asking(page)),
             })
         })
         .collect();
@@ -429,7 +430,10 @@ fn state(browser: &Browser) -> Value {
         })
         .collect();
     let downloads: Vec<Value> = browser.downloads().all().iter().map(download).collect();
-    let dialog = browser.open_alert().map(|alert| {
+    // The one that a person can answer.
+    let is_ready = |alert: &Retained<NSAlert>| alert.buttons().iter().all(|b| b.isEnabled());
+    let dialog = browser.open_alert().filter(is_ready);
+    let dialog = dialog.map(|alert| {
         let buttons = alert.buttons();
         json!({
             "title": alert.messageText().to_string(),
@@ -451,6 +455,8 @@ fn state(browser: &Browser) -> Value {
             Status::On => "on",
             Status::Off => "off",
         },
+        "notice": browser.notice_texts().map(|(title, offers)| json!({ "title": title, "offers": offers })),
+        "unsafe": browser.is_unsafe(&page),
         "extensions": extensions,
         "downloads": downloads,
         "dialog": dialog,
