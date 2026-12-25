@@ -1,0 +1,517 @@
+//! Which browsers there are, where their files are, and how to read one without touching it.
+//!
+//! macOS can keep other apps out of these folders. Only trying to open a file says it.
+
+use std::fs::{self, DirBuilder, File, Permissions};
+use std::io::{self, ErrorKind, Read};
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+
+use super::{Profile, arc, chromium, firefox, safari};
+use crate::bookmarks::clean;
+use crate::bookmarks::file::{Imported, LARGEST};
+
+/// The database of Firefox has the history of years too.
+const LARGEST_DATABASE: u64 = 2 * 1024 * 1024 * 1024;
+
+#[derive(Debug, PartialEq)]
+pub struct Browser {
+    pub name: &'static str,
+    /// Of its app, for its icon.
+    pub app: &'static str,
+    /// From the home folder.
+    pub folder: &'static str,
+    kind: Kind,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kind {
+    Chromium,
+    Arc,
+    Firefox,
+    Safari,
+}
+
+const fn browser(
+    name: &'static str,
+    app: &'static str,
+    folder: &'static str,
+    kind: Kind,
+) -> Browser {
+    Browser {
+        name,
+        app,
+        folder,
+        kind,
+    }
+}
+
+pub static BROWSERS: [Browser; 13] = [
+    browser("Safari", "com.apple.Safari", "Library/Safari", Kind::Safari),
+    browser(
+        "Chrome",
+        "com.google.Chrome",
+        "Library/Application Support/Google/Chrome",
+        Kind::Chromium,
+    ),
+    browser(
+        "Chrome Beta",
+        "com.google.Chrome.beta",
+        "Library/Application Support/Google/Chrome Beta",
+        Kind::Chromium,
+    ),
+    browser(
+        "Chrome Dev",
+        "com.google.Chrome.dev",
+        "Library/Application Support/Google/Chrome Dev",
+        Kind::Chromium,
+    ),
+    browser(
+        "Chrome Canary",
+        "com.google.Chrome.canary",
+        "Library/Application Support/Google/Chrome Canary",
+        Kind::Chromium,
+    ),
+    browser(
+        "Firefox",
+        "org.mozilla.firefox",
+        "Library/Application Support/Firefox",
+        Kind::Firefox,
+    ),
+    browser(
+        "Brave",
+        "com.brave.Browser",
+        "Library/Application Support/BraveSoftware/Brave-Browser",
+        Kind::Chromium,
+    ),
+    browser(
+        "Edge",
+        "com.microsoft.edgemac",
+        "Library/Application Support/Microsoft Edge",
+        Kind::Chromium,
+    ),
+    browser(
+        "Arc",
+        "company.thebrowser.Browser",
+        "Library/Application Support/Arc",
+        Kind::Arc,
+    ),
+    browser(
+        "Vivaldi",
+        "com.vivaldi.Vivaldi",
+        "Library/Application Support/Vivaldi",
+        Kind::Chromium,
+    ),
+    browser(
+        "Opera",
+        "com.operasoftware.Opera",
+        "Library/Application Support/com.operasoftware.Opera",
+        Kind::Chromium,
+    ),
+    browser(
+        "Opera GX",
+        "com.operasoftware.OperaGX",
+        "Library/Application Support/com.operasoftware.OperaGX",
+        Kind::Chromium,
+    ),
+    browser(
+        "Chromium",
+        "org.chromium.Chromium",
+        "Library/Application Support/Chromium",
+        Kind::Chromium,
+    ),
+];
+
+/// The bookmarks of a person in a browser.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Source {
+    pub browser: &'static Browser,
+    /// With the name of the profile when it says something.
+    pub label: String,
+    /// `None` when macOS does not let Bruma see them.
+    files: Option<Vec<PathBuf>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Unread {
+    /// macOS does not let Bruma see the file.
+    Closed,
+    /// The file is not what it has to be.
+    Strange,
+}
+
+/// The ones that there are in a home folder.
+pub fn look(home: &Path) -> Vec<Source> {
+    let all = BROWSERS.iter();
+    all.flat_map(|browser| look_in(browser, &home.join(browser.folder)))
+        .collect()
+}
+
+/// The profiles of a browser with something to bring, when its folder is `folder`.
+pub fn look_in(browser: &'static Browser, folder: &Path) -> Vec<Source> {
+    let mut all = Vec::new();
+    let mut is_closed = false;
+    for profile in profiles(browser.kind, folder) {
+        let own = folder.join(&profile.folder);
+        let names = browser.kind.files().iter();
+        let files: Vec<_> = names
+            .map(|name| own.join(name))
+            .map(|file| (see(&file), file))
+            .collect();
+        is_closed |= files.iter().any(|(seen, _)| *seen == Seen::Closed);
+        // The log of Firefox alone says nothing, but Chrome can have only its second file.
+        let is_enough = files[0].0 == Seen::Open || browser.kind == Kind::Chromium;
+        let files = files.into_iter().filter(|(seen, _)| *seen == Seen::Open);
+        let files: Vec<_> = files.map(|(_, file)| file).collect();
+        if is_enough && !files.is_empty() {
+            all.push((profile, files));
+        }
+    }
+    let is_alone = all.len() == 1;
+    let mut sources: Vec<Source> = Vec::new();
+    for (profile, files) in all {
+        let name = profile.name.unwrap_or(profile.folder);
+        let name = clean(&name);
+        let label = if name.is_empty() || is_alone && profile.is_usual {
+            browser.name.into()
+        } else {
+            format!("{} ({name})", browser.name)
+        };
+        let is_taken = |label: &str| sources.iter().any(|source| source.label == label);
+        // Two profiles can have the same name.
+        let mut numbered = (2..).map(|number| format!("{label} {number}"));
+        let label = if is_taken(&label) {
+            numbered.find(|label| !is_taken(label)).expect("no end")
+        } else {
+            label
+        };
+        sources.push(Source {
+            browser,
+            label,
+            files: Some(files),
+        });
+    }
+    if sources.is_empty() && is_closed {
+        sources.push(Source {
+            browser,
+            label: browser.name.into(),
+            files: None,
+        });
+    }
+    sources
+}
+
+impl Kind {
+    /// The ones to copy, the most important first.
+    fn files(self) -> &'static [&'static str] {
+        match self {
+            Self::Chromium => &chromium::FILES,
+            Self::Arc => &[arc::FILE],
+            Self::Firefox => &[firefox::FILE, firefox::LOG],
+            Self::Safari => &[safari::FILE],
+        }
+    }
+}
+
+/// Where the bookmarks can be. The folder itself is one of them: Opera has no profiles, and a person who chooses the folder
+/// can choose the one of a profile.
+fn profiles(kind: Kind, folder: &Path) -> Vec<Profile> {
+    let list = |name| read_some(&folder.join(name)).unwrap_or_default();
+    let mut all = match kind {
+        Kind::Chromium => chromium::profiles(&list(chromium::PROFILES)),
+        Kind::Firefox => firefox::profiles(&String::from_utf8_lossy(&list(firefox::PROFILES))),
+        Kind::Arc | Kind::Safari => Vec::new(),
+    };
+    let usual = |folder: String| Profile {
+        folder,
+        name: None,
+        is_usual: true,
+    };
+    // Without the list the folders are still there. With one that is closed, this one says it.
+    if all.is_empty() && kind == Kind::Chromium {
+        all.push(usual("Default".into()));
+        all.extend((1..=20).map(|number| usual(format!("Profile {number}"))));
+    }
+    all.push(usual(String::new()));
+    all
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Seen {
+    Open,
+    Closed,
+    Missing,
+}
+
+fn see(file: &Path) -> Seen {
+    let open = || {
+        // Something that is not a file could make this wait forever.
+        let is_file = fs::metadata(file)?.is_file();
+        is_file.then(|| File::open(file)).transpose()
+    };
+    match open() {
+        Ok(Some(_)) => Seen::Open,
+        Err(error) if error.kind() == ErrorKind::PermissionDenied => Seen::Closed,
+        Ok(None) | Err(_) => Seen::Missing,
+    }
+}
+
+fn read_some(file: &Path) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    if fs::metadata(file)?.is_file() {
+        let most = LARGEST as u64;
+        File::open(file)?.take(most).read_to_end(&mut bytes)?;
+    }
+    Ok(bytes)
+}
+
+/// The copies of some files. They go away with it.
+struct Copies(PathBuf);
+
+impl Drop for Copies {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+impl Copies {
+    fn new(temporary: &Path) -> io::Result<Self> {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let number = NEXT.fetch_add(1, Ordering::Relaxed);
+        let name = format!("bruma-import-{}-{number}", std::process::id());
+        let folder = temporary.join(name);
+        // It fails when there is something with the name, which could be of somebody else.
+        DirBuilder::new().mode(0o700).create(&folder)?;
+        Ok(Self(folder))
+    }
+
+    fn add(&self, file: &Path, largest: u64) -> io::Result<PathBuf> {
+        let about = fs::metadata(file)?;
+        if !about.is_file() || about.len() > largest {
+            return Err(ErrorKind::InvalidData.into());
+        }
+        let copy = self
+            .0
+            .join(file.file_name().ok_or(ErrorKind::InvalidInput)?);
+        // In the same disk it takes no time and no room.
+        fs::copy(file, &copy)?;
+        fs::set_permissions(&copy, Permissions::from_mode(0o600))?;
+        Ok(copy)
+    }
+}
+
+impl Source {
+    pub fn is_closed(&self) -> bool {
+        self.files.is_none()
+    }
+
+    /// Reads a copy in a folder of its own inside of `temporary`.
+    pub fn read(&self, temporary: &Path) -> Result<Imported, Unread> {
+        let files = self.files.as_ref().ok_or(Unread::Closed)?;
+        let read = || {
+            let copies = Copies::new(temporary)?;
+            let kind = self.browser.kind;
+            let largest = match kind {
+                Kind::Firefox => LARGEST_DATABASE,
+                _ => LARGEST as u64,
+            };
+            let own = files.iter().map(|file| copies.add(file, largest));
+            let own = own.collect::<io::Result<Vec<_>>>()?;
+            if kind == Kind::Firefox {
+                return Ok(firefox::read(&own[0]));
+            }
+            let own = own.iter().map(fs::read);
+            let own = own.collect::<io::Result<Vec<_>>>()?;
+            Ok(match kind {
+                Kind::Chromium => chromium::read(&own),
+                Kind::Arc => arc::read(&own[0]),
+                Kind::Safari => safari::read(&own[0]),
+                Kind::Firefox => None,
+            })
+        };
+        match read() {
+            Ok(imported) => imported.ok_or(Unread::Strange),
+            Err(error) if io::Error::kind(&error) == ErrorKind::PermissionDenied => {
+                Err(Unread::Closed)
+            }
+            Err(_) => Err(Unread::Strange),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::process::Command;
+
+    use rusqlite::Connection;
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    /// A home folder that nobody lives in.
+    struct Home(PathBuf);
+
+    impl Drop for Home {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    impl Home {
+        fn new(name: &str) -> Self {
+            let name = format!("bruma-home-{name}-{}", std::process::id());
+            let home = Self(std::env::temp_dir().join(name));
+            let _ = fs::remove_dir_all(&home.0);
+            fs::create_dir_all(home.0.join("tmp")).unwrap();
+            home
+        }
+
+        fn write(&self, file: &str, text: impl AsRef<[u8]>) -> PathBuf {
+            let file = self.0.join("Library").join(file);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(&file, text).unwrap();
+            file
+        }
+
+        fn labels(&self) -> Vec<String> {
+            let all = look(&self.0).into_iter();
+            all.map(|source| source.label).collect()
+        }
+
+        fn read(&self, label: &str) -> Result<Imported, Unread> {
+            let all = look(&self.0);
+            let own = all.iter().find(|source| source.label == label).unwrap();
+            let read = own.read(&self.0.join("tmp"));
+            assert_eq!(fs::read_dir(self.0.join("tmp")).unwrap().count(), 0);
+            read
+        }
+    }
+
+    const CHROME: &str = "Application Support/Google/Chrome";
+
+    fn bookmarks(name: &str) -> String {
+        let page = json!({ "type": "url", "name": name, "url": "https://a.test/" });
+        json!({ "roots": { "bookmark_bar": { "children": [page] } } }).to_string()
+    }
+
+    fn state(profiles: Value) -> String {
+        json!({ "profile": { "info_cache": profiles } }).to_string()
+    }
+
+    #[test]
+    fn lists_each_profile_with_something_by_its_name() {
+        let home = Home::new("profiles");
+        assert_eq!(home.labels(), [""; 0]);
+        home.write(&format!("{CHROME}/Default/Bookmarks"), bookmarks("a"));
+        assert_eq!(home.labels(), ["Chrome"]);
+        let one = json!({ "Default": { "name": "Tu Chrome", "is_using_default_name": true }, "Profile 1": { "name": "Trabajo" }, "Profile 2": { "name": "Trabajo" }, "Profile 3": { "name": "Nada" } });
+        home.write(&format!("{CHROME}/Local State"), state(one));
+        assert_eq!(home.labels(), ["Chrome"]);
+        home.write(
+            &format!("{CHROME}/Profile 1/AccountBookmarks"),
+            bookmarks("b"),
+        );
+        home.write(&format!("{CHROME}/Profile 2/Bookmarks"), bookmarks("c"));
+        let opera = "Application Support/com.operasoftware.Opera/Bookmarks";
+        home.write(opera, bookmarks("d"));
+        let all = [
+            "Chrome (Tu Chrome)",
+            "Chrome (Trabajo)",
+            "Chrome (Trabajo) 2",
+            "Opera",
+        ];
+        assert_eq!(home.labels(), all);
+        for (label, name) in all.iter().zip(["a", "b", "c", "d"]) {
+            let read = home.read(label).unwrap();
+            assert!(format!("{:?}", read.bar).contains(&format!("{name:?}")));
+        }
+    }
+
+    #[test]
+    fn the_last_bookmarks_of_an_open_firefox_are_there_and_its_files_stay_as_they_were() {
+        let home = Home::new("firefox");
+        let folder = "Application Support/Firefox";
+        let list =
+            "[Profile0]\nName=default-release\nIsRelative=1\nPath=Profiles/x.default-release\n";
+        home.write(&format!("{folder}/profiles.ini"), list);
+        let file = home.write(
+            &format!("{folder}/Profiles/x.default-release/places.sqlite"),
+            "",
+        );
+        let db = Connection::open(&file).unwrap();
+        db.execute_batch(
+            "PRAGMA journal_mode = WAL; PRAGMA wal_autocheckpoint = 0;
+            CREATE TABLE moz_places (id INTEGER PRIMARY KEY, url TEXT);
+            CREATE TABLE moz_bookmarks (id INTEGER PRIMARY KEY, type INT, fk INT, parent INT, position INT, title TEXT, guid TEXT);
+            INSERT INTO moz_places VALUES (1, 'https://a.test/');
+            INSERT INTO moz_bookmarks VALUES (3, 2, NULL, 1, 1, '', 'toolbar_____'), (4, 1, 1, 3, 0, 'a', 'x');",
+        )
+        .unwrap();
+        let everything = || {
+            let all = fs::read_dir(file.parent().unwrap()).unwrap();
+            let mut all: Vec<_> = all
+                .map(|entry| entry.unwrap().path())
+                .map(|file| (file.clone(), fs::read(file).unwrap()))
+                .collect();
+            all.sort();
+            all
+        };
+        let before = everything();
+        assert_eq!(home.labels(), ["Firefox"]);
+        assert_eq!(home.read("Firefox").unwrap().pages, 1);
+        assert_eq!(everything(), before);
+        drop(db);
+    }
+
+    #[test]
+    fn a_folder_that_macos_closes_is_there_but_closed() {
+        let home = Home::new("closed");
+        let chrome = home.write(&format!("{CHROME}/Default/Bookmarks"), bookmarks("a"));
+        let chrome = chrome.parent().unwrap().parent().unwrap().to_path_buf();
+        let safari = home.write("Safari/Bookmarks.plist", "bplist00");
+        let close = |file: &Path, mode| {
+            fs::set_permissions(file, Permissions::from_mode(mode)).unwrap();
+        };
+        close(&chrome, 0o000);
+        close(&safari, 0o000);
+        let all = look(&home.0);
+        assert_eq!(home.labels(), ["Safari", "Chrome"]);
+        assert!(all.iter().all(Source::is_closed));
+        assert_eq!(home.read("Chrome"), Err(Unread::Closed));
+        close(&chrome, 0o700);
+        close(&safari, 0o600);
+        assert!(!look(&home.0).iter().any(Source::is_closed));
+        assert_eq!(home.read("Safari"), Err(Unread::Strange));
+
+        // It can close between the list and the reading.
+        let own = look(&home.0).remove(1);
+        close(&chrome.join("Default/Bookmarks"), 0o000);
+        assert_eq!(own.read(&home.0.join("tmp")), Err(Unread::Closed));
+    }
+
+    #[test]
+    fn what_is_not_a_file_is_never_opened() {
+        let home = Home::new("pipe");
+        let file = home.write(&format!("{CHROME}/Default/Bookmarks"), "");
+        fs::remove_file(&file).unwrap();
+        let made = Command::new("/usr/bin/mkfifo").arg(&file).status();
+        assert!(made.unwrap().success());
+        home.write("Application Support/Arc/StorableSidebar.json/x", "");
+        assert_eq!(home.labels(), [""; 0]);
+    }
+
+    #[test]
+    fn a_file_that_is_too_large_is_not_copied() {
+        let home = Home::new("large");
+        let file = home.write(&format!("{CHROME}/Default/Bookmarks"), "");
+        // It has no bytes on the disk.
+        File::options()
+            .write(true)
+            .open(file)
+            .unwrap()
+            .set_len(LARGEST as u64 + 1)
+            .unwrap();
+        assert_eq!(home.read("Chrome"), Err(Unread::Strange));
+    }
+}

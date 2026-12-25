@@ -3,6 +3,7 @@
 //! There are always two folders, the one of the bar and the one with the rest. Nobody moves, renames or removes them.
 
 pub mod file;
+pub mod import;
 
 use std::cell::{Cell, Ref, RefCell};
 use std::collections::HashSet;
@@ -69,7 +70,7 @@ pub enum Kind {
 }
 
 /// What goes into the tree, which gives it its number.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum New {
     Page { name: String, address: String },
     Folder { name: String, inside: Vec<New> },

@@ -8,6 +8,8 @@ use objc2::{MainThreadMarker, MainThreadOnly, sel};
 use objc2_app_kit::{NSApplication, NSEventModifierFlags as Keys, NSMenu, NSMenuItem};
 use objc2_foundation::{NSInteger, NSString};
 
+use bruma_core::address::Address;
+use bruma_core::address::inner::Inner;
 use bruma_core::sites::Rule;
 
 use crate::bookmarks::Action;
@@ -46,6 +48,12 @@ static MENUS: &[(&str, &[Entry])] = &[
                 NONE,
                 "",
                 c"orderFrontStandardAboutPanel:",
+            ),
+            Run(
+                "Ver la bienvenida",
+                NONE,
+                "",
+                Command::Go(Address::Inner(Inner::Welcome)),
             ),
             Separator,
             Run("Configuración…", CMD, ",", Command::ShowSettings),
@@ -202,7 +210,13 @@ static MENUS: &[(&str, &[Entry])] = &[
             ),
             Separator,
             Run(
-                "Importar marcadores…",
+                "Importar de otro navegador…",
+                NONE,
+                "",
+                Command::Bookmarks(Action::ShowImport),
+            ),
+            Run(
+                "Importar desde un archivo…",
                 NONE,
                 "",
                 Command::Bookmarks(Action::ChooseImport),

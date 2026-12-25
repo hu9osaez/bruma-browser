@@ -375,6 +375,10 @@ impl Asleep {
 
     /// `None` for a tab that no address brings back.
     fn to_saved(&self) -> Option<SavedTab> {
+        // The next time it would be the welcome of somebody who already was here.
+        if inner_at(self.url.as_deref()) == Some(Inner::Welcome) {
+            return None;
+        }
         // All of it is there in clear text.
         let state = self.state.as_ref().filter(|_| !self.secret_in_history);
         self.has_address().then(|| SavedTab {

@@ -275,6 +275,12 @@ pub fn row(
         detail.setTextColor(Some(&NSColor::secondaryLabelColor()));
         texts.addArrangedSubview(&detail);
     }
+    let first: Vec<&NSView> = mark.into_iter().chain([&**texts as &NSView]).collect();
+    line(&first, tools, mtm)
+}
+
+/// A row with whatever a page wants in it: `first` from the start, and `tools` at the end.
+pub fn line(first: &[&NSView], tools: &[&NSView], mtm: MainThreadMarker) -> Retained<NSStackView> {
     let row = NSStackView::new(mtm);
     row.setSpacing(10.0);
     row.setEdgeInsets(NSEdgeInsets {
@@ -283,10 +289,9 @@ pub fn row(
         bottom: 6.0,
         right: INSET,
     });
-    if let Some(mark) = mark {
-        row.addView_inGravity(mark, NSStackViewGravity::Leading);
+    for view in first {
+        row.addView_inGravity(view, NSStackViewGravity::Leading);
     }
-    row.addView_inGravity(&texts, NSStackViewGravity::Leading);
     for tool in tools {
         row.addView_inGravity(tool, NSStackViewGravity::Trailing);
     }

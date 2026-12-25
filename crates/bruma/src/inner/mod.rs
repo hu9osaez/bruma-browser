@@ -22,6 +22,7 @@ use crate::downloads::page::DownloadsPage;
 use crate::extensions::page::ExtensionsPage;
 use crate::history::page::HistoryPage;
 use crate::page::tab::{Asleep, Awake, Page, State, Tab};
+use crate::welcome;
 
 /// What draws one of them. It lives as long as its tab shows it.
 pub trait InnerPage {
@@ -116,7 +117,8 @@ fn draw(inner: Inner, browser: &Browser) -> Rc<dyn InnerPage> {
         Inner::Extensions => Rc::new(ExtensionsPage::new(browser)),
         Inner::History => Rc::new(HistoryPage::new(browser)),
         Inner::Downloads => Rc::new(DownloadsPage::new(browser)),
-        Inner::NewTab | Inner::Welcome => Rc::new(plain::Plain::new(inner, browser.mtm())),
+        Inner::Welcome => Rc::new(welcome::Page::new(browser)),
+        Inner::NewTab => Rc::new(plain::Plain::new(inner, browser.mtm())),
     }
 }
 
