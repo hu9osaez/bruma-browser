@@ -99,7 +99,7 @@ impl Browser {
             let question = Question {
                 title: "¿Cargar la página otra vez?".into(),
                 detail: ns_string!(
-                    "Lo que escribiste en ella se perdería. Si no, el cambio se nota la próxima vez que cargue."
+                    "Lo que escribiste en ella se perdería. Si cancelas, el cambio se nota la próxima vez que cargue."
                 ),
                 accept: "Cargar otra vez",
                 can_refuse: true,
