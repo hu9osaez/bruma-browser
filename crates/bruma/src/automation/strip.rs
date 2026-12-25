@@ -46,6 +46,7 @@ fn icon(mark: &Mark) -> Value {
     match mark {
         Mark::Nothing => Value::Null,
         Mark::Globe => "globe".into(),
+        Mark::Inner(inner) => inner.address().into(),
         Mark::Site(icon) => icon.middle().into(),
     }
 }

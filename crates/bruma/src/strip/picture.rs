@@ -11,6 +11,7 @@ use gpui::{
 };
 use objc2_foundation::NSRect;
 
+use bruma_core::address::inner::Inner;
 use bruma_core::tabs::palette::{self, Rgb};
 use bruma_core::tabs::{self, GroupId};
 
@@ -32,6 +33,9 @@ const CROSS: &str = "cross";
 const PLUS: &str = "plus";
 const GLASSES: &str = "glasses";
 const GLOBE: &str = "globe";
+const CLOCK: &str = "clock";
+const ARROW: &str = "arrow";
+const PIECE: &str = "piece";
 const ICON: f32 = 16.0;
 const ICON_GAP: f32 = 6.0;
 
@@ -85,6 +89,7 @@ pub enum Mark {
     /// For a site without an icon, or before it arrives.
     Globe,
     Site(Icon),
+    Inner(Inner),
 }
 
 /// How a tab or a chip looks.
@@ -372,6 +377,10 @@ fn paint_tab(face: &Face, place: Place, colors: &Colors) -> Div {
         .map(|tab| match &face.mark {
             Mark::Nothing => tab,
             Mark::Globe => tab.child(symbol(GLOBE, ICON, colors).mr(px(ICON_GAP))),
+            Mark::Inner(inner) => match drawing_of(*inner) {
+                Some(name) => tab.child(symbol(name, ICON, colors).mr(px(ICON_GAP))),
+                None => tab,
+            },
             Mark::Site(icon) => tab.child(
                 img(ImageSource::Render(icon.picture.clone()))
                     .size(px(ICON))
@@ -477,6 +486,15 @@ fn rgb(Rgb([r, g, b]): Rgb) -> Hsla {
     .into()
 }
 
+fn drawing_of(inner: Inner) -> Option<&'static str> {
+    match inner {
+        Inner::NewTab | Inner::Welcome => None,
+        Inner::History => Some(CLOCK),
+        Inner::Downloads => Some(ARROW),
+        Inner::Extensions => Some(PIECE),
+    }
+}
+
 /// The drawings of the buttons.
 pub struct Symbols;
 
@@ -495,6 +513,15 @@ impl AssetSource for Symbols {
             GLOBE => Some(
                 br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><g fill="none" stroke="black" stroke-width="1.1"><circle cx="8" cy="8" r="6"/><ellipse cx="8" cy="8" rx="2.7" ry="6"/><path d="M2.3 6H13.7M2.3 10H13.7"/></g></svg>"#,
             ),
+            CLOCK => Some(
+                br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><g fill="none" stroke="black" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="6"/><path d="M8 4.4V8L10.4 9.6"/></g></svg>"#,
+            ),
+            ARROW => Some(
+                br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><g fill="none" stroke="black" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.4V10M4.8 7 8 10.2 11.2 7M2.8 13.2H13.2"/></g></svg>"#,
+            ),
+            PIECE => Some(
+                br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M6.1 4V3.5A1.6 1.6 0 0 1 9.3 3.5V4H12V6.7H12.5A1.6 1.6 0 0 1 12.5 9.9H12V13H3V9.9H3.4A1.6 1.6 0 0 0 3.4 6.7H3V4Z" fill="none" stroke="black" stroke-width="1.2" stroke-linejoin="round"/></svg>"#,
+            ),
             _ => None,
         };
         Ok(drawing.map(Cow::Borrowed))
@@ -506,6 +533,9 @@ impl AssetSource for Symbols {
             PLUS.into(),
             GLASSES.into(),
             GLOBE.into(),
+            CLOCK.into(),
+            ARROW.into(),
+            PIECE.into(),
         ])
     }
 }

@@ -12,7 +12,7 @@ mod setup;
 mod shown;
 mod tabs;
 
-pub use setup::{new_configuration, profile, use_proxy};
+pub use setup::{new_configuration, profile, safari_version, use_proxy};
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::ffi::c_void;
@@ -38,8 +38,8 @@ use bruma_core::sites::{Rule, Sites};
 use bruma_core::tabs::{Placement, Tabs};
 use bruma_extensions::package::Id;
 
-use self::pages::request;
 use self::setup::{dress, new_progress, new_window, old_sites, support_folder, user_folder};
+use crate::ask::{self, Asker};
 use crate::automation::{self, Config};
 use crate::bookmarks::Bookmarks;
 use crate::browser::command::Command;
@@ -174,6 +174,8 @@ pub struct Ivars {
     downloads: Retained<Downloads>,
     download_list: OnceCell<Retained<DownloadList>>,
     clipboard: Retained<NSPasteboard>,
+    #[allow(dead_code)] // Until every page is in.
+    asker: Asker,
     dock: Dock,
     /// Such a run starts behind the other windows, and other apps do not close what it opens.
     is_automated: bool,
@@ -405,6 +407,7 @@ define_class!(
                 awake.document = Some(Document { can_return, is_error, edited: Vec::new(), blocked: Blocked::default(), icon: 0 });
                 awake.probe = Probe::default();
             });
+            self.leave_inner(page);
             self.zoom_as_its_site(page);
             self.leave_reader(page);
             self.count_visit(page);
@@ -600,6 +603,11 @@ impl Browser {
             settings::Kept::new(profile.as_deref(), first)
         });
         let settings = Rc::new(settings);
+        let answers = match config.as_ref().map(|config| config.answers) {
+            Some(Some(port)) => ask::From::Port(port),
+            Some(None) => ask::From::Nobody,
+            None => ask::From::Web,
+        };
         let source = match config {
             Some(config) => config.blocking,
             None => Some(Source::standard(&support_folder())),
@@ -663,6 +671,7 @@ impl Browser {
             downloads: Downloads::new(downloads, mtm),
             download_list: OnceCell::new(),
             clipboard: new_clipboard(ephemeral),
+            asker: Asker::new(answers),
             dock: Dock::default(),
             is_automated: ephemeral,
             in_sight,
@@ -678,7 +687,7 @@ impl Browser {
 
         let urls = addresses
             .into_iter()
-            .filter_map(|a| request(&a).ok()?.URL());
+            .filter_map(|address| this.request(&address).ok()?.URL());
         this.open_from_outside(urls.collect());
         let browser = this.clone();
         // The window does not wait for the extensions, but the first pages do, or they could not act on them.
@@ -855,6 +864,11 @@ impl Browser {
 
     pub fn dock(&self) -> &Dock {
         &self.ivars().dock
+    }
+
+    #[allow(dead_code)] // Until every page is in.
+    pub fn asker(&self) -> &Asker {
+        &self.ivars().asker
     }
 
     pub fn clipboard(&self) -> &NSPasteboard {

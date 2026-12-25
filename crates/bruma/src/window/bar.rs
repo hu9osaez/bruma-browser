@@ -11,6 +11,7 @@ use objc2_foundation::{
 };
 
 use crate::browser::Browser;
+use crate::ui::button::show_hand;
 
 pub const HEIGHT: f64 = 36.0;
 const MARGIN: f64 = 8.0;
@@ -80,6 +81,22 @@ define_class!(
         #[unsafe(method(intrinsicContentSize))]
         fn size(&self) -> NSSize {
             BUTTON
+        }
+
+        #[unsafe(method(resetCursorRects))]
+        fn hand(&self) {
+            if self.isEnabled() {
+                show_hand(self);
+            }
+        }
+
+        #[unsafe(method(setEnabled:))]
+        fn enable(&self, enabled: bool) {
+            let changes = self.isEnabled() != enabled;
+            let _: () = unsafe { msg_send![super(self), setEnabled: enabled] };
+            if changes && let Some(window) = self.window() {
+                window.invalidateCursorRectsForView(self);
+            }
         }
     }
 );

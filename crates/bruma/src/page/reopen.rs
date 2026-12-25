@@ -15,7 +15,7 @@ use bruma_core::session::{Saved, SavedTab, Session};
 use bruma_core::tabs::{Group, Placement};
 
 use crate::browser::Browser;
-use crate::page::tab::{Asleep, State, Tab};
+use crate::page::tab::{Asleep, State, Tab, inner_at};
 
 /// Seconds that a change waits for others, so that all of them go to the disk at once.
 const DELAY: f64 = 5.0;
@@ -48,7 +48,9 @@ impl Default for Kept {
 impl Browser {
     /// A tab for each address, the first one in front. An empty tab in front takes one, unless it is private.
     /// During the start they wait for the tabs of the last time.
-    pub fn open_from_outside(&self, urls: Vec<Retained<NSURL>>) {
+    /// The pages of Bruma are only for who is using it.
+    pub fn open_from_outside(&self, mut urls: Vec<Retained<NSURL>>) {
+        urls.retain(|url| inner_at(Some(url)).is_none());
         if let Some(waiting) = &mut *self.kept().waiting.borrow_mut() {
             return waiting.extend(urls);
         }

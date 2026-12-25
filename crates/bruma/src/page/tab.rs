@@ -8,6 +8,7 @@ use objc2::{msg_send, sel};
 use objc2_foundation::*;
 use objc2_web_kit::{WKFrameInfo, WKNavigation, WKWebView};
 
+use bruma_core::address::inner::Inner;
 use bruma_core::address::without_password;
 use bruma_core::gesture::Gesture;
 use bruma_core::lasting::{Lasting, Privacy};
@@ -18,6 +19,7 @@ use bruma_extensions::package::Id;
 
 use crate::downloads::downloading::{Allowance, Due};
 use crate::history::visits::Visit;
+use crate::inner::Beginning;
 use crate::page::certificate::Refused;
 use crate::page::held::Row;
 use crate::page::popups::Blocked;
@@ -93,6 +95,8 @@ pub struct Awake {
     pub probe: Probe,
     /// While somebody reads the article of the page.
     pub reader: Option<Retained<Reader>>,
+    /// `None` for a tab that began with the web.
+    pub beginning: Option<Beginning>,
 }
 
 /// What would be lost with the document that a page shows.
@@ -120,6 +124,8 @@ pub struct Asleep {
     pub secret_in_history: bool,
     /// Whether something was already seen in the tab. Then what comes back in it is not a visit.
     pub was_visited: bool,
+    /// The page of Bruma that goes before `url`.
+    pub beginning: Option<Inner>,
 }
 
 impl Awake {
@@ -149,6 +155,7 @@ impl Awake {
             opener: Weak::default(),
             probe: Probe::default(),
             reader: None,
+            beginning: None,
         }
     }
 
@@ -159,8 +166,38 @@ impl Awake {
         if self.going.is_some() {
             return next();
         }
+        if let Some(inner) = self.inner_at_rest() {
+            return address_of(inner);
+        }
         url_on_screen(&self.page).or_else(|| next().filter(|_| !self.is_written_by_opener))
     }
+
+    /// The page of Bruma that it shows, while nothing is on its way.
+    fn inner_at_rest(&self) -> Option<Inner> {
+        self.inner()
+            .filter(|_| unsafe { self.page.URL() }.is_none())
+    }
+}
+
+/// `None` for the new tab, whose address nobody needs to read.
+fn address_of(inner: Inner) -> Option<Retained<NSURL>> {
+    let address = NSString::from_str(&inner.address());
+    NSURL::URLWithString(&address).filter(|_| inner != Inner::NewTab)
+}
+
+/// The new tab has none, as any other empty tab.
+fn title_of(inner: Inner) -> Retained<NSString> {
+    let title = if inner == Inner::NewTab {
+        ""
+    } else {
+        inner.title()
+    };
+    NSString::from_str(title)
+}
+
+/// The page of Bruma that is at `url`.
+pub fn inner_at(url: Option<&NSURL>) -> Option<Inner> {
+    Inner::at(&text(url).to_string())
 }
 
 /// `None` while nothing arrived.
@@ -231,7 +268,10 @@ impl Tab {
     /// Empty for a page without one.
     pub fn title(&self) -> Retained<NSString> {
         match &self.state {
-            State::Awake(awake) => title(&awake.page),
+            State::Awake(awake) => match awake.inner_at_rest() {
+                Some(inner) => title_of(inner),
+                None => title(&awake.page),
+            },
             State::Asleep(asleep) => asleep.title.clone(),
         }
     }
@@ -242,6 +282,9 @@ impl Tab {
             State::Awake(awake) => awake.url(),
             State::Asleep(asleep) => asleep.url.clone(),
         };
+        if let Some(inner) = inner_at(url.as_deref()) {
+            return Mark::Inner(inner);
+        }
         let site = blocker::site(url.as_deref());
         match &self.icon {
             Some(icon) if site.as_ref() == Some(&icon.site) => Mark::Site(icon.clone()),
@@ -270,6 +313,12 @@ impl Tab {
 impl Asleep {
     pub fn new(awake: &Awake) -> Self {
         let page = &awake.page;
+        if let Some(inner) = awake.inner_at_rest() {
+            return Self {
+                title: title_of(inner),
+                ..Self::at(address_of(inner))
+            };
+        }
         unsafe {
             Self {
                 url: page.URL(),
@@ -278,6 +327,7 @@ impl Asleep {
                 state: page.interactionState(),
                 secret_in_history: awake.secret_in_history || awake.form_on_its_way,
                 was_visited: awake.document.is_some(),
+                beginning: awake.beginning.as_ref().map(|beginning| beginning.inner),
             }
         }
     }
@@ -291,6 +341,7 @@ impl Asleep {
             state: None,
             secret_in_history: false,
             was_visited: false,
+            beginning: None,
         }
     }
 
@@ -330,8 +381,20 @@ impl Asleep {
         self.url.is_some() && !is_written_by_another(self.url.as_deref())
     }
 
+    /// Where the tab begins once it is awake.
+    pub fn to_beginning(&self) -> Option<Beginning> {
+        let Some(url) = &self.url else {
+            return Some(Beginning::in_front(Inner::NewTab));
+        };
+        let own = inner_at(Some(url)).map(Beginning::in_front);
+        own.or_else(|| self.beginning.map(Beginning::behind))
+    }
+
     /// Brings everything back in a new page.
     pub fn restore(&self, page: &WKWebView) {
+        if inner_at(self.url.as_deref()).is_some() {
+            return;
+        }
         // SAFETY: the state comes from another page, maybe of another run.
         unsafe {
             page.setPageZoom(self.zoom);

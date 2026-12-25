@@ -9,7 +9,7 @@ use objc2_app_kit::*;
 use objc2_foundation::*;
 use objc2_web_kit::*;
 
-use bruma_core::address::Address;
+use bruma_core::address::{Address, inner};
 use bruma_core::lasting::Privacy;
 use bruma_core::tabs::Placement;
 
@@ -20,6 +20,15 @@ use crate::page::error_page;
 use crate::page::tab::{EXTENSION_SCHEME, Page, extension_of};
 
 impl Browser {
+    /// What loads `address`, with the engine of the person for what they look for.
+    pub fn request(&self, address: &Address) -> Result<Retained<NSURLRequest>, &'static str> {
+        let engine = self.settings().now().search.engine;
+        let url = NSURL::URLWithString(&NSString::from_str(&address.url(engine)));
+        Ok(NSURLRequest::requestWithURL(
+            &*url.ok_or("not a valid address")?,
+        ))
+    }
+
     /// The pages of an extension can do whatever it can, so the web and the other extensions only open what it offers.
     /// A private tab opens none.
     pub(super) fn can_open(&self, page: &WKWebView, url: &NSURL) -> bool {
@@ -42,6 +51,9 @@ impl Browser {
         action: &WKNavigationAction,
     ) -> Option<Page> {
         let url = unsafe { action.request() }.URL();
+        if url.as_deref().is_some_and(is_inner) {
+            return None;
+        }
         if let Some(url) = url.filter(|url| self.is_for_another_app(url)) {
             self.ask_to_leave(opener, url);
             return None;
@@ -88,6 +100,9 @@ impl Browser {
             .is_some_and(|own| own.to_string() == certificate::ENTER)
         {
             self.enter_anyway(page, action);
+            return WKNavigationActionPolicy::Cancel;
+        }
+        if is_inner(&url) {
             return WKNavigationActionPolicy::Cancel;
         }
         if self.is_for_another_app(&url) {
@@ -243,8 +258,8 @@ pub(super) fn is_written_by_opener(action: &WKNavigationAction) -> bool {
     unsafe { msg_send![action, _hasOpener] }
 }
 
-pub(super) fn request(address: &Address) -> Result<Retained<NSURLRequest>, &'static str> {
-    let url =
-        NSURL::URLWithString(&NSString::from_str(address.as_str())).ok_or("not a valid address")?;
-    Ok(NSURLRequest::requestWithURL(&url))
+/// The pages of the web go to none of Bruma, not even with a redirect or in a frame.
+fn is_inner(url: &NSURL) -> bool {
+    let scheme = url.scheme().unwrap_or_default().to_string();
+    scheme.eq_ignore_ascii_case(inner::SCHEME)
 }

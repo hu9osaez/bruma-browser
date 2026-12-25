@@ -20,6 +20,7 @@ use objc2_foundation::*;
 use bruma_core::address::Address;
 use bruma_core::bookmarks::file;
 use bruma_core::bookmarks::{BAR, Kept, Mark, New, address_to_keep};
+use bruma_core::search::Engine;
 use bruma_core::tabs::Placement;
 
 use crate::bookmarks::bar::BookmarkBar;
@@ -210,7 +211,7 @@ impl Browser {
                 let address = Address::is_host(&text)
                     .then(|| Address::from_typed(&text))
                     .flatten();
-                let address = address.map_or(text, |address| address.as_str().into());
+                let address = address.map_or(text, |address| address.url(Engine::default()));
                 let address = address_to_keep(&address).ok_or("not an address for a bookmark")?;
                 kept.change(|tree| tree.redirect(id, address));
             }

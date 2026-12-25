@@ -154,6 +154,8 @@ pub enum Request {
     CloseUsage,
     /// The pages of the history with these words.
     History(String),
+    /// What the page of Bruma in front shows, after doing something in it.
+    Inner(Act),
     /// What there is of the bookmarks, after doing something with them.
     Bookmarks(String),
     /// The sites that keep something on this Mac.
@@ -223,6 +225,18 @@ pub enum Request {
     },
 }
 
+/// What a person does in a page of Bruma.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Act {
+    Look,
+    /// By the name of the button.
+    Press(String),
+    /// In the first field.
+    Write(String),
+    /// Return, in that field.
+    Accept,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Mouse {
     Down,
@@ -254,6 +268,7 @@ impl Request {
             "usage" => Ok(Self::Usage),
             "close-usage" => Ok(Self::CloseUsage),
             "history" => Ok(Self::History(rest.into())),
+            "inner" => parse_act(rest).ok_or("inner [press <name>|write <text>|accept]".into()),
             "bookmarks" => Ok(Self::Bookmarks(rest.into())),
             "site-data" => Ok(Self::SiteData),
             "clipboard" => Ok(Self::Clipboard(rest.into())),
@@ -281,6 +296,17 @@ impl Request {
             _ => Err(format!("unknown request: {verb}")),
         }
     }
+}
+
+fn parse_act(text: &str) -> Option<Request> {
+    let (verb, rest) = text.split_once(' ').unwrap_or((text, ""));
+    Some(Request::Inner(match verb {
+        "" => Act::Look,
+        "press" => Act::Press(rest.into()),
+        "write" => Act::Write(rest.into()),
+        "accept" => Act::Accept,
+        _ => return None,
+    }))
 }
 
 fn parse_notice(text: &str) -> Option<Request> {

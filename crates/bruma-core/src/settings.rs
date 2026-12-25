@@ -9,6 +9,7 @@ use serde_json::{Map, Value, json};
 use crate::article::{Look, Style};
 use crate::disk;
 use crate::lasting::Lasting;
+use crate::search::Engine;
 use crate::sites::zooms::Zooms;
 use crate::sites::{Rule, Sites};
 use crate::tabs::memory;
@@ -29,6 +30,55 @@ pub struct Settings {
     pub shows_bookmarks: bool,
     /// How the articles look in the reading mode.
     pub reader: Style,
+    pub search: Search,
+    pub home: Home,
+    /// Where the weather of the new tab is. Nothing is asked for without one.
+    pub city: Option<City>,
+    /// Whether the welcome was already open once.
+    pub was_welcomed: bool,
+    /// The extensions with a button of their own in the bar, in their order. `None` until the person chooses.
+    pub pinned: Option<Vec<String>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Search {
+    pub engine: Engine,
+    /// Whether the engine gets what the person types, to complete it.
+    pub suggests: bool,
+}
+
+impl Default for Search {
+    fn default() -> Self {
+        Self {
+            engine: Engine::default(),
+            suggests: true,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Home {
+    /// Whether its button is in the bar.
+    pub has_button: bool,
+    /// What the person wrote. `None` is the new tab.
+    pub address: Option<String>,
+    pub start: Start,
+}
+
+/// What Bruma opens with.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Start {
+    /// The tabs of the last time.
+    #[default]
+    LastTabs,
+    Home,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct City {
+    pub name: String,
+    pub latitude: f64,
+    pub longitude: f64,
 }
 
 impl Default for Settings {
@@ -41,6 +91,11 @@ impl Default for Settings {
             zooms: Lasting::default(),
             shows_bookmarks: false,
             reader: Style::default(),
+            search: Search::default(),
+            home: Home::default(),
+            city: None,
+            was_welcomed: false,
+            pinned: None,
         }
     }
 }
@@ -102,7 +157,7 @@ impl Kept {
     }
 }
 
-/// `{"tabs": {"side": "top", "width": 220.0, "sleep_after": 300}, "sites": {"news.test": ["shows-ads"]}, "zoom": {"news.test": 1.21}, "bookmark_bar": false, "reader": {"look": "sepia", "size": 19, "serif": true}}`
+/// `{"tabs": {"side": "top", "width": 220.0, "sleep_after": 300}, "sites": {"news.test": ["shows-ads"]}, "zoom": {"news.test": 1.21}, "bookmark_bar": false, "reader": {"look": "sepia", "size": 19, "serif": true}, "search": {"engine": "google", "suggests": true}, "home": {"button": false, "address": null, "start": "last-tabs"}, "city": {"name": "Santiago", "latitude": -33.4, "longitude": -70.7}, "welcomed": true, "pinned": null}`
 fn to_json(settings: &Settings) -> Value {
     let mut sites = Map::new();
     for (site, rule) in settings.sites.pairs() {
@@ -114,7 +169,14 @@ fn to_json(settings: &Settings) -> Value {
         Side::Top => "top",
         Side::Left => "left",
     };
-    let reader = settings.reader;
+    let (reader, search, home) = (settings.reader, settings.search, &settings.home);
+    let start = match home.start {
+        Start::LastTabs => "last-tabs",
+        Start::Home => "home",
+    };
+    let city = settings.city.as_ref().map(
+        |city| json!({ "name": city.name, "latitude": city.latitude, "longitude": city.longitude }),
+    );
     json!({
         "tabs": {
             "side": side,
@@ -125,6 +187,11 @@ fn to_json(settings: &Settings) -> Value {
         "zoom": settings.zooms.pairs(),
         "bookmark_bar": settings.shows_bookmarks,
         "reader": { "look": reader.look.name(), "size": reader.size, "serif": reader.serif },
+        "search": { "engine": search.engine.name(), "suggests": search.suggests },
+        "home": { "button": home.has_button, "address": home.address, "start": start },
+        "city": city,
+        "welcomed": settings.was_welcomed,
+        "pinned": settings.pinned,
     })
 }
 
@@ -163,6 +230,43 @@ fn from_json(value: &Value) -> Option<Settings> {
         zooms: Lasting::was_kept(Zooms::new(zooms)),
         shows_bookmarks: value["bookmark_bar"].as_bool().unwrap_or(false),
         reader: reader(&value["reader"]),
+        search: search(&value["search"]),
+        home: home(&value["home"]),
+        city: city(&value["city"]),
+        // Whoever has this file already used Bruma.
+        was_welcomed: value["welcomed"].as_bool().unwrap_or(true),
+        pinned: value["pinned"].as_array().map(|ids| {
+            let ids = ids.iter().filter_map(Value::as_str);
+            ids.map(Into::into).collect()
+        }),
+    })
+}
+
+fn search(value: &Value) -> Search {
+    let usual = Search::default();
+    let engine = value["engine"].as_str().and_then(Engine::named);
+    Search {
+        engine: engine.unwrap_or(usual.engine),
+        suggests: value["suggests"].as_bool().unwrap_or(usual.suggests),
+    }
+}
+
+fn home(value: &Value) -> Home {
+    Home {
+        has_button: value["button"].as_bool().unwrap_or(false),
+        address: value["address"].as_str().map(Into::into),
+        start: match value["start"].as_str() {
+            Some("home") => Start::Home,
+            _ => Start::default(),
+        },
+    }
+}
+
+fn city(value: &Value) -> Option<City> {
+    Some(City {
+        name: value["name"].as_str()?.into(),
+        latitude: value["latitude"].as_f64()?,
+        longitude: value["longitude"].as_f64()?,
     })
 }
 
@@ -205,6 +309,21 @@ mod tests {
                 serif: false,
                 size: 23,
             };
+            now.search = Search {
+                engine: Engine::Ecosia,
+                suggests: false,
+            };
+            now.home = Home {
+                has_button: true,
+                address: Some("a.test".into()),
+                start: Start::Home,
+            };
+            now.city = Some(City {
+                name: "Santiago".into(),
+                latitude: -33.4,
+                longitude: -70.7,
+            });
+            now.pinned = Some(vec!["abc".into()]);
         });
         let again = Kept::read(&folder).unwrap();
         assert_eq!((again.now().side, again.now().width), (Side::Left, 230.0));
@@ -220,6 +339,11 @@ mod tests {
         }
         assert_eq!(again.now().reader, kept.now().reader);
         assert_eq!(again.now().zooms, kept.now().zooms);
+        assert_eq!(again.now().search, kept.now().search);
+        assert_eq!(again.now().home, kept.now().home);
+        assert_eq!(again.now().city, kept.now().city);
+        assert_eq!(again.now().pinned, kept.now().pinned);
+        assert!(!again.now().was_welcomed);
         let before = r#"{"tabs": {"side": "left"}, "sites": {}}"#;
         fs::write(folder.join(FILE), before).unwrap();
         let old = Kept::read(&folder).unwrap();
@@ -229,6 +353,9 @@ mod tests {
             (Side::Left, 1.0)
         );
         assert_eq!(old.now().reader, Style::default());
+        assert_eq!(old.now().search, Search::default());
+        assert_eq!(old.now().home, Home::default());
+        assert!(old.now().was_welcomed);
         fs::write(folder.join(FILE), "{}").unwrap();
         assert!(Kept::read(&folder).is_none());
         assert!(folder.join("settings.broken").exists());

@@ -1,13 +1,23 @@
-//! Turns what a person types into something a page can load.
+//! Turns what a person types into where it goes.
 
 pub mod clean;
+pub mod inner;
 
 use std::fmt::Write;
 use std::net::{Ipv4Addr, Ipv6Addr};
 
-/// An `http`, `https`, `file` or `about` URL.
+use self::inner::Inner;
+use crate::search::Engine;
+
+/// Where a person can go.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Address(String);
+pub enum Address {
+    /// An `http`, `https`, `file` or `about` URL.
+    Web(String),
+    Inner(Inner),
+    /// Any other text, for the engine of the person.
+    Search(String),
+}
 
 impl Address {
     /// `None` only when there is nothing but white space.
@@ -17,15 +27,18 @@ impl Address {
             return None;
         }
         let spaced = text.contains(char::is_whitespace);
-        Some(Self(if is_url(text, spaced) {
-            text.into()
+        if let Some(inner) = Inner::at(text) {
+            return Some(Self::Inner(inner));
+        }
+        Some(if is_url(text, spaced) {
+            Self::Web(text.into())
         } else {
             match host_kind(text).filter(|_| !spaced) {
-                Some(Host::Local) => format!("http://{text}"),
-                Some(Host::Public) => format!("https://{text}"),
-                None => format!("https://duckduckgo.com/?q={}", percent_encode(text)),
+                Some(Host::Local) => Self::Web(format!("http://{text}")),
+                Some(Host::Public) => Self::Web(format!("https://{text}")),
+                None => Self::Search(text.into()),
             }
-        }))
+        })
     }
 
     /// Whether `text` is the whole name of a host, with no need to search for it.
@@ -33,8 +46,13 @@ impl Address {
         host_kind(text).is_some()
     }
 
-    pub fn as_str(&self) -> &str {
-        &self.0
+    /// The whole of it, with `engine` for what has to be searched.
+    pub fn url(&self, engine: Engine) -> String {
+        match self {
+            Self::Web(url) => url.clone(),
+            Self::Inner(inner) => inner.address(),
+            Self::Search(text) => engine.results(text),
+        }
     }
 }
 
@@ -85,7 +103,7 @@ fn host_kind(text: &str) -> Option<Host> {
     }
 }
 
-fn percent_encode(text: &str) -> String {
+pub(crate) fn percent_encode(text: &str) -> String {
     text.bytes().fold(String::new(), |mut out, byte| {
         if byte.is_ascii_alphanumeric() || b"-_.~".contains(&byte) {
             out.push(byte.into());
@@ -127,7 +145,7 @@ mod tests {
     use super::*;
 
     fn typed(text: &str) -> String {
-        Address::from_typed(text).unwrap().0
+        Address::from_typed(text).unwrap().url(Engine::Google)
     }
 
     #[test]
@@ -186,23 +204,31 @@ mod tests {
 
     #[test]
     fn searches_for_the_rest() {
-        for (text, query) in [
-            ("rust", "rust"),
-            ("hola mundo", "hola%20mundo"),
-            ("example.com is down", "example.com%20is%20down"),
-            ("c++ & más?", "c%2B%2B%20%26%20m%C3%A1s%3F"),
-            ("javascript:alert(1)", "javascript%3Aalert%281%29"),
-            ("data:text/html,x", "data%3Atext%2Fhtml%2Cx"),
-            ("about: what", "about%3A%20what"),
-            ("3.14", "3.14"),
-            ("etc.", "etc."),
-            ("a..com", "a..com"),
-            ("1.2.3.999", "1.2.3.999"),
-            ("example.com:http", "example.com%3Ahttp"),
-            ("me@example.com", "me%40example.com"),
+        for text in [
+            "rust",
+            "hola mundo",
+            "example.com is down",
+            "c++ & más?",
+            "javascript:alert(1)",
+            "data:text/html,x",
+            "about: what",
+            "3.14",
+            "etc.",
+            "a..com",
+            "1.2.3.999",
+            "example.com:http",
+            "me@example.com",
+            "bruma://nothing",
         ] {
-            assert_eq!(typed(text), format!("https://duckduckgo.com/?q={query}"));
+            let search = Address::Search(text.into());
+            assert_eq!(Address::from_typed(text), Some(search));
         }
+    }
+
+    #[test]
+    fn a_page_of_bruma_is_not_searched() {
+        let history = Some(Address::Inner(Inner::History));
+        assert_eq!(Address::from_typed(" bruma://history "), history);
     }
 
     #[test]

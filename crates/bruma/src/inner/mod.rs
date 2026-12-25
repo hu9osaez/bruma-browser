@@ -1,0 +1,263 @@
+//! The pages of Bruma in a tab. They are native views over the page of the web, which stays empty below: no process, and
+//! no bridge that a site could reach.
+
+mod plain;
+
+use std::mem;
+use std::rc::Rc;
+
+use objc2::MainThreadOnly;
+use objc2_app_kit::{NSResponder, NSView};
+use objc2_web_kit::WKWebView;
+use serde_json::Value;
+
+use bruma_core::address::inner::Inner;
+use bruma_core::tabs::Placement;
+
+use crate::browser::Browser;
+use crate::page::tab::{Asleep, Awake, Page, State, Tab};
+
+/// What draws one of them. It lives as long as its tab shows it.
+pub trait InnerPage {
+    fn view(&self) -> &NSView;
+
+    /// What it shows may not be true any more.
+    #[allow(dead_code)] // Until every page is in.
+    fn refresh(&self) {}
+
+    /// What gets the keys when the page comes to the front. `None` leaves them in the address.
+    fn first(&self) -> Option<&NSResponder> {
+        None
+    }
+
+    /// Goes to its own search. Returns false when it has none.
+    fn search(&self) -> bool {
+        false
+    }
+
+    /// What a test wants to know and nobody reads on the screen.
+    fn state(&self) -> Value {
+        Value::Null
+    }
+}
+
+/// The page of Bruma where a tab began. All that WebKit has in the history of the tab came after it.
+#[derive(Clone)]
+pub struct Beginning {
+    pub inner: Inner,
+    pub place: Place,
+}
+
+#[derive(Clone)]
+pub enum Place {
+    Front {
+        /// `None` until somebody sees the tab.
+        drawn: Option<Rc<dyn InnerPage>>,
+        /// What comes back with "Forward", after somebody came back here.
+        next: Option<Box<Asleep>>,
+    },
+    /// The web is in front.
+    Behind,
+}
+
+impl Beginning {
+    pub fn in_front(inner: Inner) -> Self {
+        Self {
+            inner,
+            place: Place::Front {
+                drawn: None,
+                next: None,
+            },
+        }
+    }
+
+    pub fn behind(inner: Inner) -> Self {
+        Self {
+            inner,
+            place: Place::Behind,
+        }
+    }
+}
+
+impl Awake {
+    /// The page of Bruma that it shows.
+    pub fn inner(&self) -> Option<Inner> {
+        let beginning = self.beginning.as_ref()?;
+        matches!(beginning.place, Place::Front { .. }).then_some(beginning.inner)
+    }
+
+    fn drawn(&self) -> Option<Rc<dyn InnerPage>> {
+        match &self.beginning.as_ref()?.place {
+            Place::Front { drawn, .. } => drawn.clone(),
+            Place::Behind => None,
+        }
+    }
+}
+
+fn draw(inner: Inner, browser: &Browser) -> Rc<dyn InnerPage> {
+    match inner {
+        Inner::NewTab | Inner::Welcome | Inner::History | Inner::Downloads | Inner::Extensions => {
+            Rc::new(plain::Plain::new(inner, browser.mtm()))
+        }
+    }
+}
+
+impl Browser {
+    /// The page of Bruma that the tab of `page` shows.
+    pub fn inner_of(&self, page: &WKWebView) -> Option<Inner> {
+        self.awake(page, |awake| awake.inner()).flatten()
+    }
+
+    /// The one in front, once it is drawn.
+    pub fn front_inner(&self) -> Option<Rc<dyn InnerPage>> {
+        self.awake(&self.page(), |awake| awake.drawn()).flatten()
+    }
+
+    /// Goes to the tab that has it, or opens it in front. An empty tab becomes it.
+    pub fn open_inner(&self, inner: Inner) {
+        let is_it = |tab: &Tab| tab.as_awake().and_then(Awake::inner) == Some(inner);
+        let there = self.tabs().0.iter().position(is_it);
+        if let Some(index) = there.filter(|_| inner != Inner::NewTab) {
+            self.change_tabs(|tabs| tabs.select(index));
+            return;
+        }
+        let page = self.page();
+        let is_free =
+            self.inner_of(&page) == Some(Inner::NewTab) && unsafe { page.URL() }.is_none();
+        if !is_free {
+            self.open_url(None, Placement::Last);
+        }
+        self.begin(&self.page(), Beginning::in_front(inner));
+    }
+
+    pub fn begin(&self, page: &WKWebView, beginning: Beginning) {
+        // Outlives the borrow, because a view that goes away can call the browser.
+        let old = self.awake(page, |awake| awake.beginning.replace(beginning));
+        erase(old.flatten());
+    }
+
+    /// Draws the page of Bruma of the tab in front, if it is the turn of one. Safe to call at any time.
+    pub fn show_inner(&self, page: &Page) {
+        let Some(inner) = self.inner_of(page) else {
+            return;
+        };
+        if self.awake(page, |awake| awake.drawn().is_some()) == Some(true) {
+            return;
+        }
+        let new = draw(inner, self);
+        let view = new.view();
+        view.setFrame(page.bounds());
+        page.addSubview(view);
+        self.awake(page, |awake| {
+            if let Some(Beginning {
+                place: Place::Front { drawn, .. },
+                ..
+            }) = &mut awake.beginning
+            {
+                *drawn = Some(new);
+            }
+        });
+        if inner != Inner::NewTab {
+            self.focus_page();
+        }
+    }
+
+    /// Something of the web arrived in the tab.
+    pub fn leave_inner(&self, page: &WKWebView) {
+        let left = self.awake(page, |awake| {
+            let beginning = awake.beginning.as_mut()?;
+            let place = mem::replace(&mut beginning.place, Place::Behind);
+            Some(Beginning {
+                inner: beginning.inner,
+                place,
+            })
+        });
+        erase(left.flatten());
+    }
+
+    /// Whether "Back" goes to the page of Bruma where the tab began.
+    pub fn can_return_to_inner(&self, page: &WKWebView) -> bool {
+        let is_behind = |awake: &mut Awake| {
+            let beginning = awake.beginning.as_ref();
+            beginning.is_some_and(|beginning| matches!(beginning.place, Place::Behind))
+        };
+        !unsafe { page.canGoBack() } && self.awake(page, is_behind) == Some(true)
+    }
+
+    /// What was in the tab waits asleep for "Forward", so nothing of it goes on where nobody sees it.
+    pub fn return_to_inner(&self, page: &Page) -> bool {
+        if !self.can_return_to_inner(page) {
+            return false;
+        }
+        let is_own = |tab: &Tab| tab.page().is_some_and(|own| own == page);
+        let Some(next) = self
+            .tabs()
+            .0
+            .iter()
+            .find(|tab| is_own(tab))
+            .map(Tab::asleep)
+        else {
+            return false;
+        };
+        let Some(inner) = next.beginning else {
+            return false;
+        };
+        let (new, extension) = self.make_page(None, self.privacy_of(page));
+        self.adopt(&new);
+        let mut awake = Awake::new(new, extension);
+        awake.beginning = Some(Beginning {
+            inner,
+            place: Place::Front {
+                drawn: None,
+                next: Some(Box::new(next)),
+            },
+        });
+        self.replace(page, State::Awake(Box::new(awake)));
+        self.retire(page);
+        true
+    }
+
+    pub fn can_go_on_from_inner(&self, page: &WKWebView) -> bool {
+        let has_next = |awake: &mut Awake| {
+            let beginning = awake.beginning.as_ref();
+            beginning.is_some_and(|it| matches!(it.place, Place::Front { next: Some(_), .. }))
+        };
+        self.awake(page, has_next) == Some(true)
+    }
+
+    pub fn go_on_from_inner(&self, page: &Page) -> bool {
+        let next = self.awake(page, |awake| match &mut awake.beginning.as_mut()?.place {
+            Place::Front { next, .. } => next.take(),
+            Place::Behind => None,
+        });
+        let Some(next) = next.flatten() else {
+            return false;
+        };
+        self.replace(page, State::Asleep(*next));
+        self.retire(page);
+        true
+    }
+
+    /// Every tab with that page of Bruma shows what there is now.
+    #[allow(dead_code)] // Until every page is in.
+    pub fn inner_changed(&self, inner: Inner) {
+        for tab in self.tabs().0 {
+            let own = tab.as_awake().filter(|awake| awake.inner() == Some(inner));
+            if let Some(drawn) = own.and_then(Awake::drawn) {
+                drawn.refresh();
+            }
+        }
+    }
+}
+
+fn erase(beginning: Option<Beginning>) {
+    if let Some(Beginning {
+        place: Place::Front {
+            drawn: Some(drawn), ..
+        },
+        ..
+    }) = beginning
+    {
+        drawn.view().removeFromSuperview();
+    }
+}

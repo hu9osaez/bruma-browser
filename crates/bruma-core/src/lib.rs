@@ -8,6 +8,7 @@ pub mod file_name;
 pub mod gesture;
 pub mod history;
 pub mod lasting;
+pub mod search;
 pub mod session;
 pub mod settings;
 pub mod sites;

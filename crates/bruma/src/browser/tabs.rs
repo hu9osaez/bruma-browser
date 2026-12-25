@@ -10,6 +10,7 @@ use objc2::{DefinedClass, MainThreadOnly, msg_send};
 use objc2_foundation::*;
 use objc2_web_kit::*;
 
+use bruma_core::address::inner::Inner;
 use bruma_core::lasting::Privacy;
 use bruma_core::tabs::{Closed, Group, GroupId, Placement, Tabs};
 use bruma_extensions::package::Id;
@@ -17,6 +18,7 @@ use bruma_extensions::package::Id;
 use super::setup::new_page;
 use super::{Browser, NO_GROUP, NO_TAB, OBSERVED};
 use crate::history::visits::Visit;
+use crate::inner::Beginning;
 use crate::page::site_icon::{self, Icon};
 use crate::page::tab::{Awake, Page, State, Tab, extension_of};
 use crate::page::web_tab::WebTab;
@@ -75,6 +77,9 @@ impl Browser {
         let mut awake = Box::new(Awake::new(page.clone(), extension));
         awake.secret_in_history = asleep.secret_in_history;
         awake.visit = Visit::before(&asleep);
+        awake.beginning = asleep
+            .to_beginning()
+            .filter(|_| tab.privacy == Privacy::Normal);
         self.change_tabs(|tabs| tabs.page_mut(index).state = State::Awake(awake));
         page
     }
@@ -241,8 +246,9 @@ impl Browser {
     pub fn open_url(&self, url: Option<&NSURL>, placement: Placement) -> Retained<WebTab> {
         let (page, extension) = self.make_page(url, Privacy::Normal);
         let web = self.open_tab(&page, extension, placement);
-        if let Some(url) = url {
-            unsafe { page.loadRequest(&NSURLRequest::requestWithURL(url)) };
+        match url {
+            Some(url) => drop(unsafe { page.loadRequest(&NSURLRequest::requestWithURL(url)) }),
+            None => self.begin(&page, Beginning::in_front(Inner::NewTab)),
         }
         web
     }
@@ -302,10 +308,10 @@ impl Browser {
         }
         let (new, extension) = self.make_page(url.as_deref(), self.privacy_of(page));
         self.adopt(&new);
-        if self.replace(
-            page,
-            State::Awake(Box::new(Awake::new(new.clone(), extension))),
-        ) {
+        let mut awake = Box::new(Awake::new(new.clone(), extension));
+        let beginning = self.awake(page, |awake| awake.beginning.as_ref().map(|it| it.inner));
+        awake.beginning = beginning.flatten().map(Beginning::behind);
+        if self.replace(page, State::Awake(awake)) {
             self.retire(page);
             unsafe { new.loadRequest(request) };
         } else {
@@ -322,7 +328,7 @@ impl Browser {
         (is_web || extension.is_some()) && extension != self.extension_of_page(page)
     }
 
-    pub(super) fn adopt(&self, page: &WKWebView) {
+    pub fn adopt(&self, page: &WKWebView) {
         self.listen_to_edits(page);
         site_icon::listen(page, self);
         if self.ivars().in_sight {

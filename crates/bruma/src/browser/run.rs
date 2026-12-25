@@ -5,13 +5,13 @@ use objc2_app_kit::*;
 use objc2_foundation::*;
 use objc2_web_kit::*;
 
+use bruma_core::address::Address;
 use bruma_core::article::Change;
 use bruma_core::lasting::Privacy;
 use bruma_core::sites::Rule;
 use bruma_core::sites::zooms::step;
 use bruma_core::tabs::{Placement, Tabs};
 
-use super::pages::request;
 use super::{Browser, NO_GROUP, NO_TAB, SHIELD};
 use crate::browser::command::Command;
 use crate::page::find::Step;
@@ -65,8 +65,16 @@ impl Browser {
         let page = self.page();
         unsafe {
             match command {
-                Command::Back => page.canGoBack() || self.can_step_in_article(&page, true),
-                Command::Forward => page.canGoForward() || self.can_step_in_article(&page, false),
+                Command::Back => {
+                    page.canGoBack()
+                        || self.can_step_in_article(&page, true)
+                        || self.can_return_to_inner(&page)
+                }
+                Command::Forward => {
+                    page.canGoForward()
+                        || self.can_step_in_article(&page, false)
+                        || self.can_go_on_from_inner(&page)
+                }
                 Command::ToggleReader => self.can_read(&page),
                 Command::ShowReaderLook => self.is_reading(),
                 Command::Reload
@@ -113,12 +121,15 @@ impl Browser {
         };
         match command {
             Command::NewTab(None) => drop(self.open_url(None, Placement::Last)),
+            Command::NewTab(Some(Address::Inner(inner))) | Command::Go(Address::Inner(inner)) => {
+                self.open_inner(inner)
+            }
             Command::NewTab(Some(address)) => {
-                let request = request(&address)?;
+                let request = self.request(&address)?;
                 self.load_in_new_page(&request, Placement::Last, Privacy::Normal)
             }
             Command::NewPrivateTab(address) => {
-                let request = address.as_ref().map(request).transpose()?;
+                let request = address.map(|address| self.request(&address)).transpose()?;
                 self.open_private(request.as_deref())
             }
             Command::CloseTab(index) => self.close(index)?,
@@ -165,7 +176,7 @@ impl Browser {
             Command::Ungroup(id) => change(&|tabs| tabs.ungroup(id), NO_GROUP)?,
             Command::CloseGroup(id) => self.close_group(id)?,
             Command::Go(address) => {
-                let request = request(&address)?;
+                let request = self.request(&address)?;
                 let going = unsafe { page.loadRequest(&request) };
                 self.go(&page, going);
                 self.focus_page();
@@ -173,6 +184,8 @@ impl Browser {
             Command::EditAddress => self.ivars().address.edit(),
             Command::Back if self.step_in_article(true) => (),
             Command::Forward if self.step_in_article(false) => (),
+            Command::Back if self.return_to_inner(&page) => (),
+            Command::Forward if self.go_on_from_inner(&page) => (),
             Command::CopyAddress => self.copy_address()?,
             Command::PasteAndGo => self.paste_and_go()?,
             Command::Share => self.share()?,
@@ -211,6 +224,7 @@ impl Browser {
             Command::ShowReaderLook => self.ivars().reader_panel.toggle()?,
             Command::ChangeReader(change) => self.change_reader(change),
             Command::ToggleInspector => inspector::toggle(&page)?,
+            Command::Find if self.front_inner().is_some_and(|inner| inner.search()) => (),
             Command::Find => self.open_finder()?,
             Command::FindNext => self.find(Step::Next)?,
             Command::FindPrevious => self.find(Step::Previous)?,

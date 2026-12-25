@@ -1,0 +1,321 @@
+//! How a page of Bruma is laid out: its title and its tools on top, and what it has in a column below.
+
+use objc2::rc::Retained;
+use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2_app_kit::*;
+use objc2_foundation::*;
+
+/// Of the column.
+pub const WIDTH: f64 = 760.0;
+/// Around it.
+pub const MARGIN: f64 = 32.0;
+const HEADER: f64 = 44.0;
+const ROW: f64 = 44.0;
+/// Inside a card, at both sides.
+const INSET: f64 = 14.0;
+
+define_class!(
+    /// What is under everything else in a page. No click goes through it to the page of the web.
+    // SAFETY: NSBox has no subclassing requirements, and `Ground` does not implement `Drop`.
+    #[unsafe(super(NSBox))]
+    #[thread_kind = MainThreadOnly]
+    pub struct Ground;
+
+    impl Ground {
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, _event: &NSEvent) {}
+
+        #[unsafe(method(rightMouseDown:))]
+        fn right_mouse_down(&self, _event: &NSEvent) {}
+
+        #[unsafe(method(resetCursorRects))]
+        fn arrow(&self) {
+            self.addCursorRect_cursor(self.bounds(), &NSCursor::arrowCursor());
+        }
+    }
+);
+
+impl Ground {
+    /// As big as whatever has it.
+    pub fn new(mtm: MainThreadMarker) -> Retained<Self> {
+        // SAFETY: the signature of NSView's designated initializer.
+        let this: Retained<Self> =
+            unsafe { msg_send![Self::alloc(mtm), initWithFrame: NSRect::ZERO] };
+        this.setBoxType(NSBoxType::Custom);
+        this.setBorderWidth(0.0);
+        this.setContentViewMargins(NSSize::ZERO);
+        this.setFillColor(&NSColor::windowBackgroundColor());
+        this.setAutoresizingMask(
+            NSAutoresizingMaskOptions::ViewWidthSizable
+                | NSAutoresizingMaskOptions::ViewHeightSizable,
+        );
+        this
+    }
+}
+
+define_class!(
+    /// Its content starts at the top.
+    // SAFETY: NSView has no subclassing requirements, and `Flipped` does not implement `Drop`.
+    #[unsafe(super(NSView))]
+    #[thread_kind = MainThreadOnly]
+    pub struct Flipped;
+
+    impl Flipped {
+        #[unsafe(method(isFlipped))]
+        fn is_flipped(&self) -> bool {
+            true
+        }
+    }
+);
+
+pub struct Layout {
+    ground: Retained<Ground>,
+    column: Retained<NSStackView>,
+}
+
+impl Layout {
+    /// `tools` are at the end of the row with the title. What `set` puts below scrolls.
+    pub fn new(title: &str, tools: &[&NSView], mtm: MainThreadMarker) -> Self {
+        let column = column(12.0, mtm);
+        // SAFETY: the signature of NSView's designated initializer.
+        let inside: Retained<Flipped> =
+            unsafe { msg_send![Flipped::alloc(mtm), initWithFrame: NSRect::ZERO] };
+        inside.setTranslatesAutoresizingMaskIntoConstraints(false);
+        inside.addSubview(&column);
+        let scroll = NSScrollView::new(mtm);
+        scroll.setHasVerticalScroller(true);
+        scroll.setAutohidesScrollers(true);
+        scroll.setDrawsBackground(false);
+        scroll.setDocumentView(Some(&inside));
+        let clip = scroll.contentView();
+        activate(&[
+            inside
+                .topAnchor()
+                .constraintEqualToAnchor(&clip.topAnchor()),
+            inside
+                .leadingAnchor()
+                .constraintEqualToAnchor(&clip.leadingAnchor()),
+            inside
+                .widthAnchor()
+                .constraintEqualToAnchor(&clip.widthAnchor()),
+            column
+                .topAnchor()
+                .constraintEqualToAnchor_constant(&inside.topAnchor(), 8.0),
+            column
+                .bottomAnchor()
+                .constraintEqualToAnchor_constant(&inside.bottomAnchor(), -MARGIN),
+        ]);
+        center(&column, &inside);
+        Self {
+            ground: Self::around(title, tools, &scroll, mtm),
+            column,
+        }
+    }
+
+    /// For a list that scrolls on its own and only makes the rows that are in sight.
+    pub fn with_list(
+        title: &str,
+        tools: &[&NSView],
+        list: &NSScrollView,
+        mtm: MainThreadMarker,
+    ) -> Retained<Ground> {
+        Self::around(title, tools, list, mtm)
+    }
+
+    fn around(
+        title: &str,
+        tools: &[&NSView],
+        below: &NSScrollView,
+        mtm: MainThreadMarker,
+    ) -> Retained<Ground> {
+        let ground = Ground::new(mtm);
+        let name = label(title, &NSFont::boldSystemFontOfSize(24.0), mtm);
+        let header = NSStackView::new(mtm);
+        header.setSpacing(8.0);
+        header.addView_inGravity(&name, NSStackViewGravity::Leading);
+        for tool in tools {
+            header.addView_inGravity(tool, NSStackViewGravity::Trailing);
+        }
+        for view in [&*header as &NSView, below] {
+            view.setTranslatesAutoresizingMaskIntoConstraints(false);
+            ground.addSubview(view);
+        }
+        activate(&[
+            header
+                .topAnchor()
+                .constraintEqualToAnchor_constant(&ground.topAnchor(), MARGIN),
+            header.heightAnchor().constraintEqualToConstant(HEADER),
+            below
+                .topAnchor()
+                .constraintEqualToAnchor_constant(&header.bottomAnchor(), 8.0),
+            below
+                .bottomAnchor()
+                .constraintEqualToAnchor(&ground.bottomAnchor()),
+            below
+                .leadingAnchor()
+                .constraintEqualToAnchor(&ground.leadingAnchor()),
+            below
+                .trailingAnchor()
+                .constraintEqualToAnchor(&ground.trailingAnchor()),
+        ]);
+        center(&header, &ground);
+        ground
+    }
+
+    pub fn view(&self) -> &Ground {
+        &self.ground
+    }
+
+    /// Takes the place of what the column had. Each view is as wide as it.
+    pub fn set(&self, views: &[&NSView]) {
+        for old in self.column.arrangedSubviews() {
+            old.removeFromSuperview();
+        }
+        for view in views {
+            self.column.addArrangedSubview(view);
+            let width = self.column.widthAnchor();
+            activate(&[view.widthAnchor().constraintEqualToAnchor(&width)]);
+        }
+    }
+
+    /// Leaves more room after `view`, which is in the column.
+    pub fn space_after(&self, view: &NSView, space: f64) {
+        self.column.setCustomSpacing_afterView(space, view);
+    }
+}
+
+/// In the middle of `ground`, as wide as the column when there is room for it.
+pub fn center(view: &NSView, ground: &NSView) {
+    let width = view.widthAnchor().constraintEqualToConstant(WIDTH);
+    width.setPriority(NSLayoutPriorityDefaultHigh);
+    activate(&[
+        width,
+        view.widthAnchor()
+            .constraintLessThanOrEqualToAnchor_constant(&ground.widthAnchor(), -2.0 * MARGIN),
+        view.centerXAnchor()
+            .constraintEqualToAnchor(&ground.centerXAnchor()),
+    ]);
+}
+
+pub fn activate(constraints: &[Retained<NSLayoutConstraint>]) {
+    NSLayoutConstraint::activateConstraints(&NSArray::from_retained_slice(constraints));
+}
+
+/// One view under the other, all from the same side.
+pub fn column(spacing: f64, mtm: MainThreadMarker) -> Retained<NSStackView> {
+    let column = NSStackView::new(mtm);
+    column.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
+    column.setAlignment(NSLayoutAttribute::Leading);
+    column.setSpacing(spacing);
+    column.setTranslatesAutoresizingMaskIntoConstraints(false);
+    column
+}
+
+/// One line, which ends with an ellipsis where it does not fit.
+pub fn label(text: &str, font: &NSFont, mtm: MainThreadMarker) -> Retained<NSTextField> {
+    let label = NSTextField::labelWithString(&NSString::from_str(text), mtm);
+    label.setFont(Some(font));
+    label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+    label.setContentCompressionResistancePriority_forOrientation(
+        NSLayoutPriorityDefaultLow,
+        NSLayoutConstraintOrientation::Horizontal,
+    );
+    label
+}
+
+/// Text that goes on in the next line.
+pub fn note(text: &str, mtm: MainThreadMarker) -> Retained<NSTextField> {
+    let note = NSTextField::wrappingLabelWithString(&NSString::from_str(text), mtm);
+    note.setSelectable(false);
+    note.setTextColor(Some(&NSColor::secondaryLabelColor()));
+    note.setContentCompressionResistancePriority_forOrientation(
+        NSLayoutPriorityDefaultLow,
+        NSLayoutConstraintOrientation::Horizontal,
+    );
+    note
+}
+
+/// The name of a group of cards.
+pub fn heading(text: &str, mtm: MainThreadMarker) -> Retained<NSTextField> {
+    let size = NSFont::systemFontSize();
+    label(text, &NSFont::boldSystemFontOfSize(size), mtm)
+}
+
+/// `mark` goes before the name, and `tools` after it.
+pub fn row(
+    mark: Option<&NSView>,
+    name: &str,
+    detail: &str,
+    tools: &[&NSView],
+    mtm: MainThreadMarker,
+) -> Retained<NSStackView> {
+    let size = NSFont::systemFontSize();
+    let texts = column(1.0, mtm);
+    texts.addArrangedSubview(&label(name, &NSFont::systemFontOfSize(size), mtm));
+    if !detail.is_empty() {
+        let detail = label(detail, &NSFont::systemFontOfSize(size - 2.0), mtm);
+        detail.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        texts.addArrangedSubview(&detail);
+    }
+    let row = NSStackView::new(mtm);
+    row.setSpacing(10.0);
+    row.setEdgeInsets(NSEdgeInsets {
+        top: 6.0,
+        left: INSET,
+        bottom: 6.0,
+        right: INSET,
+    });
+    if let Some(mark) = mark {
+        row.addView_inGravity(mark, NSStackViewGravity::Leading);
+    }
+    row.addView_inGravity(&texts, NSStackViewGravity::Leading);
+    for tool in tools {
+        row.addView_inGravity(tool, NSStackViewGravity::Trailing);
+    }
+    activate(&[row
+        .heightAnchor()
+        .constraintGreaterThanOrEqualToConstant(ROW)]);
+    row
+}
+
+/// A box with round corners around `rows`, and a line between them.
+pub fn card(rows: &[&NSView], mtm: MainThreadMarker) -> Retained<NSBox> {
+    let card = NSBox::new(mtm);
+    card.setBoxType(NSBoxType::Custom);
+    card.setCornerRadius(10.0);
+    card.setBorderWidth(1.0);
+    card.setBorderColor(&NSColor::separatorColor());
+    card.setFillColor(&NSColor::controlBackgroundColor());
+    card.setContentViewMargins(NSSize::ZERO);
+    let inside = column(0.0, mtm);
+    card.addSubview(&inside);
+    activate(&[
+        inside
+            .topAnchor()
+            .constraintEqualToAnchor(&card.topAnchor()),
+        inside
+            .bottomAnchor()
+            .constraintEqualToAnchor(&card.bottomAnchor()),
+        inside
+            .leadingAnchor()
+            .constraintEqualToAnchor(&card.leadingAnchor()),
+        inside
+            .trailingAnchor()
+            .constraintEqualToAnchor(&card.trailingAnchor()),
+    ]);
+    for (index, row) in rows.iter().enumerate() {
+        if index > 0 {
+            let line = NSBox::new(mtm);
+            line.setBoxType(NSBoxType::Separator);
+            inside.addArrangedSubview(&line);
+            activate(&[line
+                .widthAnchor()
+                .constraintEqualToAnchor(&inside.widthAnchor())]);
+        }
+        inside.addArrangedSubview(row);
+        activate(&[row
+            .widthAnchor()
+            .constraintEqualToAnchor(&inside.widthAnchor())]);
+    }
+    card
+}

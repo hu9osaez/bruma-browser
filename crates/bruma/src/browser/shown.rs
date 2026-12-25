@@ -8,6 +8,8 @@ use objc2_app_kit::*;
 use objc2_foundation::*;
 use objc2_web_kit::*;
 
+use bruma_core::address::inner::Inner;
+
 use super::setup::dress;
 use super::{
     BUTTONS, Browser, PROGRESS_HEIGHT, RELOAD, SHIELD, SHIELD_OFF, SHIELD_PREPARING, STOP,
@@ -61,6 +63,7 @@ impl Browser {
         self.ask_held();
         self.show_blocked();
         self.show_private_notice(page);
+        self.show_inner(page);
 
         let (tabs, active) = self.tabs();
         let titles: Vec<_> = tabs
@@ -152,7 +155,8 @@ impl Browser {
             NSWindowOrderingMode::Below,
             Some(&self.ivars().progress),
         );
-        if unsafe { page.URL() }.is_some() {
+        let inner = self.inner_of(page).filter(|inner| *inner != Inner::NewTab);
+        if unsafe { page.URL() }.is_some() || inner.is_some() {
             self.focus_page();
         } else {
             self.show_address();
@@ -167,9 +171,11 @@ impl Browser {
         address.warn(is_error != Some(true) && self.is_unsafe(&page));
     }
 
-    pub(super) fn focus_page(&self) {
+    pub fn focus_page(&self) {
         let view = self.view_of(&self.page());
-        self.window().makeFirstResponder(Some(&view));
+        let inner = self.front_inner();
+        let first = inner.as_ref().and_then(|inner| inner.first());
+        self.window().makeFirstResponder(first.or(Some(&view)));
     }
 
     pub fn page_on_screen(&self) -> NSRect {

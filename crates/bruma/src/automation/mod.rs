@@ -1,6 +1,7 @@
 //! Drives the browser from standard input, one answer per line. Such a run leaves nothing behind, except in the folders that it gets.
 
 pub mod bookmarks;
+pub mod inner;
 pub mod strip;
 
 use std::env;
@@ -29,7 +30,7 @@ use objc2_web_kit::{WKContentWorld, WKWebViewConfiguration};
 use serde_json::{Value, json};
 
 use crate::browser::Browser;
-use crate::browser::command::{Command, Key, Request};
+use crate::browser::command::{Act, Command, Key, Request};
 use crate::downloads::list::describe;
 use crate::downloads::{self, Download, Reason};
 use crate::extensions;
@@ -53,6 +54,8 @@ pub struct Config {
     /// Whether the pages count as seen when the screen is off or something covers them. A page that nobody sees gets no
     /// camera and no full screen.
     pub in_sight: bool,
+    /// Local port of the server that answers what Bruma asks on its own. Without one nobody does.
+    pub answers: Option<u16>,
 }
 
 impl Config {
@@ -96,6 +99,10 @@ impl Config {
             },
             keeps_data: has_own_home && config["keeps_data"] == true,
             in_sight: config["in_sight"] == true,
+            answers: match config.get("answers") {
+                Some(port) => Some(port.as_u64()?.try_into().ok()?),
+                None => None,
+            },
         })
     }
 }
@@ -191,6 +198,18 @@ fn answer_line(browser: &Browser, line: &str, reply: mpsc::Sender<Value>) {
             json!({ "ok": true })
         }
         Ok(Request::History(text)) => history(browser, &text),
+        Ok(Request::Inner(act)) => {
+            let done = match act {
+                Act::Look => Ok(()),
+                Act::Press(name) => inner::press(browser, &name),
+                Act::Write(text) => inner::write(browser, &text),
+                Act::Accept => inner::accept(browser),
+            };
+            match done {
+                Ok(()) => inner::shown(browser),
+                Err(error) => json!({ "error": error }),
+            }
+        }
         Ok(Request::Bookmarks(text)) => bookmarks::answer(browser, &text),
         Ok(Request::SiteData) => {
             return browser.find_data_sites(move |sites| {

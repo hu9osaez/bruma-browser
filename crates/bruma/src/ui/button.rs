@@ -1,0 +1,188 @@
+//! Controls that show the hand while the mouse is over them, as a link does.
+
+use objc2::rc::{Allocated, Retained};
+use objc2::runtime::{AnyObject, Sel};
+use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2_app_kit::*;
+use objc2_foundation::*;
+
+/// Makes a class that is the same as `$parent`, with the hand while it is enabled.
+macro_rules! with_hand {
+    ($(#[$text:meta])* $name:ident: $parent:ty) => {
+        define_class!(
+            $(#[$text])*
+            // SAFETY: the parent has no subclassing requirements, and the class does not implement `Drop`.
+            #[unsafe(super($parent))]
+            #[thread_kind = MainThreadOnly]
+            pub struct $name;
+
+            impl $name {
+                #[unsafe(method(resetCursorRects))]
+                fn hand(&self) {
+                    if self.isEnabled() {
+                        show_hand(self);
+                    }
+                }
+
+                #[unsafe(method(setEnabled:))]
+                fn enable(&self, enabled: bool) {
+                    let changes = self.isEnabled() != enabled;
+                    let _: () = unsafe { msg_send![super(self), setEnabled: enabled] };
+                    if changes && let Some(window) = self.window() {
+                        window.invalidateCursorRectsForView(self);
+                    }
+                }
+            }
+        );
+
+        impl $name {
+            fn empty(mtm: MainThreadMarker) -> Retained<Self> {
+                let new: Allocated<Self> = Self::alloc(mtm);
+                // SAFETY: the signature of NSView's designated initializer.
+                unsafe { msg_send![new, initWithFrame: NSRect::ZERO] }
+            }
+        }
+    };
+}
+
+with_hand!(HandButton: NSButton);
+with_hand!(HandSwitch: NSSwitch);
+with_hand!(HandPopUp: NSPopUpButton);
+
+/// For the `resetCursorRects` of whatever can be pressed.
+pub fn show_hand(view: &NSView) {
+    view.addCursorRect_cursor(view.visibleRect(), &NSCursor::pointingHandCursor());
+}
+
+impl HandButton {
+    /// With the usual border. `target` has to implement `action`, as in all the others.
+    pub fn new(
+        title: &str,
+        target: &AnyObject,
+        action: Sel,
+        mtm: MainThreadMarker,
+    ) -> Retained<Self> {
+        let button = Self::empty(mtm);
+        button.setTitle(&NSString::from_str(title));
+        button.setBezelStyle(NSBezelStyle::Push);
+        button.aim(target, action);
+        button
+    }
+
+    /// The one that most people want: Return presses it, and it has the color of the system.
+    pub fn main(
+        title: &str,
+        target: &AnyObject,
+        action: Sel,
+        mtm: MainThreadMarker,
+    ) -> Retained<Self> {
+        let button = Self::new(title, target, action, mtm);
+        button.setKeyEquivalent(ns_string!("\r"));
+        button
+    }
+
+    /// Text without a border, with the color of a link.
+    pub fn link(
+        title: &str,
+        target: &AnyObject,
+        action: Sel,
+        mtm: MainThreadMarker,
+    ) -> Retained<Self> {
+        let button = Self::new(title, target, action, mtm);
+        button.setBordered(false);
+        button.setContentTintColor(Some(&NSColor::linkColor()));
+        button
+    }
+
+    /// Only a symbol, which `label` names for who does not see it.
+    pub fn symbol(
+        symbol: &str,
+        label: &str,
+        target: &AnyObject,
+        action: Sel,
+        mtm: MainThreadMarker,
+    ) -> Retained<Self> {
+        let button = Self::empty(mtm);
+        let label = NSString::from_str(label);
+        let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
+            &NSString::from_str(symbol),
+            Some(&label),
+        );
+        button.setImage(image.as_deref());
+        button.setTitle(&NSString::new());
+        button.setImagePosition(NSCellImagePosition::ImageOnly);
+        button.setBezelStyle(NSBezelStyle::Toolbar);
+        button.setShowsBorderOnlyWhileMouseInside(true);
+        button.setToolTip(Some(&label));
+        button.setAccessibilityLabel(Some(&label));
+        button.aim(target, action);
+        button
+    }
+
+    pub fn checkbox(
+        title: &str,
+        target: &AnyObject,
+        action: Sel,
+        mtm: MainThreadMarker,
+    ) -> Retained<Self> {
+        let button = Self::empty(mtm);
+        button.setButtonType(NSButtonType::Switch);
+        button.setTitle(&NSString::from_str(title));
+        button.aim(target, action);
+        button
+    }
+
+    fn aim(&self, target: &AnyObject, action: Sel) {
+        // SAFETY: who makes the button says that `target` implements `action`.
+        unsafe {
+            self.setTarget(Some(target));
+            self.setAction(Some(action));
+        }
+    }
+}
+
+impl HandSwitch {
+    /// `label` says what it turns on.
+    pub fn new(
+        label: &str,
+        on: bool,
+        target: &AnyObject,
+        action: Sel,
+        mtm: MainThreadMarker,
+    ) -> Retained<Self> {
+        let switch = Self::empty(mtm);
+        switch.setControlSize(NSControlSize::Small);
+        switch.setState(if on {
+            NSControlStateValueOn
+        } else {
+            NSControlStateValueOff
+        });
+        switch.setAccessibilityLabel(Some(&NSString::from_str(label)));
+        // SAFETY: as in `HandButton`.
+        unsafe {
+            switch.setTarget(Some(target));
+            switch.setAction(Some(action));
+        }
+        switch
+    }
+}
+
+impl HandPopUp {
+    pub fn new<'a>(
+        titles: impl IntoIterator<Item = &'a str>,
+        target: &AnyObject,
+        action: Sel,
+        mtm: MainThreadMarker,
+    ) -> Retained<Self> {
+        let choice = Self::empty(mtm);
+        for title in titles {
+            choice.addItemWithTitle(&NSString::from_str(title));
+        }
+        // SAFETY: as in `HandButton`.
+        unsafe {
+            choice.setTarget(Some(target));
+            choice.setAction(Some(action));
+        }
+        choice
+    }
+}

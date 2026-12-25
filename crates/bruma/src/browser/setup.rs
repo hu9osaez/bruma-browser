@@ -125,7 +125,7 @@ pub(super) fn user_folder(kind: NSSearchPathDirectory) -> Option<PathBuf> {
 }
 
 /// Sites serve their Safari version to a browser that looks like the Safari of this system.
-pub(super) fn safari_version() -> String {
+pub fn safari_version() -> String {
     NSBundle::bundleWithPath(ns_string!("/Applications/Safari.app"))
         .and_then(|safari| {
             safari.objectForInfoDictionaryKey(ns_string!("CFBundleShortVersionString"))

@@ -148,7 +148,7 @@ test('The history', { concurrency: 4 }, async t => {
       s = await app.send('key down'); assert.deepEqual([s.address, s.row], [on('/song'), 0]); s = await app.send('key down'); assert.deepEqual([s.address, s.row], ['cancion', null]); await app.send('key up'); await app.send('key return'); await app.loaded(on('/song'));
       // Nothing is put after a whole name, a text with spaces or one that nobody visited.
       for (const text of ['site.test', 'sit a', 'nothing like this']) { s = await type(text); assert.deepEqual([s.address, s.selected], [text, '']); await app.send('key escape'); if (s.suggestions.length) await app.send('key escape'); }
-      await type('nothing like this'); await app.send('key return'); await until('search', async () => (await app.state()).address === 'https://duckduckgo.com/?q=nothing%20like%20this');
+      await type('nothing like this'); await app.send('key return'); await until('search', async () => (await app.state()).address === 'https://www.google.com/search?q=nothing%20like%20this');
       await app.send('do clear-history all'); s = await type('sit'); assert.deepEqual([s.address, s.suggestions], ['sit', []]);
     }, { proxy: web.port }),
     check('the window goes down as far as the history does, and its keys open and delete', async (start, profile) => {
