@@ -346,29 +346,32 @@ Si una versión pasa un límite, no se publica. Los límites parten de lo medido
 
 | Medida | Medido en la versión final | Límite de la alfa | Referencia |
 |---|---|---|---|
-| 1 pestaña | 149 MB (143-163) | 150 MB | Chrome: 421 MB |
-| 10 pestañas vivas | 360 MB (355-371) | 400 MB | Chrome: 769 MB |
-| 15 pestañas, 14 dormidas | 107 MB (107-121) | 200 MB | Bruma antes, con las 10 últimas despiertas: 340 MB |
-| 30 pestañas, 29 dormidas | 129 MB (129-145) | 200 MB | Chrome, todas vivas: 1698 MB |
-| Bloqueo de anuncios | 3,5 MB (1,7-3,8) | 10 MB | Motor de Brave: 40 MB |
+| 1 pestaña | 142 MB (142-145) | 150 MB | Chrome: 421 MB |
+| 10 pestañas vivas | 354 MB (353-355) | 400 MB | Chrome: 769 MB |
+| 15 pestañas, 14 dormidas | 108 MB (101-117) | 200 MB | Bruma antes, con las 10 últimas despiertas: 340 MB |
+| 30 pestañas, 29 dormidas | 122 MB (122-141) | 200 MB | Chrome, todas vivas: 1698 MB |
+| Bloqueo de anuncios | 1,8 MB (1,2-2,7) | 10 MB | Motor de Brave: 40 MB |
 | CPU en reposo, 10 pestañas | 0,02% (0,00-0,02) | 1% | Chrome: 0,15% |
-| Inicio a primera petición | 272 ms (262-283) | 400 ms | |
-| Despertar una pestaña local | 130 ms (91-196) | 300 ms | |
+| Inicio a primera petición | 231 ms (221-241) | 400 ms | |
+| Despertar una pestaña local | 129 ms (101-209) | 300 ms | |
 | WPT | Igual a Safari | Ningún archivo menos que Safari | |
 
 Comando: `node bench/gate.mjs`, 25-12-2026, macOS 26.6.2, Apple M5. Medianas y rango de 5 repeticiones, salvo inicio (10), 15 y 30 pestañas (3) y despertar (15).
 
-**Una pestaña quedó a 1 MB de su límite, y no por la versión.** Horas antes el mismo control dio 104 MB. Medí por turnos la versión anterior a esa noche y la final, con el equipo en el mismo estado [M]:
+**Una pestaña queda a 8 MB de su límite, y lo agregado la noche del 25-12-2026 suma unos 4.** Marcadores, pestañas privadas, lectura, GPUI, iconos y el resto, contra la versión que solo tenía el sueño de pestañas (`a9b2bef`), por turnos [M]:
 
-| Medida | Antes de la noche | Final | Repeticiones de cada una |
+| Medida | Sin lo agregado | Final | Repeticiones de cada una |
 |---|---|---|---|
-| 1 pestaña | 144,7 MB (144,3-147,1) | 143,4 MB (143,1-156,4) | 4 |
+| 1 pestaña, todos los procesos | 138,2 MB (137,9-153,8) | 142,1 MB (141,9-158,3) | 7 |
+| 1 pestaña, solo el proceso de Bruma | 27,6 MB (27,5-27,8) | 31,0 MB (30,7-31,1) | 7 |
 | 10 pestañas vivas | 357,9 MB (350,4-359,2) | 358,5 MB (342,4-361,4) | 3 |
 | Inicio a primera petición | 235 ms (180-269) | 220 ms (170-231) | 18 |
 
-Lo que crece es el proceso de la página, que es de WebKit. En otro momento el control puede pasar de 150 MB sin que Bruma haya cambiado. Inicio: .
+Comandos: `TABS=1 node bench/pairs.mjs <binario> <binario>` para una pestaña, lo mismo sin `TABS` para 10, y `BRUMA=<binario> node research/memory/start.mjs` para el inicio.
 
-**Lo nuevo suma poco o nada, y la baja no es mérito de Bruma.** El 24-12-2026, 10 pestañas usaban 386 MB. Esa misma versión, medida el 25 por turnos con la actual, usa 323 MB (320-327), y la actual 328 MB (318-340), en 4 pares. La diferencia por par va de -7 a +13 MB [M]. Cambió el estado del equipo, y no encontré qué parte. El margen puede volver a ser el de antes. Comando: `node bench/pairs.mjs <binario> <binario>`.
+**Los valores altos de una pestaña son dibujos que WebKit suelta tarde.** En 2 de 7 corridas de cada versión, su proceso GPU usaba 26 a 29 MB en vez de 12. Lo seguí en 12 corridas de la final: en 4 los retuvo, y los soltó solo entre los 22 y los 36 segundos de la carga [M]. El control medía antes, y con 3 corridas altas de 5 pasaba de 150 MB por azar. Desde el 25-12-2026 espera hasta 45 segundos a que los suelte.
+
+**Lo que vino después de la etapa 5, como los grupos y la vista vertical, suma poco o nada. La baja no es mérito de Bruma.** El 24-12-2026, 10 pestañas usaban 386 MB. Esa misma versión, medida el 25 por turnos con la que ya los tenía, usa 323 MB (320-327), y la otra 328 MB (318-340), en 4 pares. La diferencia por par va de -7 a +13 MB [M]. Cambió el estado del equipo, y no encontré qué parte. El margen puede volver a ser el de antes. Comando: `node bench/pairs.mjs <binario> <binario>`.
 
 **Corregí la medición en la etapa 5, sin tocar los límites.** Antes leía la memoria unos 5 segundos después de cargar. El proceso gráfico de WebKit guarda hasta 40 MB de dibujos durante 13 segundos más, y a veces los suelta antes. Por eso dos corridas fallaron con 158 MB en una pestaña y con 467 y 497 MB en 30. Ahora lee a los 14 segundos. La CPU en reposo también bajó, porque antes contaba el final de la carga.
 
