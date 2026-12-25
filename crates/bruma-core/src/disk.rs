@@ -5,15 +5,15 @@ use std::io::{self, Write};
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
-/// Puts `text` in the place of what `file` had. When it fails the file stays as it was.
-pub fn replace(file: &Path, text: &str) -> io::Result<()> {
+/// Puts `what` in the place of what `file` had. When it fails the file stays as it was.
+pub fn replace(file: &Path, what: impl AsRef<[u8]>) -> io::Result<()> {
     let new = file.with_extension("new");
     fs::create_dir_all(file.parent().unwrap_or(file))?;
     // Where somebody has been is nobody else's business.
     let mut options = OpenOptions::new();
     options.write(true).create(true).truncate(true).mode(0o600);
     let mut open = options.open(&new)?;
-    open.write_all(text.as_bytes())?;
+    open.write_all(what.as_ref())?;
     // Without it a power cut can leave the new name with nothing inside.
     open.sync_all()?;
     fs::rename(new, file)
