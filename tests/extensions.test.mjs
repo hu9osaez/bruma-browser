@@ -46,7 +46,7 @@ const html = (title, body = '') => `<!doctype html><html><title>${title}</title>
 let web, lists;
 before(async () => {
   zip('1.0'); zip('2.0');
-  web = await proxy((q, s) => /\.js$/.test(q.url) ? s.setHeader('content-type', 'text/javascript').end(`document.body.dataset[${JSON.stringify(q.headers.host.split('.')[0])}] = 1`) : s.setHeader('content-type', 'text/html').end(html(q.headers.host, ['ads', 'rules', 'cdn'].map(h => `<script src="http://${h}.test/x.js"></script>`).join(''))));
+  web = await proxy((q, s) => q.url.startsWith('/late') ? s.setHeader('cache-control', 'max-age=999').end('late') : /\.js$/.test(q.url) ? s.setHeader('content-type', 'text/javascript').end(`document.body.dataset[${JSON.stringify(q.headers.host.split('.')[0])}] = 1`) : s.setHeader('content-type', 'text/html').end(html(q.headers.host, ['ads', 'rules', 'cdn'].map(h => `<script src="http://${h}.test/x.js"></script>`).join(''))));
   lists = await listen((q, s) => s.end('[Adblock Plus 2.0]\n||ads.test^\n'));
 });
 after(() => { web.close(); lists.close(); });
@@ -200,9 +200,12 @@ test('Extensions', { concurrency: 3 }, async t => {
       await sleep(3000); await app.quit(); assert.deepEqual(left(), []);
     }, { keeps_data: true }),
     check('the data that a site wrote just before the person deletes it goes away too', async app => {
-      const left = [];
-      for (let i = 0; i < 4; i++) { await visit(app, 'a.test'); await app.js('localStorage.setItem("mark", "gone"); document.cookie = "a=1; max-age=999"; 0'); await app.send('do clear-data'); await sleep(2500); left.push(...(await app.send('site-data')).sites); }
-      assert.deepEqual(left, []);
+      const sites = async () => (await app.send('site-data')).sites.length;
+      // WebKit writes the copy of a file a second after it comes, or more. By the fourth second it is there, and the last pass is for it.
+      for (let i = 0; i < 4; i++) {
+        await visit(app, 'a.test'); await app.js(`localStorage.setItem("mark", "gone"); document.cookie = "a=1; max-age=999"; setTimeout(() => fetch('/late${i}'), 1200); 0`);
+        await app.send('do clear-data'); await sleep(4000); await until('nothing left', async () => !await sites()); await sleep(1000); assert.equal(await sites(), 0);
+      }
     }, { keeps_data: true }),
     check('hears only once that it was installed', async app => {
       // WebKit takes what loads in its first seconds for something that was there before.

@@ -10,7 +10,10 @@ use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly, Message};
 use objc2_foundation::{NSArray, NSSet, NSString, NSTimer};
-use objc2_web_kit::{WKWebsiteDataRecord, WKWebsiteDataStore};
+use objc2_web_kit::{
+    WKWebsiteDataRecord, WKWebsiteDataStore, WKWebsiteDataTypeDiskCache,
+    WKWebsiteDataTypeMemoryCache,
+};
 
 use crate::browser::Browser;
 use crate::browser::command::Command;
@@ -18,13 +21,25 @@ use crate::page::dialogs::Question;
 
 type Records = [Retained<WKWebsiteDataRecord>];
 
-/// What a page wrote just before is not in the records yet, and WebKit only deletes what is in them.
-const LATE: [f64; 2] = [0.3, 1.0];
+#[derive(Clone, Copy)]
+enum What {
+    Everything,
+    /// The ones of its files, which nobody misses.
+    Copies,
+}
+
+/// What a page wrote just before is not in the records yet, and WebKit only deletes what is in them. The copies of its files
+/// are the last to come, a second after the page or more. By then the person may be signing in again, so the rest stays.
+const LATE: [(f64, What); 3] = [
+    (0.3, What::Everything),
+    (1.0, What::Everything),
+    (3.0, What::Copies),
+];
 
 impl Browser {
     /// Who has something, in alphabetical order. WebKit puts together all the hosts of a domain.
     pub fn find_data_sites(&self, found: impl Fn(Vec<String>) + 'static) {
-        self.find_records(move |records| {
+        self.find_records(What::Everything, move |records| {
             let mut names: Vec<_> = records.iter().map(|record| name(record)).collect();
             names.sort();
             names.dedup();
@@ -32,13 +47,13 @@ impl Browser {
         });
     }
 
-    fn find_records(&self, found: impl Fn(&Records) + 'static) {
+    fn find_records(&self, what: What, found: impl Fn(&Records) + 'static) {
         let found = RcBlock::new(move |records: NonNull<NSArray<WKWebsiteDataRecord>>| {
             // SAFETY: WebKit passes a valid array.
             found(&unsafe { records.as_ref() }.to_vec());
         });
         unsafe {
-            let types = kinds(self.mtm());
+            let types = kinds(what, self.mtm());
             self.store()
                 .fetchDataRecordsOfTypes_completionHandler(&types, &found);
         }
@@ -78,13 +93,13 @@ impl Browser {
 
     /// `None` is every site.
     pub fn clear_data(&self, site: Option<String>) {
-        self.sweep_data(site, LATE.to_vec());
+        self.sweep_data(site, What::Everything, LATE.to_vec());
     }
 
     /// Deletes what WebKit says that there is now, and looks again after each time of `late`.
-    fn sweep_data(&self, site: Option<String>, late: Vec<f64>) {
+    fn sweep_data(&self, site: Option<String>, what: What, late: Vec<(f64, What)>) {
         let this = self.retain();
-        self.find_records(move |records| {
+        self.find_records(what, move |records| {
             let is_wanted = |record: &&Retained<WKWebsiteDataRecord>| {
                 site.as_ref().is_none_or(|site| name(record) == *site)
             };
@@ -92,18 +107,19 @@ impl Browser {
             let (browser, site, late) = (this.clone(), site.clone(), late.clone());
             let done = RcBlock::new(move || {
                 browser.site_data_changed();
-                let Some((wait, late)) = late.split_first() else {
+                let Some((&(wait, what), late)) = late.split_first() else {
                     return;
                 };
                 let (browser, site, late) = (browser.clone(), site.clone(), late.to_vec());
-                let again = RcBlock::new(move |_| browser.sweep_data(site.clone(), late.clone()));
+                let again =
+                    RcBlock::new(move |_| browser.sweep_data(site.clone(), what, late.clone()));
                 // SAFETY: the timer fires on this thread, where the browser lives.
                 unsafe {
-                    NSTimer::scheduledTimerWithTimeInterval_repeats_block(*wait, false, &again)
+                    NSTimer::scheduledTimerWithTimeInterval_repeats_block(wait, false, &again)
                 };
             });
             unsafe {
-                let types = kinds(this.mtm());
+                let types = kinds(what, this.mtm());
                 this.store()
                     .removeDataOfTypes_forDataRecords_completionHandler(
                         &types,
@@ -116,7 +132,12 @@ impl Browser {
 }
 
 /// Everything that a site keeps. How long each site was on screen is not among it: macOS keeps that for Screen Time, for all the copies of Bruma together, so it would show sites that kept nothing.
-fn kinds(mtm: MainThreadMarker) -> Retained<NSSet<NSString>> {
+fn kinds(what: What, mtm: MainThreadMarker) -> Retained<NSSet<NSString>> {
+    if let What::Copies = what {
+        // SAFETY: the names are the ones of WebKit.
+        let copies = unsafe { [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache] };
+        return NSSet::from_slice(&copies);
+    }
     let all = unsafe { WKWebsiteDataStore::allWebsiteDataTypes(mtm) };
     let kept = all
         .iter()
