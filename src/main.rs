@@ -97,7 +97,8 @@ use address::Address;
 use automation::Config;
 use browser::Browser;
 
-/// `bruma [--automation <json>] [address...]`, or `bruma --update-lists <folder> <url>...`
+const USAGE: &str = "bruma [--automation <json>] [address...], bruma --update-lists <folder> <url>... or bruma --version";
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -121,6 +122,15 @@ fn main() -> ExitCode {
                 return ExitCode::FAILURE;
             }
         },
+        ["--version"] => {
+            println!("Bruma {}", env!("CARGO_PKG_VERSION"));
+            return ExitCode::SUCCESS;
+        }
+        // As an address it would open Bruma with what the person has there.
+        [option, ..] if option.starts_with("--") => {
+            eprintln!("{USAGE}");
+            return ExitCode::FAILURE;
+        }
         addresses => (None, addresses),
     };
     let addresses = addresses

@@ -1,6 +1,6 @@
 // What a person can observe in the real app. Needs bench/setup.sh and bundle.sh. Run: node --test 'tests/*.test.mjs'
-import { test, before, after } from 'node:test'; import assert from 'node:assert/strict'; import { execFileSync } from 'node:child_process';
-import { launch, until, usage, sleep } from '../bench/app.mjs'; import { listen } from '../bench/server.mjs';
+import { test, before, after } from 'node:test'; import assert from 'node:assert/strict'; import { execFileSync, spawnSync } from 'node:child_process'; import fs from 'node:fs';
+import { EXE, launch, temporary, until, usage, sleep } from '../bench/app.mjs'; import { listen } from '../bench/server.mjs';
 
 const pages = {
   '/a': '<title>A</title><a id=blank target=_blank href=/b>new tab</a> <a id=plain href=/b>same tab</a> <button id=own onclick="window.open(\'/b\')">own tab</button>',
@@ -127,4 +127,11 @@ test('Bruma', { concurrency: 4 }, async t => {
     }),
     check('sites see Safari', '/a', async app => assert.match(await app.js('navigator.userAgent'), /Version\/\d+[\d.]* Safari\/[\d.]+$/)),
   ]);
+});
+
+test('an option that Bruma does not know opens nothing', () => {
+  const home = temporary('home'), run = option => spawnSync(EXE, [option], { env: { ...process.env, CFFIXED_USER_HOME: home }, timeout: 5000, encoding: 'utf8' });
+  const version = run('--version'), other = run('--verison');
+  assert.deepEqual([version.status, version.stdout.startsWith('Bruma ')], [0, true]); assert.deepEqual([other.status, other.stderr.startsWith('bruma [--automation')], [1, true]);
+  assert.deepEqual(fs.readdirSync(home), []);
 });
