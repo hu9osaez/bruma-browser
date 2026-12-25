@@ -312,12 +312,25 @@ Con una versión casi final repetí 4 videos: ninguno mostró anuncios y empezar
 | Borrar los datos de un sitio recién cargado dejaba algo | 270 de 300 | 0 de 300 |
 | Una dirección se perdía si la anterior fallaba en ese momento | 10 de 1000 | 0 de 1500 |
 
-**Quedan sin corregir, con los detalles menores:**
-- Si YouTube tarda en dar el video sin anuncios, su página se detiene hasta 10 s.
-- Una lista de filtros maliciosa podría poner lento YouTube. No puede ejecutar código.
-- Traer marcadores dos veces puede mezclar dos carpetas vecinas con el mismo nombre. Las carpetas con más de unos 60 niveles fallan, y faltan los iconos fijos de Arc.
-- Si el archivo principal de marcadores de Chrome está roto y el de la cuenta no, Bruma no avisa.
-- Al quitar una extensión se borran sus datos, pero quedan bytes sueltos dentro de un archivo de WebKit. Ninguna página puede leerlos.
+**Lo que quedó pendiente ya está corregido.** Cada falla se provocó primero en la versión anterior:
+
+| Falla | Antes | Después |
+|---|---|---|
+| YouTube se detenía si el video sin anuncios tardaba | 10,8 s | La página sigue y el video cambia cuando llega |
+| Una lista maliciosa ponía lento YouTube | Más de 40 s | 0,7 s, con las mismas 27 reglas de uBlock Origin |
+| Traer marcadores dos veces mezclaba carpetas con el mismo nombre | Se mezclaban | Quedan separadas |
+| Carpetas de marcadores muy profundas | Fallaban desde unos 60 niveles | Se leen hasta unos 500 |
+| Iconos fijos de Arc | No venían | Van a la barra de marcadores |
+| Un archivo de marcadores de Chrome roto junto a uno bueno | Sin aviso | Bruma dice que falta una parte |
+| Datos de una extensión quitada dentro de los archivos de WebKit | Quedaban, también al abrir otra vez | Nada, a los 0,3 s |
+| Panel de extensiones pedido justo al instalar una | No se abría en 30 de 30 | Se abre en 30 de 30 |
+| Primer mensaje de una extensión recién instalada a su proceso de fondo | Se perdía en 4 de 4 | Llega en 4 de 4 |
+
+**Quedan estos límites:**
+- Una regla futura de uBlock Origin con una forma muy distinta a las de hoy quedaría fuera.
+- Si Bruma se cierra en los 0,3 s después de quitar una extensión, sus datos pueden quedar en el disco.
+- Un mensaje que una extensión recién instalada manda desde una página en su primer momento todavía puede perderse. Es de WebKit.
+- El formato de los iconos fijos de Arc se leyó en el código de otros programas. No se probó con un archivo real de Arc.
 
 ## 3. Arquitectura propuesta
 
