@@ -128,7 +128,9 @@ impl Browser {
             panel.refresh();
         }
         self.refresh_switcher();
-        iv.reader_panel.show(self.has_article(), self.is_reading());
+        let mut end: Vec<_> = self.store_button().into_iter().collect();
+        end.extend(iv.reader_panel.show(self.has_article(), self.is_reading()));
+        iv.address.show_at_end(&end);
         self.save_soon();
         self.watch_unused();
     }

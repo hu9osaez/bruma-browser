@@ -47,7 +47,7 @@ use crate::browser::command::Command;
 use crate::browser::dock::Dock;
 use crate::downloads::Downloads;
 use crate::downloads::list::DownloadList;
-use crate::extensions::Extensions;
+use crate::extensions::{Extensions, bridge};
 use crate::history::visits::Visits;
 use crate::language;
 use crate::page::actions::new_clipboard;
@@ -229,6 +229,11 @@ define_class!(
             if let Some(id) = button.identifier().and_then(|id| Id::parse(&id.to_string())) {
                 self.run_from_window(Command::PressExtension(id));
             }
+        }
+
+        #[unsafe(method(installShownExtension:))]
+        fn press_store_button(&self, _button: &NSButton) {
+            self.run_from_window(Command::InstallShownExtension);
         }
 
         /// "Download Image" and "Download Linked File" of the menu of a page. The name is private: without it they do nothing.
@@ -594,6 +599,18 @@ define_class!(
             });
         }
     }
+
+    unsafe impl WKScriptMessageHandlerWithReply for Browser {
+        /// `store_bridge.js` brings what a page of the store asks.
+        #[unsafe(method(userContentController:didReceiveScriptMessage:replyHandler:))]
+        fn store_asked(&self, _controller: &WKUserContentController, message: &WKScriptMessage, reply: &DynBlock<dyn Fn(*mut AnyObject, *mut NSString)>) {
+            let reply = reply.copy();
+            self.answer_store_page(message, Box::new(move |answer| {
+                let answer = NSString::from_str(&bridge::write(answer));
+                reply.call((Retained::as_ptr(&answer).cast_mut().cast(), ptr::null_mut()));
+            }));
+        }
+    }
 );
 
 impl Browser {
@@ -602,7 +619,7 @@ impl Browser {
     pub fn open(
         app: &NSApplication,
         addresses: impl IntoIterator<Item = Address>,
-        config: Option<Config>,
+        mut config: Option<Config>,
     ) -> Retained<Self> {
         let mtm = app.mtm();
         let ephemeral = config.is_some();
@@ -649,11 +666,13 @@ impl Browser {
             Some(config) => config.extensions.clone(),
             None => Some(support_folder().join("extensions")),
         };
+        let own_store = config.as_mut().and_then(|config| config.store.take());
         let extensions = folder.map(|folder| {
             // Unlike the pages of an automated run, extensions keep their data. Such a run has a home of its own.
-            let store = unsafe { WKWebsiteDataStore::defaultDataStore(mtm) };
-            use_proxy(&store, proxy);
-            Extensions::new(folder, &web, &configuration, &store, ephemeral)
+            let data = unsafe { WKWebsiteDataStore::defaultDataStore(mtm) };
+            use_proxy(&data, proxy);
+            let store = own_store.unwrap_or_default();
+            Extensions::new(folder, &web, &configuration, &data, store, ephemeral)
         });
         let idle = config.as_ref().and_then(|config| config.idle);
         let downloads = match &config {

@@ -39,12 +39,15 @@ use serde_json::{Value, json};
 
 use bruma_core::language::Language;
 use bruma_core::lasting::Privacy;
+use bruma_extensions::store::Hash;
 
 use crate::browser::Browser;
 use crate::browser::command::{Act, Command, Key, Request};
 use crate::downloads::row::describe;
 use crate::downloads::{self, Download, Reason};
 use crate::extensions;
+use crate::extensions::store::Store;
+use crate::page::sleep;
 use crate::page::tab::Page;
 use crate::sites::blocker::{Source, Status};
 use crate::window::bar::BarButton;
@@ -61,6 +64,8 @@ pub struct Config {
     pub stays: Option<Duration>,
     /// Folder of the installed extensions. Without one there are none.
     pub extensions: Option<PathBuf>,
+    /// The store that extensions come from and who signs its packages, instead of the one of Chrome.
+    pub store: Option<Store>,
     /// Folder for what the run keeps for the next one. Without one it keeps nothing.
     pub profile: Option<PathBuf>,
     /// Whether the pages keep their data in the home folder, where extensions have theirs, as in a person's run.
@@ -115,6 +120,13 @@ impl Config {
                 Some(_) => return None,
                 None => None,
             },
+            store: match config.get("store") {
+                Some(store) => {
+                    let publisher = read_hash(store["publisher"].as_str()?)?;
+                    Some(Store::new(store["origin"].as_str()?, publisher)?)
+                }
+                None => None,
+            },
             profile: match config.get("profile") {
                 Some(folder) => Some(folder.as_str()?.into()),
                 None => None,
@@ -136,6 +148,13 @@ impl Config {
             },
         })
     }
+}
+
+/// In hexadecimal.
+fn read_hash(text: &str) -> Option<Hash> {
+    let bytes = (0..text.len()).step_by(2);
+    let bytes = bytes.map(|at| u8::from_str_radix(text.get(at..at + 2)?, 16).ok());
+    bytes.collect::<Option<Vec<_>>>()?.try_into().ok()
 }
 
 #[link(name = "Network", kind = "framework")]
@@ -336,9 +355,16 @@ fn answer_line(browser: &Browser, line: &str, reply: mpsc::Sender<Value>) {
             return;
         }
         Ok(Request::Popup(code)) => match browser.open_popup() {
-            Some(page) => return call(&page, &code, reply),
+            Some(page) => {
+                let world = unsafe { WKContentWorld::pageWorld(page.mtm()) };
+                return call(&page, &world, &code, reply);
+            }
             None => json!({ "error": "no pop-up is open" }),
         },
+        Ok(Request::OwnWorld(code)) => {
+            let world = sleep::world(browser.mtm());
+            return call(&browser.page(), &world, &code, reply);
+        }
         Ok(Request::Find(text)) => {
             browser.finder().write(&text);
             json!({ "ok": true })
@@ -856,14 +882,14 @@ fn download(one: &Download) -> Value {
     })
 }
 
-fn call(page: &Page, body: &str, reply: mpsc::Sender<Value>) {
+fn call(page: &Page, world: &WKContentWorld, body: &str, reply: mpsc::Sender<Value>) {
     let done = answer_with_result(reply);
     unsafe {
         page.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler(
             &NSString::from_str(body),
             None,
             None,
-            &WKContentWorld::pageWorld(page.mtm()),
+            world,
             Some(&done),
         );
     }

@@ -350,6 +350,7 @@ impl Browser {
 
     pub fn adopt(&self, page: &WKWebView) {
         self.listen_to_edits(page);
+        self.listen_to_store(page);
         site_icon::listen(page, self);
         if self.ivars().in_sight {
             // SAFETY: it takes a boolean and returns nothing. Only a test gets here.

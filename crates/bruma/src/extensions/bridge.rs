@@ -11,7 +11,7 @@ use crate::browser::Browser;
 /// The name of Bruma for `bridge.js`. An extension that wants another app does not find it.
 const APP: &str = "app.bruma";
 pub const NO_APP: &str = "Specified native messaging host not found.";
-const NO_CALL: &str = "Bruma does not know that call.";
+pub const NO_CALL: &str = "Bruma does not know that call.";
 
 pub type Options = Map<String, Value>;
 pub type Answer = Result<Value, String>;

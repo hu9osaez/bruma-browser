@@ -164,7 +164,14 @@ Bruma dice su nombre, y dice lo mismo a todos los sitios:
 
 ## Extensiones
 
-**La página `bruma://extensions` (⌥⌘E) instala, apaga y quita las extensiones de Chrome**, y muestra lo que puede hacer cada una y la memoria que usa. Se instalan desde un archivo `.zip` o `.crx`, o desde su carpeta. Antes de instalar, Bruma dice qué va a poder hacer la extensión. Una apagada no gasta memoria. Quitarla borra también sus datos. Para actualizarla, instala el archivo nuevo encima. La Chrome Web Store se puede ver, pero su botón para agregarlas solo funciona en Chrome.
+**La página `bruma://extensions` (⌥⌘E) instala, apaga y quita las extensiones de Chrome**, y muestra lo que puede hacer cada una y la memoria que usa. Se instalan desde la Chrome Web Store, desde un archivo `.zip` o `.crx`, o desde su carpeta. Antes de instalar, Bruma dice qué va a poder hacer la extensión. Una apagada no gasta memoria. Quitarla borra también sus datos.
+
+**El botón de la Chrome Web Store instala y quita la extensión que muestra su página.** Si Google cambia la página y ese botón deja de servir, la pieza de puzle al final de la dirección hace lo mismo.
+
+- **Bruma solo instala lo que la tienda firmó.** Comprueba la firma antes de abrir el paquete, y tampoco acepta una versión más antigua que la que tienes. Un archivo que eliges tú no pasa por esa comprobación.
+- **Google recibe la identidad de la extensión que instalas**, y nada tuyo aparte de la conexión: la pregunta y la descarga van sin cookies. La página de la tienda solo sabe si tienes la extensión que muestra, no cuáles son las demás. En una pestaña privada no sabe nada ni puede instalar.
+- **Todavía no se actualizan solas.** Para actualizar una, instala el archivo nuevo encima, o quítala y vuelve a instalarla desde la tienda, lo que borra sus datos.
+- La tienda sigue recomendando Chrome en sus avisos. Puedes cerrarlos.
 
 **La pieza de puzle de la barra tiene todas las que están activas.** Aparece cuando instalas la primera. Desde ahí las usas o fijas su botón en la barra. Una nueva empieza sin fijar. En una pestaña privada no funcionan, y el botón lo dice.
 

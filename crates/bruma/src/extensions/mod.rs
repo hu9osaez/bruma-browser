@@ -6,9 +6,10 @@ pub mod menu;
 pub mod notices;
 pub mod offscreen;
 pub mod page;
+pub mod store;
 
 use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::thread;
 
@@ -27,14 +28,16 @@ use bruma_core::pins;
 use bruma_core::tabs::Placement;
 use bruma_extensions::library::{Library, Record};
 use bruma_extensions::package::{self, Id, Package};
+use bruma_extensions::store as published;
 
 use crate::browser::Browser;
 use crate::extensions::menu::{ExtensionsMenu, Row};
 use crate::extensions::notices::Notices;
 use crate::extensions::offscreen::Hidden;
+use crate::extensions::store::Store;
 use crate::page::dialogs::Question;
 use crate::page::held::wait_until_seen;
-use crate::page::tab::EXTENSION_SCHEME;
+use crate::page::tab::{EXTENSION_SCHEME, Page};
 use crate::page::web_tab::{WebTab, WebWindow};
 use crate::ui::spoken::Spoken;
 use crate::usage::{self, Pid};
@@ -69,6 +72,7 @@ pub struct Extensions {
     known: RefCell<Known>,
     notices: Notices,
     hidden: Hidden,
+    store: Store,
     /// A person does not see the pop-up, so nothing but a command may close it.
     automated: bool,
 }
@@ -125,6 +129,87 @@ pub enum Ask {
     Sites(Vec<String>),
 }
 
+/// Where a package comes from.
+#[derive(Clone)]
+enum Source {
+    /// The person chose it, and nobody knows who made it.
+    File,
+    /// Somebody checked that it is the one that the store published.
+    Store {
+        /// Where the person asked for it.
+        page: Page,
+        /// Learns how it ended, once.
+        told: Rc<dyn Fn(Outcome)>,
+    },
+}
+
+/// How an installation ended.
+#[derive(Clone, Debug, PartialEq)]
+enum Outcome {
+    Installed,
+    Cancelled,
+    /// There was another one for the same extension, which goes on.
+    InProgress,
+    /// With what the person can read.
+    Refused(String),
+}
+
+impl Outcome {
+    /// The result that Chrome gives for it.
+    fn code(&self) -> &'static str {
+        match self {
+            Self::Installed => "",
+            Self::Cancelled => "user_cancelled",
+            Self::InProgress => "install_in_progress",
+            Self::Refused(_) => "install_error",
+        }
+    }
+
+    /// `None` when it is installed.
+    fn reason(&self) -> Option<String> {
+        match self {
+            Self::Installed => None,
+            Self::Cancelled => Some(t!("extensions.cancelled").into()),
+            Self::InProgress => Some(t!("extensions.in_progress").into()),
+            Self::Refused(reason) => Some(reason.clone()),
+        }
+    }
+}
+
+impl Source {
+    fn page(&self) -> Option<&Page> {
+        match self {
+            Self::File => None,
+            Self::Store { page, .. } => Some(page),
+        }
+    }
+
+    fn end(&self, browser: &Browser, outcome: Outcome) {
+        match (self, outcome) {
+            (Self::Store { told, .. }, outcome) => told(outcome),
+            (Self::File, Outcome::Refused(reason)) => browser.say_not_installed(&reason),
+            (Self::File, _) => (),
+        }
+    }
+}
+
+/// What the person reads before installing. `old` is the name of the one that gives its place.
+fn explain(is_from_store: bool, package: &Package, powers: &str, old: Option<&str>) -> String {
+    let mut parts = vec![t!("extensions.version", version = package.version)];
+    if is_from_store {
+        parts.push(t!("extensions.from_store"));
+        parts.extend(published::known_problem(&package.id).map(package::why));
+    }
+    parts.push(powers.into());
+    parts.extend(old.map(|old| match (is_from_store, old == package.name) {
+        (false, true) => t!("extensions.update_detail"),
+        (true, true) => t!("extensions.update_detail_store"),
+        (false, false) => t!("extensions.replace_detail", old = old),
+        (true, false) => t!("extensions.replace_detail_store", old = old),
+    }));
+    parts.join("\n\n")
+}
+
 /// What a person sees of an extension.
 pub struct Summary {
     pub id: Id,
@@ -152,14 +237,15 @@ impl Extensions {
         folder: PathBuf,
         window: &Retained<WebWindow>,
         configuration: &WKWebViewConfiguration,
-        store: &WKWebsiteDataStore,
+        data: &WKWebsiteDataStore,
+        store: Store,
         automated: bool,
     ) -> Self {
         let mtm = window.mtm();
         let controller = unsafe {
             let own_pages = WKWebViewConfiguration::new(mtm);
             own_pages.setApplicationNameForUserAgent(Some(&NSString::from_str(AGENT)));
-            own_pages.setWebsiteDataStore(store);
+            own_pages.setWebsiteDataStore(data);
             add_what_chrome_has(&own_pages.userContentController());
             let identifier = NSUUID::from_string(&NSString::from_str(CONTROLLER));
             let settings = WKWebExtensionControllerConfiguration::configurationWithIdentifier(
@@ -167,7 +253,7 @@ impl Extensions {
                 mtm,
             );
             settings.setWebViewConfiguration(Some(&own_pages));
-            settings.setDefaultWebsiteDataStore(Some(store));
+            settings.setDefaultWebsiteDataStore(Some(data));
             let controller = WKWebExtensionController::initWithConfiguration(
                 WKWebExtensionController::alloc(mtm),
                 &settings,
@@ -215,6 +301,7 @@ impl Extensions {
             known: RefCell::default(),
             notices: Notices::new(automated),
             hidden: Hidden::default(),
+            store,
             automated,
         }
     }
@@ -495,60 +582,80 @@ impl Browser {
         Some(State::On(context, self.new_button(&record.package)))
     }
 
-    /// The folder of the package is in the library already when the person decides.
     pub fn install_extension(&self, file: PathBuf) -> Result<(), &'static str> {
+        self.unpack_extension(Source::File, move |into, languages| {
+            Package::unpack(&file, into, languages)
+        })
+    }
+
+    /// Runs `unpack` out of the main thread, with the new folder of the package and the languages of the person, and then
+    /// asks. That folder is in the library already when the person decides.
+    fn unpack_extension(
+        &self,
+        source: Source,
+        unpack: impl FnOnce(&Path, &[String]) -> package::Result<Package> + Send + 'static,
+    ) -> Result<(), &'static str> {
         let extensions = self.extensions()?;
         let folder = extensions.library.new_folder();
         let into = extensions.library.path(&folder);
         let languages = languages();
-        let back = MainThreadBound::new(self.retain(), self.mtm());
+        let back = MainThreadBound::new((self.retain(), source), self.mtm());
         thread::spawn(move || {
-            let package = Package::unpack(&file, &into, &languages);
+            let package = unpack(&into, &languages);
             DispatchQueue::main().exec_async(move || {
                 let mtm = MainThreadMarker::new().expect("the main queue");
-                back.get(mtm).package_was_unpacked(folder, package);
+                let (this, source) = back.into_inner(mtm);
+                this.package_was_unpacked(folder, package, source);
             });
         });
         Ok(())
     }
 
-    fn package_was_unpacked(&self, folder: String, package: package::Result<Package>) {
+    fn package_was_unpacked(
+        &self,
+        folder: String,
+        package: package::Result<Package>,
+        source: Source,
+    ) {
         let Ok(extensions) = self.extensions() else {
             return;
         };
+        let refuse = |reason: &str| {
+            extensions.library.discard(&folder);
+            source.end(self, Outcome::Refused(reason.into()));
+        };
         let package = match package {
             Ok(package) => package,
-            Err(reason) => {
-                extensions.library.discard(&folder);
-                return self.say_not_installed(&package::why(reason));
-            }
+            Err(reason) => return refuse(&package::why(reason)),
         };
-        // It gets what the old one has, and nobody checks that both come from the same people.
+        // It gets what the old one has. Of a file nobody knows whether both come from the same people.
         let old = extensions.find(&package.id).map(|old| old.record.package);
+        let is_from_store = matches!(source, Source::Store { .. });
+        if let Some(old) = old.as_ref().filter(|_| is_from_store)
+            && published::is_older(&package.version, &old.version)
+        {
+            return refuse(&t!("extensions.older", version = old.version));
+        }
         let (mut permissions, mut sites) = (package.permissions.clone(), package.sites.clone());
         if let Some(old) = &old {
             add_missing(&mut permissions, &old.permissions);
             add_missing(&mut sites, &old.sites);
         }
         let powers = package::explain(&permissions, &sites);
-        let version = t!("extensions.version", version = package.version);
-        let detail = format!("{version}\n\n{powers}");
         let old = old.map(|old| old.name);
-        let (accept, title, detail) = match old {
+        let detail = explain(is_from_store, &package, &powers, old.as_deref());
+        let (accept, title) = match old {
             None => (
                 t!("extensions.install"),
                 t!("extensions.ask_install", name = package.name),
-                detail,
             ),
             Some(old) if old == package.name => (
                 t!("extensions.update"),
                 t!("extensions.ask_update", name = old),
-                format!("{detail}\n\n{}", t!("extensions.update_detail")),
             ),
             Some(old) => (
                 t!("extensions.replace"),
                 t!("extensions.ask_replace", old = old, new = package.name),
-                format!("{detail}\n\n{}", t!("extensions.replace_detail", old = old)),
             ),
         };
         let question = Question {
@@ -558,23 +665,41 @@ impl Browser {
             can_refuse: true,
             field: None,
         };
-        let this = self.retain();
-        self.show_sheet(question, move |answer| {
+        let (this, page) = (self.retain(), source.page().cloned());
+        self.ask_about_extension(page.as_deref(), question, move |answer| {
             let Ok(extensions) = this.extensions() else {
                 return;
             };
             if answer.is_none() {
-                return extensions.library.discard(&folder);
+                extensions.library.discard(&folder);
+                return source.end(&this, Outcome::Cancelled);
             }
             let (this, package, folder) = (this.clone(), package.clone(), folder.clone());
+            let source = source.clone();
             extensions.read(&folder.clone(), move |extension| {
                 let done = extension.and_then(|e| this.put_extension(&package, &folder, &e));
                 if done.is_none() {
                     this.discard_package(&folder);
-                    this.say_not_installed(&t!("extensions.cannot_load"));
+                    let reason = t!("extensions.cannot_load").into();
+                    return source.end(&this, Outcome::Refused(reason));
                 }
+                source.end(&this, Outcome::Installed);
+                this.tell_store_pages(&package.id);
             });
         });
+    }
+
+    /// What `page` wants waits for the person to be in it, and goes away with it.
+    fn ask_about_extension(
+        &self,
+        page: Option<&WKWebView>,
+        question: Question,
+        answer: impl Fn(Option<Retained<NSString>>) + 'static,
+    ) {
+        match page {
+            Some(page) => self.ask(page, question, answer),
+            None => drop(self.show_sheet(question, answer)),
+        }
     }
 
     fn discard_package(&self, folder: &str) {
@@ -724,7 +849,13 @@ impl Browser {
         Ok(())
     }
 
-    pub fn ask_to_remove_extension(&self, id: &Id) -> Result<(), &'static str> {
+    /// `answer` learns whether it is gone. `page` is the one that asks for it, if any.
+    pub fn ask_to_remove_extension(
+        &self,
+        id: &Id,
+        page: Option<&WKWebView>,
+        answer: impl Fn(bool) + 'static,
+    ) -> Result<(), &'static str> {
         let one = self.extensions()?.find(id).ok_or(NOT_INSTALLED)?;
         let question = Question {
             title: t!("extensions.ask_remove", name = one.record.package.name).into(),
@@ -734,9 +865,14 @@ impl Browser {
             field: None,
         };
         let (this, id) = (self.retain(), id.clone());
-        self.show_sheet(question, move |answer| {
-            if answer.is_some() {
+        self.ask_about_extension(page, question, move |yes| {
+            let yes = yes.is_some();
+            if yes {
                 this.remove_extension(&id);
+            }
+            answer(yes);
+            if yes {
+                this.tell_store_pages(&id);
             }
         });
         Ok(())
@@ -1330,4 +1466,30 @@ fn background_of(context: &WKWebExtensionContext) -> Option<Pid> {
     // SAFETY: it takes nothing and returns a page.
     let page: Option<Retained<AnyObject>> = unsafe { msg_send![context, _backgroundWebView] };
     usage::process_of(&*page?.downcast::<WKWebView>().ok()?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// No test can sign a package as the one that this is about.
+    #[test]
+    fn says_what_does_not_work_before_what_it_can_do() {
+        let tampermonkey = Package {
+            id: Id::parse("dhdgffkkebhmkfjojejmpbldmpobfkfo").unwrap(),
+            name: "Tampermonkey".into(),
+            version: "5.4.1".into(),
+            permissions: Vec::new(),
+            sites: Vec::new(),
+            icon: None,
+            offered: Vec::new(),
+        };
+        let problem = "Cuando la probamos en Bruma, no llegó a iniciar.";
+        let from_store = explain(true, &tampermonkey, "Puede volar.", None);
+        let place = |text: &str| from_store.find(text).unwrap_or_else(|| panic!("no {text}"));
+        assert!(place("Bruma comprobó su firma") < place(problem));
+        assert!(place(problem) < place("Puede volar."));
+        let from_file = explain(false, &tampermonkey, "Puede volar.", None);
+        assert_eq!(from_file, "Versión 5.4.1\n\nPuede volar.");
+    }
 }

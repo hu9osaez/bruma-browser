@@ -13,6 +13,7 @@ use bruma_core::address::{with_end_of_host, without_password};
 use crate::browser::command::Command;
 use crate::browser::menu;
 use crate::private::notice::symbol;
+use crate::window::bar::BarButton;
 
 const HEIGHT: f64 = 32.0;
 const TEXT_HEIGHT: f64 = 18.0;
@@ -213,17 +214,18 @@ impl AddressField {
     }
 
     /// Puts `views` after the text, in the place of the ones that were there.
-    pub fn show_at_end(&self, views: &[&NSView]) {
+    pub fn show_at_end(&self, views: &[Retained<BarButton>]) {
         let end = &self.ivars().end;
         if end
             .borrow()
             .iter()
             .map(|view| &**view)
-            .eq(views.iter().copied())
+            .eq(views.iter().map(|view| -> &NSView { view }))
         {
             return;
         }
-        let old = end.replace(views.iter().map(|view| view.retain()).collect());
+        let views = views.iter().map(|view| -> &NSView { view });
+        let old = end.replace(views.map(Message::retain).collect());
         old.iter().for_each(|view| view.removeFromSuperview());
         self.arrange();
     }

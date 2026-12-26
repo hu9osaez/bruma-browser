@@ -112,15 +112,15 @@ impl ReaderPanel {
             .run_from_window(Command::ChangeReader(change));
     }
 
-    /// The first one opens and closes the mode, and the second one is only there while somebody reads.
-    pub fn show(&self, has_article: bool, reading: bool) {
+    /// Returns the buttons for the end of the address: the one with the look, only while somebody reads, and the one that
+    /// opens and closes the mode.
+    pub fn show(&self, has_article: bool, reading: bool) -> Vec<Retained<BarButton>> {
         let has_article = has_article || reading;
         if !reading {
             self.close();
         }
-        let address = self.browser().address_field();
         if self.ivars().buttons.get().is_none() && !has_article {
-            return;
+            return Vec::new();
         }
         let buttons = self.ivars().buttons.get_or_make(|| {
             let button = |action| BarButton::new(Some(self), action, self.mtm());
@@ -139,13 +139,12 @@ impl ReaderPanel {
         buttons
             .read
             .setContentTintColor(reading.then(NSColor::controlAccentColor).as_deref());
-        let end: &[&NSView] = match (has_article, reading) {
-            (_, true) => &[&buttons.look, &buttons.read],
-            (true, false) => &[&buttons.read],
-            _ => &[],
-        };
-        address.show_at_end(end);
         self.refresh();
+        match (has_article, reading) {
+            (_, true) => vec![buttons.look, buttons.read],
+            (true, false) => vec![buttons.read],
+            _ => Vec::new(),
+        }
     }
 
     pub fn toggle(&self) -> Result<(), &'static str> {

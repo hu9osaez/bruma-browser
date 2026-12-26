@@ -33,6 +33,9 @@ extensions:
   update_detail:
     es: "Recibe los datos y los permisos de la que ya tienes. Bruma no puede comprobar quién hizo el archivo."
     en: "It gets the data and permissions of the one that you already have. Bruma cannot check who made the file."
+  update_detail_store:
+    es: "Recibe los datos y los permisos de la que ya tienes."
+    en: "It gets the data and permissions of the one that you already have."
   replace:
     es: "Reemplazar"
     en: "Replace"
@@ -42,6 +45,30 @@ extensions:
   replace_detail:
     es: "Este archivo dice ser «%{old}» con otro nombre. Si aceptas, recibe sus datos y sus permisos, y «%{old}» desaparece."
     en: "This file claims to be “%{old}” with another name. If you accept, it gets its data and permissions, and “%{old}” goes away."
+  replace_detail_store:
+    es: "Ocupa el lugar de «%{old}». Si aceptas, recibe sus datos y sus permisos, y «%{old}» desaparece."
+    en: "It takes the place of “%{old}”. If you accept, it gets its data and permissions, and “%{old}” goes away."
+  from_store:
+    es: "Viene de la Chrome Web Store, y Bruma comprobó su firma."
+    en: "It comes from the Chrome Web Store, and Bruma checked its signature."
+  install_shown:
+    es: "Instalar esta extensión en Bruma"
+    en: "Install this extension in Bruma"
+  no_store:
+    es: "La Chrome Web Store no respondió. Revisa la conexión e inténtalo de nuevo."
+    en: "The Chrome Web Store did not answer. Check the connection and try again."
+  older:
+    es: "La Chrome Web Store ofrece una versión más antigua que la %{version}, que ya tienes."
+    en: "The Chrome Web Store offers an older version than %{version}, which you already have."
+  in_progress:
+    es: "Bruma ya está instalando esta extensión."
+    en: "Bruma is already installing this extension."
+  cancelled:
+    es: "Cancelaste la instalación."
+    en: "You cancelled the installation."
+  not_removed:
+    es: "La extensión sigue instalada."
+    en: "The extension is still installed."
   ask_remove:
     es: "¿Quitar «%{name}»?"
     en: "Remove “%{name}”?"
@@ -61,8 +88,8 @@ extensions:
     es: "Las extensiones agregan funciones a Bruma, como guardar contraseñas u oscurecer las páginas. Son las mismas de Chrome, aunque no todas funcionan aquí."
     en: "Extensions add features to Bruma, such as saving passwords or darkening pages. They are the same ones as in Chrome, although not all of them work here."
   how:
-    es: "Bruma las instala desde un archivo .zip o .crx, o desde su carpeta. Muchos autores publican ese archivo en el sitio de su proyecto. En la Chrome Web Store puedes ver las que hay, pero su botón para agregarlas solo funciona en Chrome."
-    en: "Bruma installs them from a .zip or .crx file, or from their folder. Many authors publish that file on the site of their project. You can see what there is in the Chrome Web Store, but its button to add them only works in Chrome."
+    es: "Bruma las instala desde la Chrome Web Store, con el botón de cada extensión. También desde un archivo .zip o .crx, o desde su carpeta. Muchos autores publican ese archivo en el sitio de su proyecto."
+    en: "Bruma installs them from the Chrome Web Store, with the button of each extension. It also installs them from a .zip or .crx file, or from their folder. Many authors publish that file on the site of their project."
   turn_on:
     es: "Activar %{name}"
     en: "Turn on %{name}"

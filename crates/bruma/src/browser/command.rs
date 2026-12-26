@@ -106,6 +106,8 @@ pub enum Command {
     ChooseExtension,
     /// Asks before it installs or updates anything.
     InstallExtension(PathBuf),
+    /// The one that the page of the store in front is about.
+    InstallShownExtension,
     ManageExtensions,
     /// Opens the panel with all of them, or closes it.
     ShowExtensions,
@@ -190,6 +192,8 @@ pub enum Request {
     Reader(String),
     /// The body of an async function for the open pop-up of an extension.
     Popup(String),
+    /// The same in the page in front, in the world of the scripts of Bruma, which no page can enter.
+    OwnWorld(String),
     ClosePopup,
     /// What a person does with a notification of an extension, which goes by its key.
     Notice {
@@ -318,6 +322,7 @@ impl Request {
             "js" => Ok(Self::Js(rest.into())),
             "reader" => Ok(Self::Reader(rest.into())),
             "popup" => Ok(Self::Popup(rest.into())),
+            "own-world" => Ok(Self::OwnWorld(rest.into())),
             "close-popup" => Ok(Self::ClosePopup),
             "notice" => parse_notice(rest).ok_or("notice <click|close|button number> <key>".into()),
             "find" => Ok(Self::Find(rest.into())),
@@ -568,6 +573,7 @@ fn parse_command(text: &str) -> Result<Command, String> {
             }
         }),
         "install-extension" if !argument.is_empty() => Command::InstallExtension(argument.into()),
+        "install-shown-extension" => Command::InstallShownExtension,
         "manage-extensions" => Command::ManageExtensions,
         "show-extensions" => Command::ShowExtensions,
         "pin-extension" => Command::PinExtension(extension()?),
@@ -638,6 +644,7 @@ mod tests {
                 Request::Do(Command::Go(address.unwrap())),
             ),
             ("popup return 1", Request::Popup("return 1".into())),
+            ("own-world return 1", Request::OwnWorld("return 1".into())),
             ("close-popup", Request::ClosePopup),
             (
                 "notice 1 a/b c",
@@ -650,6 +657,10 @@ mod tests {
             (
                 "do install-extension /a b.zip",
                 Request::Do(Command::InstallExtension("/a b.zip".into())),
+            ),
+            (
+                "do install-shown-extension",
+                Request::Do(Command::InstallShownExtension),
             ),
             (
                 "do manage-extensions",
