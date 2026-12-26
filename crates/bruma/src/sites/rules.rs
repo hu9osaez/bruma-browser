@@ -7,28 +7,26 @@ use objc2::Message;
 use objc2_web_kit::WKWebView;
 
 use bruma_core::lasting::Privacy;
-use bruma_core::sites::quirks;
 use bruma_core::sites::zooms::Zooms;
 use bruma_core::sites::{Rule, Sites};
 
 use crate::browser::Browser;
 use crate::page::dialogs::Question;
 use crate::page::tab::{Page, State, Tab, extension_of};
-use crate::sites::blocker::{self, Status};
+use crate::sites::blocker;
 
 /// What the switch of `rule` says next to it.
 pub fn title(rule: Rule) -> Cow<'static, str> {
     match rule {
         Rule::ShowsAds => t!("sites.block_ads"),
         Rule::StaysAwake => t!("sites.keep_awake"),
-        Rule::SeesChrome | Rule::SeesBruma => t!("sites.as_chrome"),
         Rule::OpensWindows => t!("sites.allow_windows"),
     }
 }
 
 /// Whether that switch is on for `site`.
 pub fn is_on(sites: &Sites, site: &str, rule: Rule) -> bool {
-    quirks::applies(sites, site, rule) != (rule == Rule::ShowsAds)
+    sites.has(site, rule) != (rule == Rule::ShowsAds)
 }
 
 impl Browser {
@@ -52,7 +50,7 @@ impl Browser {
 
     /// For the tabs like the one where the person decides it.
     pub fn toggle_rule(&self, privacy: Privacy, site: &str, rule: Rule) {
-        self.change_sites(privacy, site, &|sites| quirks::toggle(sites, site, rule));
+        self.change_sites(privacy, site, &|sites| sites.toggle(site, rule));
     }
 
     pub fn forget_site(&self, site: &str) {
@@ -99,14 +97,14 @@ impl Browser {
         let pages = tabs.filter_map(|(index, tab)| Some((index, awake(tab.state)?)));
         let pages: Vec<_> = pages
             .map(|(index, awake)| {
-                let now = self.treatment(&awake.page);
+                let now = self.blocking(&awake.page);
                 (index, awake, now)
             })
             .collect();
         self.decide(privacy, site, change);
         for (index, awake, before) in pages {
             let page = &awake.page;
-            if self.treatment(page) == before {
+            if self.blocking(page) == before {
                 continue;
             }
             self.treat(page);
@@ -143,10 +141,5 @@ impl Browser {
             });
         };
         self.find_unsent(&asked, Rc::new(answer));
-    }
-
-    /// What a page has to load again for.
-    fn treatment(&self, page: &WKWebView) -> (Status, bool) {
-        (self.blocking(page), self.site_has(page, Rule::SeesChrome))
     }
 }

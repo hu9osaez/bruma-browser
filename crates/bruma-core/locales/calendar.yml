@@ -62,6 +62,3 @@ calendar:
   day:
     es: "%{weekday}, %{day} de %{month}"
     en: "%{weekday}, %{month} %{day}"
-  date:
-    es: "%{day} de %{month} de %{year}"
-    en: "%{month} %{day}, %{year}"

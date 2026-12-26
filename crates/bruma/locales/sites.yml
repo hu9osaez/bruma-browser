@@ -21,9 +21,6 @@ sites:
   keep_awake:
     es: "Mantener despierto"
     en: "Keep awake"
-  as_chrome:
-    es: "Presentarse como Chrome"
-    en: "Identify as Chrome"
   allow_windows:
     es: "Permitir ventanas"
     en: "Allow pop-ups"
@@ -63,9 +60,6 @@ sites:
   allow_windows_detail:
     es: "Las que abre sin que hagas nada."
     en: "The ones that it opens without you doing anything."
-  as_chrome_detail:
-    es: "Para sitios que rechazan a Bruma."
-    en: "For sites that refuse Bruma."
   all:
     es: "Todos los sitios…"
     en: "All sites…"

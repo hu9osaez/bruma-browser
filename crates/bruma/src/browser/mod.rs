@@ -12,7 +12,7 @@ mod setup;
 mod shown;
 mod tabs;
 
-pub use setup::{new_configuration, profile, safari_version, use_proxy};
+pub use setup::{new_configuration, profile, use_proxy, user_agent};
 
 use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
@@ -35,7 +35,6 @@ use bruma_core::language::Language;
 use bruma_core::lasting::{Lasting, Privacy};
 use bruma_core::settings;
 use bruma_core::settings::Settings;
-use bruma_core::sites::quirks;
 use bruma_core::sites::{Rule, Sites};
 use bruma_core::tabs::{Placement, Tabs};
 use bruma_extensions::package::Id;
@@ -392,7 +391,6 @@ define_class!(
         #[unsafe(method(webView:didStartProvisionalNavigation:))]
         fn navigation_started(&self, page: &WKWebView, navigation: Option<&WKNavigation>) {
             self.awake(page, |awake| {
-                awake.started = true;
                 match &mut awake.going {
                     Some(going) if going.is(navigation) => going.has_begun = true,
                     Some(going) if going.has_begun => awake.going = None,
@@ -417,7 +415,6 @@ define_class!(
                 let can_return = !awake.sending_form && !written_by_another;
                 awake.downloads.leave();
                 awake.gesture.leave();
-                awake.restarts = 0;
                 awake.failure = None;
                 if !is_error {
                     awake.refused = None;
@@ -865,7 +862,7 @@ impl Browser {
     pub fn site_has(&self, page: &WKWebView, rule: Rule) -> bool {
         let site = blocker::site(self.url_of(page).as_deref());
         site.is_some_and(|site| {
-            let applies = |sites: &Sites| quirks::applies(sites, &site, rule);
+            let applies = |sites: &Sites| sites.has(&site, rule);
             self.with_sites(self.privacy_of(page), applies)
         })
     }

@@ -121,7 +121,7 @@ test('Tabs that come back', { concurrency: 4 }, async t => {
     check('files that cannot be read are still there after a run', async (start, profile) => {
       let app = await start(at('/a')); await app.loaded(at('/a')); await app.send('do toggle-rule stays-awake'); await app.quit();
       const both = ['session.json', 'settings.json'].map(name => path.join(profile, name)), before = both.map(file => fs.readFileSync(file, 'utf8')); both.forEach(file => fs.chmodSync(file, 0));
-      app = await start(at('/b')); await app.loaded(at('/b')); await app.send('do toggle-rule sees-chrome'); await app.quit(); both.forEach(file => fs.chmodSync(file, 0o600));
+      app = await start(at('/b')); await app.loaded(at('/b')); await app.send('do toggle-rule stays-awake'); await app.quit(); both.forEach(file => fs.chmodSync(file, 0o600));
       assert.deepEqual(both.map(file => fs.readFileSync(file, 'utf8')), before); app = await start(); await shows(app, '[A]');
     }),
     check('closed tabs come back with their history, the last one first', async start => {

@@ -53,7 +53,6 @@ impl Browser {
     /// `page` can be the view of an article too.
     pub fn treat_as(&self, page: &WKWebView, url: Option<&NSURL>) {
         self.block(page, url);
-        self.present(page, url);
     }
 
     pub fn run_from_window(&self, command: Command) {

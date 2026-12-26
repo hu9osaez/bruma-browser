@@ -37,12 +37,6 @@ settings:
     other:
       es: "después de %{count} minutos"
       en: "after %{count} minutes"
-  review_late:
-    es: "Había que revisarlo antes del %{date}: puede que ya no haga falta."
-    en: "It was due for review before %{date}: it may no longer be needed."
-  review:
-    es: "Se revisa antes del %{date}."
-    en: "To be reviewed before %{date}."
   title:
     es: "Configuración"
     en: "Settings"
@@ -52,12 +46,6 @@ settings:
   sites:
     es: "Sitios"
     en: "Sites"
-  quirks:
-    es: "Ajustes que trae Bruma"
-    en: "Settings that come with Bruma"
-  quirks_detail:
-    es: "Sitios que solo funcionan si Bruma se presenta como Chrome. Lo que decidas para ellos va primero."
-    en: "Sites that only work if Bruma identifies as Chrome. What you decide for them goes first."
   tabs:
     es: "Pestañas"
     en: "Tabs"

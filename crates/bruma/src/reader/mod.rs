@@ -447,8 +447,6 @@ fn new_view(page: &Page, mtm: MainThreadMarker) -> Page {
         let of_page = page.configuration();
         let configuration = WKWebViewConfiguration::new(mtm);
         configuration.setWebsiteDataStore(&of_page.websiteDataStore());
-        configuration
-            .setApplicationNameForUserAgent(of_page.applicationNameForUserAgent().as_deref());
         let preferences = WKWebpagePreferences::new(mtm);
         preferences.setAllowsContentJavaScript(false);
         configuration.setDefaultWebpagePreferences(Some(&preferences));

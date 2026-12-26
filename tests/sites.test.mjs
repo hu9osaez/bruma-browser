@@ -1,97 +1,69 @@
 // What a person decides for a site, on the real app. A local proxy answers for every site, so nothing reaches the network.
 // Needs bench/setup.sh and bundle.sh. Run: node --test 'tests/*.test.mjs'
-import { test } from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs'; import path from 'node:path';
-import { launch, sleep, temporary, until } from '../bench/app.mjs'; import { proxy } from '../bench/server.mjs';
+import { after, before, test } from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs'; import path from 'node:path';
+import { launch, sleep, temporary, until } from '../bench/app.mjs'; import { listen, proxy } from '../bench/server.mjs';
 
 const CHAT = 'http://chat.test', NEWS = 'http://news.test', to = (page, url) => `${page}?to=${encodeURIComponent(url)}`;
-const browser = agent => / Chrome\/\d+\.0\.0\.0 Safari\/537\.36$/.test(agent) ? 'Chrome' : / Version\/[\d.]+ Safari\/[\d.]+$/.test(agent) ? 'Bruma' : agent;
+const NAME = /^Mozilla\/5\.0 \(Macintosh; Intel Mac OS X 10_15_7; Bruma\/\d+\.\d+\.\d+\) AppleWebKit\/605\.1\.15 \(KHTML, like Gecko\) Version\/[\d.]+ Safari\/605\.1\.15$/, browser = agent => NAME.test(agent) ? 'Bruma' : agent;
 const box = 'style="display:block;width:200px;height:30px"';
 const page = url => `<title>${url.pathname}</title>` + (url.searchParams.has('to') ? `<a id=link ${box} href="${url.searchParams.get('to')}">link</a><a id=blank ${box} target=_blank href="${url.searchParams.get('to')}">blank</a>
   <button id=popup ${box} onclick="window.open('${url.searchParams.get('to')}')">popup</button><form method=post action="${url.searchParams.get('to')}"><button id=send ${box}>send</button></form>` : '') + '<input id=text><script src=/x.js></script>';
 
+let lists; before(async () => { lists = await listen((q, s) => s.end('[Adblock Plus 2.0]\n||ads.test^\n')); }); after(() => lists.close());
+
 test('Rules of a site', { concurrency: 4 }, async t => {
   const check = (name, body) => t.test(name, async () => {
-    const asked = [], strict = [], apps = [], profile = temporary('sites');
+    const asked = [], apps = [], profile = temporary('sites');
     const web = await proxy((q, s) => {
       const url = new URL(q.url, `http://${q.headers.host}`), target = url.searchParams.get('to');
       if (url.pathname !== '/favicon.ico') asked.push(`${url.host}${url.pathname} ${browser(q.headers['user-agent'])}`);
-      if (q.headers.cookie?.includes('strict')) strict.push(url.pathname);
       if (url.pathname === '/redirect') s.writeHead(302, { location: target }).end();
-      else if (url.pathname === '/loop') s.writeHead(302, { location: `${url.host === 'chat.test' ? NEWS : CHAT}/loop` }).end();
       else if (url.pathname === '/file') s.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment' }).end('x');
-      else s.writeHead(200, { 'content-type': url.pathname === '/x.js' ? 'text/javascript' : 'text/html', 'cache-control': url.pathname === '/again' ? 'no-store' : 'max-age=0', ...url.pathname === '/account' && { 'set-cookie': 'strict=1; SameSite=Strict' } }).end(url.pathname === '/x.js' ? '' : page(url));
+      else s.writeHead(200, { 'content-type': url.pathname === '/x.js' ? 'text/javascript' : 'text/html', 'cache-control': url.pathname === '/again' ? 'no-store' : 'max-age=0' }).end(url.pathname === '/x.js' ? '' : page(url));
     });
     const start = async (url, config) => { const app = await launch({ proxy: web.port, profile, ...config }, ...url ? [url] : []); apps.push(app); if (url) await app.loaded(url); return app; };
     const go = async (app, url, end = url) => { await app.send(`do go ${url}`); await app.loaded(end); };
     /** What the requests since the last time said, and what the page in front says. */
     const said = async app => { await sleep(150); return { asked: asked.splice(0), page: `${await app.js('location.host')} ${browser(await app.js('navigator.userAgent'))}` }; };
-    try { await body({ start, go, said, asked, strict, settings: () => JSON.parse(fs.readFileSync(path.join(profile, 'settings.json'))) }); } finally { for (const app of apps) await app.kill(); web.close(); }
+    try { const file = path.join(profile, 'settings.json'); await body({ start, go, said, asked, file, store: temporary('lists'), settings: () => JSON.parse(fs.readFileSync(file)) }); } finally { for (const app of apps) await app.kill(); web.close(); }
   });
   /** What an ordinary visit to `path` says. */
   const visit = (host, path, who) => ({ asked: [`${host}${path} ${who}`, `${host}/x.js ${who}`], page: `${host} ${who}` });
-  /** The chat sees Chrome, and the page in front is one of the news. */
-  const withRule = async ({ start, go, said }, config) => { const app = await start(`${CHAT}/`, config); await app.send('do toggle-rule sees-chrome'); await until('Chrome', async () => browser(await app.js('navigator.userAgent')) === 'Chrome'); await app.loaded(); await go(app, `${NEWS}/`); await said(app); return app; };
+  /** With the ads of the chat, in a run that blocks. */
+  const withAds = async ({ start, said, store }) => { const app = await start(`${CHAT}/`, { blocking: { store, lists: [`http://localhost:${lists.port}/list`] } }); await app.blocking('on'); await app.send('do toggle-rule shows-ads'); await app.blocking('off'); await app.loaded(); await said(app); return app; };
 
   await Promise.all([
-    check('a site sees Chrome from the moment that the person says so, with its subdomains, and no other does', async at => {
-      const app = await at.start(`${CHAT}/`); assert.deepEqual(await at.said(app), visit('chat.test', '/', 'Bruma'));
-      await app.send('do toggle-rule sees-chrome'); await until('load again', () => at.asked.length === 2); await app.loaded(); assert.deepEqual(await at.said(app), visit('chat.test', '/', 'Chrome'));
-      for (const [host, who] of [['news.test', 'Bruma'], ['web.chat.test', 'Chrome'], ['fakechat.test', 'Bruma']]) { await at.go(app, `http://${host}/`); assert.deepEqual(await at.said(app), visit(host, '/', who)); }
-      await at.go(app, `${CHAT}/`); await at.said(app); await app.send('do toggle-rule sees-chrome'); await until('load again', () => at.asked.length === 2); await app.loaded(); assert.deepEqual(await at.said(app), visit('chat.test', '/', 'Bruma'));
-    }),
-    check('links and forms to another site, back and forward', async at => {
-      const app = await withRule(at);
-      for (const [from, other, who, back] of [[NEWS, CHAT, 'Chrome', 'Bruma'], [CHAT, NEWS, 'Bruma', 'Chrome']]) for (const path of ['/kept', '/again']) {
-        const first = to(from + path, other + path), host = url => new URL(url).host; await at.go(app, first); assert.deepEqual(await at.said(app), visit(host(from), path, back));
-        await app.click('#link'); await app.loaded(other + path); assert.deepEqual(await at.said(app), visit(host(other), path, who));
-        await app.send('do back'); await app.loaded(first); const returned = await at.said(app); assert.equal(returned.page, `${host(from)} ${back}`); assert.ok(returned.asked.every(line => line.endsWith(back)));
-        await app.send('do forward'); await app.loaded(other + path); const again = await at.said(app); assert.equal(again.page, `${host(other)} ${who}`); assert.ok(again.asked.every(line => line.endsWith(who)));
-        await app.send('do reload'); await until('reload', () => at.asked.length === 2); await app.loaded(); assert.deepEqual(await at.said(app), visit(host(other), path, who));
-      }
-      await at.go(app, to(`${NEWS}/`, `${CHAT}/sent`)); await at.said(app); await app.click('#send'); await app.loaded(`${CHAT}/sent`); assert.deepEqual(await at.said(app), visit('chat.test', '/sent', 'Chrome'));
-    }),
-    check('redirects between sites, on the first request', async at => {
-      const app = await withRule(at);
-      await at.go(app, to(`${NEWS}/redirect`, `${CHAT}/a`), `${CHAT}/a`); let { asked, page } = await at.said(app); assert.deepEqual(asked, ['news.test/redirect Bruma', 'chat.test/a Chrome', 'chat.test/x.js Chrome']); assert.equal(page, 'chat.test Chrome');
-      await at.go(app, to(`${CHAT}/redirect`, `${NEWS}/b`), `${NEWS}/b`); ({ asked, page } = await at.said(app)); assert.deepEqual(asked, ['chat.test/redirect Chrome', 'news.test/b Bruma', 'news.test/x.js Bruma']); assert.equal(page, 'news.test Bruma');
-      await at.go(app, to(`${NEWS}/redirect`, to(`${CHAT}/redirect`, `${NEWS}/c`)), `${NEWS}/c`); ({ asked } = await at.said(app)); assert.deepEqual(asked, ['news.test/redirect Bruma', 'chat.test/redirect Chrome', 'news.test/c Bruma', 'news.test/x.js Bruma']);
-      await app.send('do back'); await app.loaded(`${NEWS}/b`); await app.send('do back'); await app.loaded(`${CHAT}/a`); assert.equal((await at.said(app)).page, 'chat.test Chrome');
-    }),
-    check('two sites that send each other the browser end in an error', async at => {
-      const app = await withRule(at); await app.send(`do go ${NEWS}/loop`); await until('error page', async () => (await app.state()).tabs[0].title === 'No se puede abrir la página');
-      await sleep(300); assert.ok(at.asked.length < 60, `${at.asked.length} requests`); await at.go(app, to(`${NEWS}/redirect`, `${CHAT}/a`), `${CHAT}/a`); assert.ok((await at.said(app)).asked.includes('chat.test/a Chrome'));
-    }),
-    check('a redirect that another site started does not take the cookies that only the own site can send', async at => {
-      const app = await withRule(at); await at.go(app, `${CHAT}/account`); await at.go(app, `${CHAT}/typed`);
-      const page = to(`${NEWS}/`, to(`${NEWS}/redirect`, `${CHAT}/pay`)); await at.go(app, page); await app.click('#link'); await app.loaded(`${CHAT}/pay`); assert.ok((await at.said(app)).asked.includes('chat.test/pay Chrome'));
-      assert.ok(at.strict.includes('/typed')); assert.ok(!at.strict.includes('/pay'));
-    }),
-    check('new tabs and pop-ups', async at => {
-      const app = await withRule(at), first = to(`${NEWS}/`, `${CHAT}/a`); await at.go(app, first); await at.said(app);
+    check('Bruma says its own name, the same to every site and however somebody gets there', async at => {
+      const app = await at.start(`${CHAT}/`, { memory: { idle_ms: 400 } }), first = to(`${NEWS}/`, `${CHAT}/a`); assert.deepEqual(await at.said(app), visit('chat.test', '/', 'Bruma'));
+      await at.go(app, to(`${NEWS}/redirect`, `${CHAT}/again`), `${CHAT}/again`); assert.deepEqual(await at.said(app), { asked: ['news.test/redirect Bruma', 'chat.test/again Bruma', 'chat.test/x.js Bruma'], page: 'chat.test Bruma' });
+      await at.go(app, first); await at.said(app); await app.click('#send'); await app.loaded(`${CHAT}/a`); assert.deepEqual(await at.said(app), visit('chat.test', '/a', 'Bruma'));
+      await at.go(app, to(`${NEWS}/`, `${CHAT}/file`)); await at.said(app); await app.click('#link'); await until('download', async () => (await app.state()).downloads.length === 1); assert.ok((await at.said(app)).asked.every(line => line === 'chat.test/file Bruma'));
       for (const [selector, keys] of [['#link', 'command'], ['#blank', ''], ['#popup', '']]) {
-        await app.send('do select-tab 0'); await app.loaded(first); await at.said(app); const { length } = (await app.state()).tabs;
+        await app.send('do select-tab 0'); await at.go(app, first); await at.said(app); const { length } = (await app.state()).tabs;
         await app.click(selector, keys); await until('tab', async () => (await app.state()).tabs.length === length + 1); await until('requests', () => at.asked.length === 2);
-        await app.send(`do select-tab ${(await app.state()).tabs.findIndex(t => t.url === `${CHAT}/a`)}`); await app.loaded(`${CHAT}/a`); assert.deepEqual(await at.said(app), visit('chat.test', '/a', 'Chrome'), selector); await app.send('do close-tab');
+        await app.send(`do select-tab ${(await app.state()).tabs.findIndex(t => t.url === `${CHAT}/a`)}`); await app.loaded(`${CHAT}/a`); assert.deepEqual(await at.said(app), visit('chat.test', '/a', 'Bruma'), selector); await app.send('do close-tab');
       }
+      await app.send(`do new-tab ${CHAT}/again`); await app.loaded(`${CHAT}/again`); await app.send('do select-tab 0'); await until('sleep', async () => (await app.state()).tabs[1].asleep); await at.said(app);
+      await app.send('do select-tab 1'); await app.loaded(`${CHAT}/again`); const { asked, page } = await at.said(app); assert.equal(asked[0], 'chat.test/again Bruma'); assert.equal(page, 'chat.test Bruma');
     }),
-    check('a page that wakes up', async at => {
-      const app = await withRule(at, { memory: { idle_ms: 400 } }); await app.send(`do new-tab ${CHAT}/again`); await app.loaded(`${CHAT}/again`); await app.send('do select-tab 0'); await until('sleep', async () => (await app.state()).tabs[1].asleep); await at.said(app);
-      await app.send('do select-tab 1'); await app.loaded(`${CHAT}/again`); const { asked, page } = await at.said(app); assert.equal(asked[0], 'chat.test/again Chrome'); assert.equal(page, 'chat.test Chrome');
+    // Google refuses a browser whose own functions somebody replaced.
+    check('a page finds the navigator as WebKit made it', async at => {
+      const app = await at.start(`${CHAT}/`), found = await app.js(`JSON.stringify([navigator.webdriver, Object.getOwnPropertyNames(navigator), ['webdriver', 'userAgent', 'plugins'].map(name => /\\{\\s*\\[native code\\]\\s*\\}$/.test(Function.prototype.toString.call(Object.getOwnPropertyDescriptor(Navigator.prototype, name).get)))])`);
+      assert.deepEqual(JSON.parse(found), [false, [], [true, true, true]]);
     }),
-    check('a page that did not leave, because the link was a download, stays the same', async at => {
-      const app = await withRule(at); await at.go(app, to(`${NEWS}/`, `${CHAT}/file`)); await at.said(app);
-      await app.click('#link'); await until('download', async () => (await app.state()).downloads.length === 1); const said = await at.said(app);
-      // WebKit can lose a download, and then Bruma asks again.
-      assert.deepEqual({ ...said, asked: [...new Set(said.asked)] }, { asked: ['chat.test/file Chrome'], page: 'news.test Bruma' });
-      await app.js('fetch("/later"); 0'); await until('request', () => at.asked.length === 1); assert.deepEqual((await at.said(app)).asked, ['news.test/later Bruma']);
+    check('opens with the rules of a version that could say that it was Chrome, and keeps the others', async at => {
+      const first = await at.start(`${CHAT}/`); await first.send('do toggle-rule stays-awake'); await first.quit(); const kept = at.settings(); assert.deepEqual(kept.sites, { 'chat.test': ['stays-awake'] });
+      fs.writeFileSync(at.file, JSON.stringify({ ...kept, sites: { 'chat.test': ['sees-chrome', 'stays-awake'], 'news.test': ['sees-chrome'], 'web.test': ['sees-bruma'] } })); await at.said({ js: () => '' });
+      const app = await at.start(`${NEWS}/`); assert.deepEqual(await at.said(app), visit('news.test', '/', 'Bruma')); await app.send('do toggle-rule opens-windows'); await app.quit();
+      assert.deepEqual(at.settings().sites, { 'chat.test': ['stays-awake'], 'news.test': ['opens-windows'] });
     }),
     check('comes back in the next run, and taking the site away changes its open pages without losing what somebody typed', async at => {
-      const first = await withRule(at); await first.quit(); const app = await at.start(`${CHAT}/front`); assert.equal((await at.said(app)).page, 'chat.test Chrome');
+      const first = await withAds(at); await first.quit(); const app = await at.start(`${CHAT}/front`, { blocking: { store: at.store, lists: [`http://localhost:${lists.port}/list`] } }); await app.blocking('off'); await at.said(app);
       const open = async path => { await app.send(`do new-tab ${CHAT}${path}`); await app.loaded(CHAT + path); };
       await open('/typed'); await app.js('text.focus(); document.execCommand("insertText", false, "hola"); 0'); await open('/behind'); await open('/last'); await at.said(app);
-      await app.send('do forget-site chat.test'); await until('load again', () => at.asked.length === 2); await app.loaded(); assert.deepEqual(await at.said(app), visit('chat.test', '/last', 'Bruma'));
+      await app.send('do forget-site chat.test'); await until('load again', () => at.asked.length === 2); await app.loaded(); assert.deepEqual((await at.said(app)).asked, visit('chat.test', '/last', 'Bruma').asked); await app.blocking('on');
       const show = async path => { const { tabs } = await app.state(); await app.send(`do select-tab ${tabs.findIndex(t => t.url === CHAT + path)}`); await app.loaded(CHAT + path); };
-      await show('/behind'); assert.deepEqual(await at.said(app), visit('chat.test', '/behind', 'Bruma'));
+      await show('/behind'); assert.deepEqual((await at.said(app)).asked, visit('chat.test', '/behind', 'Bruma').asked);
       await show('/typed'); assert.equal(await app.js('text.value'), 'hola'); assert.deepEqual((await at.said(app)).asked, []);
     }),
     check('the size of a site is for all its pages, now and in the next run, and 100 % leaves nothing', async at => {
@@ -110,14 +82,14 @@ test('Rules of a site', { concurrency: 4 }, async t => {
       assert.ok((await app.send('history')).length >= 2);
     }),
     check('there is nothing to decide where there is no site', async at => {
-      const app = await at.start(); for (const rule of ['stays-awake', 'sees-chrome', 'shows-ads']) await assert.rejects(app.send(`do toggle-rule ${rule}`), /no site/);
-      await app.send('do go https://closed.test/'); await until('error page', async () => (await app.js('document.body?.innerText ?? ""')).includes('closed.test')); await assert.rejects(app.send('do toggle-rule sees-chrome'), /no site/);
+      const app = await at.start(); for (const rule of ['stays-awake', 'opens-windows', 'shows-ads']) await assert.rejects(app.send(`do toggle-rule ${rule}`), /no site/);
+      await app.send('do go https://closed.test/'); await until('error page', async () => (await app.js('document.body?.innerText ?? ""')).includes('closed.test')); await assert.rejects(app.send('do toggle-rule stays-awake'), /no site/);
     }),
     check('a change that loads the page again asks before it loses what somebody wrote', async at => {
-      const app = await at.start(`${CHAT}/`), written = () => app.js('document.getElementById("text").value'), asked = async () => (await until('question', async () => (await app.state()).dialog)).title;
-      await app.js('document.getElementById("text").focus(); document.execCommand("insertText", false, "hola"); 0'); await at.said(app); await app.send('do toggle-rule sees-chrome'); assert.equal(await asked(), '¿Cargar la página otra vez?');
+      const app = await withAds(at), written = () => app.js('document.getElementById("text").value'), asked = async () => (await until('question', async () => (await app.state()).dialog)).title;
+      await app.js('document.getElementById("text").focus(); document.execCommand("insertText", false, "hola"); 0'); await at.said(app); await app.send('do toggle-rule shows-ads'); assert.equal(await asked(), '¿Cargar la página otra vez?');
       await app.send('answer Cancelar'); assert.equal(await written(), 'hola'); assert.deepEqual((await at.said(app)).asked, []);
-      await app.send('do toggle-rule sees-chrome'); await asked(); await app.send('answer Cargar otra vez'); await until('load again', () => at.asked.length === 2); await app.loaded(); assert.equal(await written(), '');
+      await app.send('do toggle-rule shows-ads'); await asked(); await app.send('answer Cargar otra vez'); await until('load again', () => at.asked.length === 2); await app.loaded(); assert.equal(await written(), '');
     }),
   ]);
 });

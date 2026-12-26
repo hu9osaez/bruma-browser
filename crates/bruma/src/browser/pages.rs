@@ -18,9 +18,19 @@ use crate::page::certificate::{self};
 use crate::page::dialogs::Question;
 use crate::page::error_page;
 use crate::page::failure;
-use crate::page::tab::{EXTENSION_SCHEME, Page, extension_of, url_on_screen};
+use crate::page::tab::{EXTENSION_SCHEME, Going, Page, extension_of, url_on_screen};
 
 impl Browser {
+    pub fn navigation_ended(&self, page: &WKWebView, navigation: Option<&WKNavigation>) {
+        let was_going = self.awake(page, |awake| {
+            let is_own = |going: &mut Going| navigation.is_none() || going.is(navigation);
+            awake.going.take_if(is_own).is_some()
+        });
+        if was_going == Some(true) {
+            self.sync();
+        }
+    }
+
     /// What loads `address`, with the engine of the person for what they look for.
     pub fn request(&self, address: &Address) -> Result<Retained<NSURLRequest>, &'static str> {
         let engine = self.settings().now().search.engine;
@@ -73,7 +83,6 @@ impl Browser {
         // A pop-up that its opener fills in never navigates.
         let url = self.url_of(opener);
         self.block(&page, url.as_deref());
-        self.present(&page, url.as_deref());
         self.sync();
         self.focus_page();
         Some(page)
@@ -143,10 +152,6 @@ impl Browser {
                     return WKNavigationActionPolicy::Cancel;
                 }
                 self.block(page, Some(&url));
-                if self.redirect_again(page, action) {
-                    return WKNavigationActionPolicy::Cancel;
-                }
-                self.present(page, Some(&url));
                 self.awake(page, |awake| {
                     awake.sending_form = sending_form;
                     awake.form_on_its_way |= sending_form;

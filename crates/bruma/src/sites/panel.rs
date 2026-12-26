@@ -8,7 +8,6 @@ use objc2_foundation::*;
 
 use bruma_core::lasting::Privacy;
 use bruma_core::sites::Rule;
-use bruma_core::sites::quirks;
 
 use crate::browser::Browser;
 use crate::browser::command::Command;
@@ -211,14 +210,11 @@ impl SitePanel {
             });
             line.switch.setState(state(on));
             line.switch.setEnabled(site.is_ok() && !waits);
-            let quirk = site.as_deref().ok().and_then(quirks::of);
-            let detail = match (rule, quirk) {
-                (Rule::ShowsAds, _) if waits => t!("sites.preparing"),
-                (Rule::ShowsAds, _) => "".into(),
-                (Rule::StaysAwake, _) => t!("sites.keep_awake_detail"),
-                (Rule::OpensWindows, _) => t!("sites.allow_windows_detail"),
-                (_, Some(quirk)) => quirk.reason(),
-                (_, None) => t!("sites.as_chrome_detail"),
+            let detail = match rule {
+                Rule::ShowsAds if waits => t!("sites.preparing"),
+                Rule::ShowsAds => "".into(),
+                Rule::StaysAwake => t!("sites.keep_awake_detail"),
+                Rule::OpensWindows => t!("sites.allow_windows_detail"),
             };
             show(&line.detail, &detail);
             line.switch

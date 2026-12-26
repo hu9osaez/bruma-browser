@@ -127,9 +127,6 @@ menu:
     keep_awake:
       es: "Mantener despierto este sitio"
       en: "Keep This Site Awake"
-    as_chrome:
-      es: "Presentarse como Chrome en este sitio"
-      en: "Identify as Chrome on This Site"
     allow_windows:
       es: "Permitir ventanas en este sitio"
       en: "Allow Pop-Up Windows on This Site"

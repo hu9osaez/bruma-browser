@@ -57,8 +57,6 @@ pub(super) fn dress(button: &BarButton, index: usize, site: Option<&str>) {
 pub fn new_configuration(mtm: MainThreadMarker) -> Retained<WKWebViewConfiguration> {
     unsafe {
         let configuration = WKWebViewConfiguration::new(mtm);
-        let agent = format!("Version/{} Safari/605.1.15", safari_version());
-        configuration.setApplicationNameForUserAgent(Some(&NSString::from_str(&agent)));
         let preferences = configuration.preferences();
         // `open_window` decides. WebKit would block the ones that come late without a word.
         preferences.setJavaScriptCanOpenWindowsAutomatically(true);
@@ -106,14 +104,21 @@ pub(super) fn user_folder(kind: NSSearchPathDirectory) -> Option<PathBuf> {
         .to_file_path()
 }
 
-/// Sites serve their Safari version to a browser that looks like the Safari of this system.
-pub fn safari_version() -> String {
-    NSBundle::bundleWithPath(ns_string!("/Applications/Safari.app"))
+/// What Bruma calls itself, the same for every site.
+///
+/// `Version` and `Safari` say which WebKit it has. Without them WhatsApp, Slack and Canva refuse it. They stay as Safari
+/// has them, because WhatsApp also refuses a name between them or after them.
+pub fn user_agent() -> Retained<NSString> {
+    let safari = NSBundle::bundleWithPath(ns_string!("/Applications/Safari.app"))
         .and_then(|safari| {
             safari.objectForInfoDictionaryKey(ns_string!("CFBundleShortVersionString"))
         })
         .and_then(|version| version.downcast::<NSString>().ok())
-        .map_or_else(|| "26.0".into(), |version| version.to_string())
+        .map_or_else(|| "26.0".into(), |version| version.to_string());
+    NSString::from_str(&format!(
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7; Bruma/{}) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/{safari} Safari/605.1.15",
+        env!("CARGO_PKG_VERSION"),
+    ))
 }
 
 /// `extension` is the one that the configuration comes from.
@@ -135,6 +140,9 @@ pub(super) fn new_page(
         floating::allow(configuration);
         let page =
             WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), frame, configuration);
+        if extension.is_none() {
+            page.setCustomUserAgent(Some(&user_agent()));
+        }
         page.setAutoresizingMask(
             NSAutoresizingMaskOptions::ViewWidthSizable
                 | NSAutoresizingMaskOptions::ViewHeightSizable,

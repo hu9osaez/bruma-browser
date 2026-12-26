@@ -96,12 +96,6 @@ pub struct Awake {
     pub going: Option<Going>,
     /// Whether the page that opened this one can write in it before anything arrives.
     pub is_written_by_opener: bool,
-    /// Whether a navigation of the main frame is waiting for its answer, maybe after some redirects.
-    pub started: bool,
-    /// How many redirects started over since something arrived.
-    pub restarts: u8,
-    /// Whether it ever had the user agent of Chrome.
-    pub was_chrome: bool,
     /// The page that opened this one with a script or a link, if it is still there.
     pub opener: Weak<WKWebView>,
     pub probe: Probe,
@@ -161,9 +155,6 @@ impl Awake {
             refused: None,
             going: None,
             is_written_by_opener: false,
-            started: false,
-            restarts: 0,
-            was_chrome: false,
             opener: Weak::default(),
             probe: Probe::default(),
             reader: None,

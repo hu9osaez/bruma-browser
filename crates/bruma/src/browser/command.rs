@@ -523,9 +523,7 @@ fn parse_command(text: &str) -> Result<Command, String> {
         "stop" => Command::Stop,
         "toggle-rule" => {
             let rule = words().next().and_then(Rule::named);
-            let rule = rule.filter(|rule| Rule::SWITCHES.contains(rule));
-            let rule =
-                rule.ok_or("toggle-rule <shows-ads|stays-awake|sees-chrome|opens-windows> [site]")?;
+            let rule = rule.ok_or("toggle-rule <shows-ads|stays-awake|opens-windows> [site]")?;
             match words().nth(1) {
                 Some(site) => Command::ToggleRuleOf(site.into(), rule),
                 None => Command::ToggleRule(rule),
@@ -698,8 +696,8 @@ mod tests {
                 Request::Do(Command::ForgetDownload(3)),
             ),
             (
-                "do toggle-rule sees-chrome",
-                Request::Do(Command::ToggleRule(Rule::SeesChrome)),
+                "do toggle-rule stays-awake",
+                Request::Do(Command::ToggleRule(Rule::StaysAwake)),
             ),
             (
                 "do toggle-rule stays-awake a.test",

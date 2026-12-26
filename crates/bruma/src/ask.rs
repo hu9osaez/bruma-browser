@@ -9,7 +9,7 @@ use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2_foundation::*;
 
-use crate::browser::safari_version;
+use crate::browser::user_agent;
 
 const LIMIT: Duration = Duration::from_secs(10);
 /// No answer that Bruma reads is as long as this one.
@@ -98,12 +98,7 @@ fn new_session() -> Retained<NSURLSession> {
     configuration.setHTTPShouldSetCookies(false);
     configuration.setURLCache(None);
     // Some engines answer only to a browser.
-    let agent = format!(
-        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/{} Safari/605.1.15",
-        safari_version()
-    );
-    let agent = NSString::from_str(&agent);
-    let headers = NSDictionary::from_slices(&[ns_string!("User-Agent")], &[&*agent]);
+    let headers = NSDictionary::from_slices(&[ns_string!("User-Agent")], &[&*user_agent()]);
     // SAFETY: the headers are strings.
     unsafe { configuration.setHTTPAdditionalHeaders(Some(headers.cast_unchecked())) };
     let queue = NSOperationQueue::mainQueue();

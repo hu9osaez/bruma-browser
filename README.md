@@ -144,13 +144,19 @@ El escudo abre un panel con tres interruptores para el sitio que estás viendo y
 
 - **Bloquear anuncios.**
 - **Mantener despierto:** sus pestañas nunca se duermen.
-- **Presentarse como Chrome:** para un sitio que rechaza a Bruma por su nombre. Solo cambia el user agent, así que un sitio que revisa otras funciones de Chrome igual lo nota.
+- **Permitir ventanas:** las que el sitio abre sin que hagas nada.
 
 Cambiar un ajuste vuelve a cargar la página. Si escribiste algo que se perdería, Bruma pregunta antes.
 
 La ventana Configuración muestra todos los sitios con ajustes y permite quitarlos. Quedan en `settings.json`, en la misma carpeta que las pestañas.
 
-Bruma puede traer ajustes propios para sitios que no funcionan sin ellos, cada uno con su motivo y su fecha de revisión, en `quirks.rs`. Hoy no trae ninguno: de 39 sitios probados, ninguno rechazó a Bruma. Lo que decidas tú va primero.
+## Cómo se presenta Bruma
+
+Bruma dice su nombre, y dice lo mismo a todos los sitios:
+
+`Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7; Bruma/0.1.0) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.6 Safari/605.1.15`
+
+`Version` y `Safari` indican qué WebKit usa. Sin ellos, WhatsApp, Slack y Canva lo rechazan. El nombre va en el primer paréntesis porque WhatsApp también rechaza un nombre que no conoce al final. Solo las páginas de las extensiones ven a Chrome, porque están hechas para él.
 
 ## Extensiones
 

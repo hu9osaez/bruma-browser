@@ -173,7 +173,6 @@ impl Browser {
             let Some(request) = due.flatten() else {
                 return;
             };
-            let request = this.with_agent(&page, &request);
             let (own, from) = (this.clone(), page.clone());
             let started = RcBlock::new(move |download: NonNull<WKDownload>| {
                 // SAFETY: WebKit passes a valid object.
@@ -188,10 +187,7 @@ impl Browser {
     pub fn page_downloads(&self, page: &WKWebView, download: &WKDownload) {
         let (url, privacy) = (origin(page, download), self.privacy_of(page));
         // A page that is not in a tab any more had its last click there.
-        let verdict = self.awake(page, |awake| {
-            awake.restarts = 0;
-            awake.downloads.start()
-        });
+        let verdict = self.awake(page, |awake| awake.downloads.start());
         match verdict.unwrap_or(Verdict::Go) {
             Verdict::Go => self.downloads().start(download, url, privacy, false),
             Verdict::WaitForAnswer => self.downloads().start(download, url, privacy, true),

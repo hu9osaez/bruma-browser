@@ -155,12 +155,6 @@ static MENUS: &[(&str, &[Entry])] = &[
                 Command::ToggleRule(Rule::StaysAwake),
             ),
             Run(
-                "menu.view.as_chrome",
-                NONE,
-                "",
-                Command::ToggleRule(Rule::SeesChrome),
-            ),
-            Run(
                 "menu.view.allow_windows",
                 NONE,
                 "",

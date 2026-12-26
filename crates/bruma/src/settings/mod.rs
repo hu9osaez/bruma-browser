@@ -16,7 +16,6 @@ use bruma_core::language;
 use bruma_core::search::Engine;
 use bruma_core::settings::Side;
 use bruma_core::sites::Rule;
-use bruma_core::sites::quirks::{Date, QUIRKS, Quirk};
 use bruma_core::tabs::memory::CHOICES;
 
 use self::start::Controls;
@@ -341,12 +340,6 @@ impl SettingsWindow {
         self.show_choices();
         self.end_section();
         self.add_data();
-        if !QUIRKS.is_empty() {
-            self.end_section();
-            self.add_heading(&t!("settings.quirks"), &t!("settings.quirks_detail"));
-            let today = today();
-            QUIRKS.iter().for_each(|quirk| self.add_quirk(quirk, today));
-        }
     }
 
     fn add_places(&self) {
@@ -498,17 +491,6 @@ impl SettingsWindow {
         Row { site, boxes, zoom }
     }
 
-    fn add_quirk(&self, quirk: &Quirk, today: Date) {
-        let mtm = self.mtm();
-        let name = NSTextField::labelWithString(&NSString::from_str(quirk.site), mtm);
-        name.setFont(Some(
-            &NSFont::boldSystemFontOfSize(NSFont::systemFontSize()),
-        ));
-        let text = small_text(SIZE.width - 2.0 * MARGIN, mtm);
-        text.setStringValue(&NSString::from_str(&describe(quirk, today)));
-        self.add(&column(&[&name, &text], self));
-    }
-
     /// As wide as the window.
     fn add(&self, view: &NSView) {
         let list = &self.ivars().list;
@@ -540,40 +522,5 @@ fn wait_name(seconds: u64) -> String {
         NEVER => t!("settings.only_if_needed").into(),
         3600 => t!("settings.after_hour").into(),
         _ => many!("settings.after", seconds / 60),
-    }
-}
-
-fn describe(quirk: &Quirk, today: Date) -> String {
-    let date = quirk.review.text();
-    let review = if quirk.review < today {
-        t!("settings.review_late", date = date)
-    } else {
-        t!("settings.review", date = date)
-    };
-    format!("{} {review}", quirk.reason())
-}
-
-fn today() -> Date {
-    let units = NSCalendarUnit::Year | NSCalendarUnit::Month | NSCalendarUnit::Day;
-    let calendar = unsafe { NSCalendar::calendarWithIdentifier(NSCalendarIdentifierGregorian) };
-    let calendar = calendar.expect("every system has this calendar");
-    let now = calendar.components_fromDate(units, &NSDate::now());
-    Date(now.year() as u16, now.month() as u8, now.day() as u8)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_quirk_says_when_its_date_has_passed() {
-        let quirk = Quirk {
-            site: "chat.test",
-            reason_key: "settings.review",
-            review: Date(2027, 6, 25),
-        };
-        let on_time = "Se revisa antes del 25 de junio de 2027.";
-        assert!(describe(&quirk, Date(2027, 6, 25)).ends_with(on_time));
-        assert!(describe(&quirk, Date(2027, 6, 26)).contains("Había que revisarlo"));
     }
 }
