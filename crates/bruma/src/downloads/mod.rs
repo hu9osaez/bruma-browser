@@ -57,6 +57,8 @@ pub struct Download {
     pub at: i64,
     /// Whether another run finished it.
     is_earlier: bool,
+    /// Who sent the file at the end, which a redirect can make another server than the one in `request`.
+    sender: Option<Retained<NSURL>>,
     pub state: State,
 }
 
@@ -417,6 +419,7 @@ impl Downloads {
             progress: download.progress(),
             at: now(),
             is_earlier: false,
+            sender: None,
             state,
         });
         // SAFETY: the browser keeps `Downloads` as long as the app lives.
@@ -448,6 +451,7 @@ impl Downloads {
                 self.change(one.id, |one| {
                     one.name = name_of(&path);
                     one.path = Some(path);
+                    one.sender = destination.response.URL();
                 });
                 destination
                     .answer
@@ -482,8 +486,7 @@ impl Downloads {
         match path.and_then(|path| self.give_name(one, path)) {
             Ok(path) => {
                 // The file of an older one with this name went away, and this one is not it.
-                self.read_earlier();
-                for older in self.of_this_run() {
+                for older in self.with_earlier() {
                     let had = older.path.as_deref().map(lower);
                     if older.id != one.id && had == Some(lower(&path)) {
                         self.change(older.id, |older| older.path = None);
@@ -709,6 +712,7 @@ impl Downloads {
             progress,
             at: now(),
             is_earlier: false,
+            sender: None,
             state: State::Changing,
         };
         self.add(one.clone());
@@ -748,6 +752,7 @@ impl Download {
             progress,
             at: file.at,
             is_earlier: true,
+            sender: None,
             state: State::Done,
         }
     }
@@ -817,9 +822,10 @@ impl Download {
         Duration::try_from_secs_f64(start.at.elapsed().as_secs_f64() * left / new as f64).ok()
     }
 
-    /// The address of the file, when it has one on the web.
+    /// The address that sent the file, when it has one on the web.
     fn url(&self) -> Option<Retained<NSURL>> {
-        let url = self.request.as_ref().and_then(|request| request.URL());
+        let asked = || self.request.as_ref().and_then(|request| request.URL());
+        let url = self.sender.clone().or_else(asked);
         url.filter(|url| is_web(url))
     }
 

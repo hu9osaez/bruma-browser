@@ -142,6 +142,12 @@ test('Extensions', { concurrency: 3 }, async t => {
       assert.match(all, /button one 1/); assert.match(all, /closed one true/); assert.match(all, /closed two true/); assert.match(all, /closed three false/); assert.deepEqual((await notices(app)).open, []);
       await notify(app, 'four'); await app.send('close-popup'); await app.send(`do toggle-extension ${id}`); await until('no notices', async () => !(await notices(app)).open.length);
     }),
+    check('an extension has an end for its notifications', async app => {
+      const { id } = await install(app, make('Campana', ['notifications', 'storage'], BELL)); await press(app, id);
+      assert.equal(await popup(app, 'for (let n = 0; n < 55; n++) await chrome.notifications.create("n" + n, { type: "basic", title: "x".repeat(5000), message: "m" }); return Object.keys(await chrome.notifications.getAll()).length'), '50');
+      const { open } = await notices(app); assert.deepEqual([open[0].key, open.at(-1).key, open[0].title.length], [`${id}/n5`, `${id}/n54`, 1000]); await until('what it heard', async () => /closed n4 false/.test(await heard(app)));
+      assert.match(await popup(app, 'return chrome.notifications.create("x".repeat(501), { type: "basic", title: "t", message: "m" }).then(() => "open", e => e.message)'), /500 characters/);
+    }),
     check('hears a click on a notification after it went to rest', async app => {
       const { id } = await install(app, make('Campana', ['notifications', 'storage'], BELL)); await press(app, id); await notify(app, 'late'); await app.send('close-popup');
       await until('rest', async () => (await only(app)).memory_mb == null, 100_000); await app.send(`notice click ${id}/late`); await sleep(1000); await press(app, id);

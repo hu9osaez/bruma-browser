@@ -23,11 +23,20 @@ use bruma_core::language;
 use bruma_extensions::package::{Id, Package};
 
 use crate::browser::Browser;
-use crate::extensions::bridge::Options;
+use crate::extensions::bridge::{Answer, Options};
 use crate::page::tab::EXTENSION_SCHEME;
 
 /// As many as Chrome shows.
 const MOST_BUTTONS: usize = 2;
+const MOST_ITEMS: usize = 10;
+/// The letters of each text. macOS shows far fewer.
+const MOST_TEXT: usize = 1000;
+/// The letters of the name that an extension gives to one, as in Chrome.
+const MOST_NAME: usize = 500;
+/// How many an extension has open. Each new one makes macOS learn the buttons of all of them.
+const MOST_OPEN: usize = 50;
+/// How many events wait for an extension that does not take them.
+const MOST_EVENTS: usize = 100;
 
 pub struct Notices {
     open: RefCell<Vec<Open>>,
@@ -116,6 +125,31 @@ impl Notice {
     }
 }
 
+/// What a person reads of `options`, and no more than somebody could read. An extension can send anything.
+fn useful(options: &Options) -> Options {
+    let short = |value: &Value| -> String {
+        let text = value.as_str().unwrap_or_default().chars();
+        text.take(MOST_TEXT).collect()
+    };
+    let list = |value: &Value, most: usize| -> Value {
+        let all = value.as_array().into_iter().flatten().take(most);
+        all.map(|one| json!({ "title": short(&one["title"]), "message": short(&one["message"]) }))
+            .collect()
+    };
+    let known = options.iter().filter_map(|(name, value)| {
+        let value = match &**name {
+            "title" | "message" | "contextMessage" | "iconUrl" => short(value).into(),
+            "items" => list(value, MOST_ITEMS),
+            "buttons" => list(value, MOST_BUTTONS),
+            "progress" => value.as_u64().into(),
+            "silent" => value.as_bool().into(),
+            _ => return None,
+        };
+        Some((name.clone(), value))
+    });
+    known.collect()
+}
+
 /// The file of the package that is at `url`.
 fn own_file(url: &str, id: &Id) -> Option<String> {
     let path = url.strip_prefix(&format!("{EXTENSION_SCHEME}://{}/", id.as_str()))?;
@@ -178,7 +212,16 @@ impl Notices {
 
     fn add_event(&self, extension: &Id, name: &'static str, given: Value) {
         self.last.set(self.last.get() + 1);
-        self.events.borrow_mut().push(Event {
+        let mut events = self.events.borrow_mut();
+        let mut own = events.iter().enumerate();
+        let oldest = own.find(|(_, event)| event.extension == *extension);
+        let count = 1 + own
+            .filter(|(_, event)| event.extension == *extension)
+            .count();
+        if let Some((oldest, _)) = oldest.filter(|_| count >= MOST_EVENTS) {
+            events.remove(oldest);
+        }
+        events.push(Event {
             extension: extension.clone(),
             number: self.last.get(),
             name,
@@ -191,6 +234,14 @@ impl Notices {
         let own = events.iter().filter(|event| event.extension == *extension);
         own.map(|event| json!({ "number": event.number, "name": event.name, "given": event.given }))
             .collect()
+    }
+
+    /// The one that nobody changed for longest, when the extension has too many.
+    fn one_too_many(&self, extension: &Id) -> Option<String> {
+        let open = self.open.borrow();
+        let mut own = open.iter().filter(|one| one.extension == *extension);
+        let oldest = own.next()?;
+        (own.count() >= MOST_OPEN).then(|| oldest.id.clone())
     }
 
     /// Lets go of everything of an extension, which hears nothing.
@@ -398,22 +449,29 @@ impl Browser {
     }
 
     /// Shows a new notice, or another one in the place of the one with that name.
-    pub fn notify(&self, extension: &Id, id: String, options: Options) {
+    pub fn notify(&self, extension: &Id, id: String, options: &Options) -> Answer {
+        if id.chars().count() > MOST_NAME {
+            return Err("The notification's ID should be 500 characters or less.".into());
+        }
         if let Some(notices) = self.notices() {
-            notices.put(extension, &id, options);
+            notices.put(extension, &id, useful(options));
+            if let Some(oldest) = notices.one_too_many(extension) {
+                self.end_notice(extension, &oldest, false);
+            }
             self.show_notice(notices, extension, &id, true);
         }
+        Ok(Value::Null)
     }
 
     /// Returns whether there was one to change.
-    pub fn change_notice(&self, extension: &Id, id: &str, changes: Options) -> bool {
+    pub fn change_notice(&self, extension: &Id, id: &str, changes: &Options) -> bool {
         let Some(notices) = self.notices() else {
             return false;
         };
         let Some(mut options) = notices.options(extension, id) else {
             return false;
         };
-        options.extend(changes);
+        options.extend(useful(changes));
         notices.put(extension, id, options);
         self.show_notice(notices, extension, id, false);
         true
@@ -458,19 +516,21 @@ impl Browser {
         let (Some(notices), Some((extension, id))) = (self.notices(), from_key(key)) else {
             return;
         };
-        if !yes {
-            self.end_notice(&extension, id, false);
-            // macOS only takes the copy of a picture with a notification that it shows.
-            for picture in request.content().attachments() {
-                let copy = picture.URL().path().map(|path| path.to_string());
-                let _ = copy.map(fs::remove_file);
-            }
-        } else if notices.has(&extension, id)
+        if yes
+            && notices.has(&extension, id)
             && let Some(system) = notices.system(self)
         {
-            system
+            return system
                 .center
                 .addNotificationRequest_withCompletionHandler(request, None);
+        }
+        if !yes {
+            self.end_notice(&extension, id, false);
+        }
+        // macOS only takes the copy of a picture with a notification that it shows.
+        for picture in request.content().attachments() {
+            let copy = picture.URL().path().map(|path| path.to_string());
+            let _ = copy.map(fs::remove_file);
         }
     }
 
@@ -661,6 +721,37 @@ mod tests {
                 "{url}"
             );
         }
+    }
+
+    #[test]
+    fn an_extension_cannot_say_more_than_somebody_reads() {
+        let long = "ñ".repeat(MOST_TEXT + 1);
+        let many = vec![json!({ "title": long, "more": long }); 50];
+        let sent = json!({ "title": long, "imageUrl": long, "items": many, "buttons": many, "silent": true });
+        let kept = useful(sent.as_object().unwrap());
+        let text = |value: &Value| value.as_str().unwrap().chars().count();
+        assert_eq!(text(&kept["title"]), MOST_TEXT);
+        assert_eq!(kept["items"].as_array().unwrap().len(), MOST_ITEMS);
+        assert_eq!(kept["buttons"].as_array().unwrap().len(), MOST_BUTTONS);
+        assert_eq!(text(&kept["items"][0]["title"]), MOST_TEXT);
+        assert!(kept.get("imageUrl").is_none() && kept["items"][0].get("more").is_none());
+        assert_eq!(kept["silent"], true);
+    }
+
+    #[test]
+    fn the_oldest_ones_go_when_there_are_too_many() {
+        let (notices, id) = (Notices::new(true), package().id);
+        for n in 0..=MOST_OPEN {
+            assert_eq!(notices.one_too_many(&id), None);
+            notices.put(&id, &n.to_string(), Options::new());
+        }
+        assert_eq!(notices.one_too_many(&id).as_deref(), Some("0"));
+        for n in 0..MOST_EVENTS + 5 {
+            notices.add_event(&id, "onClosed", n.into());
+        }
+        let events = notices.events_of(&id);
+        assert_eq!(events.len(), MOST_EVENTS);
+        assert_eq!(events[0]["given"], 5);
     }
 
     #[test]

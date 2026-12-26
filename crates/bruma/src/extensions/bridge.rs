@@ -129,11 +129,10 @@ impl Browser {
         }
         match call {
             Call::Notify { id: name, options } => {
-                self.notify(&id, name, options);
-                reply(Ok(Value::Null));
+                reply(self.notify(&id, name, &options));
             }
             Call::ChangeNotice { id: name, options } => {
-                reply(Ok(self.change_notice(&id, &name, options).into()));
+                reply(Ok(self.change_notice(&id, &name, &options).into()));
             }
             Call::ClearNotice { id: name } => {
                 reply(Ok(self.end_notice(&id, &name, false).into()));

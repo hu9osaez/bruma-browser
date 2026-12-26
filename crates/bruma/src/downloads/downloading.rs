@@ -41,11 +41,12 @@ pub enum Due {
 /// How long WebKit has to begin a download, in seconds.
 const PATIENCE: f64 = 2.0;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// The answer of a person is for the site that the question names, and for no other in the page.
+#[derive(Clone, Debug, PartialEq)]
 enum More {
     NotAsked,
-    Asking,
-    Yes,
+    Asking(String),
+    Yes(String),
     No,
 }
 
@@ -68,19 +69,26 @@ impl Default for Allowance {
 }
 
 impl Allowance {
-    fn start(&mut self) -> Verdict {
-        if mem::take(&mut self.acted) {
+    /// For a file that `site` wants.
+    fn start(&mut self, site: &str) -> Verdict {
+        if self.use_act() {
             return Verdict::Go;
         }
-        match self.more {
-            More::NotAsked => {
-                self.more = More::Asking;
+        match &self.more {
+            More::Asking(asking) if asking == site => Verdict::WaitForAnswer,
+            // Nobody reads two questions at once.
+            More::Asking(_) | More::No => Verdict::Refuse,
+            More::Yes(allowed) if allowed == site => Verdict::Go,
+            More::NotAsked | More::Yes(_) => {
+                self.more = More::Asking(site.into());
                 Verdict::Ask
             }
-            More::Asking => Verdict::WaitForAnswer,
-            More::Yes => Verdict::Go,
-            More::No => Verdict::Refuse,
         }
+    }
+
+    /// Whether somebody did something in the page that no other file used.
+    pub fn use_act(&mut self) -> bool {
+        mem::take(&mut self.acted)
     }
 
     /// Somebody did something in the page, so it may ask once more.
@@ -93,14 +101,22 @@ impl Allowance {
     }
 
     fn answer(&mut self, yes: bool) {
-        self.more = if yes { More::Yes } else { More::No };
+        if let More::Asking(site) = &self.more {
+            self.more = if yes {
+                More::Yes(site.clone())
+            } else {
+                More::No
+            };
+        }
     }
 
-    /// Another document is in the page. A no stays, or a page could ask again by loading itself.
-    pub fn leave(&mut self) {
-        if self.more == More::Yes {
+    /// Another document is in the page. A no stays, or a page could ask again by loading itself. Returns whether the
+    /// last one was asking, which is about nothing now.
+    pub fn leave(&mut self) -> bool {
+        if matches!(self.more, More::Yes(_)) {
             self.more = More::NotAsked;
         }
+        matches!(self.more, More::Asking(_))
     }
 }
 
@@ -187,22 +203,21 @@ impl Browser {
     pub fn page_downloads(&self, page: &WKWebView, download: &WKDownload) {
         let (url, privacy) = (origin(page, download), self.privacy_of(page));
         // A page that is not in a tab any more had its last click there.
-        let verdict = self.awake(page, |awake| awake.downloads.start());
+        let site = unsafe { site(&download.originatingFrame()) };
+        let verdict = self.awake(page, |awake| awake.downloads.start(&site));
         match verdict.unwrap_or(Verdict::Go) {
             Verdict::Go => self.downloads().start(download, url, privacy, false),
             Verdict::WaitForAnswer => self.downloads().start(download, url, privacy, true),
             Verdict::Ask => {
                 self.downloads().start(download, url, privacy, true);
-                self.ask_for_more(page, download);
+                self.ask_for_more(page, &site);
             }
             Verdict::Refuse => unsafe { download.cancel(None) },
         }
         self.close_if_never_used(page);
     }
 
-    fn ask_for_more(&self, page: &WKWebView, download: &WKDownload) {
-        let frame = unsafe { download.originatingFrame() };
-        let site = site(&frame);
+    fn ask_for_more(&self, page: &WKWebView, site: &str) {
         let question = Question {
             title: t!("downloads.more", site = site).into(),
             detail: &say!("downloads.more_detail"),
@@ -558,33 +573,79 @@ mod tests {
     #[test]
     fn a_page_gets_one_download_for_each_action() {
         let mut page = Allowance::default();
-        assert_eq!(page.start(), Verdict::Go);
+        assert_eq!(page.start("a"), Verdict::Go);
         page.act();
         page.act();
-        assert_eq!(page.start(), Verdict::Go);
-        assert_eq!(page.start(), Verdict::Ask);
-        assert_eq!(page.start(), Verdict::WaitForAnswer);
+        assert_eq!(page.start("a"), Verdict::Go);
+        assert_eq!(page.start("a"), Verdict::Ask);
+        assert_eq!(page.start("a"), Verdict::WaitForAnswer);
+    }
+
+    #[test]
+    fn an_answer_is_only_for_the_site_in_the_question() {
+        let mut page = Allowance::default();
+        assert_eq!(
+            (page.start("a"), page.start("a")),
+            (Verdict::Go, Verdict::Ask)
+        );
+        assert_eq!(page.start("b"), Verdict::Refuse);
+        page.answer(true);
+        assert_eq!(
+            (page.start("a"), page.start("b")),
+            (Verdict::Go, Verdict::Ask)
+        );
+        page.answer(false);
+        assert_eq!(
+            (page.start("a"), page.start("b")),
+            (Verdict::Refuse, Verdict::Refuse)
+        );
+    }
+
+    #[test]
+    fn a_question_ends_with_the_document() {
+        let mut page = Allowance::default();
+        assert_eq!(
+            (page.start("a"), page.start("a")),
+            (Verdict::Go, Verdict::Ask)
+        );
+        assert!(page.leave());
+        page.answer(false);
+        assert!(!page.leave());
+        page.answer(true);
+        assert_eq!(page.start("a"), Verdict::Refuse);
     }
 
     #[test]
     fn a_yes_ends_with_the_document() {
         let mut page = Allowance::default();
-        assert_eq!((page.start(), page.start()), (Verdict::Go, Verdict::Ask));
+        assert_eq!(
+            (page.start("a"), page.start("a")),
+            (Verdict::Go, Verdict::Ask)
+        );
         page.answer(true);
-        assert_eq!((page.start(), page.start()), (Verdict::Go, Verdict::Go));
+        assert_eq!(
+            (page.start("a"), page.start("a")),
+            (Verdict::Go, Verdict::Go)
+        );
         page.leave();
-        assert_eq!(page.start(), Verdict::Ask);
+        assert_eq!(page.start("a"), Verdict::Ask);
     }
 
     #[test]
     fn a_no_ends_when_somebody_does_something() {
         let mut page = Allowance::default();
-        assert_eq!((page.start(), page.start()), (Verdict::Go, Verdict::Ask));
+        assert_eq!(
+            (page.start("a"), page.start("a")),
+            (Verdict::Go, Verdict::Ask)
+        );
         page.answer(false);
         page.leave();
-        assert_eq!(page.start(), Verdict::Refuse);
+        assert_eq!(page.start("a"), Verdict::Refuse);
         page.act();
-        assert_eq!((page.start(), page.start()), (Verdict::Go, Verdict::Ask));
+        assert_eq!(
+            (page.start("a"), page.start("a")),
+            (Verdict::Go, Verdict::Ask)
+        );
     }
 
     #[test]

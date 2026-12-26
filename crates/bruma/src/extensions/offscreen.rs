@@ -3,7 +3,7 @@
 //!
 //! They run in the process of their extension, with its data.
 
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 
 use block2::{DynBlock, RcBlock};
 use objc2::rc::Retained;
@@ -26,8 +26,10 @@ const NOT_OWN: &str = "The document has to be a page of the extension.";
 const EMPTY_PAGE: &str = "manifest.json";
 /// Enough for what a page sent to arrive.
 const LAST_WORDS: f64 = 2.0;
+/// How much waits for a page that is loading. The older ones go.
+const MOST_WAITING: usize = 20;
 
-/// The documents that the extensions opened, and the pages with something to say.
+/// The documents that the extensions opened, and the pages with something to say. An extension has one of each at most.
 #[derive(Default)]
 pub struct Hidden {
     documents: RefCell<Vec<Document>>,
@@ -48,6 +50,10 @@ pub struct Ivars {
     page: OnceCell<Page>,
     /// Hears once how the first load ended.
     loaded: RefCell<Option<Loaded>>,
+    /// The code that waits for the page to load.
+    waiting: RefCell<Vec<String>>,
+    /// Whether it said something since somebody last looked.
+    has_spoken: Cell<bool>,
 }
 
 define_class!(
@@ -121,6 +127,8 @@ impl Watcher {
             own: own(id),
             page: OnceCell::new(),
             loaded: RefCell::new(Some(Box::new(loaded))),
+            waiting: RefCell::default(),
+            has_spoken: Cell::default(),
         });
         // SAFETY: the signature of NSObject's initializer.
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
@@ -153,6 +161,46 @@ impl Watcher {
         if let Some(loaded) = loaded {
             loaded(self, how);
         }
+    }
+
+    /// Runs `code`, as soon as the page is there.
+    fn say(&self, code: String) {
+        let iv = self.ivars();
+        let mut waiting = iv.waiting.borrow_mut();
+        if waiting.len() == MOST_WAITING {
+            waiting.remove(0);
+        }
+        waiting.push(code);
+        drop(waiting);
+        if iv.loaded.borrow().is_none() {
+            self.say_all();
+        }
+    }
+
+    fn say_all(&self) {
+        self.ivars().has_spoken.set(true);
+        for code in self.ivars().waiting.take() {
+            let code = NSString::from_str(&code);
+            unsafe {
+                self.page()
+                    .evaluateJavaScript_completionHandler(&code, None)
+            };
+        }
+    }
+
+    /// Lets go of the page when it said nothing for a while.
+    fn end_in_silence(&self) {
+        self.ivars().has_spoken.set(false);
+        let this = self.retain();
+        let end = RcBlock::new(move |_| {
+            if this.ivars().has_spoken.get() {
+                this.end_in_silence();
+            } else {
+                this.ivars().browser.let_go_of(&this);
+            }
+        });
+        // SAFETY: the block runs on this thread, the one of the timer.
+        unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(LAST_WORDS, false, &end) };
     }
 
     fn fail(&self, why: String) {
@@ -223,33 +271,32 @@ impl Browser {
         drop((gone, said));
     }
 
-    /// Runs `code` once in a page of the extension that lasts for a moment.
+    /// Runs `code` once in a page of the extension that lasts for a moment. What comes meanwhile runs there too.
     pub fn run_in_extension(&self, id: &Id, code: String) {
         let Some(hidden) = self.hidden() else { return };
+        let own_pages = own(id);
+        let open = {
+            let saying = hidden.saying.borrow();
+            let mut open = saying.iter();
+            open.find(|one| one.ivars().own == own_pages).cloned()
+        };
+        if let Some(open) = open {
+            return open.say(code);
+        }
         let configuration = self
             .installed_extensions()
             .and_then(|extensions| extensions.configuration(id));
-        let url = NSURL::URLWithString(&NSString::from_str(&(own(id) + EMPTY_PAGE)));
+        let url = NSURL::URLWithString(&NSString::from_str(&(own_pages + EMPTY_PAGE)));
         let (Some(configuration), Some(url)) = (configuration, url) else {
             return;
         };
         let watcher = Watcher::new(self, id, &configuration, &url, move |watcher, how| {
-            if how.is_err() {
-                return;
+            if how.is_ok() {
+                watcher.say_all();
+                watcher.end_in_silence();
             }
-            let code = NSString::from_str(&code);
-            unsafe {
-                watcher
-                    .page()
-                    .evaluateJavaScript_completionHandler(&code, None);
-            }
-            let said = watcher.retain();
-            let end = RcBlock::new(move |_| said.ivars().browser.let_go_of(&said));
-            // SAFETY: the block runs on this thread, the one of the timer.
-            unsafe {
-                NSTimer::scheduledTimerWithTimeInterval_repeats_block(LAST_WORDS, false, &end)
-            };
         });
+        watcher.say(code);
         hidden.saying.borrow_mut().push(watcher);
     }
 

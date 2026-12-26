@@ -7,7 +7,7 @@ const big = Buffer.alloc(2_000_000, 'Bruma downloads this. ');
 const pdf = Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R>>\n');
 const links = [
   '<a id=file href=/a.zip>file</a>', '<a id=attached href=/attached>attached</a>', '<a id=named download="named.txt" href=/plain>named</a>', '<a id=data download="data.txt" href="data:text/plain,some%20data">data</a>', '<a id=blob>blob</a>',
-  '<a id=blank target=_blank href=/a.zip>blank</a>', '<a id=missing download href=/missing.zip>missing</a>', '<a id=plain href=/plain>plain</a>',
+  '<a id=blank target=_blank href=/a.zip>blank</a>', '<a id=missing download href=/missing.zip>missing</a>', '<a id=plain href=/plain>plain</a>', '<a id=moved href=/moved>moved</a>',
 ].join('<br>');
 const pages = {
   '/links': `<title>Links</title>${links}<script>blob.href = URL.createObjectURL(new Blob(['a blob'])); blob.download = 'blob.txt'</script>`,
@@ -19,13 +19,15 @@ const pages = {
   '/buy': '<title>Buy</title><form id=f method=post action=/bought></form>',
 };
 const served = { '/plain': ['text/plain', 'plain text'], '/a.zip': ['application/zip', 'a zip'], '/doc.pdf': ['application/pdf', pdf] };
-let server; const posts = {}; const held = [], ranges = [];
+let server, never = false; const posts = {}; const held = [], ranges = [];
 before(async () => {
   server = await listen((q, s) => {
     const url = new URL(q.url, 'http://x'), attached = name => ({ 'content-type': 'application/octet-stream', 'content-disposition': `attachment; filename="${name}"` });
     if (q.method === 'POST') { posts[q.url] = (posts[q.url] ?? 0) + 1; if (q.url === '/receipt') return s.writeHead(500, attached('receipt.zip')).end(); return q.url === '/ticket' ? s.writeHead(200, { 'content-type': 'application/pdf' }).end(pdf) : s.writeHead(200, { 'content-type': 'text/html' }).end('<title>Bought</title>thanks'); }
     if (pages[url.pathname]) return s.writeHead(200, { 'content-type': 'text/html' }).end(pages[url.pathname]);
     if (served[url.pathname]) return s.writeHead(200, { 'content-type': served[url.pathname][0] }).end(served[url.pathname][1]);
+    if (url.pathname === '/never') return never = true;
+    if (url.pathname === '/moved') return s.writeHead(302, { location: `http://127.0.0.1:${server.port}/a.zip` }).end();
     if (url.pathname === '/endless') return s.writeHead(200, { ...attached('endless.bin'), 'content-length': '9223372036854775807' }).write('x');
     if (url.pathname === '/attached') return s.writeHead(200, { ...attached('attached.txt'), 'content-type': 'text/plain' }).end('attached text');
     if (url.pathname === '/called') return s.writeHead(200, { 'content-type': 'application/zip', 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(url.searchParams.get('name'))}` }).end('called');
@@ -229,6 +231,20 @@ test('Downloads', { concurrency: 4 }, async t => {
     check('a new file with the name of one that is gone is not that one', '/links', async ({ app, folder, are }) => {
       await app.click('#file'); await are('done'); fs.rmSync(path.join(folder, 'a.zip')); await app.click('#file'); await are('done', 'done'); await app.send('do show-downloads');
       const [, now, before] = await rows(app); assert.match(now, /^a\.zip \| 5 bytes/); assert.equal(before, 'a.zip | Ya no está en la carpeta donde se guardó');
+    }),
+    check('a new file with the name of one of another run is not that one', '/links', async ({ app, folder, are, again }) => {
+      await app.click('#file'); await are('done'); app = await again(() => fs.rmSync(path.join(folder, 'a.zip'))); await app.send(`do go ${at('/a.zip')}`); await are('done'); await app.send('do show-downloads');
+      const [, now, before] = await rows(app); assert.match(now, /^a\.zip \| 5 bytes/); assert.equal(before, 'a.zip | Ya no está en la carpeta donde se guardó');
+    }),
+    check('a file says who sent it, and not who sent the person there', '/links', async ({ app, are }) => {
+      await app.click('#moved'); await are('done'); await app.send('do show-downloads'); assert.deepEqual(await rows(app), ['Hoy', 'a.zip | 5 bytes · 127.0.0.1']);
+    }),
+    check('the question about more files goes away with the page that asked', '/batch', async ({ app, files }) => {
+      await app.click('#go'); await until('question', async () => (await app.state()).dialog); await app.js("location.href = '/other'; 0"); await app.loaded(at('/other'));
+      await until('no question', async () => !(await app.state()).dialog); assert.equal(files().filter(f => f.endsWith('.zip')).length, 1); assert.equal((await app.state()).downloads[0].state, 'failed');
+    }),
+    check('a PDF of a page is of the site that is on the screen', '/links', async ({ app, are }) => {
+      await app.js(`location.href = 'http://127.0.0.1:${server.port}/never'; 0`); await until('it waits', () => never); await app.send('do export-pdf'); await are('done'); await app.send('do show-downloads'); assert.match((await rows(app))[1], / · localhost$/);
     }),
     check('the button forgets the failure of a private download with its tab', '/links', async ({ app, are }) => {
       const failed = async () => (await app.state()).downloadButton.failed; await app.click('#file'); await are('done'); await app.send(`do new-private-tab ${at('/links')}`); await app.loaded(at('/links')); await app.click('#missing'); await are('failed', 'done');

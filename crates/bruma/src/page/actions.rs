@@ -109,7 +109,8 @@ impl Browser {
     }
 
     fn make_pdf(&self, page: &Page) {
-        let url = unsafe { page.URL() };
+        // The other address can be the next one already, and the PDF is of what is on the screen.
+        let url = tab::url_on_screen(page);
         let title = unsafe { page.title() }.filter(|title| !title.is_empty());
         let title = title.map(|title| title.to_string());
         let name = title.or_else(|| blocker::site(url.as_deref()));

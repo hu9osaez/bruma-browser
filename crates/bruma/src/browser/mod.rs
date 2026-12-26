@@ -56,7 +56,7 @@ use crate::page::dialogs::Question;
 use crate::page::find::Finder;
 use crate::page::held::Held;
 use crate::page::popup_notice::Notice;
-use crate::page::popups::{Blocked, Popups};
+use crate::page::popups::{Blocked, Popups, is_assisted};
 use crate::page::print::Printing;
 use crate::page::reopen::Kept;
 use crate::page::site_icon::Taker;
@@ -257,8 +257,10 @@ define_class!(
         /// The button of a PDF. The name is private: without it the button does nothing.
         #[unsafe(method(_webView:saveDataToFile:suggestedFilename:mimeType:originatingURL:))]
         fn save_pdf(&self, page: &WKWebView, bytes: &NSData, name: &NSString, _kind: &NSString, _url: &NSURL) {
-            if self.downloads().are_possible() {
-                self.downloads().save(&name.to_string(), bytes, unsafe { page.URL() }, self.privacy_of(page));
+            // The process of the page can say it too, with no button.
+            let was_pressed = self.awake(page, |awake| awake.downloads.use_act()) != Some(false);
+            if self.downloads().are_possible() && (was_pressed || is_assisted()) {
+                self.downloads().save(&name.to_string(), bytes, tab::url_on_screen(page), self.privacy_of(page));
             }
         }
 
@@ -426,10 +428,11 @@ define_class!(
             let url = unsafe { page.URL() };
             let written_by_another = tab::is_written_by_another(url.as_deref());
             let has_password = tab::has_password(url.as_deref());
+            let mut asks_for_files = false;
             let forgotten = self.awake(page, |awake| {
                 awake.secret_in_history |= mem::take(&mut awake.form_on_its_way) || has_password;
                 let can_return = !awake.sending_form && !written_by_another;
-                awake.downloads.leave();
+                asks_for_files = awake.downloads.leave();
                 awake.gesture.leave();
                 awake.failure = None;
                 if !is_error {
@@ -442,6 +445,9 @@ define_class!(
                 awake.probe = Probe::default();
                 awake.going.as_ref()?.request.clone()
             });
+            if asks_for_files {
+                self.dismiss_sheet();
+            }
             if *self.page() == *page {
                 self.hide_link();
             }
