@@ -797,6 +797,7 @@ fn state(browser: &Browser) -> Value {
         "floating": browser.floating_tab().map(|(index, _)| index),
         "dock": browser.dock().shown().map(|dock| json!({ "running": dock.running, "percent": dock.percent })),
         "covered": browser.window().attachedSheet().is_some(),
+        "cursor": pointer::cursor(),
         "link": browser.link_preview().get().and_then(|it| it.shown()).map(|(text, is_right)| json!({ "text": text, "right": is_right })),
         "finding": browser.used_finder().is_some_and(|finder| finder.is_open()),
         "foundNothing": browser.used_finder().is_some_and(|finder| finder.found_nothing()),

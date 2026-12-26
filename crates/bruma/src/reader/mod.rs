@@ -22,6 +22,7 @@ use bruma_core::tabs::Placement;
 use crate::browser::Browser;
 use crate::page::sleep::{plays_sound, world};
 use crate::page::tab::{Page, State, Tab};
+use crate::page::view;
 
 const PROBE: &str = include_str!("article_probe.js");
 /// How long a page is in front before it is looked at, in seconds.
@@ -459,11 +460,7 @@ fn new_view(page: &Page, mtm: MainThreadMarker) -> Page {
         let preferences = WKWebpagePreferences::new(mtm);
         preferences.setAllowsContentJavaScript(false);
         configuration.setDefaultWebpagePreferences(Some(&preferences));
-        let view = WKWebView::initWithFrame_configuration(
-            WKWebView::alloc(mtm),
-            page.frame(),
-            &configuration,
-        );
+        let view = view::new(page.frame(), &configuration, mtm);
         view.setAutoresizingMask(
             NSAutoresizingMaskOptions::ViewWidthSizable
                 | NSAutoresizingMaskOptions::ViewHeightSizable,

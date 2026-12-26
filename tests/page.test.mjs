@@ -86,6 +86,16 @@ test('A page and its tab', { concurrency: 4 }, async t => {
       await app.send('do select-tab 0'); assert.equal((await app.state()).link, null);
       await over(); await app.send(`do go ${at('/b')}`); await app.loaded(at('/b')); await gone('in another page');
     }),
+    check('the cursor of a link stays while the pointer moves over it', '/links', async app => {
+      const cursor = async () => (await app.state()).cursor, is = kind => until(`the cursor ${kind}`, async () => await cursor() === kind);
+      await app.hover('#one'); const seen = [];
+      // The window draws the address after the page says its cursor.
+      for (let x = 100; x < 110; x++) { await app.send(`hover ${x} 25`); await sleep(100); seen.push(await cursor()); }
+      assert.deepEqual([...new Set(seen)], ['hand']);
+      await app.send('hover 10 110'); await is('text'); await sleep(100); assert.equal(await cursor(), 'text');
+      await app.send('hover 100 125'); await is('arrow');
+    }),
+
     check('the address of a link says where it goes, whatever its page wrote', '/links', async app => {
       const shown = async selector => { await app.send('hover out'); await until('nothing', async () => !(await app.state()).link); return app.hover(selector); };
       assert.equal((await shown('#trick')).text, 'http://evil.test/login'); assert.match((await shown('#far')).text, /^http:\/\/….*evil\.test/); const { text } = await shown('#huge'); assert.match(text, /^data:text\/html,x+$/); assert.equal(text.length, 1000);
