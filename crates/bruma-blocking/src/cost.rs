@@ -7,26 +7,21 @@ use regex_syntax::ast::parse::Parser;
 use regex_syntax::ast::{AssertionKind, Ast, RepetitionKind, RepetitionRange};
 use serde_json::Value;
 
-/// How many ways a pattern can try from one place. The ones of uBlock Origin have up to 4.
-const WAYS: usize = 8;
-/// In a rule, and the names in each one. The ones of uBlock Origin have up to 12 and 7.
-const PATHS: usize = 20;
-const NAMES: usize = 12;
-/// How many steps of a path can be "each one".
-const EACH: usize = 2;
+const MOST_WAYS: usize = 8;
+const MOST_PATHS: usize = 20;
+const LONGEST_PATH: usize = 12;
+const MOST_EACH_STEPS: usize = 2;
 /// What all the rules of a page can cost together. One is about a millisecond for each megabyte of an answer.
 pub const MOST: usize = 200;
 
-/// What `rule` costs, from the ones that `scriptlets` makes. `None` for one that no page can have.
-pub fn of(rule: &Value) -> Option<usize> {
+pub fn if_allowed(rule: &Value) -> Option<usize> {
     let text = |name: &str| rule[name].as_str();
-    // Between slashes it is a pattern, and otherwise a part of the address.
     if let Some((pattern, _)) = text("url").and_then(|url| url.strip_prefix('/')?.rsplit_once('/'))
     {
-        ways(pattern, Text::Address)?;
+        ways(pattern, MatchedText::Address)?;
     }
     match text("do")? {
-        "pattern" => Some(3 * ways(text("pattern")?, Text::Answer)?),
+        "pattern" => Some(3 * ways(text("pattern")?, MatchedText::Answer)?),
         "prune" => {
             let paths = ["paths", "needs"]
                 .iter()
@@ -35,24 +30,23 @@ pub fn of(rule: &Value) -> Option<usize> {
             let is_each =
                 |step: &&Value| matches!(step.as_str(), Some("[]" | "{}" | "[-]" | "{-}" | "*"));
             let is_short = |path: &&Vec<Value>| {
-                path.len() <= NAMES && path.iter().filter(is_each).count() <= EACH
+                path.len() <= LONGEST_PATH && path.iter().filter(is_each).count() <= MOST_EACH_STEPS
             };
-            // One that is only for some answers reads them again.
-            let cost = if rule["by"].is_null() { 1 } else { 3 };
-            (paths.len() <= PATHS && paths.iter().all(is_short)).then_some(cost)
+            let reads_again = !rule["by"].is_null();
+            let cost = if reads_again { 3 } else { 1 };
+            (paths.len() <= MOST_PATHS && paths.iter().all(is_short)).then_some(cost)
         }
         _ => Some(1),
     }
 }
 
-/// Where a pattern looks.
 #[derive(Clone, Copy)]
-enum Text {
+enum MatchedText {
     Address,
     Answer,
 }
 
-impl Text {
+impl MatchedText {
     /// Whether only a few places have `start`.
     fn has_few(self, start: &str) -> bool {
         match self {
@@ -75,7 +69,7 @@ fn is_about_ads(start: &str) -> bool {
 
 /// How many ways `pattern` can try from one place, each as long as the text. `None` when they are too many, when they grow
 /// with the text, or when Bruma cannot tell.
-fn ways(pattern: &str, text: Text) -> Option<usize> {
+fn ways(pattern: &str, text: MatchedText) -> Option<usize> {
     if !means_the_same(pattern) {
         return None;
     }
@@ -101,7 +95,7 @@ fn means_the_same(pattern: &str) -> bool {
             '[' => {
                 is_class = true;
                 chars.next_if_eq(&'^');
-                // Here it is a letter of the class for one of them, and the end of the class for the other.
+                // One of them reads this as a letter of the class, and the other as the end of the class.
                 if chars.peek() == Some(&']') {
                     return false;
                 }
@@ -136,7 +130,7 @@ impl Tries {
                     let one = Self::of(part)?;
                     all.ways *= one.ways;
                     all.long += one.long;
-                    if all.ways > WAYS {
+                    if all.ways > MOST_WAYS {
                         return None;
                     }
                 }
@@ -160,7 +154,7 @@ impl Tries {
                     // Something that repeats inside of what repeats can be split in more ways for each letter.
                     _ => return is_letter(&times.ast).then_some(Self { ways: 1, long: 1 }),
                 };
-                if most.saturating_sub(least) as usize >= WAYS {
+                if most.saturating_sub(least) as usize >= MOST_WAYS {
                     return None;
                 }
                 let mut ways = 0_usize;
@@ -172,7 +166,7 @@ impl Tries {
             }
             _ => Self { ways: 1, long: 0 },
         };
-        (tries.ways <= WAYS).then_some(tries)
+        (tries.ways <= MOST_WAYS).then_some(tries)
     }
 }
 
@@ -186,7 +180,7 @@ fn is_letter(ast: &Ast) -> bool {
 }
 
 /// Whether the parts of the pattern that go on for as long as the text are tried only from a few places.
-fn is_rare(ast: &Ast, text: Text) -> bool {
+fn is_rare(ast: &Ast, text: MatchedText) -> bool {
     match ast {
         Ast::Group(group) => is_rare(&group.ast, text),
         Ast::Alternation(parts) => parts.asts.iter().all(|part| {
@@ -194,7 +188,7 @@ fn is_rare(ast: &Ast, text: Text) -> bool {
         }),
         Ast::Concat(parts) => match &parts.asts[..] {
             [Ast::Assertion(first), ..] if first.kind == AssertionKind::StartLine => {
-                matches!(text, Text::Address)
+                matches!(text, MatchedText::Address)
             }
             parts => {
                 let letters = parts.iter().map_while(|part| match part {
@@ -215,11 +209,11 @@ mod tests {
     use super::*;
 
     fn pattern(pattern: &str) -> Option<usize> {
-        of(&json!({ "do": "pattern", "by": "xhr", "url": "player?", "pattern": pattern }))
+        if_allowed(&json!({ "do": "pattern", "by": "xhr", "url": "player?", "pattern": pattern }))
     }
 
     fn url(url: &str) -> Option<usize> {
-        of(&json!({ "do": "key", "by": "fetch", "url": url, "key": "ads" }))
+        if_allowed(&json!({ "do": "key", "by": "fetch", "url": url, "key": "ads" }))
     }
 
     #[test]
@@ -281,11 +275,15 @@ mod tests {
 
     #[test]
     fn a_rule_has_a_few_short_paths() {
-        let prune =
-            |paths: Vec<Vec<&str>>| of(&json!({ "do": "prune", "paths": paths, "needs": [] }));
-        assert_eq!(prune(vec![vec!["[]", "a", "[-]", "b"]; PATHS]), Some(1));
-        assert_eq!(prune(vec![vec!["a"]; PATHS + 1]), None);
-        assert_eq!(prune(vec![vec!["a"; NAMES + 1]]), None);
+        let prune = |paths: Vec<Vec<&str>>| {
+            if_allowed(&json!({ "do": "prune", "paths": paths, "needs": [] }))
+        };
+        assert_eq!(
+            prune(vec![vec!["[]", "a", "[-]", "b"]; MOST_PATHS]),
+            Some(1)
+        );
+        assert_eq!(prune(vec![vec!["a"]; MOST_PATHS + 1]), None);
+        assert_eq!(prune(vec![vec!["a"; LONGEST_PATH + 1]]), None);
         assert_eq!(prune(vec![vec!["*", "*", "*", "a"]]), None);
     }
 }

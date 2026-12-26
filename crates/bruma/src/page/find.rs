@@ -15,6 +15,7 @@ use objc2_web_kit::{WKFindConfiguration, WKFindResult, WKWebView};
 use crate::page::sleep;
 use crate::page::tab::Page;
 use crate::ui::button::HandButton;
+use crate::ui::layout::activate;
 
 const HEIGHT: f64 = 36.0;
 const SCRIPT: &str = include_str!("find.js");
@@ -146,13 +147,13 @@ impl Finder {
         }
         row.setTranslatesAutoresizingMaskIntoConstraints(false);
         iv.bar.addSubview(&row);
-        NSLayoutConstraint::activateConstraints(&NSArray::from_retained_slice(&[
+        activate(&[
             iv.field.widthAnchor().constraintEqualToConstant(260.0),
             row.centerYAnchor()
                 .constraintEqualToAnchor(&iv.bar.centerYAnchor()),
             row.trailingAnchor()
                 .constraintEqualToAnchor_constant(&iv.bar.trailingAnchor(), -12.0),
-        ]));
+        ]);
         iv.bar.setMaterial(NSVisualEffectMaterial::HeaderView);
         iv.bar.setAutoresizingMask(
             NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewMinYMargin,

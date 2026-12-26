@@ -12,17 +12,16 @@ use crate::bookmarks::file::Imported;
 
 /// The names of the profiles, next to their folders.
 pub(super) const PROFILES: &str = "Local State";
-/// A person who signed in has the second one, next to the first or in its place.
+/// A person who signed in has the second file, next to the first or in its place.
 pub(super) const FILES: [&str; 2] = ["Bookmarks", "AccountBookmarks"];
 
-/// The ones that `Local State` names. A folder that is not right next to it is not one.
 pub(super) fn profiles(state: &[u8]) -> Vec<Profile> {
     let Ok(state) = serde_json::from_slice::<Value>(state) else {
         return Vec::new();
     };
     let all = state["profile"]["info_cache"].as_object();
     let all = all.into_iter().flatten();
-    let all = all.filter(|(folder, _)| is_name(folder));
+    let all = all.filter(|(folder, _)| is_folder_name(folder));
     all.map(|(folder, about)| {
         let name = about["name"].as_str().filter(|name| !name.is_empty());
         Profile {
@@ -34,8 +33,7 @@ pub(super) fn profiles(state: &[u8]) -> Vec<Profile> {
     .collect()
 }
 
-/// Of something that is in a folder, and not a way out of it.
-pub(super) fn is_name(folder: &str) -> bool {
+pub(super) fn is_folder_name(folder: &str) -> bool {
     !folder.is_empty() && !folder.starts_with('.') && !folder.contains(['/', '\0'])
 }
 
@@ -57,12 +55,11 @@ pub(super) fn read(files: &[Vec<u8>]) -> Option<Imported> {
             ("other", &mut other),
             ("synced", &mut phone),
         ] {
-            // The two files can have the same.
             let before: HashSet<New> = all.iter().cloned().collect();
             let new = gathering.gather(inside(&roots[root]), inside).into_iter();
             all.extend(new.filter(|new| !before.contains(new)));
         }
-        // Opera has its own folders in this one.
+        // Opera keeps its own folders here.
         let own = roots["custom_root"].as_object().into_iter().flatten();
         for (_, folder) in own.filter(|(name, _)| *name != "trash") {
             other.extend(gathering.gather(inside(folder), inside));
@@ -181,7 +178,7 @@ mod tests {
             let read = read(&[file(json!([all]), json!([]), json!([]))]).unwrap();
             assert_eq!((read.pages, read.is_cut), (1, false));
         };
-        // Bruma reads in its first thread, which has this much for the calls. The one of a test has a quarter.
+        // Bruma reads on its main thread, which has 8 MB of stack. The thread of a test has a quarter of that.
         let first = thread::Builder::new().stack_size(8 << 20);
         first.spawn(deep).unwrap().join().unwrap();
     }

@@ -22,7 +22,7 @@ pub struct Fixed {
 }
 
 impl Fixed {
-    /// Without a `name` it gets the one of its site.
+    /// An empty `name` becomes the name of the site.
     pub fn new(address: &str, name: &str) -> Self {
         let name = match name.trim() {
             "" => name_of(site(address), ""),
@@ -82,10 +82,7 @@ impl NewTab {
                 self.fixed.len() - 1
             }
         };
-        // Two with one address would be the same tile for whoever removes one.
-        let mut at = 0..;
-        self.fixed
-            .retain(|fixed| at.next() == Some(place) || fixed.address != address);
+        self.keep_address_only_at(place, &address);
         if let Some(old) = old.filter(|old| site(old) != site(&address)) {
             // Something else is in its place, and its visits do not bring it back.
             self.remove(old);
@@ -93,13 +90,19 @@ impl NewTab {
         true
     }
 
-    /// It can still be there for its visits.
+    fn keep_address_only_at(&mut self, place: usize, address: &str) {
+        let mut at = 0..;
+        self.fixed
+            .retain(|fixed| at.next() == Some(place) || fixed.address != address);
+    }
+
+    /// Stops fixing a tile. Its site can still be offered for its visits.
     pub fn release(&mut self, address: &str) -> bool {
         let place = self.place(address);
         place.map(|place| self.fixed.remove(place)).is_some()
     }
 
-    /// Its site does not come back on its own.
+    /// Removes a tile. Its site is not offered again.
     pub fn remove(&mut self, address: &str) {
         self.release(address);
         let site = site(address);
@@ -146,7 +149,7 @@ pub fn letter(name: &str) -> String {
     first.map_or_else(|| "·".into(), |first| first.to_uppercase().collect())
 }
 
-/// One of `colors`, always the same for each site.
+/// An index under `colors`, always the same for each site.
 pub fn color(address: &str, colors: usize) -> usize {
     let sum = site(address).bytes().fold(7_usize, |sum, byte| {
         sum.wrapping_mul(31) + usize::from(byte)

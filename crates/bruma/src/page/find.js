@@ -1,5 +1,4 @@
-// Paints what was found in the main frame, because WebKit shows it as text that nobody is using.
-// `brumaFound(true)` after a search that found something, and `brumaFound(false)` to clean.
+// Paints what was found in the main frame, because WebKit shows it like a selection without the focus.
 globalThis.brumaFound = found => {
   const name = 'bruma-found', selection = getSelection();
   if (!globalThis.brumaSheet) {
@@ -10,6 +9,6 @@ globalThis.brumaFound = found => {
   CSS.highlights.delete(name);
   if (!found || !selection.rangeCount) return;
   document.adoptedStyleSheets.push(brumaSheet);
-  // The one of the selection moves with it, and WebKit would not clean where it was.
+  // The range of the selection moves with it, and WebKit would not clear the old place.
   CSS.highlights.set(name, new Highlight(selection.getRangeAt(0).cloneRange()));
 };

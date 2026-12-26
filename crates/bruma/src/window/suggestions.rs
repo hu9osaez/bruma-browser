@@ -21,6 +21,7 @@ use bruma_core::search::read_suggestions;
 use crate::ask::Asked;
 use crate::browser::Browser;
 use crate::browser::command::Command;
+use crate::ui::layout::activate;
 use crate::ui::spoken::Spoken;
 
 /// How many pages to show, and how many of them are for the history when the bookmarks have something too.
@@ -634,7 +635,7 @@ impl Panel {
         add_symbol(&cell, symbol, &kind);
         cell.addSubview(&title);
         cell.addSubview(&address);
-        NSLayoutConstraint::activateConstraints(&NSArray::from_retained_slice(&[
+        activate(&[
             title
                 .leadingAnchor()
                 .constraintEqualToAnchor_constant(&cell.leadingAnchor(), 34.0),
@@ -653,7 +654,7 @@ impl Panel {
             address
                 .trailingAnchor()
                 .constraintLessThanOrEqualToAnchor_constant(&cell.trailingAnchor(), -10.0),
-        ]));
+        ]);
         Retained::into_super(cell)
     }
 }
@@ -670,7 +671,7 @@ fn add_symbol(cell: &NSTableCellView, symbol: &str, label: &str) {
     symbol.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
     symbol.setTranslatesAutoresizingMaskIntoConstraints(false);
     cell.addSubview(&symbol);
-    NSLayoutConstraint::activateConstraints(&NSArray::from_retained_slice(&[
+    activate(&[
         symbol
             .centerXAnchor()
             .constraintEqualToAnchor_constant(&cell.leadingAnchor(), 18.0),
@@ -678,12 +679,12 @@ fn add_symbol(cell: &NSTableCellView, symbol: &str, label: &str) {
             .centerYAnchor()
             .constraintEqualToAnchor(&cell.centerYAnchor()),
         symbol.widthAnchor().constraintEqualToConstant(14.0),
-    ]));
+    ]);
 }
 
 /// The address as people read it.
 pub fn short(address: &str) -> &str {
-    let rest = history::without_start(address);
+    let rest = history::without_scheme_and_www(address);
     rest.strip_suffix('/').unwrap_or(rest)
 }
 

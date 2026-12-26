@@ -34,11 +34,10 @@ pub struct Refused {
     certificate: Vec<u8>,
 }
 
-/// The ones that the person let in, in which kind of tabs.
 #[derive(Default)]
-pub struct Certificates(RefCell<Vec<(Privacy, Refused)>>);
+pub struct AcceptedServers(RefCell<Vec<(Privacy, Refused)>>);
 
-impl Certificates {
+impl AcceptedServers {
     fn has(&self, privacy: Privacy, is: impl Fn(&Refused) -> bool) -> bool {
         let entered = self.0.borrow();
         entered.iter().any(|(own, one)| *own == privacy && is(one))
@@ -80,7 +79,7 @@ impl Browser {
         let shown = Refused {
             host: space.host().to_string(),
             port: space.port(),
-            certificate: certificate(trust)?,
+            certificate: server_certificate(trust)?,
         };
         let is_own = (shown.host.as_str(), shown.port) == (host.as_str(), port);
         let privacy = self.privacy_of(page);
@@ -101,7 +100,7 @@ impl Browser {
         let key = unsafe { NSURLErrorFailingURLPeerTrustErrorKey };
         let trust = error.userInfo().objectForKey(key)?;
         Some(Refused {
-            certificate: certificate(NonNull::from(&*trust).cast())?,
+            certificate: server_certificate(NonNull::from(&*trust).cast())?,
             host,
             port,
         })
@@ -211,8 +210,7 @@ fn server(url: &NSURL) -> Option<(String, isize)> {
     Some((host.to_string().to_ascii_lowercase(), port))
 }
 
-/// The one of the server itself.
-fn certificate(trust: NonNull<c_void>) -> Option<Vec<u8>> {
+fn server_certificate(trust: NonNull<c_void>) -> Option<Vec<u8>> {
     // SAFETY: `trust` is a SecTrust. Both functions return an object that the caller owns, or null.
     unsafe {
         let chain = Retained::from_raw(SecTrustCopyCertificateChain(trust))?;

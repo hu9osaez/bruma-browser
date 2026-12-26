@@ -16,31 +16,14 @@ use crate::automation::{self, Config};
 use crate::extensions;
 use crate::page::tab::Page;
 use crate::page::{floating, inspector, sleep};
+use crate::ui::window;
 use crate::window::bar::BarButton;
 
 pub(super) fn new_window(mtm: MainThreadMarker) -> Retained<NSWindow> {
     NSWindow::setAllowsAutomaticWindowTabbing(false, mtm);
-    let frame = NSRect::new(NSPoint::ZERO, NSSize::new(1280.0, 800.0));
-    let style = NSWindowStyleMask::Titled
-        | NSWindowStyleMask::Closable
-        | NSWindowStyleMask::Miniaturizable
-        | NSWindowStyleMask::Resizable;
-    // SAFETY: `Ivars` owns the window, so closing it must not release it.
-    let window = unsafe {
-        let window = NSWindow::initWithContentRect_styleMask_backing_defer(
-            NSWindow::alloc(mtm),
-            frame,
-            style,
-            NSBackingStoreType::Buffered,
-            false,
-        );
-        window.setReleasedWhenClosed(false);
-        window
-    };
+    let window = window::resizable(NSSize::new(1280.0, 800.0), mtm);
     window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
     window.setContentMinSize(NSSize::new(480.0, 240.0));
-    window.setRestorable(false);
-    window.center();
     window
 }
 
@@ -92,7 +75,6 @@ pub fn use_proxy(store: &WKWebsiteDataStore, port: Option<u16>) {
     }
 }
 
-/// Where what a run leaves for the next one is. `None` for one that leaves nothing.
 pub fn profile(config: Option<&Config>) -> Option<PathBuf> {
     config.map_or_else(|| Some(support_folder()), |config| config.profile.clone())
 }

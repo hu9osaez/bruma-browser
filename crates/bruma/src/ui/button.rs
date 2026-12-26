@@ -36,7 +36,6 @@ macro_rules! with_hand {
         );
 
         impl $name {
-            /// Without anything in it, and with nobody to tell.
             pub fn empty(mtm: MainThreadMarker) -> Retained<Self> {
                 let new: Allocated<Self> = Self::alloc(mtm);
                 // SAFETY: the signature of NSView's designated initializer.
@@ -57,7 +56,6 @@ pub fn show_hand(view: &NSView) {
 }
 
 impl HandButton {
-    /// With the usual border. `target` has to implement `action`, as in all the others.
     pub fn new(
         title: &str,
         target: &AnyObject,
@@ -109,7 +107,6 @@ impl HandButton {
         button.setShowsBorderOnlyWhileMouseInside(true);
         button.setAlignment(NSTextAlignment::Left);
         button.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-        // The one of this border is for symbols, and is too weak for text.
         button.setContentTintColor(Some(&NSColor::labelColor()));
         if let Some(image) = image {
             button.setImage(Some(image));
@@ -159,7 +156,7 @@ impl HandButton {
         Self::choice(NSButtonType::Switch, title, target, action, mtm)
     }
 
-    /// One of those with the same action in the same view.
+    /// Turning it on turns off the others with the same action in the same view.
     pub fn radio(
         title: &str,
         target: &AnyObject,
@@ -220,7 +217,6 @@ impl HandSwitch {
 }
 
 impl HandSegments {
-    /// One of them is on.
     pub fn new(
         labels: &[&str],
         target: &AnyObject,

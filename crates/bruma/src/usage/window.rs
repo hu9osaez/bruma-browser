@@ -20,6 +20,8 @@ use crate::page::sleep::Stays;
 use crate::page::tab::Tab;
 use crate::page::web_tab::WebTab;
 use crate::ui::button::HandButton;
+use crate::ui::layout::activate;
+use crate::ui::window;
 use crate::usage::{self, Column, Engine, Line, Meter, Order, Pid, Share, Use};
 
 const SIZE: NSSize = NSSize::new(620.0, 460.0);
@@ -219,26 +221,9 @@ define_class!(
 impl UsageWindow {
     fn new(browser: &Browser) -> Retained<Self> {
         let mtm = browser.mtm();
-        let style = NSWindowStyleMask::Titled
-            | NSWindowStyleMask::Closable
-            | NSWindowStyleMask::Miniaturizable
-            | NSWindowStyleMask::Resizable;
-        // SAFETY: `Ivars` owns the window, so closing it must not release it.
-        let window = unsafe {
-            let window = NSWindow::initWithContentRect_styleMask_backing_defer(
-                NSWindow::alloc(mtm),
-                NSRect::new(NSPoint::ZERO, SIZE),
-                style,
-                NSBackingStoreType::Buffered,
-                false,
-            );
-            window.setReleasedWhenClosed(false);
-            window
-        };
+        let window = window::resizable(SIZE, mtm);
         window.setTitle(&say!("usage.title"));
         window.setContentMinSize(NSSize::new(440.0, 280.0));
-        window.setRestorable(false);
-        window.center();
 
         // SAFETY: the signature of NSView's designated initializer.
         let table: Retained<UsageTable> =
@@ -360,7 +345,7 @@ impl UsageWindow {
             content.addSubview(part);
         }
         let (left, right) = (content.leadingAnchor(), content.trailingAnchor());
-        NSLayoutConstraint::activateConstraints(&NSArray::from_retained_slice(&[
+        activate(&[
             top.topAnchor()
                 .constraintEqualToAnchor_constant(&content.topAnchor(), 12.0),
             top.leadingAnchor()
@@ -394,7 +379,7 @@ impl UsageWindow {
             iv.sleep
                 .bottomAnchor()
                 .constraintEqualToAnchor_constant(&content.bottomAnchor(), -12.0),
-        ]));
+        ]);
         content.layoutSubtreeIfNeeded();
         iv.table.sizeToFit();
         iv.window.setInitialFirstResponder(Some(&iv.table));
@@ -450,7 +435,6 @@ impl UsageWindow {
         self.ivars().meter.take();
     }
 
-    /// Reads everything once more.
     fn refresh(&self) {
         let iv = self.ivars();
         if !iv.window.isVisible() {
@@ -811,10 +795,7 @@ fn new_cell(name: &NSString, mtm: MainThreadMarker) -> Retained<NSTableCellView>
                 NSFontWeightRegular
             });
         text.setFont(Some(&font));
-        NSLayoutConstraint::activateConstraints(&NSArray::from_retained_slice(&[
-            starts,
-            ends(&text),
-        ]));
+        activate(&[starts, ends(&text)]);
         return cell;
     }
     let detail = label();
@@ -827,7 +808,7 @@ fn new_cell(name: &NSString, mtm: MainThreadMarker) -> Retained<NSTableCellView>
         label.setContentCompressionResistancePriority_forOrientation(resistance, horizontal);
         label.setContentHuggingPriority_forOrientation(750.0, horizontal);
     }
-    NSLayoutConstraint::activateConstraints(&NSArray::from_retained_slice(&[
+    activate(&[
         starts,
         detail
             .leadingAnchor()
@@ -838,7 +819,7 @@ fn new_cell(name: &NSString, mtm: MainThreadMarker) -> Retained<NSTableCellView>
         detail
             .widthAnchor()
             .constraintLessThanOrEqualToAnchor_multiplier(&cell.widthAnchor(), 0.55),
-    ]));
+    ]);
     cell
 }
 

@@ -144,11 +144,10 @@ impl Browser {
         self.place_column();
     }
 
-    /// The window has another size.
     pub fn place_column(&self) {
         let (side, width) = {
             let now = self.settings().now();
-            (now.side, now.width)
+            (now.side, now.column_width)
         };
         match side {
             Side::Top => self.lay(0.0),
@@ -165,9 +164,9 @@ impl Browser {
     /// When they let go. A click that does not move the edge keeps the width that a narrow window has no room for.
     fn keep_column(&self) {
         let width = self.strip().frame().size.width;
-        let own = self.settings().now().width;
+        let own = self.settings().now().column_width;
         if width != self.possible(own) {
-            self.settings().change(|now| now.width = width);
+            self.settings().change(|now| now.column_width = width);
         }
     }
 

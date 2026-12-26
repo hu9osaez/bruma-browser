@@ -25,8 +25,7 @@ pub struct Settings {
     /// `None` follows the system.
     pub language: Option<Language>,
     pub side: Side,
-    /// Of the column, that keeps it while the tabs are at the top.
-    pub width: f64,
+    pub column_width: f64,
     /// How long a tab stays awake after its last use. `None` when only the lack of memory puts it to sleep.
     pub sleep_after: Option<Duration>,
     pub sites: Lasting<Sites>,
@@ -63,9 +62,8 @@ impl Default for Search {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Home {
-    /// Whether its button is in the bar.
     pub has_button: bool,
-    /// `None` is the new tab.
+    /// `None` for the new tab.
     pub address: Option<String>,
     pub start: Start,
 }
@@ -119,7 +117,7 @@ impl Default for Settings {
         Self {
             language: None,
             side: Side::default(),
-            width: WIDTH,
+            column_width: WIDTH,
             sleep_after: Some(memory::IDLE),
             sites: Lasting::default(),
             zooms: Lasting::default(),
@@ -134,7 +132,6 @@ impl Default for Settings {
     }
 }
 
-/// Where the tabs are.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Side {
     /// Over the address.
@@ -144,7 +141,6 @@ pub enum Side {
     Left,
 }
 
-/// The settings and the file that has them.
 pub struct Kept {
     /// `None` when they only last for this run.
     file: Option<PathBuf>,
@@ -215,13 +211,13 @@ fn to_json(settings: &Settings) -> Value {
         "language": settings.language.map(Language::code),
         "tabs": {
             "side": side,
-            "width": settings.width,
+            "width": settings.column_width,
             "sleep_after": settings.sleep_after.map(|idle| idle.as_secs()),
         },
         "sites": sites,
         "zoom": settings.zooms.pairs(),
         "bookmark_bar": settings.shows_bookmarks,
-        "reader": { "look": reader.look.name(), "size": reader.size, "serif": reader.serif },
+        "reader": { "look": reader.look.name(), "size": reader.size_px, "serif": reader.serif },
         "search": { "engine": search.engine.name(), "suggests": search.suggests },
         "home": { "button": home.has_button, "address": home.address, "start": start },
         "city": city,
@@ -230,7 +226,6 @@ fn to_json(settings: &Settings) -> Value {
     })
 }
 
-/// A later version may have values that this one does not know. Each one loses only itself.
 fn from_json(value: &Value) -> Option<Settings> {
     let (tabs, sites) = (&value["tabs"], value["sites"].as_object());
     if !tabs.is_object() && sites.is_none() {
@@ -250,13 +245,12 @@ fn from_json(value: &Value) -> Option<Settings> {
                 .map(|rule| (site.clone(), rule)),
         );
     }
-    // The first versions had none.
     let zooms = value["zoom"].as_object().into_iter().flatten();
     let zooms = zooms.filter_map(|(site, zoom)| Some((site.clone(), zoom.as_f64()?)));
     Some(Settings {
         language: value["language"].as_str().and_then(Language::named),
         side,
-        width: tabs["width"].as_f64().unwrap_or(WIDTH),
+        column_width: tabs["width"].as_f64().unwrap_or(WIDTH),
         sleep_after: match tabs.get("sleep_after") {
             // An earlier version did not ask.
             None => Some(memory::IDLE),
@@ -306,7 +300,6 @@ fn city(value: &Value) -> Option<City> {
     })
 }
 
-/// The files of the first versions have none.
 fn reader(value: &Value) -> Style {
     let usual = Style::default();
     let look = value["look"].as_str().and_then(Look::named);
@@ -315,7 +308,7 @@ fn reader(value: &Value) -> Style {
         serif: value["serif"].as_bool().unwrap_or(usual.serif),
         ..usual
     };
-    style.sized(value["size"].as_u64().unwrap_or(usual.size.into()))
+    style.sized(value["size"].as_u64().unwrap_or(usual.size_px.into()))
 }
 
 #[cfg(test)]
@@ -332,7 +325,7 @@ mod tests {
         assert!(Kept::read(&folder).is_none());
         let kept = Kept::new(Some(&folder), Settings::default());
         kept.change(|now| {
-            (now.side, now.width, now.sleep_after) = (Side::Left, 230.0, None);
+            (now.side, now.column_width, now.sleep_after) = (Side::Left, 230.0, None);
             now.shows_bookmarks = true;
             now.language = Some(Language::English);
             let mut sites = Sites::default();
@@ -344,7 +337,7 @@ mod tests {
             now.reader = Style {
                 look: Look::Sepia,
                 serif: false,
-                size: 23,
+                size_px: 23,
             };
             now.search = Search {
                 engine: Engine::Ecosia,
@@ -363,7 +356,10 @@ mod tests {
             now.pinned = Some(vec!["abc".into()]);
         });
         let again = Kept::read(&folder).unwrap();
-        assert_eq!((again.now().side, again.now().width), (Side::Left, 230.0));
+        assert_eq!(
+            (again.now().side, again.now().column_width),
+            (Side::Left, 230.0)
+        );
         assert_eq!(again.now().sleep_after, None);
         assert!(again.now().shows_bookmarks);
         assert_eq!(again.now().language, Some(Language::English));
@@ -406,10 +402,10 @@ mod tests {
         let read = |tabs, sites| from_json(&json!({ "tabs": tabs, "sites": sites }));
         let rules = json!({ "a.test": ["new", 7, "stays-awake"], "b.test": 1 });
         let strange = read(json!({ "side": "bottom", "width": 230.0 }), rules).unwrap();
-        assert_eq!((strange.side, strange.width), (Side::Top, 230.0));
+        assert_eq!((strange.side, strange.column_width), (Side::Top, 230.0));
         assert_eq!(strange.sites.pairs(), [("a.test".into(), Rule::StaysAwake)]);
         let left = read(json!({ "side": "left" }), json!([])).unwrap();
-        assert_eq!((left.side, left.width), (Side::Left, WIDTH));
+        assert_eq!((left.side, left.column_width), (Side::Left, WIDTH));
     }
 
     #[test]

@@ -13,7 +13,6 @@ pub enum Background {
     Dawn,
     Forest,
     Dusk,
-    /// The one of the person.
     Picture,
 }
 
@@ -21,10 +20,8 @@ pub enum Background {
 pub type Colors = [u32; 2];
 
 impl Background {
-    /// Without the one of the person, which needs a file.
     pub const DRAWN: [Self; 5] = [Self::None, Self::Mist, Self::Dawn, Self::Forest, Self::Dusk];
 
-    /// In the file with what the person decided for the new tab.
     pub fn name(self) -> &'static str {
         match self {
             Self::None => "none",
@@ -82,8 +79,7 @@ pub fn shade(lightest: f64) -> f64 {
 mod tests {
     use super::*;
 
-    /// As the guides for the web define it.
-    fn light(color: u32) -> f64 {
+    fn relative_luminance(color: u32) -> f64 {
         let part = |shift: u32| {
             let part = f64::from(color >> shift & 0xff) / 255.0;
             if part <= 0.04045 {
@@ -100,10 +96,16 @@ mod tests {
         for background in Background::DRAWN {
             assert_eq!(Background::named(background.name()), Some(background));
             for color in background.colors(false).into_iter().flatten() {
-                assert!((light(color) + 0.05) / 0.05 > 12.0, "{color:x}");
+                assert!(
+                    (relative_luminance(color) + 0.05) / 0.05 > 12.0,
+                    "{color:x}"
+                );
             }
             for color in background.colors(true).into_iter().flatten() {
-                assert!(1.05 / (light(color) + 0.05) > 10.0, "{color:x}");
+                assert!(
+                    1.05 / (relative_luminance(color) + 0.05) > 10.0,
+                    "{color:x}"
+                );
             }
         }
     }
@@ -113,7 +115,10 @@ mod tests {
         for lightest in [0.0, 0.3, 0.6, 1.0] {
             let gray = (lightest * (1.0 - shade(lightest)) * 255.0) as u32;
             let color = gray << 16 | gray << 8 | gray;
-            assert!(1.05 / (light(color) + 0.05) >= 4.5, "{lightest}");
+            assert!(
+                1.05 / (relative_luminance(color) + 0.05) >= 4.5,
+                "{lightest}"
+            );
         }
     }
 }

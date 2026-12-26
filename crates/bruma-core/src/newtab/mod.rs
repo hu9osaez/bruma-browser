@@ -27,7 +27,6 @@ pub struct NewTab {
     pub background: Background,
 }
 
-/// All of it and the file that has it.
 pub struct Kept {
     /// `None` when it only lasts for this run.
     file: Option<PathBuf>,
@@ -107,7 +106,6 @@ fn to_json(now: &NewTab, blocked: u64) -> Value {
     })
 }
 
-/// A value that this version does not know only loses itself.
 fn from_json(value: &Value) -> Option<(NewTab, u64)> {
     value.as_object()?;
     let list = |name: &str| value[name].as_array().into_iter().flatten();
@@ -129,7 +127,7 @@ fn from_json(value: &Value) -> Option<(NewTab, u64)> {
 
 /// How many ads and trackers were stopped, for a person. `None` when there is nothing to say yet.
 pub fn blocked_text(count: u64) -> Option<String> {
-    let number = Language::now().grouped(count);
+    let number = Language::current().grouped(count);
     (count > 0).then(|| many!("newtab.blocked", count, number = number))
 }
 

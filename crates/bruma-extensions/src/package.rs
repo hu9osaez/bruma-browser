@@ -457,7 +457,7 @@ fn adapt_worker(manifest: &mut Value, folder: &Path) -> io::Result<()> {
     let (shim, wrapper) = (free(), free());
     let is_module = background["type"] == "module";
     let folder_of_worker = folder.join(place);
-    fs::write(folder_of_worker.join(&shim), SHIMS)?;
+    fs::write(folder_of_worker.join(&shim), SHIMS_FOR_WORKER)?;
     fs::write(
         folder_of_worker.join(&wrapper),
         wrap(&shim, original, is_module),
@@ -469,8 +469,7 @@ fn adapt_worker(manifest: &mut Value, folder: &Path) -> io::Result<()> {
 /// What a page of an extension gets before its own code.
 pub const SHIMS_FOR_PAGES: &str = concat!(include_str!("compat.js"), include_str!("bridge.js"));
 
-/// The same for its worker, which also needs what replaces its first file.
-const SHIMS: &str = concat!(
+const SHIMS_FOR_WORKER: &str = concat!(
     include_str!("compat.js"),
     include_str!("bridge.js"),
     include_str!("worker.js")
@@ -505,7 +504,10 @@ pub fn refresh(folder: &Path) -> Option<()> {
         return None;
     }
     let source = wrap(shim, original, background["type"] == "module");
-    for (file, text) in [(wrapper.with_file_name(shim), SHIMS), (wrapper, &source)] {
+    for (file, text) in [
+        (wrapper.with_file_name(shim), SHIMS_FOR_WORKER),
+        (wrapper, &source),
+    ] {
         if fs::read(&file).ok()? != text.as_bytes() {
             fs::write(file, text).ok()?;
         }
@@ -566,7 +568,6 @@ pub fn explain(permissions: &[String], sites: &[String]) -> String {
     tell("powers.will", permissions, sites)
 }
 
-/// The same for one that has them.
 pub fn explain_granted(permissions: &[String], sites: &[String]) -> String {
     tell("powers.has", permissions, sites)
 }
@@ -870,7 +871,7 @@ mod tests {
             fs::write(out.join(shim), "old").unwrap();
             refresh(&out).unwrap();
             assert_eq!(folder.read(wrapper), source);
-            assert_eq!(folder.read(shim), SHIMS);
+            assert_eq!(folder.read(shim), SHIMS_FOR_WORKER);
         }
         let own = [
             (

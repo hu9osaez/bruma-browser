@@ -52,10 +52,8 @@ enum More {
 #[derive(Debug, PartialEq)]
 enum Verdict {
     Go,
-    /// The question has to be made.
     Ask,
-    /// It gets the answer to the question that is open.
-    Wait,
+    WaitForAnswer,
     Refuse,
 }
 
@@ -79,7 +77,7 @@ impl Allowance {
                 self.more = More::Asking;
                 Verdict::Ask
             }
-            More::Asking => Verdict::Wait,
+            More::Asking => Verdict::WaitForAnswer,
             More::Yes => Verdict::Go,
             More::No => Verdict::Refuse,
         }
@@ -187,7 +185,6 @@ impl Browser {
         unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(PATIENCE, false, &late) };
     }
 
-    /// One that starts in `page` with a click or on its own.
     pub fn page_downloads(&self, page: &WKWebView, download: &WKDownload) {
         let (url, privacy) = (origin(page, download), self.privacy_of(page));
         // A page that is not in a tab any more had its last click there.
@@ -197,7 +194,7 @@ impl Browser {
         });
         match verdict.unwrap_or(Verdict::Go) {
             Verdict::Go => self.downloads().start(download, url, privacy, false),
-            Verdict::Wait => self.downloads().start(download, url, privacy, true),
+            Verdict::WaitForAnswer => self.downloads().start(download, url, privacy, true),
             Verdict::Ask => {
                 self.downloads().start(download, url, privacy, true);
                 self.ask_for_more(page, download);
@@ -255,7 +252,6 @@ impl Browser {
         self.drop_tab(index);
     }
 
-    /// From a menu of the page.
     pub fn person_downloads(&self, page: &WKWebView, download: &WKDownload) {
         if self.downloads().are_possible() {
             let (url, privacy) = (origin(page, download), self.privacy_of(page));
@@ -439,7 +435,6 @@ impl Browser {
         path.and_then(NSURL::from_file_path).ok_or("no such file")
     }
 
-    /// The list changed, or something in it.
     pub fn downloads_changed(&self) {
         if !self.has_private_tabs() {
             self.downloads().forget_private();
@@ -572,7 +567,7 @@ mod tests {
         page.act();
         assert_eq!(page.start(), Verdict::Go);
         assert_eq!(page.start(), Verdict::Ask);
-        assert_eq!(page.start(), Verdict::Wait);
+        assert_eq!(page.start(), Verdict::WaitForAnswer);
     }
 
     #[test]

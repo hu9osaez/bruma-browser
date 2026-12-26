@@ -1,12 +1,11 @@
 //! Which extensions have a button of their own in the bar. The rest are in the menu with all of them.
 
-/// The ones that have it, in the order of their buttons. Until the person chooses, all of them do.
+/// The extensions with a button, in the order of the buttons. Until the person chooses, all of them have one.
 pub fn in_bar(pinned: Option<&[String]>, installed: &[String]) -> Vec<String> {
     let pins = pinned.unwrap_or(installed).iter();
     pins.filter(|id| installed.contains(id)).cloned().collect()
 }
 
-/// What is in the bar after the person gives a button to `id`, at the end, or takes it away.
 pub fn toggled(pinned: Option<&[String]>, installed: &[String], id: &str) -> Vec<String> {
     let mut pins = in_bar(pinned, installed);
     if pins.iter().any(|pin| pin == id) {

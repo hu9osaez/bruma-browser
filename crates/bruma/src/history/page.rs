@@ -60,7 +60,6 @@ pub struct Ivars {
     /// Takes the place of `clear` while something is chosen.
     remove: Retained<HandButton>,
     clear: Retained<HandButton>,
-    /// Takes the place of an empty list.
     nothing: Retained<NSTextField>,
     lines: RefCell<Vec<Line>>,
     dates: Dates,
@@ -84,7 +83,6 @@ define_class!(
             self.ivars().list.scrollRowToVisible(0);
         }
 
-        /// From what was typed to the pages that it found.
         #[unsafe(method(control:textView:doCommandBySelector:))]
         fn search_key(&self, _control: &NSControl, _editor: &NSTextView, action: Sel) -> bool {
             let goes_down = action == sel!(moveDown:) || action == sel!(insertNewline:);
@@ -355,7 +353,6 @@ impl HistoryPage {
         iv.remove.setTitle(&NSString::from_str(&title));
     }
 
-    /// The same part of the list, with what there is now. What was chosen stays so.
     fn read_again(&self) {
         let iv = self.ivars();
         let chosen: HashSet<_> = self.selected().into_iter().collect();
@@ -455,7 +452,6 @@ impl HistoryPage {
         lines.get(row).is_some_and(|line| line.page().is_some())
     }
 
-    /// The page of the row where a control is.
     fn page_of(&self, control: &NSButton) -> Option<Visited> {
         self.page_at(self.ivars().list.row_of(control)?)
     }

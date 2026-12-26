@@ -15,7 +15,7 @@ pub enum Privacy {
 pub struct Lasting<T>(T);
 
 impl Privacy {
-    /// `what` comes from a tab like this. `None` when it has to end with it.
+    /// Lets `what` go to the disk when a normal tab says it. `None` for a private tab.
     pub fn lasting<T>(self, what: T) -> Option<Lasting<T>> {
         match self {
             Self::Normal => Some(Lasting(what)),

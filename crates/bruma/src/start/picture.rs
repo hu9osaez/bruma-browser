@@ -198,7 +198,6 @@ impl Browser {
         Some(self.start().folder.as_ref()?.join(FILE))
     }
 
-    /// The one that the new tabs share.
     pub(super) fn picture(&self) -> Option<Rc<Picture>> {
         let shared = &self.start().picture;
         if let Some(picture) = shared.borrow().upgrade() {

@@ -354,7 +354,7 @@ fn number(value: f64) -> String {
 }
 
 fn decimals(value: f64) -> String {
-    Language::now().tenths(value)
+    Language::current().tenths(value)
 }
 
 #[cfg(test)]

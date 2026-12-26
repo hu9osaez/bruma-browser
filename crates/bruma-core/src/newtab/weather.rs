@@ -19,21 +19,18 @@ const PLACES: usize = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Weather {
-    /// In degrees Celsius, as the ones below.
+    /// In degrees Celsius, like the next two.
     pub now: i64,
     pub most: i64,
     pub least: i64,
-    /// Of the World Meteorological Organization.
-    code: u64,
+    wmo_code: u64,
     is_day: bool,
 }
 
-/// A city that has the name that a person wrote.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Found {
     pub city: City,
-    /// With what tells it apart from the others with that name.
-    pub whole: String,
+    pub full_name: String,
 }
 
 impl City {
@@ -59,7 +56,7 @@ pub fn address_of_places(name: &str) -> String {
     format!(
         "https://geocoding-api.open-meteo.com/v1/search?name={}&count={PLACES}&language={}&format=json",
         percent_encode(name),
-        Language::now().code()
+        Language::current().code()
     )
 }
 
@@ -72,7 +69,7 @@ pub fn read(answer: &[u8]) -> Option<Weather> {
         now: degrees(&now["temperature_2m"])?,
         most: degrees(&day["temperature_2m_max"][0])?,
         least: degrees(&day["temperature_2m_min"][0])?,
-        code: now["weather_code"].as_u64()?,
+        wmo_code: now["weather_code"].as_u64()?,
         is_day: now["is_day"].as_u64() != Some(0),
     })
 }
@@ -91,16 +88,15 @@ pub fn read_places(answer: &[u8]) -> Option<Vec<Found>> {
         }
         Some(Found {
             city: City::near(name, latitude, longitude),
-            whole: whole.join(", "),
+            full_name: whole.join(", "),
         })
     });
     Some(found.take(PLACES).collect())
 }
 
 impl Weather {
-    /// Of the drawings of the system.
-    pub fn symbol(&self) -> &'static str {
-        match (self.code, self.is_day) {
+    pub fn sf_symbol(&self) -> &'static str {
+        match (self.wmo_code, self.is_day) {
             (0 | 1, true) => "sun.max.fill",
             (0 | 1, false) => "moon.stars.fill",
             (2, true) => "cloud.sun.fill",
@@ -115,7 +111,7 @@ impl Weather {
     }
 
     pub fn words(&self) -> Cow<'static, str> {
-        match self.code {
+        match self.wmo_code {
             0 => t!("weather.clear"),
             1 => t!("weather.mostly_clear"),
             2 => t!("weather.partly_cloudy"),
@@ -150,7 +146,7 @@ mod tests {
         let weather = read(ANSWER).unwrap();
         assert_eq!((weather.now, weather.most, weather.least), (23, 24, 0));
         assert_eq!(
-            (weather.symbol(), &*weather.words()),
+            (weather.sf_symbol(), &*weather.words()),
             ("sun.max.fill", "Casi despejado")
         );
         for bad in [&b"{"[..], b"{}", br#"{"reason":"no","error":true}"#] {
@@ -162,7 +158,7 @@ mod tests {
     fn finds_cities_and_tells_them_apart() {
         let answer = r#"{"results":[{"id":1,"name":"Valparaíso","latitude":-33.036,"longitude":-71.62963,"country":"Chile","admin1":"Región de Valparaíso"},{"name":"Roma","latitude":41.9,"longitude":12.5,"admin1":"Roma","country":"Italia"},{"name":"Nowhere"}]}"#;
         let found = read_places(answer.as_bytes()).unwrap();
-        let names: Vec<_> = found.iter().map(|found| &*found.whole).collect();
+        let names: Vec<_> = found.iter().map(|found| &*found.full_name).collect();
         assert_eq!(
             names,
             ["Valparaíso, Región de Valparaíso, Chile", "Roma, Italia"]

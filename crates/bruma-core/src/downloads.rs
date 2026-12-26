@@ -19,7 +19,7 @@ pub const MOST: usize = 200;
 pub struct Finished {
     /// Where it was saved. Somebody may have moved it since.
     pub path: PathBuf,
-    /// Its address, or the one of the page that made it. `None` when neither is of the web.
+    /// The address of the file, or of the page that made it. `None` when neither is on the web.
     pub from: Option<String>,
     /// In bytes.
     pub size: u64,
@@ -27,7 +27,7 @@ pub struct Finished {
     pub at: i64,
 }
 
-/// The newest is the first. After an error the file still has what it had, so nobody may replace it.
+/// Newest first. After an error the file still has what it had, so nobody may replace it.
 pub fn read(folder: &Path) -> io::Result<Vec<Finished>> {
     let kept = disk::read(&folder.join(FILE), from_json)?;
     Ok(kept.unwrap_or_default())
@@ -44,7 +44,6 @@ fn to_json(one: &Finished) -> Value {
     json!({ "path": one.path.to_string_lossy(), "from": one.from, "size": one.size, "at": one.at })
 }
 
-/// One that makes no sense only loses itself.
 fn from_json(value: &Value) -> Option<Vec<Finished>> {
     let files = value["files"].as_array()?.iter();
     let read = |one: &Value| {
@@ -73,7 +72,7 @@ pub fn size(bytes: u64) -> String {
     } else if unit == "KB" || amount >= 99.95 {
         format!("{amount:.0} {unit}")
     } else {
-        format!("{} {unit}", Language::now().decimal(amount))
+        format!("{} {unit}", Language::current().decimal(amount))
     }
 }
 

@@ -39,7 +39,6 @@ pub type Taker = Block<dyn Fn(*mut Block<dyn Fn(*mut NSData)>)>;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Icon {
-    /// The one that gave it. In any other it says nothing.
     pub site: String,
     pub picture: Arc<RenderImage>,
 }
@@ -63,7 +62,6 @@ impl Icon {
         })
     }
 
-    /// The same for a view of AppKit.
     pub fn image(&self) -> Option<Retained<NSImage>> {
         let pixels = self.picture.as_bytes(0)?;
         let side = SIDE as isize;
@@ -198,7 +196,6 @@ impl Browser {
         taker.call((RcBlock::as_ptr(&take),));
     }
 
-    /// The one that an open tab has for the site of `url`. A private one keeps it to itself.
     pub fn icon_of(&self, url: &NSURL) -> Option<Retained<NSImage>> {
         let site = blocker::site(Some(url))?;
         let tabs = self.tabs().0.into_iter().filter(|tab| !tab.is_private());

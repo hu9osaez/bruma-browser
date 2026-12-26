@@ -8,14 +8,13 @@ use objc2_foundation::*;
 
 use bruma_core::language::Language;
 
-/// The ones that carry something of the page or of the system inside.
-const WITH_A_PLACE: [&str; 3] = ["Look Up “%@”", "Translate “%@”", "Search with %@"];
+const WITH_PLACEHOLDER: [&str; 3] = ["Look Up “%@”", "Translate “%@”", "Search with %@"];
 
 type Texts = NSDictionary<NSString, NSString>;
 
 /// Writes the items of `menu` in the language of now, but the ones that WebKit does not know.
 pub fn translate(menu: &NSMenu) {
-    let to = Language::now().code();
+    let to = Language::current().code();
     let system = NSLocale::preferredLanguages().firstObject();
     let system = system
         .map(|language| language.to_string())
@@ -73,7 +72,7 @@ fn translated(title: &str, from: &Texts, to: &Texts) -> Option<String> {
     if let Some(name) = names.min_by_key(String::len) {
         return of(to, &name);
     }
-    WITH_A_PLACE.iter().find_map(|name| {
+    WITH_PLACEHOLDER.iter().find_map(|name| {
         let text = of(from, name)?;
         let (start, end) = text.split_once("%@")?;
         let inside = title.strip_prefix(start)?.strip_suffix(end)?;

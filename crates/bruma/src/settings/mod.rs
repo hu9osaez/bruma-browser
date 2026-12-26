@@ -26,7 +26,8 @@ use crate::page::tab::text;
 use crate::sites::panel::{small_text, state};
 use crate::sites::rules::{is_on, title};
 use crate::ui::button::{HandButton, HandPopUp};
-use crate::ui::layout::List;
+use crate::ui::layout::{List, activate};
+use crate::ui::window;
 
 const SIZE: NSSize = NSSize::new(640.0, 560.0);
 const MARGIN: f64 = 20.0;
@@ -164,26 +165,9 @@ define_class!(
 impl SettingsWindow {
     pub fn new(browser: &Browser) -> Retained<Self> {
         let mtm = browser.mtm();
-        let style = NSWindowStyleMask::Titled
-            | NSWindowStyleMask::Closable
-            | NSWindowStyleMask::Miniaturizable
-            | NSWindowStyleMask::Resizable;
-        // SAFETY: `Ivars` owns the window, so closing it must not release it.
-        let window = unsafe {
-            let window = NSWindow::initWithContentRect_styleMask_backing_defer(
-                NSWindow::alloc(mtm),
-                NSRect::new(NSPoint::ZERO, SIZE),
-                style,
-                NSBackingStoreType::Buffered,
-                false,
-            );
-            window.setReleasedWhenClosed(false);
-            window
-        };
+        let window = window::resizable(SIZE, mtm);
         window.setTitle(&say!("settings.title"));
         window.setContentMinSize(NSSize::new(SIZE.width, 260.0));
-        window.setRestorable(false);
-        window.center();
 
         // SAFETY: the signature of NSView's initializer.
         let list: Retained<List> = unsafe { msg_send![List::alloc(mtm), init] };
@@ -223,7 +207,7 @@ impl SettingsWindow {
         scroll.setDocumentView(Some(&iv.list));
         iv.window.setContentView(Some(&scroll));
         let clip = scroll.contentView();
-        NSLayoutConstraint::activateConstraints(&NSArray::from_retained_slice(&[
+        activate(&[
             iv.list
                 .topAnchor()
                 .constraintEqualToAnchor(&clip.topAnchor()),
@@ -233,7 +217,7 @@ impl SettingsWindow {
             iv.list
                 .trailingAnchor()
                 .constraintEqualToAnchor(&clip.trailingAnchor()),
-        ]));
+        ]);
     }
 
     fn sleep(&self) -> &HandPopUp {
@@ -585,7 +569,7 @@ mod tests {
     fn a_quirk_says_when_its_date_has_passed() {
         let quirk = Quirk {
             site: "chat.test",
-            reason: "settings.review",
+            reason_key: "settings.review",
             review: Date(2027, 6, 25),
         };
         let on_time = "Se revisa antes del 25 de junio de 2027.";

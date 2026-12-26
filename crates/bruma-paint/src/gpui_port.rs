@@ -206,7 +206,7 @@ impl Canvas {
         self.ivars().surface.painted.get()
     }
 
-    /// With all that changed until now, even in a window that nobody sees.
+    /// The color at `point` after every change until now, even in a window that nobody sees.
     pub fn color_at(&self, point: NSPoint) -> Option<[u8; 4]> {
         let surface = &self.ivars().surface;
         if surface.wanted.get() {

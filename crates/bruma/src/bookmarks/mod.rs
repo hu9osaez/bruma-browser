@@ -35,7 +35,6 @@ use crate::browser::command::Command;
 use crate::page::dialogs::Question;
 use crate::page::tab::{Asleep, State};
 
-/// More tabs than these are only for somebody who says so.
 const MANY: usize = 20;
 const NO_MARK: &str = "no such bookmark";
 
@@ -171,7 +170,6 @@ impl Browser {
         }
     }
 
-    /// Whether the item of the menu has a mark.
     pub fn is_on_in_bookmarks(&self, action: &Action) -> bool {
         *action == Action::ToggleBar && self.settings().now().shows_bookmarks
     }
@@ -253,7 +251,6 @@ impl Browser {
         Ok(())
     }
 
-    /// Makes everything that shows bookmarks tell the truth.
     fn bookmarks_changed(&self) {
         let marks = self.bookmarks();
         let (bar, window) = (marks.bar.borrow().clone(), marks.window.borrow().clone());
@@ -274,7 +271,6 @@ impl Browser {
         marks.said_unsaved.set(is_unsaved);
     }
 
-    /// Once at the start, or a person would think that they are gone.
     pub fn say_when_bookmarks_broke(&self) {
         if self.bookmarks().kept.was_broken {
             self.say_about_bookmarks(
@@ -541,7 +537,7 @@ impl Browser {
 /// Not more than what a file with bookmarks can have, and one byte that says that there is more.
 fn read_start(file: &Path) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    let most = file::LARGEST as u64 + 1;
+    let most = file::LARGEST_FILE as u64 + 1;
     File::open(file)?.take(most).read_to_end(&mut bytes)?;
     Ok(bytes)
 }

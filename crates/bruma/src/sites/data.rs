@@ -24,8 +24,7 @@ type Records = [Retained<WKWebsiteDataRecord>];
 #[derive(Clone, Copy)]
 enum What {
     Everything,
-    /// The ones of its files, which nobody misses.
-    Copies,
+    CachedFiles,
 }
 
 /// What a page wrote just before is not in the records yet, and WebKit only deletes what is in them. The copies of its files
@@ -33,7 +32,7 @@ enum What {
 const LATE: [(f64, What); 3] = [
     (0.3, What::Everything),
     (1.0, What::Everything),
-    (3.0, What::Copies),
+    (3.0, What::CachedFiles),
 ];
 
 impl Browser {
@@ -123,7 +122,7 @@ impl Browser {
 
 /// Everything that a site keeps. How long each site was on screen is not among it: macOS keeps that for Screen Time, for all the copies of Bruma together, so it would show sites that kept nothing.
 fn kinds(what: What, mtm: MainThreadMarker) -> Retained<NSSet<NSString>> {
-    if let What::Copies = what {
+    if let What::CachedFiles = what {
         // SAFETY: the names are the ones of WebKit.
         let copies = unsafe { [WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache] };
         return NSSet::from_slice(&copies);

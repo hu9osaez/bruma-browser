@@ -19,7 +19,7 @@ use crate::browser::dock::Shown;
 use crate::downloads::Download;
 use crate::downloads::row::{self, Hands, can_open, is_same_row};
 use crate::ui::button::HandButton;
-use crate::ui::layout::activate;
+use crate::ui::layout::{activate, popover_background};
 use crate::ui::list::Parts;
 use crate::window::bar::{BarButton, Ring, closes_with, open_under};
 
@@ -39,11 +39,9 @@ pub struct Ivars {
     popover: Retained<NSPopover>,
     table: Retained<Table>,
     hands: Retained<Hands>,
-    /// What the table shows.
     rows: RefCell<Vec<Download>>,
     /// What changes in each row while it runs, by the number of its download.
     cells: RefCell<HashMap<usize, Parts>>,
-    /// What the button says.
     label: RefCell<String>,
 }
 
@@ -184,12 +182,7 @@ impl DownloadList {
             iv.button.setAction(Some(sel!(show:)));
         }
 
-        // The popover lets through what is behind it, and over a white page nobody could read white text.
-        let content = NSBox::new(mtm);
-        content.setBoxType(NSBoxType::Custom);
-        content.setBorderWidth(0.0);
-        content.setContentViewMargins(NSSize::ZERO);
-        content.setFillColor(&NSColor::windowBackgroundColor());
+        let content = popover_background(mtm);
         content.setFrameSize(NSSize::new(WIDTH, ROW + EDGES + FOOTER));
         let scroll = NSScrollView::new(mtm);
         scroll.setFrame(NSRect::new(
@@ -229,7 +222,6 @@ impl DownloadList {
         is_wanted.then(|| iv.button.clone())
     }
 
-    /// Opens the list under its button, or closes it.
     pub fn toggle(&self) -> Result<(), &'static str> {
         let iv = self.ivars();
         if iv.popover.isShown() {
@@ -254,10 +246,9 @@ impl DownloadList {
         unsafe { self.ivars().popover.performClose(None) };
     }
 
-    /// Shows the downloads as they are now.
     pub fn refresh(&self) {
         let iv = self.ivars();
-        let new = self.browser().downloads().all();
+        let new = self.browser().downloads().of_this_run();
         let is_open = iv.popover.isShown();
         if is_open && new.is_empty() {
             // Its button goes away. This comes back here once it is closed.
@@ -368,7 +359,7 @@ impl DownloadList {
     }
 
     fn resize(&self) {
-        let rows = self.browser().downloads().all().len();
+        let rows = self.browser().downloads().of_this_run().len();
         let height = ROW * rows.clamp(1, MOST_ROWS) as f64 + EDGES + FOOTER;
         let popover = &self.ivars().popover;
         popover.setContentSize(NSSize::new(WIDTH, height));

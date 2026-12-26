@@ -18,6 +18,8 @@ use crate::browser::Browser;
 use crate::browser::command::Command;
 use crate::history::visits::command_is_down;
 use crate::ui::button::HandButton;
+use crate::ui::layout::activate;
+use crate::ui::window;
 
 const SIZE: NSSize = NSSize::new(720.0, 520.0);
 const MARGIN: f64 = 16.0;
@@ -37,11 +39,9 @@ pub struct Ivars {
     outline: Retained<Outline>,
     scroll: Retained<NSScrollView>,
     remove: Retained<HandButton>,
-    /// Takes the place of an empty list.
     nothing: Retained<NSTextField>,
     /// What the outline has for each bookmark. It does not keep them, and compares them by their place in memory.
     items: RefCell<HashMap<Mark, Retained<NSNumber>>>,
-    /// The ones that the search found, in the place of the tree.
     found: RefCell<Option<Vec<Mark>>>,
     /// The folders that were open before the search, from the outside to the inside.
     open: RefCell<Vec<Mark>>,
@@ -156,7 +156,6 @@ define_class!(
             }
         }
 
-        /// From what was typed to the bookmarks that it found.
         #[unsafe(method(control:textView:doCommandBySelector:))]
         fn search_key(&self, control: &NSControl, _editor: &NSTextView, action: Sel) -> bool {
             let goes_down = ptr::addr_eq(control, &*self.ivars().search)
@@ -287,7 +286,6 @@ define_class!(
         #[unsafe(method(newFolder:))]
         fn new_folder(&self, _sender: &AnyObject) {
             let iv = self.ivars();
-            // What the search found has no place for it.
             iv.search.setStringValue(ns_string!(""));
             let id = self.selected().first().copied().unwrap_or(BAR);
             let folder = if self.is_folder(id) {
@@ -308,26 +306,9 @@ define_class!(
 impl BookmarkWindow {
     pub fn new(browser: &Browser) -> Retained<Self> {
         let mtm = browser.mtm();
-        let style = NSWindowStyleMask::Titled
-            | NSWindowStyleMask::Closable
-            | NSWindowStyleMask::Miniaturizable
-            | NSWindowStyleMask::Resizable;
-        // SAFETY: `Ivars` owns the window, so closing it must not release it.
-        let window = unsafe {
-            let window = NSWindow::initWithContentRect_styleMask_backing_defer(
-                NSWindow::alloc(mtm),
-                NSRect::new(NSPoint::ZERO, SIZE),
-                style,
-                NSBackingStoreType::Buffered,
-                false,
-            );
-            window.setReleasedWhenClosed(false);
-            window
-        };
+        let window = window::resizable(SIZE, mtm);
         window.setTitle(&say!("common.bookmarks"));
         window.setContentMinSize(NSSize::new(460.0, 260.0));
-        window.setRestorable(false);
-        window.center();
 
         // SAFETY: the signature of NSView's designated initializer.
         let outline: Retained<Outline> =
@@ -433,7 +414,7 @@ impl BookmarkWindow {
             content.addSubview(part);
         }
         let (left, right) = (content.leadingAnchor(), content.trailingAnchor());
-        NSLayoutConstraint::activateConstraints(&NSArray::from_retained_slice(&[
+        activate(&[
             iv.search
                 .topAnchor()
                 .constraintEqualToAnchor_constant(&content.topAnchor(), 12.0),
@@ -471,7 +452,7 @@ impl BookmarkWindow {
             iv.remove
                 .bottomAnchor()
                 .constraintEqualToAnchor_constant(&content.bottomAnchor(), -12.0),
-        ]));
+        ]);
         iv.window.setInitialFirstResponder(Some(&iv.search));
         // Tab goes through these. AppKit can find out on its own, but that takes as long as making the window.
         let stops: [&NSView; 4] = [&iv.search, &iv.outline, &iv.remove, &new];
@@ -597,7 +578,6 @@ impl BookmarkWindow {
         outline.selectRowIndexes_byExtendingSelection(&rows, false);
     }
 
-    /// The one at `row`, or the last one.
     fn select_row(&self, row: usize) {
         let outline = &self.ivars().outline;
         let Some(last) = (outline.numberOfRows() as usize).checked_sub(1) else {
@@ -750,7 +730,7 @@ impl BookmarkWindow {
             cell.addSubview(&image);
             // SAFETY: as above.
             unsafe { cell.setImageView(Some(&image)) };
-            NSLayoutConstraint::activateConstraints(&NSArray::from_retained_slice(&[
+            activate(&[
                 image
                     .leadingAnchor()
                     .constraintEqualToAnchor(&cell.leadingAnchor()),
@@ -758,12 +738,12 @@ impl BookmarkWindow {
                     .centerYAnchor()
                     .constraintEqualToAnchor(&cell.centerYAnchor()),
                 image.widthAnchor().constraintEqualToConstant(18.0),
-            ]));
+            ]);
             start = 24.0;
         } else {
             field.setTextColor(Some(&NSColor::secondaryLabelColor()));
         }
-        NSLayoutConstraint::activateConstraints(&NSArray::from_retained_slice(&[
+        activate(&[
             field
                 .leadingAnchor()
                 .constraintEqualToAnchor_constant(&cell.leadingAnchor(), start),
@@ -773,7 +753,7 @@ impl BookmarkWindow {
             field
                 .centerYAnchor()
                 .constraintEqualToAnchor(&cell.centerYAnchor()),
-        ]));
+        ]);
         cell
     }
 

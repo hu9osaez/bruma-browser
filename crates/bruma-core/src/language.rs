@@ -12,7 +12,6 @@ pub enum Language {
 impl Language {
     pub const ALL: [Self; 2] = [Self::Spanish, Self::English];
 
-    /// As the files with the texts and macOS call it.
     pub fn code(self) -> &'static str {
         match self {
             Self::Spanish => "es",
@@ -34,8 +33,7 @@ impl Language {
         }
     }
 
-    /// The first that Bruma speaks of the ones that a person prefers, which look like `es-CL`.
-    pub fn first_of(preferred: impl IntoIterator<Item = impl AsRef<str>>) -> Self {
+    pub fn first_supported(preferred: impl IntoIterator<Item = impl AsRef<str>>) -> Self {
         let known = |code: &str| Self::named(code.split(['-', '_']).next()?);
         let mut known = preferred
             .into_iter()
@@ -43,8 +41,7 @@ impl Language {
         known.next().unwrap_or(Self::English)
     }
 
-    /// The one of the texts from here on.
-    pub fn now() -> Self {
+    pub fn current() -> Self {
         Self::named(&rust_i18n::locale()).unwrap_or(Self::English)
     }
 
@@ -146,7 +143,11 @@ mod tests {
             (&["est", "enm"], Language::English),
             (&[], Language::English),
         ] {
-            assert_eq!(Language::first_of(preferred), wanted, "{preferred:?}");
+            assert_eq!(
+                Language::first_supported(preferred),
+                wanted,
+                "{preferred:?}"
+            );
         }
     }
 

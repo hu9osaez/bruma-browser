@@ -18,7 +18,11 @@ pub fn html(url: &str, reason: &str, can_enter: bool) -> String {
     } else {
         (escape(reason), String::new())
     };
-    let (language, title, again) = (Language::now().code(), t!("error.title"), t!("error.retry"));
+    let (language, title, again) = (
+        Language::current().code(),
+        t!("error.title"),
+        t!("error.retry"),
+    );
     format!(
         "<!DOCTYPE html>
 <html lang={language}>

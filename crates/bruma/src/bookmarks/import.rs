@@ -25,6 +25,7 @@ use crate::browser::Browser;
 use crate::browser::command::Command;
 use crate::ui::button::HandButton;
 use crate::ui::layout::{activate, card, column, line, note, row};
+use crate::ui::window;
 
 const WIDTH: f64 = 480.0;
 const MARGIN: f64 = 20.0;
@@ -34,7 +35,6 @@ const ICON: f64 = 20.0;
 #[derive(Default)]
 pub struct Import {
     pub window: RefCell<Option<Retained<ImportWindow>>>,
-    /// The last one that somebody opened.
     chooser: RefCell<Weak<Chooser>>,
     /// The folders that the person chose, for the browsers that macOS closes. They last for this run, like the permission.
     allowed: RefCell<Vec<(&'static Other, PathBuf)>>,
@@ -141,7 +141,6 @@ pub struct ChooserIvars {
     said: Retained<NSTextField>,
     /// The browsers in the list. The tag of a control is a position here.
     sources: RefCell<Vec<Source>>,
-    /// The names of the ones that the person wants.
     wanted: RefCell<BTreeSet<String>>,
     import: RefCell<Option<Retained<HandButton>>>,
     /// Whether Return imports.
@@ -241,7 +240,6 @@ impl Chooser {
         said.setHidden(text.is_empty());
     }
 
-    /// Looks again for what there is.
     pub fn refresh(&self) {
         let (iv, mtm) = (self.ivars(), self.mtm());
         let sources = iv.browser.other_browsers();
@@ -361,7 +359,7 @@ impl Chooser {
 
 fn icon(other: &Other) -> Retained<NSImage> {
     let apps = NSWorkspace::sharedWorkspace();
-    let app = apps.URLForApplicationWithBundleIdentifier(&NSString::from_str(other.app));
+    let app = apps.URLForApplicationWithBundleIdentifier(&NSString::from_str(other.bundle_id));
     let own = app
         .and_then(|app| app.path())
         .map(|path| apps.iconForFile(&path));
@@ -442,20 +440,8 @@ define_class!(
 impl ImportWindow {
     fn new(browser: &Browser) -> Retained<Self> {
         let mtm = browser.mtm();
-        // SAFETY: `WindowIvars` owns the window, so closing it must not release it.
-        let window = unsafe {
-            let window = NSWindow::initWithContentRect_styleMask_backing_defer(
-                NSWindow::alloc(mtm),
-                NSRect::new(NSPoint::ZERO, NSSize::new(WIDTH, 200.0)),
-                NSWindowStyleMask::Titled | NSWindowStyleMask::Closable,
-                NSBackingStoreType::Buffered,
-                false,
-            );
-            window.setReleasedWhenClosed(false);
-            window
-        };
+        let window = window::fixed(NSSize::new(WIDTH, 200.0), mtm);
         window.setTitle(&say!("import.title"));
-        window.setRestorable(false);
         let chooser = Chooser::new(browser, true);
         let all = column(16.0, mtm);
         let first = note(&t!("import.from_where"), mtm);
@@ -503,7 +489,6 @@ impl ImportWindow {
     }
 }
 
-/// For whoever only knows the name of a browser.
 pub fn named(name: &str) -> Option<&'static Other> {
     BROWSERS.iter().find(|other| other.name == name)
 }

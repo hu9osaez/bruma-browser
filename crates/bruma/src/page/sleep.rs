@@ -408,7 +408,6 @@ pub fn world(mtm: MainThreadMarker) -> Retained<WKContentWorld> {
     unsafe { WKContentWorld::worldWithName(ns_string!("bruma"), mtm) }
 }
 
-/// What somebody would notice that ends.
 fn busy(page: &WKWebView) -> Option<Stays> {
     let none = WKMediaCaptureState::None;
     let (camera, microphone, full_screen) = unsafe {

@@ -59,7 +59,6 @@ pub struct Ivars {
     search: Retained<NSSearchField>,
     clear: Retained<HandButton>,
     list: Retained<List>,
-    /// Takes the place of an empty list.
     nothing: Retained<NSTextField>,
     lines: RefCell<Vec<Line>>,
     dates: Dates,
@@ -293,7 +292,6 @@ impl DownloadsPage {
         self.show(self.lines());
     }
 
-    /// The ones with what somebody looks for, and the name of each day before its first one.
     fn lines(&self) -> Vec<Line> {
         let iv = self.ivars();
         let all = iv.browser.downloads().with_earlier();
@@ -321,7 +319,6 @@ impl DownloadsPage {
         lines
     }
 
-    /// What was chosen stays so.
     fn show(&self, lines: Vec<Line>) {
         let iv = self.ivars();
         let chosen = self.selected().and_then(|row| self.file(row));

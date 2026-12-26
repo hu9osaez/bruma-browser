@@ -26,7 +26,6 @@ const INSET: f64 = 16.0;
 /// What is open under the button.
 pub struct Panel {
     card: Retained<NSBox>,
-    /// Only to choose a city, as all the ones below.
     choice: Option<Choice>,
 }
 
@@ -71,7 +70,7 @@ impl NewTabView {
                 ("cloud", city.name, spoken)
             }
             (Some(City { name, .. }), Some(weather)) => (
-                weather.symbol(),
+                weather.sf_symbol(),
                 format!("{name}  {}°", weather.now),
                 t!(
                     "weather.now_in_city",
@@ -176,7 +175,7 @@ impl NewTabView {
             let now = NSStackView::new(mtm);
             now.setSpacing(10.0);
             let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
-                &NSString::from_str(weather.symbol()),
+                &NSString::from_str(weather.sf_symbol()),
                 None,
             );
             // SAFETY: the weight is a constant of AppKit.
@@ -286,11 +285,11 @@ impl NewTabView {
                 choice.results.addArrangedSubview(&note(text, mtm));
             }
             for (index, found) in found.iter().enumerate() {
-                let button = HandButton::new(&found.whole, self, sel!(takeCity:), mtm);
+                let button = HandButton::new(&found.full_name, self, sel!(takeCity:), mtm);
                 button.setTag(index as isize);
                 button.setBordered(false);
                 button.setAlignment(NSTextAlignment::Left);
-                button.setToolTip(Some(&NSString::from_str(&found.whole)));
+                button.setToolTip(Some(&NSString::from_str(&found.full_name)));
                 button.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
                 choice.results.addArrangedSubview(&button);
                 let width = choice.results.widthAnchor();

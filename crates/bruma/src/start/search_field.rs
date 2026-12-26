@@ -138,7 +138,6 @@ impl SearchField {
         own
     }
 
-    /// The engine that the person has now.
     pub fn refresh(&self) {
         let engine = self.ivars().browser.settings().now().search.engine;
         let hint = t!("start.search", engine = engine.title());

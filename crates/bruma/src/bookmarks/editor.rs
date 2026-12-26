@@ -15,11 +15,11 @@ use crate::bookmarks::Action;
 use crate::browser::Browser;
 use crate::browser::command::Command;
 use crate::ui::button::{HandButton, HandPopUp};
+use crate::ui::layout::popover_background;
 use crate::window::bar::{closes_with, open_at};
 
 const EDGE: f64 = 16.0;
 const WIDTH: f64 = 320.0;
-/// What the words before the fields take.
 const LABEL: f64 = 62.0;
 const FIELD: f64 = 24.0;
 const GAP: f64 = 10.0;
@@ -139,12 +139,7 @@ impl Editor {
     fn fill(&self) {
         let iv = self.ivars();
         let mtm = self.mtm();
-        // The popover lets through what is behind it, and over a white page nobody could read white text.
-        let content = NSBox::new(mtm);
-        content.setBoxType(NSBoxType::Custom);
-        content.setBorderWidth(0.0);
-        content.setContentViewMargins(NSSize::ZERO);
-        content.setFillColor(&NSColor::windowBackgroundColor());
+        let content = popover_background(mtm);
         let height = 2.0 * EDGE + 4.0 * FIELD + 3.0 * GAP + 4.0;
         content.setFrameSize(NSSize::new(WIDTH, height));
         // From the top.
@@ -193,7 +188,6 @@ impl Editor {
         iv.name.setStringValue(&name.unwrap_or_default());
     }
 
-    /// All but the one that it is about, with the ones inside.
     fn show_folders(&self) {
         let iv = self.ivars();
         let tree = iv.browser.bookmarks().kept.now();
@@ -221,7 +215,6 @@ impl Editor {
         iv.folders.replace(folders.collect());
     }
 
-    /// Below a place of `view`.
     pub fn open(&self, place: NSRect, view: &NSView) {
         let iv = self.ivars();
         if iv.browser.is_automated() {

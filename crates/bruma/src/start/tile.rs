@@ -28,7 +28,6 @@ const COLORS: usize = 7;
 
 pub struct Ivars {
     browser: Retained<Browser>,
-    /// `None` for the one that adds a site.
     tile: Option<Tile>,
     /// What the items of the last menu do. The tag of an item is its position here.
     offered: RefCell<Vec<Command>>,
@@ -63,7 +62,6 @@ define_class!(
             }
         }
 
-        /// The one of a right click.
         #[unsafe(method_id(menu))]
         fn right_menu(&self) -> Option<Retained<NSMenu>> {
             self.ivars().tile.as_ref().map(|tile| self.new_menu(tile))
@@ -98,7 +96,6 @@ define_class!(
 );
 
 impl TileButton {
-    /// `icon` is a picture that Bruma made. `None` as the tile is the one that adds a site.
     pub fn new(browser: &Browser, tile: Option<&Tile>, icon: Option<&[u8]>) -> Retained<Self> {
         let mtm = browser.mtm();
         let this = Self::alloc(mtm).set_ivars(Ivars {
@@ -172,7 +169,7 @@ impl TileButton {
     fn new_menu(&self, tile: &Tile) -> Retained<NSMenu> {
         let address = || tile.address.clone();
         let fix = if tile.is_fixed {
-            ("menu.tile.release", Action::Release(address()))
+            ("menu.tile.release", Action::Release { address: address() })
         } else {
             let (old, name) = (None, tile.name.clone());
             let address = address();
@@ -182,7 +179,10 @@ impl TileButton {
             Some(fix),
             Some(("menu.tile.edit", Action::Edit(Some(address())))),
         ];
-        offered.extend([Some(("menu.tile.remove", Action::Remove(address()))), None]);
+        offered.extend([
+            Some(("menu.tile.remove", Action::Remove { address: address() })),
+            None,
+        ]);
         if self.ivars().browser.has_room_for_sites() {
             offered.push(Some(("menu.tile.add", Action::Edit(None))));
         }

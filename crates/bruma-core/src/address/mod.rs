@@ -9,13 +9,11 @@ use std::net::{Ipv4Addr, Ipv6Addr};
 use self::inner::Inner;
 use crate::search::Engine;
 
-/// Where a person can go.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Address {
     /// An `http`, `https`, `file` or `about` URL.
     Web(String),
     Inner(Inner),
-    /// Any other text, for the engine of the person.
     Search(String),
 }
 
@@ -27,7 +25,7 @@ impl Address {
             return None;
         }
         let spaced = text.contains(char::is_whitespace);
-        if let Some(inner) = Inner::at(text) {
+        if let Some(inner) = Inner::from_address(text) {
             return Some(Self::Inner(inner));
         }
         Some(if is_url(text, spaced) {
@@ -46,12 +44,11 @@ impl Address {
         host_kind(text).is_some()
     }
 
-    /// The whole of it, with `engine` for what has to be searched.
     pub fn url(&self, engine: Engine) -> String {
         match self {
             Self::Web(url) => url.clone(),
             Self::Inner(inner) => inner.address(),
-            Self::Search(text) => engine.results(text),
+            Self::Search(text) => engine.results_url(text),
         }
     }
 }

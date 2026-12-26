@@ -44,7 +44,6 @@ pub struct Probe {
 
 pub struct Ivars {
     browser: Retained<Browser>,
-    /// The one that the article is from.
     page: Page,
     url: Retained<NSURL>,
     view: Page,

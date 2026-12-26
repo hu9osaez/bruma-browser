@@ -14,6 +14,7 @@ use bruma_core::tabs::{Color, Group, GroupId};
 use crate::browser::Browser;
 use crate::browser::command::Command;
 use crate::strip::cell::chip_color;
+use crate::ui::layout::popover_background;
 use crate::window::bar::{closes_with, open_under};
 
 const EDGE: f64 = 14.0;
@@ -119,12 +120,7 @@ impl GroupEditor {
         let mtm = self.mtm();
         let count = Color::ALL.len() as f64;
         let width = count * SWATCH + (count - 1.0) * GAP;
-        // The popover lets through what is behind it, and over a white page nobody could read white text.
-        let content = NSBox::new(mtm);
-        content.setBoxType(NSBoxType::Custom);
-        content.setBorderWidth(0.0);
-        content.setContentViewMargins(NSSize::ZERO);
-        content.setFillColor(&NSColor::windowBackgroundColor());
+        let content = popover_background(mtm);
         let height = 3.0 * EDGE + FIELD + SWATCH;
         content.setFrameSize(NSSize::new(width + 2.0 * EDGE, height));
 

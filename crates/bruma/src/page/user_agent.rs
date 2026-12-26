@@ -38,7 +38,6 @@ impl Browser {
         set(page, chrome);
     }
 
-    /// `None` is any of them. The page that is there now, the new one or the one that stayed, may not have the last value.
     pub fn navigation_ended(&self, page: &WKWebView, navigation: Option<&WKNavigation>) {
         let was_going = self.awake(page, |awake| {
             awake.started = false;

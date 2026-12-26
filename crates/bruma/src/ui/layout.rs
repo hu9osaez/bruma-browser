@@ -5,12 +5,10 @@ use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::*;
 use objc2_foundation::*;
 
-/// Of the column.
 pub const WIDTH: f64 = 760.0;
 /// How much a page insists on a size that it can do without. Over 500 the window would grow for it, and no person could
 /// make it smaller.
 pub const WISH: f32 = 480.0;
-/// Around it.
 pub const MARGIN: f64 = 32.0;
 const HEADER: f64 = 44.0;
 const ROW: f64 = 44.0;
@@ -39,21 +37,32 @@ define_class!(
 );
 
 impl Ground {
-    /// As big as whatever has it.
     pub fn new(mtm: MainThreadMarker) -> Retained<Self> {
         // SAFETY: the signature of NSView's designated initializer.
         let this: Retained<Self> =
             unsafe { msg_send![Self::alloc(mtm), initWithFrame: NSRect::ZERO] };
-        this.setBoxType(NSBoxType::Custom);
-        this.setBorderWidth(0.0);
-        this.setContentViewMargins(NSSize::ZERO);
-        this.setFillColor(&NSColor::windowBackgroundColor());
+        fill(&this);
         this.setAutoresizingMask(
             NSAutoresizingMaskOptions::ViewWidthSizable
                 | NSAutoresizingMaskOptions::ViewHeightSizable,
         );
         this
     }
+}
+
+/// The view under everything in a popover. A popover lets through what is behind it, and over a white page nobody could
+/// read white text.
+pub fn popover_background(mtm: MainThreadMarker) -> Retained<NSBox> {
+    let background = NSBox::new(mtm);
+    fill(&background);
+    background
+}
+
+fn fill(area: &NSBox) {
+    area.setBoxType(NSBoxType::Custom);
+    area.setBorderWidth(0.0);
+    area.setContentViewMargins(NSSize::ZERO);
+    area.setFillColor(&NSColor::windowBackgroundColor());
 }
 
 define_class!(

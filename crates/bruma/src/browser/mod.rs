@@ -52,7 +52,7 @@ use crate::extensions::Extensions;
 use crate::history::visits::Visits;
 use crate::language;
 use crate::page::actions::new_clipboard;
-use crate::page::certificate::Certificates;
+use crate::page::certificate::AcceptedServers;
 use crate::page::dialogs::Question;
 use crate::page::find::Finder;
 use crate::page::held::Held;
@@ -104,7 +104,6 @@ const BUTTONS: [(&str, &str, Command); 8] = [
         "bar.blocking_on",
         Command::ShowSite,
     ),
-    // The ones below take the place of one above.
     ("xmark", "bar.stop", Command::Stop),
     ("shield.slash", "bar.blocking_off", Command::ShowSite),
     ("shield", "bar.blocking_waits", Command::ShowSite),
@@ -130,22 +129,18 @@ pub struct Ivars {
     rows: Rows,
     bar: Bar,
     column: Column,
-    /// The first ones of `BUTTONS`.
     buttons: Vec<Retained<BarButton>>,
     capsule: Retained<NSView>,
     address: Retained<AddressField>,
     progress: Retained<NSBox>,
-    /// This one, the panel and the list start with their first use.
     finder: Spoken<Retained<Finder>>,
     strip: Retained<Strip>,
-    /// Every page of the web starts from it, but the private ones. WebKit makes its own copy.
     configuration: Retained<WKWebViewConfiguration>,
     private: Private,
     settings: Rc<settings::Kept>,
     blocker: Rc<Blocker>,
     tabs: RefCell<Tabs<Tab>>,
     web: Retained<WebWindow>,
-    /// Without them no page can have extensions.
     extensions: Option<Extensions>,
     site_panel: Spoken<Retained<SitePanel>>,
     reader_panel: Retained<ReaderPanel>,
@@ -160,9 +155,8 @@ pub struct Ivars {
     clock: Clock,
     held: Held,
     popups: Popups,
-    /// Only while the page in front has something in it.
     notice: RefCell<Option<Retained<Notice>>>,
-    certificates: Certificates,
+    certificates: AcceptedServers,
     last_crash: Cell<Option<(*const WKWebView, Instant)>>,
     kept: Kept,
     printing: Printing,
@@ -177,12 +171,10 @@ pub struct Ivars {
     asker: Asker,
     start: Start,
     dock: Dock,
-    /// Such a run starts behind the other windows, and other apps do not close what it opens.
     is_automated: bool,
     in_sight: bool,
     /// Whether this run begins with the welcome, when nobody asks for something else.
     takes_welcome: bool,
-    /// What a test has in the place of the language of the system.
     system_language: Option<Language>,
 }
 
@@ -715,7 +707,7 @@ impl Browser {
             held: Held::default(),
             popups: Popups::default(),
             notice: RefCell::default(),
-            certificates: Certificates::default(),
+            certificates: AcceptedServers::default(),
             printing: Printing::default(),
             last_crash: Cell::new(None),
             kept: Kept::default(),
@@ -834,7 +826,6 @@ impl Browser {
         self.place_buttons();
     }
 
-    /// The pages that say why another one did not open.
     pub fn reload_errors(&self) {
         for tab in self.tabs().0 {
             let is_error = |awake: &mut Awake| {
@@ -923,7 +914,7 @@ impl Browser {
         &self.ivars().notice
     }
 
-    pub fn certificates(&self) -> &Certificates {
+    pub fn certificates(&self) -> &AcceptedServers {
         &self.ivars().certificates
     }
 
@@ -1012,7 +1003,6 @@ impl Browser {
         &self.ivars().dock
     }
 
-    /// What the new tabs know.
     pub fn start(&self) -> &Start {
         &self.ivars().start
     }

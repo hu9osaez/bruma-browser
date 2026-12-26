@@ -17,7 +17,7 @@ pub enum Rule {
     StaysAwake,
     /// It gets the user agent of Chrome.
     SeesChrome,
-    /// It gets the one of Bruma, although Bruma ships something else for it.
+    /// It gets the user agent of Bruma, although Bruma ships another one for it.
     SeesBruma,
     /// It opens windows without a click.
     OpensWindows,

@@ -35,7 +35,6 @@ pub struct Ivars {
     timer: RefCell<Option<Retained<NSTimer>>>,
 }
 
-/// What of an extension changes while its card is the same.
 #[derive(Clone)]
 struct Card {
     id: Id,

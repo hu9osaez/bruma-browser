@@ -24,7 +24,7 @@ impl Dates {
     pub fn new() -> Self {
         let formatter = |format: &str| {
             let formatter = NSDateFormatter::new();
-            let code = NSString::from_str(Language::now().code());
+            let code = NSString::from_str(Language::current().code());
             formatter.setLocale(Some(&NSLocale::localeWithLocaleIdentifier(&code)));
             formatter.setDateFormat(Some(&NSString::from_str(format)));
             formatter

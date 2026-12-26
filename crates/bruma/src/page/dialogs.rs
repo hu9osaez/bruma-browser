@@ -219,7 +219,6 @@ impl Browser {
         alerts.find(|alert| alert.window().sheetParent().is_some())
     }
 
-    /// The one that a person is looking at.
     fn window_in_use(&self) -> Retained<NSWindow> {
         self.other_window_in_use()
             .unwrap_or_else(|| self.window().retain())

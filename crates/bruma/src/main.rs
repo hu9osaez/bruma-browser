@@ -105,7 +105,6 @@ fn main() -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// The one that already has the tabs of the person.
 fn show_the_other_run() {
     let own = std::process::id() as i32;
     let all = NSRunningApplication::runningApplicationsWithBundleIdentifier(ns_string!(

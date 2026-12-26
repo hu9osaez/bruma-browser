@@ -13,9 +13,11 @@ use objc2_foundation::{NSString, NSStringCompareOptions};
 use rusqlite::{Connection, ErrorCode, Row, ToSql, params, params_from_iter};
 
 use crate::address::without_password;
+use crate::disk::OWNER_ONLY;
 use crate::lasting::Lasting;
 use crate::search::Engine;
 
+const LONGEST_WAIT: Duration = Duration::from_millis(100);
 const FILE: &str = "history.db";
 /// Where a file that cannot be read goes, in case somebody can save something of it.
 const BROKEN: &str = "history.broken";
@@ -68,11 +70,11 @@ pub struct Visited {
     pub address: String,
     pub title: String,
     pub visits: i64,
-    /// Of the last visit, in milliseconds since 1970.
+    /// When the last visit was, in milliseconds since 1970.
     pub last: i64,
 }
 
-/// A site, and the page of it to go to: its first one when somebody was there, or the one that they use the most.
+/// A site and the page to open there: its first one when somebody was there, or else the most used.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Used {
     pub site: String,
@@ -80,7 +82,6 @@ pub struct Used {
     pub title: String,
 }
 
-/// The end of what somebody started to type.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Completion {
     pub rest: String,
@@ -99,7 +100,7 @@ impl Visited {
         })
     }
 
-    /// What to call it: a page can have no title.
+    /// The name to show, which is the address for a page without a title.
     pub fn name(&self) -> &str {
         if self.title.is_empty() {
             &self.address
@@ -151,11 +152,10 @@ impl History {
                 params![own, searchable(own, ""), site(own), now],
             )
         });
-        self.name(address, title);
+        self.set_title(address, title);
     }
 
-    /// Changes the title of a page that is there.
-    pub fn name(&self, address: &Lasting<String>, title: &str) {
+    pub fn set_title(&self, address: &Lasting<String>, title: &str) {
         if title.is_empty() {
             return;
         }
@@ -168,8 +168,8 @@ impl History {
         });
     }
 
-    /// The last pages with every word of `text` in the title or the address, whatever their accents, the newest first.
-    /// `after` is the last one of the part before this one.
+    /// The last pages with every word of `text` in the title or the address, whatever their accents, newest first.
+    /// `after` is the last page of the previous batch.
     pub fn find(&self, text: &str, after: Option<&Visited>, limit: usize) -> Vec<Visited> {
         let words = words(text);
         // Without words the index has the order. With them it is faster to read everything than to jump from row to row.
@@ -192,7 +192,7 @@ impl History {
 
     /// The pages that somebody who typed `text` may want: first the ones with an address that starts like it.
     pub fn suggest(&self, text: &str, limit: usize, now: i64) -> Vec<Visited> {
-        let text = without_start(text.trim_start());
+        let text = without_scheme_and_www(text.trim_start());
         let (start, words) = (fold(text), words(text));
         if words.is_empty() {
             return Vec::new();
@@ -249,12 +249,12 @@ impl History {
         })
     }
 
-    /// The sites that somebody uses the most. To look for something is not to visit the engine.
+    /// The sites that somebody uses the most. A search does not count as a visit to the engine.
     pub fn most_used(&self, limit: usize, now: i64) -> Vec<Used> {
         let quoted = |text: &str| format!("'{text}'");
-        let sites = Engine::ALL.map(|engine| quoted(site(engine.results_page())));
+        let sites = Engine::ALL.map(|engine| quoted(site(engine.results_url_start())));
         let searches = Engine::ALL
-            .map(|engine| format!("instr(address, {}) = 1", quoted(engine.results_page())));
+            .map(|engine| format!("instr(address, {}) = 1", quoted(engine.results_url_start())));
         // The site goes first because it is in the index: almost no row has to be read.
         let is_place = format!(
             "NOT (site IN ({}) AND ({}))",
@@ -290,20 +290,19 @@ impl History {
         })
     }
 
-    /// Keeps the picture of the icon of a site, for when none of its pages is open. Only of one that is in the history:
-    /// returns false for any other.
-    pub fn keep_icon(&self, site: &Lasting<String>, picture: &[u8]) -> bool {
+    pub fn keep_icon_if_visited(&self, site: &Lasting<String>, picture: &[u8]) -> bool {
         self.with(|db| {
             db.execute(
                 "INSERT INTO icon (site, picture) SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM page WHERE site = ?1)
                  ON CONFLICT (site) DO UPDATE SET picture = excluded.picture WHERE picture <> excluded.picture",
                 params![site.as_str(), picture],
             )?;
-            db.query_row("SELECT EXISTS (SELECT 1 FROM icon WHERE site = ?)", [site.as_str()], |row| row.get(0))
+            let has_icon = "SELECT EXISTS (SELECT 1 FROM icon WHERE site = ?)";
+            db.query_row(has_icon, [site.as_str()], |row| row.get(0))
         })
     }
 
-    /// The same for a site that the person fixed, visited or not. `picture` comes from `icon`.
+    /// Keeps the icon of a site that the person fixed, visited or not. `picture` comes from `icon`.
     pub fn put_icon(&self, site: &str, picture: &[u8]) {
         self.with(|db| {
             db.execute(
@@ -347,11 +346,14 @@ impl History {
             // Without its file, the history of the other times is still there.
             Ok(self.folder.is_none() || db.path().is_some_and(|path| !path.is_empty()))
         });
-        // Nobody can look inside of it to delete only a part. A file that turns out to be broken goes there too.
+        self.delete_broken_file();
+        is_deleted
+    }
+
+    fn delete_broken_file(&self) {
         if let Some(folder) = &self.folder {
             let _ = fs::remove_file(folder.join(BROKEN));
         }
-        is_deleted
     }
 }
 
@@ -375,11 +377,9 @@ fn connect(folder: Option<&Path>) -> Connection {
 
 fn open_file(folder: &Path) -> rusqlite::Result<Connection> {
     let file = folder.join(FILE);
-    // Where somebody has been is nobody else's business. SQLite says why when this fails.
     let _ = make_private(&file);
     let db = Connection::open(file)?;
-    // The window waits for this.
-    db.busy_timeout(Duration::from_millis(100))?;
+    db.busy_timeout(LONGEST_WAIT)?;
     db.execute_batch(SETUP)?;
     Ok(db)
 }
@@ -389,10 +389,14 @@ fn make_private(file: &Path) -> io::Result<()> {
         fs::create_dir_all(folder)?;
     }
     let mut options = OpenOptions::new();
-    options.write(true).create(true).truncate(false).mode(0o600);
+    options
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(OWNER_ONLY);
     options
         .open(file)?
-        .set_permissions(Permissions::from_mode(0o600))
+        .set_permissions(Permissions::from_mode(OWNER_ONLY))
 }
 
 fn move_aside(folder: &Path) {
@@ -432,19 +436,17 @@ pub fn address_to_keep(url: &str) -> Option<String> {
 
 /// The host of an address of the history, with its port and without `www.`.
 pub fn site(address: &str) -> &str {
-    let rest = without_start(address);
+    let rest = without_scheme_and_www(address);
     rest.split(['/', '?', '#']).next().unwrap_or(rest)
 }
 
-/// Without what nobody types.
-pub fn without_start(address: &str) -> &str {
+pub fn without_scheme_and_www(address: &str) -> &str {
     let rest = address.split_once("://").map_or(address, |(_, rest)| rest);
     rest.strip_prefix("www.").unwrap_or(rest)
 }
 
-/// What `words` are looked for in.
 pub fn searchable(address: &str, title: &str) -> String {
-    let address = without_start(address);
+    let address = without_scheme_and_www(address);
     let readable = address.contains('%').then(|| {
         let readable = NSString::from_str(address).stringByRemovingPercentEncoding();
         readable.map(|readable| readable.to_string())
@@ -459,7 +461,6 @@ pub fn words(text: &str) -> Vec<String> {
 
 /// Lower case, without accents.
 fn fold(text: &str) -> String {
-    // The same, many times faster.
     if text.is_ascii() {
         return text.to_ascii_lowercase();
     }
@@ -523,8 +524,8 @@ mod tests {
             ("https://b.test/", 1, NOW + 1)
         );
 
-        history.name(&kept("https://a.test/"), "Two");
-        history.name(&kept("https://c.test/"), "Never visited");
+        history.set_title(&kept("https://a.test/"), "Two");
+        history.set_title(&kept("https://c.test/"), "Never visited");
         assert_eq!(found(&history, "two"), ["https://a.test/"]);
         assert!(found(&history, "one").is_empty());
         assert_eq!(found(&history, "").len(), 2);
@@ -809,13 +810,13 @@ mod tests {
     fn the_icon_of_a_site_goes_with_its_last_page() {
         let folder = folder("icons");
         let history = History::open(Some(&folder), NOW);
-        history.keep_icon(&kept("never.test"), b"nobody was there");
+        history.keep_icon_if_visited(&kept("never.test"), b"nobody was there");
         assert_eq!(history.icon("never.test"), None);
         for address in ["https://a.test/", "https://a.test/x", "https://b.test/"] {
             history.visit(&kept(address), "", NOW);
         }
-        history.keep_icon(&kept("a.test"), b"first picture");
-        history.keep_icon(&kept("a.test"), b"second picture");
+        history.keep_icon_if_visited(&kept("a.test"), b"first picture");
+        history.keep_icon_if_visited(&kept("a.test"), b"second picture");
         history.forget_pages(&["https://a.test/".into(), "https://b.test/".into()]);
         assert_eq!(history.icon("a.test").unwrap(), b"second picture");
         history.forget_since(i64::MIN);

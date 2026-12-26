@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use crate::address::without_password;
 use crate::disk;
-use crate::history::{searchable, without_start, words};
+use crate::history::{searchable, without_scheme_and_www, words};
 
 const FILE: &str = "bookmarks.json";
 /// Longer addresses hold data and not a place.
@@ -24,12 +24,11 @@ const LONGEST_ADDRESS: usize = 32_768;
 const LONGEST_NAME: usize = 500;
 /// How many folders can be one inside another. Whatever goes through the tree calls itself once per folder.
 pub const DEEPEST: usize = 32;
-/// How many deletions can come back.
-const DELETIONS: usize = 20;
-/// The largest number that a menu, JavaScript and the next one after it can have.
+const MOST_UNDOS: usize = 20;
+/// The largest number that fits in the tag of a menu and in JavaScript, with room for the next one.
 const LAST: u64 = 1 << 53;
 
-/// The same while the bookmark exists, in this run and in the next ones.
+/// Identifies a bookmark while it exists, in this run and in the next ones.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Mark(u64);
 
@@ -66,7 +65,7 @@ pub struct Node {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Kind {
-    /// With an address from `address_to_keep`.
+    /// The address, from `address_to_keep`.
     Page(String),
     Folder(Vec<Node>),
 }
@@ -98,7 +97,7 @@ impl Node {
         }
     }
 
-    /// What to call it: a page can have no title.
+    /// The name to show, which is the address for a page without a title.
     pub fn label(&self) -> &str {
         match &self.kind {
             Kind::Page(address) if self.name.is_empty() => address,
@@ -136,7 +135,6 @@ impl Node {
     }
 }
 
-/// A deleted bookmark and where it was.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Removed {
     node: Node,
@@ -169,8 +167,7 @@ impl Default for Tree {
 }
 
 impl Tree {
-    /// Calls its own two folders as the language of now does.
-    pub fn name_roots(&mut self) {
+    pub fn translate_roots(&mut self) {
         for (root, new) in self.roots.iter_mut().zip(Self::default().roots) {
             root.name = new.name;
         }
@@ -249,7 +246,7 @@ impl Tree {
     /// The pages that somebody who typed `text` may want, each address once: first the ones with an address that starts
     /// like it.
     pub fn suggest(&self, text: &str, limit: usize) -> Vec<&Node> {
-        let text = without_start(text.trim_start());
+        let text = without_scheme_and_www(text.trim_start());
         if words(text).is_empty() {
             return Vec::new();
         }
@@ -321,8 +318,7 @@ impl Tree {
         found.map(|(.., level)| level + 1)
     }
 
-    /// Without the ones that are inside of another one, in the order of the tree, and without the two folders that stay.
-    fn on_their_own(&self, ids: &[Mark]) -> Vec<Mark> {
+    fn topmost_in_order(&self, ids: &[Mark]) -> Vec<Mark> {
         fn add(node: &Node, ids: &[Mark], found: &mut Vec<Mark>) {
             for one in node.inside() {
                 if ids.contains(&one.id) {
@@ -341,7 +337,7 @@ impl Tree {
 
     /// Whether `move_to` would take them there.
     pub fn can_move(&self, ids: &[Mark], folder: Mark) -> bool {
-        let ids = self.on_their_own(ids);
+        let ids = self.topmost_in_order(ids);
         let Some(level) = self.level(folder) else {
             return false;
         };
@@ -352,12 +348,12 @@ impl Tree {
         !ids.is_empty() && ids.iter().all(fits)
     }
 
-    /// Takes some to a folder, before what is now at `index` there, and keeps their order. All of them go or none does.
+    /// Moves `ids` to a folder, before what is now at `index` there, in the same order. Moves all of them or none.
     pub fn move_to(&mut self, ids: &[Mark], folder: Mark, index: usize) -> bool {
         if !self.can_move(ids, folder) {
             return false;
         }
-        let ids = self.on_their_own(ids);
+        let ids = self.topmost_in_order(ids);
         let mut index = index;
         let mut moved = Vec::new();
         for id in ids {
@@ -375,7 +371,7 @@ impl Tree {
 
     /// Returns false when nothing changes. A folder needs a name.
     pub fn rename(&mut self, id: Mark, name: &str) -> bool {
-        let name = clean(name);
+        let name = one_short_line(name);
         if [BAR, OTHER].contains(&id) {
             return false;
         }
@@ -399,13 +395,11 @@ impl Tree {
         }
     }
 
-    /// Deletes some with all that they have inside.
     pub fn remove(&mut self, ids: &[Mark]) -> Vec<Removed> {
-        let ids = self.on_their_own(ids);
+        let ids = self.topmost_in_order(ids);
         ids.into_iter().filter_map(|id| self.take(id)).collect()
     }
 
-    /// Puts back what `remove` took.
     pub fn restore(&mut self, removed: Vec<Removed>) {
         for one in removed.into_iter().rev() {
             // Its folder may be gone, or be so deep by now that this does not fit in it.
@@ -424,7 +418,7 @@ fn number(new: New, level: usize, next: &mut u64) -> Option<Node> {
     Some(match new {
         New::Page { name, address } => Node {
             id,
-            name: clean(&name),
+            name: one_short_line(&name),
             kind: Kind::Page(address),
         },
         New::Folder { name, inside } => {
@@ -434,15 +428,14 @@ fn number(new: New, level: usize, next: &mut u64) -> Option<Node> {
             let inside = inside.into_iter().map(|one| number(one, level + 1, next));
             Node {
                 id,
-                name: clean(&name),
+                name: one_short_line(&name),
                 kind: Kind::Folder(inside.collect::<Option<_>>()?),
             }
         }
     })
 }
 
-/// A name in one line.
-pub fn clean(name: &str) -> String {
+pub fn one_short_line(name: &str) -> String {
     let is_space = |letter: char| letter.is_whitespace() || letter.is_control();
     let words: Vec<&str> = name
         .split(is_space)
@@ -454,7 +447,7 @@ pub fn clean(name: &str) -> String {
 /// How a bookmark writes an address, without the user and the password that it may have.
 /// `None` for what Bruma does not open from the address field, like the ones that run a script.
 pub fn address_to_keep(url: &str) -> Option<String> {
-    // The web reads an address as if these were not there.
+    // Browsers ignore these characters in an address.
     let url: String = url.trim().replace(['\t', '\n', '\r'], "");
     let (scheme, rest) = url.split_once("://")?;
     let scheme = scheme.to_ascii_lowercase();
@@ -468,7 +461,7 @@ pub fn address_to_keep(url: &str) -> Option<String> {
     if scheme == "file" {
         return Some(url);
     }
-    // The page says its own address with these, and the star compares the two.
+    // WebKit writes the address of a page like this, and the star compares the two.
     let start = scheme.len() + "://".len();
     let end = url[start..].find(['/', '?', '#']);
     let end = end.map_or(url.len(), |end| start + end);
@@ -477,7 +470,6 @@ pub fn address_to_keep(url: &str) -> Option<String> {
     (end > start).then(|| format!("{host}{slash}{path}"))
 }
 
-/// The bookmarks, the file that has them and what was deleted in this run.
 pub struct Kept {
     /// `None` when they only last for this run.
     file: Option<PathBuf>,
@@ -543,7 +535,7 @@ impl Kept {
             if is_something {
                 let mut all = self.removed.borrow_mut();
                 all.push(removed);
-                let old = all.len().saturating_sub(DELETIONS);
+                let old = all.len().saturating_sub(MOST_UNDOS);
                 all.drain(..old);
             }
             is_something
@@ -602,7 +594,7 @@ fn from_json(value: &Value) -> Option<Tree> {
             let id = id.filter(|id| *id <= LAST && seen.insert(*id));
             nodes.push(Node {
                 id: Mark(id.unwrap_or(0)),
-                name: clean(value["name"].as_str().unwrap_or_default()),
+                name: one_short_line(value["name"].as_str().unwrap_or_default()),
                 kind,
             });
         }

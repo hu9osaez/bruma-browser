@@ -4,7 +4,6 @@ use std::borrow::Cow;
 
 use rust_i18n::t;
 
-/// The texts with the names of the days.
 const DAYS: [&str; 7] = [
     "calendar.weekday.sunday",
     "calendar.weekday.monday",
@@ -29,7 +28,7 @@ const MONTHS: [&str; 12] = [
     "calendar.month.december",
 ];
 
-/// Of the one with this number, where January is 1.
+/// The name of a month, where January is 1.
 pub fn month_name(month: usize) -> Cow<'static, str> {
     name(&MONTHS, month)
 }

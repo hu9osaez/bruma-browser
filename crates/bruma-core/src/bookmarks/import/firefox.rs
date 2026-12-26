@@ -12,13 +12,12 @@ use crate::bookmarks::file::Imported;
 
 pub(super) const PROFILES: &str = "profiles.ini";
 pub(super) const FILE: &str = "places.sqlite";
-/// What is not in the file yet. Without it the last bookmarks are missing while Firefox is open.
+/// What Firefox has not written to the database yet. Without it the last bookmarks are missing while Firefox is open.
 pub(super) const LOG: &str = "places.sqlite-wal";
 
 const PAGE: i64 = 1;
 const FOLDER: i64 = 2;
 
-/// The ones that `profiles.ini` names.
 pub(super) fn profiles(file: &str) -> Vec<Profile> {
     let mut all = Vec::new();
     let sections = file.split("\n[").filter_map(|text| text.split_once(']'));
@@ -86,7 +85,7 @@ fn read_file(file: &Path) -> rusqlite::Result<Option<Imported>> {
             break;
         }
         match kind {
-            // What Firefox makes on its own, like the pages that are visited the most.
+            // Folders that Firefox makes on its own, like the most visited pages.
             PAGE if url.starts_with("place:") => (),
             PAGE => table.add(parent, Found::Page { name, url }),
             FOLDER => {

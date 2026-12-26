@@ -48,13 +48,11 @@ pub struct Start {
     is_looking: Cell<bool>,
     /// How wide the icons are that were kept in this run.
     icons: RefCell<HashMap<String, usize>>,
-    /// The last one that came before the visit to its site was in the history.
-    early_icon: RefCell<Option<SiteIcon>>,
+    icon_before_visit: RefCell<Option<SiteIcon>>,
     /// The last answer and its time.
     weather: Cell<Option<(i64, Weather)>>,
     asked_at: Cell<i64>,
     asked: RefCell<Option<Asked>>,
-    /// The one of all the new tabs, from the first one.
     view: Spoken<Retained<page::NewTabView>>,
     /// Only while some tab shows it.
     picture: RefCell<Weak<picture::Picture>>,
@@ -78,9 +76,12 @@ pub enum Action {
         address: String,
         name: String,
     },
-    /// By its address, as the ones below.
-    Release(String),
-    Remove(String),
+    Release {
+        address: String,
+    },
+    Remove {
+        address: String,
+    },
     /// Asks for its address and its name. `None` is a new one.
     Edit(Option<String>),
     /// Offers again the sites that were taken away.
@@ -101,8 +102,12 @@ pub fn parse(name: &str, argument: &str) -> Option<Action> {
             address: address()?,
             name: rest.into(),
         },
-        "release-tile" => Action::Release(address()?),
-        "remove-tile" => Action::Remove(address()?),
+        "release-tile" => Action::Release {
+            address: address()?,
+        },
+        "remove-tile" => Action::Remove {
+            address: address()?,
+        },
         "edit-tile" => Action::Edit(address()),
         "restore-tiles" => Action::Restore,
         "paint-new-tab" => Action::Paint(Background::named(argument)?),
@@ -121,7 +126,7 @@ impl Start {
             is_old: Cell::new(true),
             is_looking: Cell::default(),
             icons: RefCell::default(),
-            early_icon: RefCell::default(),
+            icon_before_visit: RefCell::default(),
             weather: Cell::default(),
             asked_at: Cell::new(i64::MIN),
             asked: RefCell::default(),
@@ -175,8 +180,12 @@ impl Browser {
     /// `picture` was made by Bruma, whatever the site sent.
     pub fn keep_icon(&self, icon: SiteIcon) {
         let start = self.start();
-        if !self.visits().history.keep_icon(&icon.site, &icon.picture) {
-            start.early_icon.replace(Some(icon));
+        if !self
+            .visits()
+            .history
+            .keep_icon_if_visited(&icon.site, &icon.picture)
+        {
+            start.icon_before_visit.replace(Some(icon));
             return;
         }
         let mut icons = start.icons.borrow_mut();
@@ -189,7 +198,7 @@ impl Browser {
     pub fn visit_counted(&self) {
         let start = self.start();
         start.is_old.set(true);
-        if let Some(icon) = start.early_icon.take() {
+        if let Some(icon) = start.icon_before_visit.take() {
             self.keep_icon(icon);
         }
     }
@@ -231,7 +240,7 @@ impl Browser {
             history.put_icon(&site, &icon);
         }
         start.icons.take();
-        start.early_icon.take();
+        start.icon_before_visit.take();
         start.used.take();
         start.is_old.set(true);
         self.inner_changed(Inner::NewTab);
@@ -287,12 +296,12 @@ impl Browser {
                     return Err("there is no room");
                 }
             }
-            Action::Release(address) => {
+            Action::Release { address } => {
                 if !kept.change(|now| now.release(&address)) {
                     return Err("no such tile");
                 }
             }
-            Action::Remove(address) => {
+            Action::Remove { address } => {
                 kept.change(|now| now.remove(&address));
                 // One more site can take its place.
                 self.start().is_old.set(true);
@@ -412,7 +421,11 @@ mod tests {
                     name: "My site".into(),
                 },
             ),
-            ("remove-tile", "https://a.test/", Action::Remove(address())),
+            (
+                "remove-tile",
+                "https://a.test/",
+                Action::Remove { address: address() },
+            ),
             ("edit-tile", "", Action::Edit(None)),
             ("paint-new-tab", "dusk", Action::Paint(Background::Dusk)),
             (
