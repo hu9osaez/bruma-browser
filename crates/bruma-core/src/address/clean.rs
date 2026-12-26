@@ -29,7 +29,6 @@ const FOLLOWERS: [&str; 24] = [
     "wickedid",
     "yclid",
 ];
-/// The ones of a campaign, which are many.
 const CAMPAIGN: &str = "utm_";
 
 /// What stays is the same byte for byte: a site may sign its addresses, or read them in its own way.

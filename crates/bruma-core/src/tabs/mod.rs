@@ -153,7 +153,7 @@ impl<P: Member> Tabs<P> {
         self.slots.iter_mut().map(|slot| &mut slot.page)
     }
 
-    /// Of a tab that exists.
+    /// `index` has to be a tab that exists.
     pub fn page_mut(&mut self, index: usize) -> &mut P {
         &mut self.slots[index].page
     }
@@ -179,7 +179,7 @@ impl<P: Member> Tabs<P> {
         self.groups.iter().find(|group| group.id == id)
     }
 
-    /// `None` for a tab that is not there too.
+    /// `None` too for a tab that is not there.
     pub fn group_of(&self, index: usize) -> Option<GroupId> {
         self.slots.get(index)?.group
     }

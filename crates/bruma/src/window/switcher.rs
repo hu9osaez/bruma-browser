@@ -425,7 +425,6 @@ impl Switcher {
         say(&format!("{title}, {}", short(address)), window);
     }
 
-    /// To the tab that is selected.
     fn go(&self) {
         let (rows, row) = self.shown();
         let browser = &self.ivars().browser;

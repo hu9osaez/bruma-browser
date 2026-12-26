@@ -145,7 +145,9 @@ impl Browser {
         let counted = counted.flatten().filter(|then| path(then) == path(&now));
         let privacy = self.privacy_of(page);
         if let Some(address) = counted.and_then(|then| privacy.lasting(then)) {
-            self.visits().history.name(&address, &title.to_string());
+            self.visits()
+                .history
+                .set_title(&address, &title.to_string());
             self.inner_changed(Inner::History);
         }
     }

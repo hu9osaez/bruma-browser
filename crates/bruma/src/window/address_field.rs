@@ -74,7 +74,6 @@ define_class!(
             unsafe { msg_send![super(self), textView: editor, shouldChangeTextInRange: range, replacementString: text] }
         }
 
-        /// The one of any text, with what only makes sense for an address.
         #[unsafe(method_id(textView:menu:forEvent:atIndex:))]
         fn menu(&self, _editor: &NSTextView, menu: &NSMenu, _event: &NSEvent, _index: NSUInteger) -> Option<Retained<NSMenu>> {
             self.add_to(menu);
@@ -137,7 +136,6 @@ impl AddressField {
         field
     }
 
-    /// After the item that pastes.
     fn add_to(&self, menu: &NSMenu) {
         let browser = self.delegate();
         let item = browser

@@ -18,7 +18,6 @@ pub fn reason(error: &NSError) -> String {
         .unwrap_or_else(|| t!("error.other", domain = domain, code = error.code()).into())
 }
 
-/// The ones that a person finds.
 fn known(code: NSInteger) -> Option<Cow<'static, str>> {
     #[expect(non_upper_case_globals, reason = "they are the names of the system")]
     Some(match code {
@@ -53,7 +52,7 @@ fn known(code: NSInteger) -> Option<Cow<'static, str>> {
 fn of_the_system(code: NSInteger) -> Option<String> {
     let bundle = NSBundle::bundleWithIdentifier(ns_string!("com.apple.CFNetwork"))?;
     let key = NSString::from_str(&format!("Err{code}"));
-    let language = NSString::from_str(Language::now().code());
+    let language = NSString::from_str(Language::current().code());
     let text = bundle.localizedStringForKey_value_table_localizations(
         &key,
         None,

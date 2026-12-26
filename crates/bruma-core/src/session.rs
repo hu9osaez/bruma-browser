@@ -17,8 +17,8 @@ const FILE: &str = "session.json";
 /// It is there from the start of a run until its first write.
 const STARTING: &str = "session.starting";
 
-/// Two runs would write over the tabs of each other. It lasts as long as the file is open, and ends with the process.
-/// `None` when another run has `folder`.
+/// Locks `folder`, because two runs would write over the tabs of each other. The lock lasts as long as the file is
+/// open, and ends with the process. `None` when another run has it.
 pub fn claim(folder: &Path) -> Option<Claim> {
     let open = || {
         fs::create_dir_all(folder)?;
@@ -44,7 +44,7 @@ pub struct Claim(#[expect(dead_code, reason = "open, it holds the lock")] Option
 pub struct Saved {
     pub tabs: Vec<Lasting<SavedTab>>,
     pub groups: Vec<Look>,
-    /// Position of the one in front. Nothing without tabs.
+    /// Position of the tab in front. Means nothing without tabs.
     pub active: usize,
 }
 
@@ -55,7 +55,7 @@ pub struct SavedTab {
     pub zoom: f64,
     /// History and scroll, as WebKit keeps them. `None` when they are not for the disk.
     pub state: Option<Vec<u8>>,
-    /// Position of its group in the ones of `Saved`.
+    /// Position of its group in `Saved::groups`.
     pub group: Option<usize>,
 }
 
@@ -123,7 +123,6 @@ fn to_json(saved: &Saved) -> Value {
     json!({ "tabs": tabs, "groups": groups, "active": saved.active })
 }
 
-/// What makes no sense only loses itself. A tab needs an address, and nothing else.
 fn from_json(value: &Value) -> Option<Saved> {
     let tab = |tab: &Value| {
         let state = tab["state"].as_str();
@@ -148,7 +147,6 @@ fn from_json(value: &Value) -> Option<Saved> {
     if tabs.is_empty() && !all.is_empty() {
         return None;
     }
-    // The files of the first versions have none.
     let groups = value["groups"].as_array().map(Vec::as_slice);
     let groups = groups.unwrap_or_default().iter().map(group).collect();
     let active = value["active"].as_u64().unwrap_or_default() as usize;

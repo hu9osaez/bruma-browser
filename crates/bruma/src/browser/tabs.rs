@@ -103,7 +103,7 @@ impl Browser {
     }
 
     pub(super) fn extension_of_page(&self, page: &WKWebView) -> Option<Id> {
-        self.awake(page, |awake| awake.extension.clone()).flatten()
+        self.awake(page, |awake| awake.made_for.clone()).flatten()
     }
 
     /// Every change of order or of the tab in front goes through here: the one in front was in use until now.
@@ -328,7 +328,7 @@ impl Browser {
         self.adopt(&new);
         let mut awake = Box::new(Awake::new(new.clone(), extension));
         let beginning = self.awake(page, |awake| {
-            awake.beginning.as_ref().map(Beginning::at_rest)
+            awake.beginning.as_ref().map(Beginning::moved_behind)
         });
         awake.beginning = beginning.flatten();
         if self.replace(page, State::Awake(awake)) {

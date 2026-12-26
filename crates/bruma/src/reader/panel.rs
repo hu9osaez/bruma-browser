@@ -14,6 +14,7 @@ use bruma_core::article::{Change, Look};
 use crate::browser::Browser;
 use crate::browser::command::Command;
 use crate::ui::button::HandSegments;
+use crate::ui::layout::{activate, popover_background};
 use crate::ui::spoken::Spoken;
 use crate::window::bar::{BarButton, closes_with, open_under};
 
@@ -147,7 +148,6 @@ impl ReaderPanel {
         self.refresh();
     }
 
-    /// Opens the panel, or closes it.
     pub fn toggle(&self) -> Result<(), &'static str> {
         if self.close() {
             return Ok(());
@@ -188,9 +188,10 @@ impl ReaderPanel {
         panel
             .letter
             .setSelectedSegment(if style.serif { 0 } else { 1 });
-        panel
-            .size
-            .setStringValue(&NSString::from_str(&t!("reader.size", size = style.size)));
+        panel.size.setStringValue(&NSString::from_str(&t!(
+            "reader.size",
+            size = style.size_px
+        )));
     }
 
     fn new_panel(&self) -> Panel {
@@ -249,19 +250,14 @@ impl ReaderPanel {
             .setXPlacement(NSGridCellPlacement::Trailing);
         grid.setTranslatesAutoresizingMaskIntoConstraints(false);
 
-        // The popover lets through what is behind it, and over a white page nobody could read white text.
-        let back = NSBox::new(mtm);
-        back.setBoxType(NSBoxType::Custom);
-        back.setBorderWidth(0.0);
-        back.setContentViewMargins(NSSize::ZERO);
-        back.setFillColor(&NSColor::windowBackgroundColor());
+        let back = popover_background(mtm);
         back.addSubview(&grid);
-        NSLayoutConstraint::activateConstraints(&NSArray::from_retained_slice(&[
+        activate(&[
             grid.topAnchor()
                 .constraintEqualToAnchor_constant(&back.topAnchor(), MARGIN),
             grid.leadingAnchor()
                 .constraintEqualToAnchor_constant(&back.leadingAnchor(), MARGIN),
-        ]));
+        ]);
         let controller = NSViewController::new(mtm);
         controller.setView(&back);
         let popover = NSPopover::new(mtm);

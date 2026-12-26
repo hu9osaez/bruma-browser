@@ -40,7 +40,6 @@ pub struct Blocked {
 }
 
 impl Blocked {
-    /// One that is asked for again and again is one.
     fn add(&mut self, request: Option<(String, Retained<NSURLRequest>)>) {
         if let Some((address, _)) = &request
             && self.requests.iter().any(|(own, _)| own == address)
@@ -91,7 +90,7 @@ impl Browser {
         open: impl FnOnce() -> Page,
     ) -> Option<Page> {
         // An extension can open tabs without asking a page.
-        if self.awake(opener, |awake| awake.extension.is_some()) == Some(true) {
+        if self.awake(opener, |awake| awake.made_for.is_some()) == Some(true) {
             return Some(open());
         }
         // From behind it would cover what the person is looking at.

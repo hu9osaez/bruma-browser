@@ -131,7 +131,6 @@ impl SettingsWindow {
         self.end_section();
     }
 
-    /// `None` is the one of the system.
     pub(super) fn language_at(index: NSInteger) -> Option<Language> {
         let index = usize::try_from(index).ok()?.checked_sub(1)?;
         Language::ALL.get(index).copied()

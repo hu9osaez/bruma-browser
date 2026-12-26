@@ -15,7 +15,6 @@ use objc2_foundation::*;
 use super::button::HandButton;
 use super::layout::{self, MARGIN, WIDTH, activate, center};
 
-/// Of the one with the name of a group.
 pub const TITLE_HEIGHT: f64 = 44.0;
 const RADIUS: f64 = 10.0;
 const TITLE: &str = "title";
@@ -231,7 +230,6 @@ impl List {
         self.ivars().pressed.get()
     }
 
-    /// The row where a control is.
     pub fn row_of(&self, control: &NSView) -> Option<usize> {
         self.rowForView(control).try_into().ok()
     }
@@ -318,7 +316,6 @@ impl List {
         self.row_at(event.locationInWindow())
     }
 
-    /// The one with its card at `point`, of the window.
     fn row_at(&self, point: NSPoint) -> Option<usize> {
         let point = self.convertPoint_fromView(point, None);
         let is_in = self.mouse_inRect(point, self.visibleRect());
@@ -353,7 +350,6 @@ impl List {
         view
     }
 
-    /// The name of a group.
     pub fn title(&self, text: &str) -> Retained<ListCell> {
         let name = NSString::from_str(TITLE);
         let cell = self.used_cell(&name).unwrap_or_else(|| {
@@ -379,7 +375,6 @@ impl List {
         cell
     }
 
-    /// One that left the screen, to use it again.
     pub fn used_cell(&self, name: &NSString) -> Option<Retained<ListCell>> {
         // SAFETY: only `ListCell::new` makes views with a name for the table.
         let used = unsafe { self.makeViewWithIdentifier_owner(name, None) };
@@ -434,7 +429,6 @@ define_class!(
             self.draw_card();
         }
 
-        /// The card has it.
         #[unsafe(method(drawSelectionInRect:))]
         fn draw_selection(&self, _dirty: NSRect) {}
 

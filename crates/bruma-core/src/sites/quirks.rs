@@ -10,15 +10,13 @@ use crate::sites::{Rule, Sites, covers};
 /// A site that has to see Chrome.
 pub struct Quirk {
     pub site: &'static str,
-    /// What it does without this. It is the name of a text in `locales`.
-    pub reason: &'static str,
-    /// When to find out whether it still needs it.
+    pub reason_key: &'static str,
     pub review: Date,
 }
 
 impl Quirk {
     pub fn reason(&self) -> Cow<'static, str> {
-        t!(self.reason)
+        t!(self.reason_key)
     }
 }
 
@@ -52,7 +50,6 @@ fn applies_with(quirks: &[Quirk], sites: &Sites, host: &str, rule: Rule) -> bool
     }
 }
 
-/// Changes whether `host` has `rule`.
 pub fn toggle(sites: &mut Sites, host: &str, rule: Rule) {
     toggle_with(QUIRKS, sites, host, rule);
 }
@@ -82,7 +79,7 @@ mod tests {
 
     const CHAT: [Quirk; 1] = [Quirk {
         site: "chat.test",
-        reason: "",
+        reason_key: "",
         review: Date(2027, 6, 25),
     }];
 
@@ -113,7 +110,7 @@ mod tests {
         for quirk in QUIRKS {
             let Date(year, month, day) = quirk.review;
             assert!(year > 2026 && (1..=12).contains(&month) && (1..=31).contains(&day));
-            assert!(!quirk.reason.is_empty(), "{}", quirk.site);
+            assert!(!quirk.reason_key.is_empty(), "{}", quirk.site);
         }
     }
 

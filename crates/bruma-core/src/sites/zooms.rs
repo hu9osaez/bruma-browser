@@ -4,8 +4,7 @@ use std::collections::BTreeMap;
 
 use crate::sites::{covers, name};
 
-/// What a step makes a page grow.
-const STEP: f64 = 1.1;
+const STEP_FACTOR: f64 = 1.1;
 const SMALLEST: f64 = 0.3;
 const BIGGEST: f64 = 5.0;
 
@@ -23,7 +22,7 @@ impl Zooms {
         &self.0
     }
 
-    /// The one of the closest site counts.
+    /// The zoom of `host`. The closest site with one counts.
     pub fn of(&self, host: &str) -> f64 {
         let own = self.0.iter().filter(|(site, _)| covers(site, host));
         let closest = own.max_by_key(|(site, _)| site.len());
@@ -51,8 +50,8 @@ fn round(zoom: f64) -> f64 {
 
 /// The size next to `zoom`. The steps always go through 100 %.
 pub fn step(zoom: f64, bigger: bool) -> f64 {
-    let steps = zoom.log(STEP).round() + if bigger { 1.0 } else { -1.0 };
-    round(STEP.powf(steps))
+    let steps = zoom.log(STEP_FACTOR).round() + if bigger { 1.0 } else { -1.0 };
+    round(STEP_FACTOR.powf(steps))
 }
 
 #[cfg(test)]

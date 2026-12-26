@@ -24,12 +24,11 @@ pub fn start(chosen: Option<Language>, of_test: Option<Language>) {
 fn wanted(chosen: Option<Language>, of_test: Option<Language>) -> Language {
     chosen.or(of_test).unwrap_or_else(|| {
         let preferred = NSLocale::preferredLanguages().into_iter();
-        Language::first_of(preferred.map(|language| language.to_string()))
+        Language::first_supported(preferred.map(|language| language.to_string()))
     })
 }
 
-/// The ones of the system, whatever Bruma wrote for itself.
-fn of_system() -> Option<Retained<AnyObject>> {
+fn system_languages() -> Option<Retained<AnyObject>> {
     let defaults = NSUserDefaults::standardUserDefaults();
     // SAFETY: the name is a constant of Foundation.
     let all = defaults.persistentDomainForName(unsafe { NSGlobalDomain })?;
@@ -39,7 +38,7 @@ fn of_system() -> Option<Retained<AnyObject>> {
 /// Sites go on hearing the languages of the system. WebKit would tell them the one that Bruma wrote for its panels, but an
 /// argument of the run goes before what is written. AppKit has already chosen its own when it reads this.
 fn hide_from_sites() {
-    let Some(languages) = of_system() else {
+    let Some(languages) = system_languages() else {
         return;
     };
     let defaults = NSUserDefaults::standardUserDefaults();
@@ -61,7 +60,7 @@ fn tell_system(chosen: Option<Language>) {
         return defaults.removeObjectForKey(key);
     };
     let list = NSMutableArray::from_retained_slice(&[NSString::from_str(language.code())]);
-    let system = of_system().and_then(|system| system.downcast::<NSArray>().ok());
+    let system = system_languages().and_then(|system| system.downcast::<NSArray>().ok());
     for one in system.iter().flatten() {
         if let Ok(one) = one.downcast::<NSString>() {
             list.addObject(&one);
@@ -72,7 +71,6 @@ fn tell_system(chosen: Option<Language>) {
 }
 
 impl Browser {
-    /// `None` is the one of the system.
     pub fn choose_language(&self, chosen: Option<Language>) {
         self.settings().change(|now| now.language = chosen);
         if !self.is_automated() {
@@ -81,7 +79,7 @@ impl Browser {
             tell_system(chosen);
         }
         let wanted = wanted(chosen, self.system_language());
-        if wanted == Language::now() {
+        if wanted == Language::current() {
             self.settings_changed();
         } else {
             self.speak(wanted);
@@ -93,7 +91,7 @@ impl Browser {
         self.close_panels();
         language.speak();
         self.bookmarks().kept.change(|tree| {
-            tree.name_roots();
+            tree.translate_roots();
             // Their names are not in the file.
             false
         });

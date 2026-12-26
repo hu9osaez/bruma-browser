@@ -10,17 +10,15 @@ use serde_json::Value;
 const SMALLEST: u8 = 13;
 const LARGEST: u8 = 33;
 const STEP: u8 = 2;
-/// In a minute, for someone who reads without hurry.
-const WORDS: usize = 230;
-/// The same for languages that do not leave spaces between words.
-const SIGNS: usize = 500;
+const HEADING_BELOW_THE_TITLE: &str = "h2";
+const WORDS_PER_MINUTE: usize = 230;
+const CHARACTERS_PER_MINUTE: usize = 500;
 
 /// How the articles look. The person chooses it once for all of them.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Style {
     pub look: Look,
-    /// Of the text, in points.
-    pub size: u8,
+    pub size_px: u8,
     pub serif: bool,
 }
 
@@ -28,7 +26,7 @@ impl Default for Style {
     fn default() -> Self {
         Self {
             look: Look::System,
-            size: 19,
+            size_px: 19,
             serif: true,
         }
     }
@@ -60,7 +58,6 @@ impl Look {
     }
 }
 
-/// What a person can ask of the style.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Change {
     Look(Look),
@@ -75,16 +72,19 @@ impl Style {
         match change {
             Change::Look(look) => self.look = look,
             Change::Serif(serif) => self.serif = serif,
-            Change::Larger => self.size = (self.size + STEP).min(LARGEST),
-            Change::Smaller => self.size = self.size.saturating_sub(STEP).max(SMALLEST),
-            Change::UsualSize => self.size = Self::default().size,
+            Change::Larger => self.size_px = (self.size_px + STEP).min(LARGEST),
+            Change::Smaller => self.size_px = self.size_px.saturating_sub(STEP).max(SMALLEST),
+            Change::UsualSize => self.size_px = Self::default().size_px,
         }
     }
 
-    /// For a size that comes from a file.
+    /// Keeps a size that comes from a file within the limits.
     pub fn sized(self, size: u64) -> Self {
         let size = size.clamp(SMALLEST.into(), LARGEST.into()) as u8;
-        Self { size, ..self }
+        Self {
+            size_px: size,
+            ..self
+        }
     }
 
     pub fn letter(&self) -> &'static str {
@@ -99,7 +99,7 @@ impl Style {
              if (scrollY > 0 && line) scrollBy(0, line.getBoundingClientRect().top - top); }})()",
             self.look.name(),
             self.letter(),
-            self.size
+            self.size_px
         )
     }
 }
@@ -126,7 +126,8 @@ impl Article {
         };
         let mut writer = Writer::default();
         writer.write_all(value["body"].as_array()?);
-        let minutes = writer.words.div_ceil(WORDS) + writer.signs / SIGNS;
+        let minutes =
+            writer.words.div_ceil(WORDS_PER_MINUTE) + writer.signs / CHARACTERS_PER_MINUTE;
         (writer.words + writer.signs > 0).then(|| Self {
             title: line("title"),
             author: line("author"),
@@ -156,7 +157,7 @@ impl Article {
             dir = if self.rtl { "rtl" } else { "ltr" },
             look = style.look.name(),
             letter = style.letter(),
-            size = style.size,
+            size = style.size_px,
             title = escaped(&self.title),
             css = include_str!("reader.css"),
             about = about.join(" · "),
@@ -178,8 +179,7 @@ pub fn time_script(minutes: usize) -> String {
 /// What a tag of the page becomes. `None` leaves only what it has inside.
 fn known(tag: &str) -> Option<&str> {
     match tag {
-        // The only one of its kind is the title.
-        "h1" => Some("h2"),
+        "h1" => Some(HEADING_BELOW_THE_TITLE),
         "h2" | "h3" | "h4" | "h5" | "h6" | "div" | "p" | "ul" | "ol" | "li" | "dl" | "dt"
         | "dd" | "blockquote" | "pre" | "figure" | "figcaption" | "table" | "caption" | "thead"
         | "tbody" | "tfoot" | "tr" | "th" | "td" | "hr" | "br" | "wbr" | "img" | "a" | "b"
@@ -377,9 +377,9 @@ mod tests {
     fn the_size_has_two_ends() {
         let mut style = Style::default();
         (0..50).for_each(|_| style.change(Change::Larger));
-        assert_eq!(style.size, LARGEST);
+        assert_eq!(style.size_px, LARGEST);
         (0..50).for_each(|_| style.change(Change::Smaller));
-        assert_eq!(style.size, SMALLEST);
-        assert_eq!(style.sized(9000).size, LARGEST);
+        assert_eq!(style.size_px, SMALLEST);
+        assert_eq!(style.sized(9000).size_px, LARGEST);
     }
 }

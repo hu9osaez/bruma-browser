@@ -20,20 +20,16 @@ const HEIGHT: f64 = 28.0;
 const BUTTON: f64 = 22.0;
 const MARGIN: f64 = 8.0;
 const GAP: f64 = 2.0;
-/// The button with the ones that do not fit.
 const MORE: f64 = 28.0;
-/// A long name is cut.
 const WIDEST: f64 = 170.0;
 
 pub struct Ivars {
     browser: Retained<Browser>,
     holder: Retained<NSTitlebarAccessoryViewController>,
-    /// The first ones of the folder, made when they have room for the first time.
     buttons: RefCell<Vec<Retained<MarkButton>>>,
     /// How many of them are in sight.
     fits: Cell<usize>,
     more: Retained<MarkButton>,
-    /// Takes the place of an empty bar.
     nothing: Retained<NSTextField>,
 }
 
@@ -135,7 +131,6 @@ impl Browser {
         if let Some(old) = old {
             let holder = &old.ivars().holder;
             holder.removeFromParentViewController();
-            // The two have each other.
             holder.setView(&NSView::new(self.mtm()));
         }
         let (shows, side) = {
@@ -194,7 +189,6 @@ impl BookmarkBar {
         &self.ivars().browser
     }
 
-    /// The folder has something else in it.
     pub fn refresh(&self) {
         let old = self.ivars().buttons.take();
         for button in old {
@@ -203,7 +197,6 @@ impl BookmarkBar {
         self.place();
     }
 
-    /// Puts as many as there is room for.
     fn place(&self) {
         let iv = self.ivars();
         let count = iv.browser.bookmarks().kept.now().roots()[0].inside().len();
@@ -351,7 +344,6 @@ fn new_button(what: What, name: &str, hint: &str, mtm: MainThreadMarker) -> Reta
         button.setImagePosition(NSCellImagePosition::ImageLeading);
     }
     if !matches!(what, What::Page(_)) {
-        // Like any other menu.
         button.sendActionOn(NSEventMask::LeftMouseDown);
         button.setAccessibilityRole(Some(unsafe { NSAccessibilityMenuButtonRole }));
     }

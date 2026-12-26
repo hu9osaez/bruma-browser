@@ -48,7 +48,6 @@ pub struct Download {
     request: Option<Retained<NSURLRequest>>,
     /// The page that it comes from.
     page: Option<Retained<NSURL>>,
-    /// The one of the tab where it started.
     pub privacy: Privacy,
     /// Where it ends. `None` until the server answers.
     pub path: Option<PathBuf>,
@@ -81,11 +80,8 @@ pub enum Reason {
 /// Why one failed. It stays in the list, so it is said in the language of whoever reads it.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Why {
-    /// The name of its text.
     Known(&'static str),
-    /// The answer of the server.
     Status(isize),
-    /// The words of the system.
     Other(String),
 }
 
@@ -114,7 +110,6 @@ pub struct Destination {
     answer: RcBlock<dyn Fn(*mut NSURL)>,
 }
 
-/// To whether a page can download more.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Answer {
     Yes,
@@ -191,14 +186,14 @@ define_class!(
 
         #[unsafe(method(downloadDidFinish:))]
         fn download_finished(&self, download: &WKDownload) {
-            if let Some(one) = self.of(download) {
+            if let Some(one) = self.active(download) {
                 self.finish(&one);
             }
         }
 
         #[unsafe(method(download:didFailWithError:resumeData:))]
         fn download_failed(&self, download: &WKDownload, error: &NSError, resume: Option<&NSData>) {
-            if let Some(one) = self.of(download) {
+            if let Some(one) = self.active(download) {
                 self.stop(one.id, reason(error), resume);
             }
         }
@@ -242,17 +237,15 @@ impl Downloads {
         self.ivars().folder.is_some()
     }
 
-    /// The ones of this run. The newest is the first.
-    pub fn all(&self) -> Vec<Download> {
+    pub fn of_this_run(&self) -> Vec<Download> {
         let list = self.ivars().list.borrow();
         let seen = |one: &&Download| !one.is_earlier && !matches!(one.state, State::Asking(..));
         list.iter().rev().filter(seen).cloned().collect()
     }
 
-    /// Those, and after them what the other runs finished.
     pub fn with_earlier(&self) -> Vec<Download> {
         self.read_earlier();
-        let mut all = self.all();
+        let mut all = self.of_this_run();
         let list = self.ivars().list.borrow();
         all.extend(list.iter().rev().filter(|one| one.is_earlier).cloned());
         all
@@ -294,7 +287,7 @@ impl Downloads {
 
     /// Whether the bar has the button: with something on its way, for a while after it, and until somebody sees a failure.
     pub fn are_recent(&self) -> bool {
-        let is_busy = || self.all().iter().any(|one| !one.is_over());
+        let is_busy = || self.of_this_run().iter().any(|one| !one.is_over());
         self.ivars().clock.borrow().is_some() || self.has_failed() || is_busy()
     }
 
@@ -313,7 +306,7 @@ impl Downloads {
         if let Some(last) = iv.clock.take() {
             last.invalidate();
         }
-        let all = self.all();
+        let all = self.of_this_run();
         if all.is_empty() || all.iter().any(|one| !one.is_over()) {
             return;
         }
@@ -331,14 +324,17 @@ impl Downloads {
     }
 
     pub fn running(&self) -> usize {
-        self.all().iter().filter(|one| one.is_running()).count()
+        self.of_this_run()
+            .iter()
+            .filter(|one| one.is_running())
+            .count()
     }
 
     /// How many stopped on their own and could go on, which they cannot in another run.
     pub fn unfinished(&self) -> usize {
         let can_go_on =
             |one: &&Download| matches!(one.state, State::Stopped(Reason::Failed(_), Some(_)));
-        self.all().iter().filter(can_go_on).count()
+        self.of_this_run().iter().filter(can_go_on).count()
     }
 
     pub fn find(&self, id: usize) -> Result<Download, &'static str> {
@@ -347,8 +343,7 @@ impl Downloads {
         one.cloned().ok_or(NOT_THERE)
     }
 
-    /// `None` for one that does not run any more.
-    fn of(&self, download: &WKDownload) -> Option<Download> {
+    fn active(&self, download: &WKDownload) -> Option<Download> {
         let list = self.ivars().list.borrow();
         let one = list.iter().find(|one| match &one.state {
             State::Asking(own, _) | State::Running(own, _) => **own == *download,
@@ -429,7 +424,7 @@ impl Downloads {
     }
 
     fn server_answered(&self, download: &WKDownload, destination: Destination) {
-        match self.of(download) {
+        match self.active(download) {
             Some(one) if matches!(one.state, State::Asking(..)) => {
                 let state = State::Asking(download.retain(), Some(destination));
                 self.change(one.id, |one| one.state = state);
@@ -465,7 +460,6 @@ impl Downloads {
         }
     }
 
-    /// One in `folder` that nothing has, finished or not, and no other download of this run is going to have.
     fn free_path(&self, folder: &Path, name: &str, id: usize) -> io::Result<PathBuf> {
         fs::create_dir_all(folder)?;
         let taken: Vec<_> = {
@@ -489,7 +483,7 @@ impl Downloads {
             Ok(path) => {
                 // The file of an older one with this name went away, and this one is not it.
                 self.read_earlier();
-                for older in self.all() {
+                for older in self.of_this_run() {
                     let had = older.path.as_deref().map(lower);
                     if older.id != one.id && had == Some(lower(&path)) {
                         self.change(older.id, |older| older.path = None);
@@ -613,14 +607,12 @@ impl Downloads {
         }
     }
 
-    /// Forgets the ones that do not run, of the other runs too. Their files stay.
     pub fn clear(&self) {
         self.read_earlier();
         discard(&self.remove(Download::is_over));
         self.forgotten();
     }
 
-    /// The same for one.
     pub fn forget(&self, id: usize) -> Result<(), &'static str> {
         if !self.find(id)?.is_over() {
             return Err("it is not over");
@@ -637,7 +629,7 @@ impl Downloads {
 
     fn shrunk(&self) {
         // Without any there is nothing to wait for.
-        let all = self.all();
+        let all = self.of_this_run();
         if all.is_empty() {
             self.count_down();
         }
@@ -741,7 +733,6 @@ impl Downloads {
 }
 
 impl Download {
-    /// One that another run finished.
     fn earlier(id: usize, file: Finished) -> Self {
         let size = file.size.try_into().unwrap_or(i64::MAX);
         let progress = NSProgress::discreteProgressWithTotalUnitCount(size);

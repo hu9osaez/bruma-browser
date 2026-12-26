@@ -22,16 +22,13 @@ use crate::cost;
 const SITES: [&str; 3] = ["youtube.com", "youtube-nocookie.com", "youtubekids.com"];
 /// How many names a list can chain. Each one doubles the work when an object of the page holds itself.
 const LONGEST: usize = 8;
-/// How long a line of a list can be, and how many of them Bruma follows. The ones of today are 24, of up to 338 letters.
 const LONGEST_LINE: usize = 2000;
-const LINES: usize = 200;
-/// The ones that work without any list.
+const MOST_LINES: usize = 200;
 const SHIPPED: &str = include_str!("scriptlets.txt");
 
-/// The script of the pages, and the one before it while some page still has it.
 pub struct Scriptlets {
     script: RefCell<Option<Retained<WKUserScript>>>,
-    old: RefCell<Option<Retained<WKUserScript>>>,
+    still_in_pages: RefCell<Option<Retained<WKUserScript>>>,
 }
 
 impl Scriptlets {
@@ -39,18 +36,18 @@ impl Scriptlets {
     pub fn new(lines: &[String], mtm: MainThreadMarker) -> Self {
         Self {
             script: RefCell::new(script(&rules(lines), mtm)),
-            old: RefCell::default(),
+            still_in_pages: RefCell::default(),
         }
     }
 
     pub fn renew(&self, lines: &[String], mtm: MainThreadMarker) {
-        self.old
+        self.still_in_pages
             .replace(self.script.replace(script(&rules(lines), mtm)));
     }
 
     /// Decides whether the next documents under `controller` get the script.
     pub fn apply(&self, controller: &WKUserContentController, on: bool) {
-        let (script, old) = (self.script.borrow(), self.old.borrow());
+        let (script, old) = (self.script.borrow(), self.still_in_pages.borrow());
         for script in script.iter().chain(old.iter()) {
             // The public method would also take away the scripts of the extensions.
             // SAFETY: the method takes a script and returns nothing, and `script` made sure that it is there.
@@ -96,12 +93,12 @@ fn script(rules: &[Value], mtm: MainThreadMarker) -> Option<Retained<WKUserScrip
 /// The lines of the lists that Bruma can follow.
 pub fn choose(texts: &[String]) -> Vec<String> {
     let lines = texts.iter().flat_map(|text| lines_for_webkit(text));
+    let is_only_for_shipped = |line: &str| line.contains("bruma-");
     lines
-        // The ones that ask a site for something are not for a list.
-        .filter(|line| !line.contains("bruma-"))
+        .filter(|line| !is_only_for_shipped(line))
         .filter(|line| line.contains("+js(") && SITES.iter().any(|site| line.contains(site)))
         .filter(|line| line.len() <= LONGEST_LINE && Filter::parse(line).is_some())
-        .take(LINES)
+        .take(MOST_LINES)
         .map(String::from)
         .collect()
 }
@@ -132,14 +129,13 @@ fn lines_for_webkit(text: &str) -> Vec<&str> {
 
 /// What `scriptlets.js` takes: the rules of Bruma and the ones in `lines`, without what an exception undoes.
 fn rules(lines: &[String]) -> Vec<Value> {
-    let lines = lines_for_webkit(SHIPPED)
+    let shipped_first = lines_for_webkit(SHIPPED)
         .into_iter()
         .chain(lines.iter().map(String::as_str));
-    let (undone, filters): (Vec<_>, Vec<_>) = lines
+    let (undone, filters): (Vec<_>, Vec<_>) = shipped_first
         .filter_map(Filter::parse)
         .partition(|filter| filter.is_exception);
     let mut rules: Vec<Value> = Vec::new();
-    // The ones of Bruma come first, so a list only spends what they leave.
     let mut left = cost::MOST;
     for Filter {
         on,
@@ -153,7 +149,7 @@ fn rules(lines: &[String]) -> Vec<Value> {
                 off.extend(undone.on.iter().cloned());
             }
         }
-        let price = action.as_ref().and_then(cost::of);
+        let price = action.as_ref().and_then(cost::if_allowed);
         let (Some(price), Some(Value::Object(mut rule))) = (price, action) else {
             continue;
         };
@@ -177,7 +173,6 @@ struct Filter {
 }
 
 impl Filter {
-    /// `None` for what Bruma does not do, and for what is only for other sites.
     fn parse(line: &str) -> Option<Self> {
         let filter = CosmeticFilter::parse(line, false, PermissionMask::default()).ok()?;
         if !filter.mask.contains(CosmeticFilterMask::SCRIPT_INJECT) {
@@ -188,9 +183,9 @@ impl Filter {
             return None;
         };
         let arguments = arguments(text)?;
-        let action = action(&arguments);
+        let action = supported_action(&arguments);
         if !is_exception {
-            cost::of(action.as_ref()?)?;
+            cost::if_allowed(action.as_ref()?)?;
         }
         if action.is_none() && !(is_exception && arguments.is_empty()) {
             return None;
@@ -250,8 +245,7 @@ fn arguments(text: &str) -> Option<Vec<String>> {
     Some(arguments)
 }
 
-/// What a scriptlet of a list is for `scriptlets.js`. Only with the arguments that Bruma understands: the rest would do something else.
-fn action(arguments: &[String]) -> Option<Value> {
+fn supported_action(arguments: &[String]) -> Option<Value> {
     let (name, arguments) = arguments.split_first()?;
     let argument = |index: usize| arguments.get(index).map_or("", String::as_str);
     let is_short = |most: usize| {
@@ -424,7 +418,7 @@ mod tests {
             .collect();
         let all = rules(&choose(&[many.join("\n")]));
         assert_eq!(all[..rules(&[]).len()], rules(&[]));
-        assert!(all.iter().filter_map(cost::of).sum::<usize>() <= cost::MOST);
+        assert!(all.iter().filter_map(cost::if_allowed).sum::<usize>() <= cost::MOST);
         let long = format!(
             "www.youtube.com,~{}.com##+js(set, a, true)",
             "a".repeat(LONGEST_LINE)

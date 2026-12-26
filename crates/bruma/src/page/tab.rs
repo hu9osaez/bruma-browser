@@ -38,12 +38,10 @@ pub type Page = Retained<WKWebView>;
 pub struct Tab {
     /// Who the tab is for extensions, whatever it holds.
     pub web: Retained<WebTab>,
-    /// The one of its page, that it keeps while it sleeps.
     pub privacy: Privacy,
     pub state: State,
     /// When it was last in front, or opened. `None` for one of the last time that nobody has seen yet.
     pub seen: Option<Instant>,
-    /// The one of its site, that it keeps while it sleeps.
     pub icon: Option<Icon>,
 }
 
@@ -59,7 +57,6 @@ pub struct Going {
     pub navigation: Retained<WKNavigation>,
     /// To ask again when WebKit forgets it. `None` for a place in the history.
     pub request: Option<Retained<NSURLRequest>>,
-    /// What begins before it was asked for before it.
     pub has_begun: bool,
 }
 
@@ -72,8 +69,7 @@ impl Going {
 #[derive(Clone)]
 pub struct Awake {
     pub page: Page,
-    /// The one that the page was made for. No other can load its own pages there.
-    pub extension: Option<Id>,
+    pub made_for: Option<Id>,
     /// When it stopped being in front, or opened behind.
     pub used: Instant,
     /// Whether the last navigation of the main frame sends a form.
@@ -148,7 +144,7 @@ impl Awake {
     pub fn new(page: Page, extension: Option<Id>) -> Self {
         Self {
             page,
-            extension,
+            made_for: extension,
             used: Instant::now(),
             sending_form: false,
             form_on_its_way: false,
@@ -221,7 +217,7 @@ fn title_of(inner: Inner) -> Retained<NSString> {
 
 /// The page of Bruma that is at `url`.
 pub fn inner_at(url: Option<&NSURL>) -> Option<Inner> {
-    Inner::at(&text(url).to_string())
+    Inner::from_address(&text(url).to_string())
 }
 
 /// `None` while nothing arrived.
@@ -273,10 +269,9 @@ impl Tab {
         self.privacy.lasting(self.asleep().to_saved()?)
     }
 
-    /// The one that the page in the tab belongs to.
     pub fn extension(&self) -> Option<Id> {
         match &self.state {
-            State::Awake(awake) => awake.extension.clone(),
+            State::Awake(awake) => awake.made_for.clone(),
             State::Asleep(asleep) => extension_of(asleep.url.as_deref()),
         }
     }
@@ -337,7 +332,7 @@ impl Tab {
 impl Asleep {
     pub fn new(awake: &Awake) -> Self {
         let page = &awake.page;
-        let beginning = awake.beginning.as_ref().map(Beginning::at_rest);
+        let beginning = awake.beginning.as_ref().map(Beginning::moved_behind);
         if let Some(inner) = awake.inner_at_rest() {
             return Self {
                 title: title_of(inner),

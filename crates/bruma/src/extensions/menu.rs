@@ -15,7 +15,7 @@ use crate::browser::Browser;
 use crate::browser::command::Command;
 use crate::extensions::DEFAULT_ICON;
 use crate::ui::button::HandButton;
-use crate::ui::layout::{activate, column, note};
+use crate::ui::layout::{activate, column, note, popover_background};
 use crate::window::bar::{BarButton, closes_with, open_under};
 
 const WIDTH: f64 = 300.0;
@@ -115,7 +115,6 @@ impl ExtensionsMenu {
         panel.filter(|panel| panel.popover.isShown())
     }
 
-    /// Opens the panel, or closes it.
     pub fn toggle(&self, rows: Vec<Row>, is_private: bool) {
         if let Some(panel) = self.open_panel() {
             // SAFETY: the popover takes any sender.
@@ -167,12 +166,7 @@ impl ExtensionsMenu {
             bottom: MARGIN,
             right: MARGIN,
         });
-        // The popover lets through what is behind it, and over a white page nobody could read white text.
-        let back = NSBox::new(mtm);
-        back.setBoxType(NSBoxType::Custom);
-        back.setBorderWidth(0.0);
-        back.setContentViewMargins(NSSize::ZERO);
-        back.setFillColor(&NSColor::windowBackgroundColor());
+        let back = popover_background(mtm);
         back.addSubview(&content);
         activate(&[
             content
@@ -270,14 +264,12 @@ impl ExtensionsMenu {
     }
 }
 
-/// As wide as the panel.
 fn add(panel: &Panel, view: &NSView) {
     panel.content.addArrangedSubview(view);
     let width = view.widthAnchor();
     activate(&[width.constraintEqualToConstant(WIDTH - 2.0 * MARGIN)]);
 }
 
-/// As the one that the button in the bar has.
 fn badge(text: &str, mtm: MainThreadMarker) -> Retained<NSBox> {
     let words = NSTextField::labelWithString(&NSString::from_str(text), mtm);
     // SAFETY: a constant of AppKit.

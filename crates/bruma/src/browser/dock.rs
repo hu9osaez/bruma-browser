@@ -119,7 +119,7 @@ impl Browser {
 
     /// How far the downloads are.
     pub fn running_now(&self) -> Option<Shown> {
-        let running = self.downloads().all().into_iter();
+        let running = self.downloads().of_this_run().into_iter();
         let running = running.filter(|one| one.is_running());
         let running: Vec<_> = running.map(|one| (one.received(), one.total())).collect();
         sum(&running)

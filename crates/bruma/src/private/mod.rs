@@ -60,7 +60,6 @@ fn blur(configuration: &WKWebViewConfiguration) {
 }
 
 impl Browser {
-    /// The one that the private pages start from, new when there were none.
     pub fn private_configuration(&self) -> Retained<WKWebViewConfiguration> {
         let private = self.private();
         if let Some(shared) = &*private.shared.borrow() {

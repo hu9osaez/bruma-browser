@@ -92,8 +92,7 @@ impl Beginning {
         }
     }
 
-    /// The same with the web in front.
-    pub fn at_rest(&self) -> Self {
+    pub fn moved_behind(&self) -> Self {
         Self {
             before: self.before.clone(),
             ..Self::behind(self.inner)

@@ -78,12 +78,12 @@
   };
   const clean = (text, edits) => edits.reduce((text, edit) => { try { return edit(text); } catch { return text; } }, text);
 
-  /** YouTube makes who takes out its ads wait as long as they last. It does not when it is asked as for a preview, which has none,
-   *  so an answer with ads gets the video of a second one. All else stays, like the addresses that keep the history of the person. */
+  /** YouTube makes a person who removes its ads wait as long as the ads last. The answer for a preview has no ads and no wait.
+   *  So an answer with ads takes the video of a second answer, asked for as a preview. The rest of the first answer stays, like
+   *  the addresses that keep the history of the person. */
   const again = own.find(rule => rule.do === 'again'), ask = fetch, { Request } = window;
   const PLAYER = '/youtubei/v1/player?prettyPrint=false';
   const isAgain = again ? matcher(again.url) : () => false;
-  /** Whether the second one was good. */
   const join = (first, second) => {
     if (second.playabilityStatus?.status !== 'OK' || second.videoDetails?.videoId !== first.videoDetails?.videoId || again.sign in second || !second.streamingData) return false;
     const start = first.playerConfig?.playbackStartConfig;
@@ -91,13 +91,12 @@
     first.playerConfig = start ? { ...second.playerConfig, playbackStartConfig: start } : second.playerConfig;
     return true;
   };
-  /** Asks for the second one, for as long as a person would wait. */
   const askAsPreview = async (question, options) => {
     const body = stringify({ ...question, params: again.params });
     return (await ask(PLAYER, { ...options, method: 'POST', body, signal: AbortSignal.timeout(3000) })).json();
   };
-  /** The script after the first answer reads it at once, and to make it wait is to stop the page. So the player begins with that one,
-   *  which only has a slow video, and changes to the second when it comes. */
+  /** The next script of the page reads the first answer at once, and making it wait would stop the page. So the player begins with
+   *  the first answer, which only has a slow video, and changes to the second one when it comes. */
   const improve = async first => {
     if (!isObject(first) || !(again.sign in first)) return;
     const get = name => window.ytcfg?.get?.(name), { videoId } = first.videoDetails;
@@ -107,7 +106,7 @@
     }, { headers: { 'content-type': 'application/json', 'x-goog-visitor-id': get('VISITOR_DATA') ?? '' } });
     if (!join(first, second)) return;
     const player = document.getElementById('movie_player'), [PLAYS, IS_PAUSED] = [1, 2];
-    // Without a player, the one to come reads the answer as it is now. The person may be in another video already.
+    // If there is no player yet, it is going to read the answer as it is now. The person may be in another video already.
     if (player?.getVideoData?.().video_id === videoId && ![PLAYS, IS_PAUSED].includes(player.getPlayerState())) player.loadVideoByPlayerVars({ videoId, raw_player_response: first });
   };
   /** `request` is a copy of what the page sent, which may be compressed. */

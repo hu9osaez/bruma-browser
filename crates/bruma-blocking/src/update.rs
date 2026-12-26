@@ -102,7 +102,6 @@ pub fn run(folder: &Path, urls: &[&str], mtm: MainThreadMarker) -> Result<()> {
         None => (urls, &[][..]),
     };
     let texts = download(block)?;
-    // Without the new ones the last ones still work, and the rest does not have to wait.
     let scriptlets = download(page).map_or_else(
         |error| {
             eprintln!("{error}");

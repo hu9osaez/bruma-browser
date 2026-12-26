@@ -4,7 +4,6 @@ use std::borrow::Cow;
 
 use rust_i18n::t;
 
-/// How the addresses of the pages of Bruma begin.
 pub const SCHEME: &str = "bruma";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,8 +48,7 @@ impl Inner {
         format!("{SCHEME}://{}", self.name())
     }
 
-    /// The one with this whole address.
-    pub fn at(address: &str) -> Option<Self> {
+    pub fn from_address(address: &str) -> Option<Self> {
         let (scheme, name) = address.split_once("://")?;
         let name = name.strip_suffix('/').unwrap_or(name);
         let is = |inner: &Self| inner.name().eq_ignore_ascii_case(name);
@@ -66,9 +64,12 @@ mod tests {
     #[test]
     fn each_one_is_at_its_address() {
         for inner in Inner::ALL {
-            assert_eq!(Inner::at(&inner.address()), Some(inner));
+            assert_eq!(Inner::from_address(&inner.address()), Some(inner));
         }
-        assert_eq!(Inner::at("BRUMA://History/"), Some(Inner::History));
+        assert_eq!(
+            Inner::from_address("BRUMA://History/"),
+            Some(Inner::History)
+        );
     }
 
     #[test]
@@ -81,7 +82,7 @@ mod tests {
             "https://history",
             "history",
         ] {
-            assert_eq!(Inner::at(address), None, "{address}");
+            assert_eq!(Inner::from_address(address), None, "{address}");
         }
     }
 }

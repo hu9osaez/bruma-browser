@@ -128,7 +128,6 @@ impl Menus {
         menu
     }
 
-    /// The ones of the bar from `first` on.
     pub fn menu_of_rest(&self, first: usize) -> Retained<NSMenu> {
         let menu = NSMenu::new(self.mtm());
         let tree = self.ivars().browser.bookmarks().kept.now();
@@ -297,7 +296,6 @@ fn mark(item: &NSMenuItem) -> Mark {
     Mark::from(item.tag() as u64)
 }
 
-/// The folder that a menu is in the item of.
 fn folder_of(menu: &NSMenu) -> Option<Mark> {
     // SAFETY: the menu above lives as long as this one is in it.
     let above = unsafe { menu.supermenu() }?;

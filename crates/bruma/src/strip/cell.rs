@@ -23,7 +23,6 @@ const CLOSE: f64 = 18.0;
 const CLOSE_INSET: f64 = 5.0;
 /// A chip is never longer, whatever the name.
 const LONGEST_CHIP: f64 = 160.0;
-/// The one of a group without a name.
 const ROUND_CHIP: f64 = 16.0;
 
 pub struct Ivars {

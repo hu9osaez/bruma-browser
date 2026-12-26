@@ -19,7 +19,6 @@ pub struct Measures {
     pub gap: f64,
     /// The least and the most that a tab measures. All measure the same.
     pub tab: (f64, f64),
-    /// The button that opens a tab.
     pub plus: f64,
     /// What stays free after that button when the tabs fill the strip.
     pub free: f64,
@@ -37,7 +36,6 @@ pub struct Placed {
     pub item: Item,
     pub start: f64,
     pub len: f64,
-    /// The one that a chip names, or the one of a tab.
     pub group: Option<GroupId>,
 }
 
@@ -65,7 +63,6 @@ pub struct Drag {
     pub place: Place,
     /// All the items, with room for the ones that move.
     pub placed: Vec<Placed>,
-    /// Where the first one that moves is drawn: under the pointer, but never far from the strip.
     pub start: f64,
 }
 

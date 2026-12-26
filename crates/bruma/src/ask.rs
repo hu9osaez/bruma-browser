@@ -21,7 +21,6 @@ pub struct Asker {
     from: From,
 }
 
-/// Who answers.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum From {
     Web,
@@ -92,7 +91,6 @@ fn good(data: Option<&NSData>, response: Option<&NSURLResponse>) -> Option<Vec<u
     Some(data.to_vec())
 }
 
-/// One that knows nothing of the pages, and that keeps nothing between two runs.
 fn new_session() -> Retained<NSURLSession> {
     let configuration = NSURLSessionConfiguration::ephemeralSessionConfiguration();
     configuration.setTimeoutIntervalForResource(LIMIT.as_secs_f64());

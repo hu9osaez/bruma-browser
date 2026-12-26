@@ -17,15 +17,15 @@ const READING_LIST: &str = "com.apple.ReadingList";
 const START: &[u8] = b"bplist00";
 /// The end of the file says where everything is.
 const TRAILER: usize = 32;
-/// The ones of Safari have about ten.
-const KEYS: usize = 100;
+const MOST_KEYS: usize = 100;
 const LONGEST_NAME: usize = 500;
 /// One byte more than what a bookmark can have, so that a longer one is left out and not cut.
 const LONGEST_ADDRESS: usize = 32_769;
 
 /// `None` when it is not a file of Safari.
 pub(super) fn read(bytes: &[u8]) -> Option<Imported> {
-    let (list, top) = List::open(bytes)?;
+    let list = List::open(bytes)?;
+    let top = list.top;
     list.value(top, "Children")?;
     let mut gathering = Gathering::new();
     let (mut bar, mut other) = (Vec::new(), Vec::new());
@@ -54,20 +54,23 @@ pub(super) fn read(bytes: &[u8]) -> Option<Imported> {
     })
 }
 
-/// A binary property list. Its things have a number, and a table says in which byte each one begins.
+/// A binary property list. Each object has a number, and a table says in which byte it begins.
 #[derive(Clone, Copy)]
 struct List<'a> {
     bytes: &'a [u8],
-    /// Where the table begins, how long each place is there, and how many it has.
-    table: usize,
-    place: usize,
-    things: usize,
-    /// How long a number is inside of another thing.
-    number: usize,
+    top: usize,
+    offset_table: usize,
+    offset_size: usize,
+    object_count: usize,
+    reference_size: usize,
 }
 
-/// What a thing is, how many it has, and the byte where that begins.
-type Head = (u8, usize, usize);
+#[derive(Clone, Copy)]
+struct Head {
+    kind: u8,
+    count: usize,
+    start: usize,
+}
 
 const TEXT: u8 = 0x5;
 const WIDE_TEXT: u8 = 0x6;
@@ -75,67 +78,73 @@ const ARRAY: u8 = 0xA;
 const DICTIONARY: u8 = 0xD;
 
 impl<'a> List<'a> {
-    /// With the number of the first thing.
-    fn open(bytes: &'a [u8]) -> Option<(Self, usize)> {
+    fn open(bytes: &'a [u8]) -> Option<Self> {
         let end = bytes.len().checked_sub(TRAILER)?;
         let list = Self {
             bytes,
-            table: whole(bytes, end + 24, 8)?,
-            place: usize::from(bytes[end + 6]),
-            things: whole(bytes, end + 8, 8)?,
-            number: usize::from(bytes[end + 7]),
+            top: whole(bytes, end + 16, 8)?,
+            offset_table: whole(bytes, end + 24, 8)?,
+            offset_size: usize::from(bytes[end + 6]),
+            object_count: whole(bytes, end + 8, 8)?,
+            reference_size: usize::from(bytes[end + 7]),
         };
         let sizes = 1..=8;
-        let is_one =
-            bytes.starts_with(START) && sizes.contains(&list.place) && sizes.contains(&list.number);
-        is_one.then_some((list, whole(bytes, end + 16, 8)?))
+        let is_one = bytes.starts_with(START)
+            && sizes.contains(&list.offset_size)
+            && sizes.contains(&list.reference_size);
+        is_one.then_some(list)
     }
 
-    fn head(&self, thing: usize) -> Option<Head> {
-        if thing >= self.things {
+    fn head(&self, object: usize) -> Option<Head> {
+        if object >= self.object_count {
             return None;
         }
-        let at = self.table.checked_add(thing.checked_mul(self.place)?)?;
-        let start = whole(self.bytes, at, self.place)?;
+        let at = self
+            .offset_table
+            .checked_add(object.checked_mul(self.offset_size)?)?;
+        let start = whole(self.bytes, at, self.offset_size)?;
         let mark = *self.bytes.get(start)?;
         let (kind, count) = (mark >> 4, usize::from(mark & 0xF));
         let start = start + 1;
         if count < 0xF {
-            return Some((kind, count, start));
+            return Some(Head { kind, count, start });
         }
-        // It did not fit there, so a whole number comes after.
+        // The count did not fit in the first byte, so a whole number comes after it.
         let mark = *self.bytes.get(start)?;
         let size = 1 << (mark & 0xF).min(4);
         let count = whole(self.bytes, start + 1, size).filter(|_| mark >> 4 == 1)?;
-        Some((kind, count, start + 1 + size))
+        Some(Head {
+            kind,
+            count,
+            start: start + 1 + size,
+        })
     }
 
-    /// The number of another thing, which is the one at `index` of the ones that begin at `start`.
-    fn other(&self, start: usize, index: usize) -> Option<usize> {
-        let at = start.checked_add(index.checked_mul(self.number)?)?;
-        whole(self.bytes, at, self.number)
+    fn reference(&self, start: usize, index: usize) -> Option<usize> {
+        let at = start.checked_add(index.checked_mul(self.reference_size)?)?;
+        whole(self.bytes, at, self.reference_size)
     }
 
     fn value(&self, dictionary: usize, key: &str) -> Option<usize> {
-        let (kind, count, start) = self.head(dictionary)?;
+        let Head { kind, count, start } = self.head(dictionary)?;
         if kind != DICTIONARY {
             return None;
         }
         let is_it = |index: &usize| {
-            let own = self.other(start, *index).and_then(|own| self.head(own));
-            own.is_some_and(|(kind, length, start)| {
-                let end = start.checked_add(length);
+            let own = self.reference(start, *index).and_then(|own| self.head(own));
+            own.is_some_and(|Head { kind, count, start }| {
+                let end = start.checked_add(count);
                 let own = end.and_then(|end| self.bytes.get(start..end));
                 kind == TEXT && own == Some(key.as_bytes())
             })
         };
-        let index = (0..count.min(KEYS)).find(is_it)?;
-        self.other(start, count.checked_add(index)?)
+        let index = (0..count.min(MOST_KEYS)).find(is_it)?;
+        self.reference(start, count.checked_add(index)?)
     }
 
     /// Up to `longest` bytes, or as many letters of two bytes.
     fn text(&self, dictionary: usize, key: &str, longest: usize) -> Option<String> {
-        let (kind, count, start) = self.head(self.value(dictionary, key)?)?;
+        let Head { kind, count, start } = self.head(self.value(dictionary, key)?)?;
         let count = count.min(longest);
         match kind {
             TEXT => {
@@ -154,18 +163,17 @@ impl<'a> List<'a> {
 
     fn children(&self, folder: usize) -> Option<Head> {
         let all = self.head(self.value(folder, "Children")?)?;
-        (all.0 == ARRAY).then_some(all)
+        (all.kind == ARRAY).then_some(all)
     }
 
     /// A broken file can say any number, but each one takes at least a byte.
     fn count(&self, folder: usize) -> usize {
-        let said = self.children(folder).map_or(0, |(_, count, _)| count);
+        let said = self.children(folder).map_or(0, |all| all.count);
         said.min(self.bytes.len())
     }
 
     fn child(&self, folder: usize, index: usize) -> Option<usize> {
-        let (_, _, start) = self.children(folder)?;
-        self.other(start, index)
+        self.reference(self.children(folder)?.start, index)
     }
 
     fn found(&self, folder: usize, index: usize) -> Found<usize> {

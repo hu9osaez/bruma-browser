@@ -1,23 +1,20 @@
 // The body of a function that takes the article out of the page, after Readability.js. It runs once, where the page cannot see it, and changes nothing there.
 // The answer is a tree of texts and `[tag, attributes, ...children]`. What of it gets into the reading view is decided in article.rs.
-const DEEPEST = 60, MOST = 100_000;
+const DEEPEST = 60, MOST = 100_000, NEVER_DRAWN = /^(noscript|script|style)$/;
 const DROPPED = new Set('script style noscript template object embed input button select textarea svg canvas audio video link meta title head dialog annotation annotation-xml'.split(' '));
 /** Elements that only say how their text looks, or nothing. */
 const BLOCKS = new Set('div section article main header footer aside nav center address details summary form fieldset legend hgroup'.split(' '));
 
 if (!document.body) return null;
 const copy = document.cloneNode(true);
-/** What of the copy stands for each element that the page shows. */
 const twins = new Map();
 const pair = (here, there) => {
   const [elements, copies] = [here, there].map(root => [...root.querySelectorAll('*')]);
   elements.forEach((e, index) => twins.set(e, copies[index]));
   for (const e of elements) {
     const twin = twins.get(e);
-    // Only what the page shows: some hide there the text that they do not give for free. Readability needs the other three.
-    if (!/^(noscript|script|style)$/.test(e.localName) && getComputedStyle(e).display === 'none') { twin.remove(); twins.delete(e); continue; }
+    if (!NEVER_DRAWN.test(e.localName) && getComputedStyle(e).display === 'none') { twin.remove(); twins.delete(e); continue; }
     if (e.localName !== 'img' || !e.complete || e.naturalWidth < 4) continue;
-    // The one that the page chose is already here, and no script will put the others.
     twin.src = e.currentSrc;
     twin.removeAttribute('srcset');
     const isIcon = e.width > 0 && e.width <= 64;
@@ -30,7 +27,7 @@ const pair = (here, there) => {
 };
 function open(host) {
   const root = host.shadowRoot, inside = copy.createDocumentFragment();
-  // Into the copy, where a component does not start again.
+  // The nodes go into the copy, where a component does not start again.
   inside.append(...[...root.childNodes].map(node => copy.importNode(node, true)));
   pair(root, inside);
   for (const slot of root.querySelectorAll('slot')) {
@@ -42,16 +39,15 @@ function open(host) {
 }
 pair(document.body, copy.body);
 
-// A form gives its own fields for any name that they have, and some would hide what Readability asks for.
+// A form has a property for the name of each field, and some of them would hide the properties that Readability reads.
 copy.querySelectorAll('form :is(button, fieldset, img, input, object, output, select, textarea), [form]').forEach(e => ['name', 'id', 'form'].forEach(name => e.removeAttribute(name)));
 
-// These say when it is from, and Readability takes them away.
+// These have the date of the article, and Readability removes them.
 const dated = copy.querySelector('[itemprop=datePublished], time[pubdate], article time[datetime], main time[datetime]');
 const day = dated?.getAttribute('datetime') ?? dated?.getAttribute('content');
 const found = new Readability(copy, { serializer: e => e }).parse();
 if (!found?.content || found.length < 250) return null;
 
-/** The places that a link of the article goes to. */
 const targets = new Set();
 const samePage = url => url.hash.length > 1 && url.href.split('#')[0] === document.URL.split('#')[0];
 const parse = address => { try { return new URL(address, document.baseURI); } catch { return null; } };

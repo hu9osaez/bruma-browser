@@ -27,7 +27,6 @@ impl Engine {
         Self::Ecosia,
     ];
 
-    /// In the file with the settings.
     pub fn name(self) -> &'static str {
         match self {
             Self::Google => "google",
@@ -52,13 +51,11 @@ impl Engine {
         }
     }
 
-    /// The address with what it finds.
-    pub fn results(self, text: &str) -> String {
-        self.results_page().to_owned() + &percent_encode(text)
+    pub fn results_url(self, text: &str) -> String {
+        self.results_url_start().to_owned() + &percent_encode(text)
     }
 
-    /// How the address of everything that it finds starts.
-    pub fn results_page(self) -> &'static str {
+    pub fn results_url_start(self) -> &'static str {
         match self {
             Self::Google => "https://www.google.com/search?q=",
             Self::DuckDuckGo => "https://duckduckgo.com/?q=",
@@ -129,7 +126,7 @@ mod tests {
             ("c++ & más?", "c%2B%2B%20%26%20m%C3%A1s%3F"),
             ("a&start=9#x", "a%26start%3D9%23x"),
         ] {
-            let found = Engine::Google.results(text);
+            let found = Engine::Google.results_url(text);
             assert_eq!(found, format!("https://www.google.com/search?q={query}"));
         }
     }

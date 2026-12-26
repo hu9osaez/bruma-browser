@@ -47,7 +47,6 @@ const ROW: Measures = Measures {
     plus: PLUS,
     free: 40.0,
 };
-/// The same in a column, where the tabs are as wide as it.
 const COLUMN_TAB: f64 = 30.0;
 const COLUMN: Measures = Measures {
     margin: 8.0,
@@ -61,7 +60,6 @@ const SIDE: f64 = 8.0;
 /// The tabs of a group leave room for its line.
 const INDENT: f64 = 10.0;
 
-/// All that the strip shows.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shown {
     pub tabs: Vec<Title>,
@@ -686,7 +684,6 @@ impl Strip {
         }
     }
 
-    /// The strip has another size.
     fn fit(&self) {
         let front = Item::Tab(self.ivars().shown.borrow().active);
         self.measure();

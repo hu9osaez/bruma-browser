@@ -207,7 +207,6 @@ pub fn is_same_row(one: &Download, other: &Download) -> bool {
     kind(one) == kind(other) && one.name == other.name
 }
 
-/// The one that the Finder has for files with that extension.
 #[expect(
     deprecated,
     reason = "the new way needs another framework to say the same"

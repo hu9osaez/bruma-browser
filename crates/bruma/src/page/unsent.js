@@ -3,6 +3,7 @@
   /** Edited elements, with what they held at first. Some sites change the default of a field along with its value, so it is kept from the first edit. */
   const edited = new Map();
   const SEARCH = '[type=search], [role=searchbox], [role=search]';
+  const UNKNOWN = '';
   const isToggle = e => e.type === 'checkbox' || e.type === 'radio';
   const list = options => options.map(option => option.index).join();
 
@@ -10,8 +11,7 @@
     if (isToggle(e)) return e.defaultChecked;
     if (e.options) return list([...e.options].filter(option => option.defaultSelected)) || (e.multiple ? '' : '0');
     if ('defaultValue' in e) return e.defaultValue.trim();
-    // Nothing is known about anything else, so it always counts as edited.
-    return e.isContentEditable ? '' : undefined;
+    return e.isContentEditable ? UNKNOWN : undefined;
   };
   const now = e => {
     if (isToggle(e)) return e.checked;
@@ -37,7 +37,6 @@
   const unsent = () => [...edited].filter(([e, before]) => e.isConnected && !e.closest(SEARCH) && now(e) !== before).map(([e]) => e);
   globalThis.brumaUnsent = () => unsent().length > 0;
 
-  // The document waits in memory for the way back. Loaded again it would come without the text.
   addEventListener('pagehide', event => {
     const form = sent && !sent.defaultPrevented ? sent.target : undefined;
     // WebKit empties these by itself on the way back.

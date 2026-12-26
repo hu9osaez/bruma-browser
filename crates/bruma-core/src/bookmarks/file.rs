@@ -3,12 +3,13 @@
 //! Nobody closes the tags of that file, so this is not HTML but a list of marks: a folder is an `H3` and the `DL` after it,
 //! and a page is an `A`. Whatever else the file has is not read, and nothing in a name is read as a tag again.
 
+use std::mem;
+
 use rust_i18n::t;
 
 use crate::bookmarks::{BAR, DEEPEST, New, Node, OTHER, Tree, address_to_keep};
 
-/// Larger files are not of a person.
-pub const LARGEST: usize = 64 * 1024 * 1024;
+pub const LARGEST_FILE: usize = 64 * 1024 * 1024;
 /// Where a file says what it is.
 const START: usize = 1024;
 const MARK: &str = "netscape-bookmark-file";
@@ -42,8 +43,8 @@ struct Open {
 
 struct Reader {
     imported: Imported,
-    /// The first one is the file.
-    open: Vec<Open>,
+    file: Open,
+    folders: Vec<Open>,
     /// A folder whose list did not come yet.
     waiting: Option<(String, bool)>,
 }
@@ -51,13 +52,14 @@ struct Reader {
 /// `None` when it is not a file with bookmarks.
 pub fn read(bytes: &[u8]) -> Option<Imported> {
     let start = String::from_utf8_lossy(&bytes[..bytes.len().min(START)]);
-    if bytes.len() > LARGEST || !start.to_ascii_lowercase().contains(MARK) {
+    if bytes.len() > LARGEST_FILE || !start.to_ascii_lowercase().contains(MARK) {
         return None;
     }
     let text = String::from_utf8_lossy(bytes);
     let mut reader = Reader {
         imported: Imported::default(),
-        open: vec![Open::new(String::new(), false)],
+        file: Open::new(String::new(), false),
+        folders: Vec::new(),
         waiting: None,
     };
     reader.read(&text);
@@ -104,16 +106,14 @@ impl Reader {
         }
         self.no_list();
         // A file that ends in the middle keeps what it had.
-        while self.open.len() > 1 {
+        while !self.folders.is_empty() {
             self.close();
         }
-        if let Some(file) = self.open.pop() {
-            self.imported.other = file.inside;
-        }
+        self.imported.other = mem::take(&mut self.file.inside);
     }
 
     fn top(&mut self) -> &mut Open {
-        self.open.last_mut().expect("the file is always open")
+        self.folders.last_mut().unwrap_or(&mut self.file)
     }
 
     fn add_page(&mut self, name: String, tag: &Tag) {
@@ -130,20 +130,22 @@ impl Reader {
     /// The folder that waits has no list, so it is empty.
     fn no_list(&mut self) {
         if let Some((name, is_bar)) = self.waiting.take()
-            && self.open.len() <= LEVELS
+            && self.has_room()
         {
-            self.open.push(Open::new(name, is_bar));
+            self.folders.push(Open::new(name, is_bar));
             self.close();
         }
     }
 
+    fn has_room(&self) -> bool {
+        self.folders.len() < LEVELS
+    }
+
     fn open_list(&mut self) {
-        match self.waiting.take() {
-            Some((name, is_bar)) if self.open.len() <= LEVELS => {
-                self.open.push(Open::new(name, is_bar));
-            }
-            // Too deep, or the list of the file itself.
-            _ => self.top().lists += 1,
+        let folder = self.waiting.take().filter(|_| self.has_room());
+        match folder {
+            Some((name, is_bar)) => self.folders.push(Open::new(name, is_bar)),
+            None => self.top().lists += 1,
         }
     }
 
@@ -151,13 +153,13 @@ impl Reader {
         let top = self.top();
         if top.lists > 0 {
             top.lists -= 1;
-        } else if self.open.len() > 1 {
+        } else {
             self.close();
         }
     }
 
     fn close(&mut self) {
-        let Some(folder) = self.open.pop() else {
+        let Some(folder) = self.folders.pop() else {
             return;
         };
         if folder.is_bar {
@@ -173,7 +175,6 @@ impl Reader {
 }
 
 struct Tag<'a> {
-    /// In lower case, with the slash of the ones that close.
     name: String,
     values: Vec<(&'a str, &'a str)>,
 }
@@ -253,7 +254,6 @@ fn text_until_a_mark(text: &str) -> (String, &str) {
                 None => return (decode(&found), ""),
             }
         } else {
-            // Somebody wrote it in a name.
             found.push('<');
             rest = after;
         }

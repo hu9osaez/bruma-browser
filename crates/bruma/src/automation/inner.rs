@@ -166,7 +166,6 @@ fn name(control: &NSControl) -> Option<String> {
     let title = button.map(|button| button.title().to_string());
     let title = title.filter(|title| !title.is_empty());
     let label = || control.accessibilityLabel().map(|label| label.to_string());
-    // What a person hears tells apart the buttons that look the same.
     label().filter(|label| !label.is_empty()).or(title)
 }
 

@@ -41,7 +41,6 @@ pub fn state(strip: &Strip) -> Value {
     })
 }
 
-/// The color in the middle, for the one of a site.
 fn icon(mark: &Mark) -> Value {
     match mark {
         Mark::Nothing => Value::Null,

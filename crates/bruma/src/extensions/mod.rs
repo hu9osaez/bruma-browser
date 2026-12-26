@@ -62,7 +62,6 @@ pub struct Extensions {
     library: Library,
     /// In the order of their buttons.
     installed: RefCell<Vec<Installed>>,
-    /// Since there is one installed.
     menu: Spoken<Retained<ExtensionsMenu>>,
     popup: RefCell<Option<Popup>>,
     /// The new ones whose worker is not ready yet, and whether the person pressed their button in the meantime.
@@ -96,7 +95,6 @@ struct Popup {
     action: Retained<WKWebExtensionAction>,
     popover: Retained<NSPopover>,
     page: Retained<WKWebView>,
-    /// What it points at.
     under: Retained<BarButton>,
 }
 
@@ -1127,7 +1125,6 @@ impl Browser {
         extensions.menu.get_or_make(|| ExtensionsMenu::new(self))
     }
 
-    /// The ones in the bar, and after them the one with all: it stays in its place when another one comes or goes.
     pub fn extension_buttons(&self) -> Vec<Retained<BarButton>> {
         let extensions = self.installed_extensions().filter(|all| all.has_any());
         let Some(extensions) = extensions else {
@@ -1308,7 +1305,7 @@ fn default_icon() -> Option<Retained<NSImage>> {
 fn languages() -> Vec<String> {
     let languages = NSLocale::preferredLanguages().into_iter();
     let mut languages: Vec<_> = languages.map(|language| language.to_string()).collect();
-    let now = Language::now().code();
+    let now = Language::current().code();
     let is_now = |language: &String| language.split('-').next() == Some(now);
     if !languages.iter().any(is_now) {
         languages.push(now.into());

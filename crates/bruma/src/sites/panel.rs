@@ -15,6 +15,7 @@ use crate::browser::command::Command;
 use crate::sites::blocker::Status;
 use crate::sites::rules::{is_on, title};
 use crate::ui::button::{HandButton, HandSwitch};
+use crate::ui::layout::{activate, popover_background};
 use crate::window::bar::{closes_with, open_under};
 
 const WIDTH: f64 = 320.0;
@@ -129,16 +130,11 @@ impl SitePanel {
         let all = HandButton::link(&t!("sites.all"), self, sel!(showAll:), mtm);
         iv.content.addArrangedSubview(&all);
 
-        // The popover lets through what is behind it, and over a white page nobody could read white text.
-        let back = NSBox::new(mtm);
-        back.setBoxType(NSBoxType::Custom);
-        back.setBorderWidth(0.0);
-        back.setContentViewMargins(NSSize::ZERO);
-        back.setFillColor(&NSColor::windowBackgroundColor());
+        let back = popover_background(mtm);
         iv.content
             .setTranslatesAutoresizingMaskIntoConstraints(false);
         back.addSubview(&iv.content);
-        NSLayoutConstraint::activateConstraints(&NSArray::from_retained_slice(&[
+        activate(&[
             iv.content
                 .topAnchor()
                 .constraintEqualToAnchor(&back.topAnchor()),
@@ -146,7 +142,7 @@ impl SitePanel {
                 .leadingAnchor()
                 .constraintEqualToAnchor(&back.leadingAnchor()),
             iv.content.widthAnchor().constraintEqualToConstant(WIDTH),
-        ]));
+        ]);
         let controller = NSViewController::new(mtm);
         controller.setView(&back);
         iv.popover.setContentViewController(Some(&controller));
@@ -166,7 +162,6 @@ impl SitePanel {
         &self.ivars().browser
     }
 
-    /// Opens the panel under `button`, or closes it.
     pub fn close(&self) {
         self.ivars().popover.close();
     }
@@ -254,7 +249,6 @@ pub fn small_text(width: f64, mtm: MainThreadMarker) -> Retained<NSTextField> {
     label
 }
 
-/// An empty one takes no place.
 fn show(label: &NSTextField, text: &str) {
     label.setStringValue(&NSString::from_str(text));
     label.setHidden(text.is_empty());

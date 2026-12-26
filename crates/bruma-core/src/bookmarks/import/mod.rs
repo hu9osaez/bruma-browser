@@ -18,7 +18,9 @@ use serde_json::{Deserializer, Value};
 
 use self::files::Unread;
 use crate::bookmarks::file::Imported;
-use crate::bookmarks::{BAR, DEEPEST, Mark, New, Node, OTHER, Tree, address_to_keep, clean};
+use crate::bookmarks::{
+    BAR, DEEPEST, Mark, New, Node, OTHER, Tree, address_to_keep, one_short_line,
+};
 
 /// Leaves room for "Otros marcadores", for the folder of the browser and for the one of its bar.
 const LEVELS: usize = DEEPEST - 3;
@@ -29,10 +31,8 @@ const TEXT: usize = 16 * 1024 * 1024;
 /// The name for what Chrome and Firefox bring from the phone of the person.
 const PHONE: &str = "bookmarks.phone";
 
-/// One in the list of a browser.
 #[derive(Debug, PartialEq)]
 struct Profile {
-    /// From the folder of the browser, unless it begins with a slash.
     folder: String,
     name: Option<String>,
     /// Whether the browser made up the name.
@@ -79,8 +79,7 @@ impl Gathering {
         type Waiting<'a, K> = Box<dyn Iterator<Item = Found<K>> + 'a>;
         // Each one that is open has its name, or `None` when it is too deep to be a folder.
         let mut open: Vec<(Option<String>, Waiting<K>)> = vec![(None, Box::new(first))];
-        // What the ones with a name have. The first one is the answer.
-        let mut folders = vec![Vec::new()];
+        let (mut top, mut folders) = (Vec::new(), Vec::<Vec<New>>::new());
         while let Some((_, waiting)) = open.last_mut() {
             let mut next = waiting.next();
             if next.is_some() && !self.can_take(next.as_ref()) {
@@ -93,12 +92,12 @@ impl Gathering {
                     Some(address) => {
                         self.all.pages += 1;
                         let page = New::Page { name, address };
-                        folders.last_mut().expect("the first one").push(page);
+                        folders.last_mut().unwrap_or(&mut top).push(page);
                     }
                     None => self.all.skipped += 1,
                 },
                 Some(Found::Folder { name, inside: key }) => {
-                    let name = (folders.len() <= LEVELS).then_some(name);
+                    let name = (folders.len() < LEVELS).then_some(name);
                     if name.is_some() {
                         folders.push(Vec::new());
                     }
@@ -107,13 +106,13 @@ impl Gathering {
                 None => {
                     if let Some((Some(name), _)) = open.pop() {
                         let inside = folders.pop().expect("one for each name");
-                        let all = folders.last_mut().expect("the first one");
+                        let all = folders.last_mut().unwrap_or(&mut top);
                         add_folder(all, &name_or(name, "bookmarks.no_name"), inside);
                     }
                 }
             }
         }
-        folders.pop().expect("the first one")
+        top
     }
 
     fn can_take<K>(&mut self, found: Option<&Found<K>>) -> bool {
@@ -133,10 +132,9 @@ impl Gathering {
     }
 }
 
-/// `usual` is a text of ours.
-fn name_or(name: String, usual: &str) -> String {
+fn name_or(name: String, fallback_key: &str) -> String {
     match name.trim() {
-        "" => t!(usual).into_owned(),
+        "" => t!(fallback_key).into_owned(),
         _ => name,
     }
 }
@@ -144,8 +142,7 @@ fn name_or(name: String, usual: &str) -> String {
 /// Reads JSON where a folder can be inside of hundreds of others. The usual limit is about 60 of them, because the reader
 /// calls itself for each one.
 fn json(file: &[u8]) -> Option<Value> {
-    /// A folder is two: itself and the list of what it has.
-    const DEEPEST: usize = 1000;
+    const DEEPEST_JSON: usize = 1000;
     let (mut level, mut is_text, mut bytes) = (0_usize, false, file.iter());
     while let Some(byte) = bytes.next() {
         match byte {
@@ -155,7 +152,7 @@ fn json(file: &[u8]) -> Option<Value> {
             b']' | b'}' if !is_text => level = level.saturating_sub(1),
             _ => (),
         }
-        if level > DEEPEST {
+        if level > DEEPEST_JSON {
             return None;
         }
     }
@@ -205,13 +202,11 @@ pub enum Place {
 pub struct Put {
     pub place: Place,
     pub added: usize,
-    /// How many pages were already kept, here or in the folder of another browser.
-    pub repeated: usize,
+    pub already_kept: usize,
 }
 
-/// The folder for what comes from `browser`.
 pub fn folder_name(browser: &str) -> String {
-    clean(&t!("bookmarks.imported_from", browser = browser))
+    one_short_line(&t!("bookmarks.imported_from", browser = browser))
 }
 
 /// Adds what is not there yet. A page that is already kept stays only where it is, because the person may have moved it
@@ -225,7 +220,7 @@ pub fn put(imported: Imported, browser: &str, is_alone: bool, tree: &mut Tree) -
         return Put {
             place: Place::Same,
             added,
-            repeated: 0,
+            already_kept: 0,
         };
     }
     if !bar.is_empty() {
@@ -252,7 +247,7 @@ pub fn put(imported: Imported, browser: &str, is_alone: bool, tree: &mut Tree) -
     Put {
         place: Place::Folder,
         added,
-        repeated: all - added,
+        already_kept: all - added,
     }
 }
 
@@ -304,7 +299,7 @@ fn line(name: &str, outcome: Outcome) -> String {
             skipped,
             is_partial,
         } => {
-            let repeated = put.repeated;
+            let repeated = put.already_kept;
             let mut all: Vec<String> = vec![match (put.added, repeated) {
                 (0, _) => t!("bookmarks.report.had_all", browser = name).into(),
                 (added, 0) => many!("bookmarks.report.added", added, browser = name),
@@ -332,7 +327,7 @@ fn line(name: &str, outcome: Outcome) -> String {
         Outcome::Empty { skipped: 0, .. } => t!("bookmarks.report.empty", browser = name).into(),
         Outcome::Empty { .. } => t!("bookmarks.report.no_pages", browser = name).into(),
         Outcome::Unread(Unread::Closed) => t!("bookmarks.report.closed", browser = name).into(),
-        Outcome::Unread(Unread::Strange) => t!("bookmarks.report.strange", browser = name).into(),
+        Outcome::Unread(Unread::Malformed) => t!("bookmarks.report.strange", browser = name).into(),
     }
 }
 
@@ -401,7 +396,7 @@ fn already_there(there: &[Node], all: &[New]) -> Vec<Option<Mark>> {
         .iter()
         .enumerate()
         .filter_map(|(index, new)| match new {
-            New::Folder { name, inside } => Some((index, clean(name), inside)),
+            New::Folder { name, inside } => Some((index, one_short_line(name), inside)),
             New::Page { .. } => None,
         })
         .collect();
@@ -502,14 +497,14 @@ mod tests {
         );
         let done = put(second, "Firefox", true, &mut tree);
         assert_eq!(
-            (done.place, done.added, done.repeated),
+            (done.place, done.added, done.already_kept),
             (Place::Folder, 2, 1)
         );
         let both = "a, f [b] | c, Importado de Firefox [Barra de marcadores [d], f [e]]";
         assert_eq!(names(&tree), both);
 
         let done = put(first(), "Chrome", true, &mut tree);
-        assert_eq!((done.added, done.repeated), (0, 3));
+        assert_eq!((done.added, done.already_kept), (0, 3));
         assert_eq!(names(&tree), both);
     }
 
@@ -535,7 +530,7 @@ mod tests {
             put: Put {
                 place,
                 added,
-                repeated,
+                already_kept: repeated,
             },
             is_cut: false,
             skipped: 0,
@@ -593,7 +588,7 @@ mod tests {
                         put: Put {
                             place: Place::Same,
                             added: 1,
-                            repeated: 0,
+                            already_kept: 0,
                         },
                         is_cut: false,
                         skipped: 2,
@@ -633,7 +628,7 @@ mod tests {
         );
         let more = vec![folder("f", vec![page("a"), page("b")]), page("c")];
         let done = put(imported(more, vec![]), "Chrome", true, &mut tree);
-        assert_eq!((done.added, done.repeated), (2, 1));
+        assert_eq!((done.added, done.already_kept), (2, 1));
         let own = "own | Importado de Chrome [Barra de marcadores [f [a, b], c]]";
         assert_eq!(names(&tree), own);
     }

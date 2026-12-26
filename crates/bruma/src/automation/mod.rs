@@ -157,7 +157,6 @@ pub fn mock_devices(configuration: &WKWebViewConfiguration) {
     }
 }
 
-/// Whether a person sees what private means.
 fn is_private_and_empty(browser: &Browser) -> bool {
     browser.front_inner().is_some() && browser.privacy_of(&browser.page()) == Privacy::Private
 }
@@ -672,7 +671,12 @@ fn state(browser: &Browser) -> Value {
             })
         })
         .collect();
-    let downloads: Vec<Value> = browser.downloads().all().iter().map(download).collect();
+    let downloads: Vec<Value> = browser
+        .downloads()
+        .of_this_run()
+        .iter()
+        .map(download)
+        .collect();
     // The one that a person can answer.
     let is_ready = |alert: &Retained<NSAlert>| alert.buttons().iter().all(|b| b.isEnabled());
     let dialog = browser.open_alert().filter(is_ready);

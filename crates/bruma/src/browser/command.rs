@@ -22,11 +22,8 @@ pub enum Command {
     NewPrivateTab(Option<Address>),
     CloseTab(usize),
     CloseActiveTab,
-    /// Opens another one like it. `None` is the one in front.
     DuplicateTab(Option<usize>),
-    /// What plays in it, video included. `None` is the one in front.
     StopSound(Option<usize>),
-    /// The last one that was closed.
     ReopenTab,
     SelectTab(usize),
     SelectLastTab,
@@ -40,13 +37,11 @@ pub enum Command {
     JoinGroup(usize, GroupId),
     LeaveGroup(usize),
     NewTabInGroup(GroupId),
-    /// To the place before the tab at a position.
     MoveGroup(GroupId, usize),
     /// Hides its tabs or shows them.
     ToggleGroup(GroupId),
     NameGroup(GroupId, String),
     PaintGroup(GroupId, Color),
-    /// Opens its name and its color.
     EditGroup(GroupId),
     /// Its tabs stay.
     Ungroup(GroupId),
@@ -54,7 +49,6 @@ pub enum Command {
     CloseGroup(GroupId),
     Go(Address),
     EditAddress,
-    /// Without what only follows people.
     CopyAddress,
     /// Goes to the address in the clipboard, or looks for the text.
     PasteAndGo,
@@ -63,14 +57,11 @@ pub enum Command {
     Back,
     Forward,
     GoHome,
-    /// What the person wrote. Nothing is the new tab.
     SetHome(String),
-    /// Its button in the bar.
     ToggleHomeButton,
     /// What Bruma opens with from the next time.
     StartWith(Start),
     SearchWith(Engine),
-    /// `None` is the one of the system.
     Speak(Option<Language>),
     /// Whether the engine gets what somebody types in the address, to say what others look for.
     ToggleSuggestions,
@@ -99,14 +90,12 @@ pub enum Command {
     Print,
     /// Makes the video of the page in front float over the other windows, or takes back the one that floats.
     ToggleFloating,
-    /// Opens the web inspector of the page in front, or closes it.
     ToggleInspector,
     /// Shows only the article of the page in front, or the page again.
     ToggleReader,
     /// Opens the panel with how the articles look, or closes it.
     ShowReaderLook,
     ChangeReader(Change),
-    /// Opens the bar that looks for a text in the page.
     Find,
     FindNext,
     FindPrevious,
@@ -122,7 +111,6 @@ pub enum Command {
     ShowExtensions,
     /// Gives it a button of its own in the toolbar, or takes it away.
     PinExtension(Id),
-    /// Turns it on or off.
     ToggleExtension(Id),
     /// Asks first.
     RemoveExtension(Id),
@@ -148,7 +136,6 @@ pub enum Command {
     RevealDownload(usize),
     /// Takes one that does not run away from the list. Its file stays.
     ForgetDownload(usize),
-    /// The same with all of them, of the other runs too.
     ClearDownloads,
     /// Opens the window with what each tab uses.
     ShowUsage,
@@ -200,7 +187,6 @@ pub enum Request {
     /// The same as the signal of the system, which cannot be provoked without root.
     Pressure,
     Js(String),
-    /// The same in the article that somebody reads.
     Reader(String),
     /// The body of an async function for the open pop-up of an extension.
     Popup(String),

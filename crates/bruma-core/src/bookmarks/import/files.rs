@@ -4,23 +4,24 @@
 
 use std::fs::{self, DirBuilder, File, OpenOptions};
 use std::io::{self, ErrorKind, Read};
+use std::iter;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use super::{Profile, arc, chromium, firefox, safari};
-use crate::bookmarks::clean;
-use crate::bookmarks::file::{Imported, LARGEST};
+use crate::bookmarks::file::{Imported, LARGEST_FILE};
+use crate::bookmarks::one_short_line;
+use crate::disk::OWNER_ONLY;
 
-/// The database of Firefox has the history of years too.
+/// The database of Firefox also has years of history.
 const LARGEST_DATABASE: u64 = 2 * 1024 * 1024 * 1024;
 
 #[derive(Debug, PartialEq)]
 pub struct Browser {
     pub name: &'static str,
-    /// Of its app, for its icon.
-    pub app: &'static str,
-    /// From the home folder.
+    pub bundle_id: &'static str,
+    /// Relative to the home folder.
     pub folder: &'static str,
     kind: Kind,
 }
@@ -41,7 +42,7 @@ const fn browser(
 ) -> Browser {
     Browser {
         name,
-        app,
+        bundle_id: app,
         folder,
         kind,
     }
@@ -123,11 +124,9 @@ pub static BROWSERS: [Browser; 13] = [
     ),
 ];
 
-/// The bookmarks of a person in a browser.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Source {
     pub browser: &'static Browser,
-    /// With the name of the profile when it says something.
     pub label: String,
     /// `None` when macOS does not let Bruma see them.
     files: Option<Vec<PathBuf>>,
@@ -137,12 +136,10 @@ pub struct Source {
 pub enum Unread {
     /// macOS does not let Bruma see the file.
     Closed,
-    /// The file is not what it has to be.
-    Strange,
+    Malformed,
 }
 
-/// The ones that there are in a home folder.
-pub fn look(home: &Path) -> Vec<Source> {
+pub fn look_in_home(home: &Path) -> Vec<Source> {
     let all = BROWSERS.iter();
     all.flat_map(|browser| look_in(browser, &home.join(browser.folder)))
         .collect()
@@ -154,7 +151,7 @@ pub fn look_in(browser: &'static Browser, folder: &Path) -> Vec<Source> {
     let mut is_closed = false;
     for profile in profiles(browser.kind, folder) {
         let own = folder.join(&profile.folder);
-        let names = browser.kind.files().iter();
+        let names = browser.kind.files_by_importance().iter();
         let files: Vec<_> = names
             .map(|name| own.join(name))
             .map(|file| (see(&file), file))
@@ -172,7 +169,7 @@ pub fn look_in(browser: &'static Browser, folder: &Path) -> Vec<Source> {
     let mut sources: Vec<Source> = Vec::new();
     for (profile, files) in all {
         let name = profile.name.unwrap_or(profile.folder);
-        let name = clean(&name);
+        let name = one_short_line(&name);
         let label = if name.is_empty() || is_alone && profile.is_usual {
             browser.name.into()
         } else {
@@ -203,8 +200,7 @@ pub fn look_in(browser: &'static Browser, folder: &Path) -> Vec<Source> {
 }
 
 impl Kind {
-    /// The ones to copy, the most important first.
-    fn files(self) -> &'static [&'static str] {
+    fn files_by_importance(self) -> &'static [&'static str] {
         match self {
             Self::Chromium => &chromium::FILES,
             Self::Arc => &[arc::FILE],
@@ -228,13 +224,15 @@ fn profiles(kind: Kind, folder: &Path) -> Vec<Profile> {
         name: None,
         is_usual: true,
     };
-    // Without the list the folders are still there. With one that is closed, this one says it.
     if all.is_empty() && kind == Kind::Chromium {
-        all.push(usual("Default".into()));
-        all.extend((1..=20).map(|number| usual(format!("Profile {number}"))));
+        all.extend(guessed_chromium_folders().map(usual));
     }
     all.push(usual(String::new()));
     all
+}
+
+fn guessed_chromium_folders() -> impl Iterator<Item = String> {
+    iter::once("Default".into()).chain((1..=20).map(|number| format!("Profile {number}")))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -260,13 +258,12 @@ fn see(file: &Path) -> Seen {
 fn read_some(file: &Path) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
     if fs::metadata(file)?.is_file() {
-        let most = LARGEST as u64;
+        let most = LARGEST_FILE as u64;
         File::open(file)?.take(most).read_to_end(&mut bytes)?;
     }
     Ok(bytes)
 }
 
-/// The copies of some files. They go away with it.
 struct Copies(PathBuf);
 
 impl Drop for Copies {
@@ -294,9 +291,13 @@ impl Copies {
         let copy = self
             .0
             .join(file.file_name().ok_or(ErrorKind::InvalidInput)?);
-        // Only what it says: with its flags, the copy of a locked file could not be deleted.
+        // Copies only the content. With its flags, the copy of a locked file could not be deleted.
         let mut new = OpenOptions::new();
-        let mut new = new.write(true).create_new(true).mode(0o600).open(&copy)?;
+        let mut new = new
+            .write(true)
+            .create_new(true)
+            .mode(OWNER_ONLY)
+            .open(&copy)?;
         io::copy(&mut File::open(file)?, &mut new)?;
         Ok(copy)
     }
@@ -315,7 +316,7 @@ impl Source {
             let kind = self.browser.kind;
             let largest = match kind {
                 Kind::Firefox => LARGEST_DATABASE,
-                _ => LARGEST as u64,
+                _ => LARGEST_FILE as u64,
             };
             let own = files.iter().map(|file| copies.add(file, largest));
             let own = own.collect::<io::Result<Vec<_>>>()?;
@@ -332,11 +333,11 @@ impl Source {
             })
         };
         match read() {
-            Ok(imported) => imported.ok_or(Unread::Strange),
+            Ok(imported) => imported.ok_or(Unread::Malformed),
             Err(error) if io::Error::kind(&error) == ErrorKind::PermissionDenied => {
                 Err(Unread::Closed)
             }
-            Err(_) => Err(Unread::Strange),
+            Err(_) => Err(Unread::Malformed),
         }
     }
 }
@@ -352,7 +353,6 @@ mod tests {
 
     use super::*;
 
-    /// A home folder that nobody lives in.
     struct Home(PathBuf);
 
     impl Drop for Home {
@@ -378,12 +378,12 @@ mod tests {
         }
 
         fn labels(&self) -> Vec<String> {
-            let all = look(&self.0).into_iter();
+            let all = look_in_home(&self.0).into_iter();
             all.map(|source| source.label).collect()
         }
 
         fn read(&self, label: &str) -> Result<Imported, Unread> {
-            let all = look(&self.0);
+            let all = look_in_home(&self.0);
             let own = all.iter().find(|source| source.label == label).unwrap();
             let read = own.read(&self.0.join("tmp"));
             assert_eq!(fs::read_dir(self.0.join("tmp")).unwrap().count(), 0);
@@ -492,17 +492,17 @@ mod tests {
         };
         close(&chrome, 0o000);
         close(&safari, 0o000);
-        let all = look(&home.0);
+        let all = look_in_home(&home.0);
         assert_eq!(home.labels(), ["Safari", "Chrome"]);
         assert!(all.iter().all(Source::is_closed));
         assert_eq!(home.read("Chrome"), Err(Unread::Closed));
         close(&chrome, 0o700);
         close(&safari, 0o600);
-        assert!(!look(&home.0).iter().any(Source::is_closed));
-        assert_eq!(home.read("Safari"), Err(Unread::Strange));
+        assert!(!look_in_home(&home.0).iter().any(Source::is_closed));
+        assert_eq!(home.read("Safari"), Err(Unread::Malformed));
 
         // It can close between the list and the reading.
-        let own = look(&home.0).remove(1);
+        let own = look_in_home(&home.0).remove(1);
         close(&chrome.join("Default/Bookmarks"), 0o000);
         assert_eq!(own.read(&home.0.join("tmp")), Err(Unread::Closed));
     }
@@ -527,8 +527,8 @@ mod tests {
             .write(true)
             .open(file)
             .unwrap()
-            .set_len(LARGEST as u64 + 1)
+            .set_len(LARGEST_FILE as u64 + 1)
             .unwrap();
-        assert_eq!(home.read("Chrome"), Err(Unread::Strange));
+        assert_eq!(home.read("Chrome"), Err(Unread::Malformed));
     }
 }
