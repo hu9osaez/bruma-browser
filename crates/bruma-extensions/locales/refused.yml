@@ -33,3 +33,15 @@ refused:
   part_unreadable:
     es: "Hay una parte de la extensión que no se puede leer."
     en: "Part of the extension can’t be read."
+  not_in_store:
+    es: "La Chrome Web Store no conoce esta extensión."
+    en: "The Chrome Web Store doesn’t know this extension."
+  not_offered:
+    es: "La Chrome Web Store ya no ofrece esta extensión, o no la ofrece para este navegador."
+    en: "The Chrome Web Store no longer offers this extension, or it doesn’t offer it for this browser."
+  strange_answer:
+    es: "La Chrome Web Store respondió algo que Bruma no entiende."
+    en: "The Chrome Web Store gave an answer that Bruma doesn’t understand."
+  not_published:
+    es: "El paquete no es el que publicó la Chrome Web Store."
+    en: "The package is not the one that the Chrome Web Store published."

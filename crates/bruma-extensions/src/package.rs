@@ -1,7 +1,7 @@
 //! What an extension is before WebKit sees it: Bruma's own copy of the package, who it is and what it asks for.
 
 use std::borrow::Cow;
-use std::ffi::{OsStr, c_uchar, c_uint, c_void};
+use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Component, Path, PathBuf};
@@ -13,6 +13,9 @@ use objc2_foundation::{NSData, NSDataBase64DecodingOptions, NSString};
 use rust_i18n::t;
 use serde_json::{Value, json};
 
+use crate::crx;
+use crate::sha256::sha256;
+
 /// The error is the name of a text for the person who installs. `why` says it.
 pub type Result<T> = std::result::Result<T, &'static str>;
 
@@ -22,6 +25,7 @@ pub fn why(refused: &'static str) -> Cow<'static, str> {
 
 const MANIFEST: &str = "manifest.json";
 const NOT_A_PACKAGE: &str = "refused.not_a_package";
+pub(crate) const UNREADABLE: &str = "refused.unreadable";
 const NO_ROOM: &str = "refused.no_room";
 /// A name longer than this would fill the window.
 const LONGEST_NAME: usize = 75;
@@ -39,31 +43,19 @@ impl Id {
         valid.then(|| Self(text.into()))
     }
 
-    fn from_bytes(bytes: [u8; 16]) -> Self {
+    pub(crate) fn from_bytes(bytes: [u8; 16]) -> Self {
         let digits = bytes.iter().flat_map(|byte| [byte >> 4, byte & 15]);
         Self(digits.map(|digit| char::from(b'a' + digit)).collect())
     }
 
-    fn from_hash_of(data: &[u8]) -> Self {
-        let mut hash = [0; 32];
-        // SAFETY: the function reads `data` and writes 32 bytes.
-        unsafe {
-            CC_SHA256(
-                data.as_ptr().cast(),
-                data.len() as c_uint,
-                hash.as_mut_ptr(),
-            )
-        };
+    pub(crate) fn from_hash_of(data: &[u8]) -> Self {
+        let hash = sha256(data);
         Self::from_bytes(hash[..16].try_into().expect("half a hash"))
     }
 
     pub fn as_str(&self) -> &str {
         &self.0
     }
-}
-
-unsafe extern "C" {
-    fn CC_SHA256(data: *const c_void, length: c_uint, hash: *mut c_uchar) -> *mut c_uchar;
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -268,26 +260,24 @@ fn decode_base64(text: &str) -> Option<Vec<u8>> {
 
 /// Returns the identity that a .crx carries.
 fn extract(file: &Path, into: &Path) -> Result<Option<Id>> {
-    let mut package = File::open(file).map_err(|_| "refused.unreadable")?;
-    let mut start = [0; 12];
-    let is_crx = package.read_exact(&mut start).is_ok() && start.starts_with(b"Cr24");
-    if !is_crx {
+    let mut package = File::open(file).map_err(|_| UNREADABLE)?;
+    let mut start = [0; crx::START];
+    let read = package.read_exact(&mut start).ok();
+    let Some((version, length)) = read.and_then(|()| crx::read_start(&start)) else {
         return extract_zip(file, into).map(|()| None);
-    }
-    let number = |at: usize| u32::from_le_bytes(start[at..at + 4].try_into().expect("four bytes"));
-    let (version, length) = (number(4), u64::from(number(8)));
-    if version != 3 {
+    };
+    if version != crx::VERSION {
         return Err("refused.old_crx");
     }
     let mut header = Vec::new();
     let read = package.by_ref().take(length).read_to_end(&mut header);
-    let id = read.ok().and_then(|_| signed_id(&header));
+    let id = read.ok().and_then(|_| crx::signed_id(&header));
     let id = id.ok_or(NOT_A_PACKAGE)?;
 
     // It has to be a file: read from a pipe, a .zip does not say which of its entries are links.
     let zip = into.with_extension("zip");
     let extracted = package
-        .seek(SeekFrom::Start(12 + length))
+        .seek(SeekFrom::Start(crx::START as u64 + length))
         .and_then(|_| io::copy(&mut package, &mut File::create(&zip)?))
         .map_err(|_| NO_ROOM)
         .and_then(|_| extract_zip(&zip, into));
@@ -309,40 +299,6 @@ fn extract_zip(zip: &Path, into: &Path) -> Result<()> {
     match status {
         Ok(status) if status.success() => Ok(()),
         _ => Err(NOT_A_PACKAGE),
-    }
-}
-
-/// Field 1 of `signed_header_data`, which is field 10000 of the header.
-fn signed_id(header: &[u8]) -> Option<Id> {
-    let id = protobuf_field(protobuf_field(header, 10_000)?, 1)?;
-    Some(Id::from_bytes(id.try_into().ok()?))
-}
-
-/// The first field with that number, which has to hold bytes. Everything in this header does.
-fn protobuf_field(mut message: &[u8], wanted: u64) -> Option<&[u8]> {
-    fn number(message: &mut &[u8]) -> Option<u64> {
-        let mut value = 0;
-        for shift in (0..64).step_by(7) {
-            let (byte, rest) = message.split_first()?;
-            *message = rest;
-            value |= u64::from(byte & 127) << shift;
-            if byte & 128 == 0 {
-                return Some(value);
-            }
-        }
-        None
-    }
-    loop {
-        let tag = number(&mut message)?;
-        let length = number(&mut message)?.try_into().ok()?;
-        if tag & 7 != 2 {
-            return None;
-        }
-        let (field, rest) = message.split_at_checked(length)?;
-        if tag >> 3 == wanted {
-            return Some(field);
-        }
-        message = rest;
     }
 }
 
@@ -740,16 +696,28 @@ mod tests {
     }
 
     #[test]
-    fn the_header_of_a_crx_has_an_identity() {
-        let id: Vec<u8> = (0..16).map(|n| n * 17).collect();
-        let field = |tag: &[u8], data: &[u8]| [tag, &[data.len() as u8], data].concat();
-        let signed = field(&[0x82, 0xf1, 0x04], &field(&[0x0a], &id));
-        let header = [field(&[0x12], b"a signature"), signed].concat();
-        let found = signed_id(&header).unwrap();
-        assert_eq!(found.as_str(), "aabbccddeeffgghhiijjkkllmmnnoopp");
-        assert_eq!(signed_id(&header[..header.len() - 1]), None);
-        assert_eq!(signed_id(b""), None);
-        assert_eq!(signed_id(&[0xff; 20]), None);
+    fn a_crx_unpacks_with_the_identity_of_its_header() {
+        let manifest = r#"{ "manifest_version": 3, "name": "a", "version": "1" }"#;
+        let folder = Folder::new("crx", &[("manifest.json", manifest)]);
+        let zip = folder.0.join("in.zip");
+        let made = Command::new("/usr/bin/tar")
+            .args(["--format", "zip", "-cf"])
+            .args([&zip, Path::new("-C"), &folder.0.join("in")])
+            .arg("manifest.json")
+            .status();
+        assert!(made.unwrap().success());
+        let zip = fs::read(zip).unwrap();
+        let header = [b"\x82\xf1\x04\x12\x0a\x10".as_slice(), &[0x10; 16]].concat();
+        let unpack = |version: u8, header: &[u8]| {
+            let start = [b'C', b'r', b'2', b'4', version, 0, 0, 0, 22, 0, 0, 0];
+            let file = folder.0.join("a.crx");
+            fs::write(&file, [&start, header, &zip].concat()).unwrap();
+            Package::unpack(&file, &folder.0.join("out"), &[])
+        };
+        let package = unpack(3, &header).unwrap();
+        assert_eq!(package.id.as_str(), "babababababababababababababababa");
+        assert_eq!(unpack(2, &header), Err("refused.old_crx"));
+        assert_eq!(unpack(3, &[0; 22]), Err(NOT_A_PACKAGE));
     }
 
     #[test]
