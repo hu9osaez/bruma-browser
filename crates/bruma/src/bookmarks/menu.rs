@@ -7,11 +7,12 @@ use std::ffi::c_void;
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
-use objc2::{DefinedClass, MainThreadOnly, Message, define_class, msg_send, sel};
+use objc2::{AnyThread, DefinedClass, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::*;
 use objc2_foundation::*;
 
 use bruma_core::bookmarks::{BAR, Kind, Mark, Node, OTHER};
+use bruma_core::history::site;
 
 use crate::bookmarks::{Action, Behind};
 use crate::browser::Browser;
@@ -21,6 +22,8 @@ use crate::history::visits::{command_is_down, cut};
 
 /// In characters.
 const TITLE: usize = 60;
+/// In points.
+pub const ICON: f64 = 16.0;
 
 pub struct Ivars {
     browser: Retained<Browser>,
@@ -165,6 +168,7 @@ impl Menus {
             Kind::Page(address) => {
                 let item = self.new_item(&title, sel!(openItem:), node.id);
                 item.setToolTip(Some(&NSString::from_str(address)));
+                item.setImage(self.ivars().browser.picture_of(address).as_deref());
                 item
             }
             Kind::Folder(_) => {
@@ -290,6 +294,26 @@ pub fn folder_image() -> Option<Retained<NSImage>> {
         name,
         Some(&say!("bookmarks.folder")),
     )
+}
+
+pub fn page_image() -> Option<Retained<NSImage>> {
+    let name = ns_string!("globe");
+    NSImage::imageWithSystemSymbolName_accessibilityDescription(name, Some(&say!("bookmarks.page")))
+}
+
+impl Browser {
+    /// The icon that Bruma kept of the site of a bookmark, or a globe.
+    pub fn picture_of(&self, address: &str) -> Option<Retained<NSImage>> {
+        let icon = self.visits().history.icon(site(address));
+        let icon = icon
+            .and_then(|icon| NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(&icon)));
+        let Some(icon) = icon else {
+            return page_image();
+        };
+        icon.setSize(NSSize::new(ICON, ICON));
+        icon.setAccessibilityDescription(Some(&say!("bookmarks.page")));
+        Some(icon)
+    }
 }
 
 fn mark(item: &NSMenuItem) -> Mark {

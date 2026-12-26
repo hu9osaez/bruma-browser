@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 
 use crate::address::without_password;
 use crate::disk;
-use crate::history::{searchable, without_scheme_and_www, words};
+use crate::history::{searchable, site, without_scheme_and_www, words};
 
 const FILE: &str = "bookmarks.json";
 /// Longer addresses hold data and not a place.
@@ -227,6 +227,13 @@ impl Tree {
         let mut all = Vec::new();
         self.roots.iter().for_each(|root| add(root, 0, &mut all));
         all
+    }
+
+    /// The sites of all the pages, each one once.
+    pub fn sites(&self) -> HashSet<&str> {
+        let mut sites = HashSet::new();
+        self.walk(&mut |node| sites.extend(node.address().map(site)));
+        sites
     }
 
     /// The pages and the folders with every word of `text`, in the order of the tree.
@@ -656,6 +663,17 @@ mod tests {
         }
         let [bar, other] = tree.roots();
         format!("{} | {}", all(bar.inside()), all(other.inside()))
+    }
+
+    #[test]
+    fn each_site_is_there_once() {
+        let (mut tree, _) = sample();
+        let address = "https://www.a.test/deep?x".into();
+        let name = String::new();
+        tree.add(OTHER, None, New::Page { name, address });
+        let mut sites: Vec<_> = tree.sites().into_iter().collect();
+        sites.sort_unstable();
+        assert_eq!(sites, ["a.test", "b.test", "c.test", "d.test", "e.test"]);
     }
 
     /// `a f[b g[c]] d | e`

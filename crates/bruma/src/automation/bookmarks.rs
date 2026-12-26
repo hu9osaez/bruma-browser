@@ -4,7 +4,9 @@ use std::path::Path;
 
 use objc2::MainThreadOnly;
 use objc2::rc::Retained;
-use objc2_app_kit::{NSApplication, NSMenu, NSMenuDelegate};
+use objc2_app_kit::{
+    NSAccessibility, NSApplication, NSBitmapImageRep, NSImage, NSMenu, NSMenuDelegate,
+};
 use objc2_foundation::NSInteger;
 use serde_json::{Value, json};
 
@@ -38,7 +40,15 @@ pub fn answer(browser: &Browser, text: &str) -> Value {
         }
         "menu" | "right" => {
             let menu = bar.and_then(|bar| bar.menu_at(number, verb == "right"));
-            return menu.map_or_else(nothing, |menu| use_menu(&menu, title));
+            return menu.map_or_else(nothing, |menu| {
+                let mut answer = use_menu(&menu, title);
+                if title.is_none() {
+                    let items = menu.itemArray().into_iter();
+                    let items = items.filter(|item| !item.isSeparatorItem());
+                    answer["icons"] = items.map(|item| picture(item.image())).collect();
+                }
+                answer
+            });
         }
         "row" => {
             let menu = window.and_then(|window| window.menu_of_row(number as NSInteger));
@@ -107,6 +117,34 @@ fn nothing() -> Value {
     json!({ "error": "nothing there to do that with" })
 }
 
+/// The color in the middle of the icon of a site, or what a symbol of the system says.
+fn picture(image: Option<Retained<NSImage>>) -> Value {
+    let color = |picture: &NSBitmapImageRep| {
+        let middle = picture.colorAtX_y(picture.pixelsWide() / 2, picture.pixelsHigh() / 2)?;
+        let parts = [
+            middle.redComponent(),
+            middle.greenComponent(),
+            middle.blueComponent(),
+        ];
+        let [red, green, blue] = parts.map(|part| (part * 255.0).round() as u8);
+        Some(format!("#{red:02x}{green:02x}{blue:02x}"))
+    };
+    let Some(image) = image else {
+        return Value::Null;
+    };
+    let pictures = image.representations();
+    let pixels = pictures
+        .iter()
+        .find_map(|one| one.downcast::<NSBitmapImageRep>().ok());
+    match pixels {
+        Some(pixels) => color(&pixels).into(),
+        None => image
+            .accessibilityDescription()
+            .map(|text| text.to_string())
+            .into(),
+    }
+}
+
 /// One of the two folders of the menu bar, with what it has when it opens.
 fn open_folder(browser: &Browser, index: usize) -> Option<Retained<NSMenu>> {
     let app = NSApplication::sharedApplication(browser.window().mtm());
@@ -122,8 +160,22 @@ fn open_folder(browser: &Browser, index: usize) -> Option<Retained<NSMenu>> {
 fn state(browser: &Browser) -> Value {
     let marks = browser.bookmarks();
     let bar = marks.bar.borrow().clone().map(|bar| {
-        let (names, more) = bar.shown();
-        json!({ "names": names, "more": more })
+        let (buttons, more) = bar.shown();
+        let items = buttons.iter().map(|button| {
+            json!({
+                "name": button.title().to_string(),
+                "icon": picture(button.picture()),
+                "hint": button.toolTip().map(|hint| hint.to_string()),
+                "label": button.accessibilityLabel().map(|label| label.to_string()),
+                "width": button.frame().size.width,
+            })
+        });
+        let names = buttons.iter().map(|button| button.title().to_string());
+        json!({
+            "names": names.collect::<Value>(),
+            "items": items.collect::<Value>(),
+            "more": more,
+        })
     });
     let editor = marks.editor.borrow().clone().map(|editor| {
         let (title, name, folder, folders) = editor.shown();

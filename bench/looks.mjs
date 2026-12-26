@@ -68,6 +68,10 @@ const scenes = {
   'sin-extensiones': async app => { await app.send('do manage-extensions'); },
   puzle: async app => { await install(app, extension('Notas', 'Guarda notas de cada página', ['storage', 'tabs']), extension('Lupa', 'Agranda lo que miras', ['activeTab'])); await visit(app, 'mapas.test'); await app.send('do show-extensions'); },
   marcadores: async app => { await keep(app, 'mapas.test', 'recetas.test', 'libros.test'); await app.send('do toggle-bookmark-bar'); await app.send('do show-bookmarks'); },
+  'barra-marcadores': async app => {
+    await keep(app, ...Object.keys(sites)); const { tree } = await app.send('bookmarks'); for (const { id } of tree.bar.slice(3)) await app.send(`do rename-bookmark ${id} `);
+    await app.send('do new-bookmark-folder 1 Recetas de casa'); await app.send(`do redirect-bookmark ${tree.bar[1].id} http://jardines.test/`); await app.send(`do rename-bookmark ${tree.bar[1].id} Jardines`); await app.send('do toggle-bookmark-bar');
+  },
   estrella: async app => { await visit(app, 'mapas.test'); await app.send('do keep-page'); },
   importar: async app => { await app.send('do show-import'); },
   ajustes: async app => { await app.send('do show-settings'); },

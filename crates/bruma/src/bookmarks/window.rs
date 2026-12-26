@@ -12,7 +12,7 @@ use objc2_foundation::*;
 
 use bruma_core::bookmarks::{BAR, Kind, Mark, Node, OTHER};
 
-use crate::bookmarks::menu::folder_image;
+use crate::bookmarks::menu::{folder_image, page_image};
 use crate::bookmarks::{Action, Behind};
 use crate::browser::Browser;
 use crate::browser::command::Command;
@@ -813,11 +813,6 @@ impl BookmarkWindow {
         let field = notification.object();
         field.is_some_and(|field| ptr::addr_eq(&*field, &*self.ivars().search))
     }
-}
-
-fn page_image() -> Option<Retained<NSImage>> {
-    let name = ns_string!("globe");
-    NSImage::imageWithSystemSymbolName_accessibilityDescription(name, Some(&say!("bookmarks.page")))
 }
 
 /// The bookmark of an item of the outline.

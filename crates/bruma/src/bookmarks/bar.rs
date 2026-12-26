@@ -3,14 +3,18 @@
 use std::cell::{Cell, RefCell};
 
 use objc2::rc::Retained;
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
+use objc2::{
+    AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel,
+};
 use objc2_app_kit::*;
 use objc2_foundation::*;
+use objc2_quartz_core::{CALayer, kCAFilterTrilinear};
 
 use bruma_core::bookmarks::{BAR, Mark};
+use bruma_core::history::site;
 use bruma_core::settings::Side;
 
-use crate::bookmarks::menu::folder_image;
+use crate::bookmarks::menu::{ICON, folder_image};
 use crate::bookmarks::{Action, Behind};
 use crate::browser::Browser;
 use crate::history::visits::command_is_down;
@@ -20,6 +24,7 @@ const HEIGHT: f64 = 28.0;
 const BUTTON: f64 = 22.0;
 const MARGIN: f64 = 8.0;
 const GAP: f64 = 2.0;
+const BEFORE_NAME: f64 = 3.0;
 const MORE: f64 = 28.0;
 const WIDEST: f64 = 170.0;
 
@@ -34,20 +39,47 @@ pub struct Ivars {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum What {
+pub enum What {
     Page(Mark),
     Folder(Mark),
     More,
+}
+
+pub struct Button {
+    what: What,
+    /// AppKit takes the colors out of the pictures of its buttons in a window behind, so the icon of a site is over this one, in
+    /// a view that is only a layer.
+    icon: RefCell<Option<(Retained<NSView>, Retained<NSImage>)>>,
 }
 
 define_class!(
     // SAFETY: NSButton has no subclassing requirements, and `MarkButton` does not implement `Drop`.
     #[unsafe(super(NSButton))]
     #[thread_kind = MainThreadOnly]
-    #[ivars = What]
-    struct MarkButton;
+    #[ivars = Button]
+    pub struct MarkButton;
 
     impl MarkButton {
+        #[unsafe(method(layout))]
+        fn lay_out(&self) {
+            let _: () = unsafe { msg_send![super(self), layout] };
+            if let (Some((view, _)), Some(cell)) = (&*self.ivars().icon.borrow(), self.cell()) {
+                let mut place = cell.imageRectForBounds(self.bounds());
+                place.size = NSSize::new(ICON, ICON);
+                // The name is a bit over the middle.
+                place.origin.y = (BUTTON - ICON) / 2.0 - 2.0;
+                view.setFrame(place);
+            }
+        }
+
+        /// The icon takes no clicks.
+        #[unsafe(method_id(hitTest:))]
+        fn hit_test(&self, point: NSPoint) -> Option<Retained<NSView>> {
+            let hit: Option<Retained<NSView>> = unsafe { msg_send![super(self), hitTest: point] };
+            let own: &NSView = self;
+            hit.map(|_| own.retain())
+        }
+
         #[unsafe(method(resetCursorRects))]
         fn hand(&self) {
             show_hand(self);
@@ -64,13 +96,13 @@ define_class!(
             if event.buttonNumber() == 2 && self.mouse_inRect(point, self.bounds())
                 && let Some(bar) = self.bar()
             {
-                bar.press_middle(*self.ivars());
+                bar.press_middle(self.ivars().what);
             }
         }
 
         #[unsafe(method_id(menuForEvent:))]
         fn menu_for_event(&self, _event: &NSEvent) -> Option<Retained<NSMenu>> {
-            self.bar().map(|bar| bar.menu_of(*self.ivars()))
+            self.bar().map(|bar| bar.menu_of(self.ivars().what))
         }
     }
 );
@@ -79,6 +111,45 @@ impl MarkButton {
     fn bar(&self) -> Option<Retained<BookmarkBar>> {
         // SAFETY: the bar has the button.
         unsafe { self.superview() }?.downcast().ok()
+    }
+
+    fn show(&self, picture: Option<Retained<NSImage>>) {
+        let icon = picture.as_ref().filter(|picture| !picture.isTemplate());
+        let icon = icon.map(|icon| {
+            // An empty one keeps its place, and the room before the name.
+            let room = if self.title().is_empty() {
+                0.0
+            } else {
+                BEFORE_NAME
+            };
+            let size = NSSize::new(ICON + room, ICON);
+            let empty = NSImage::initWithSize(NSImage::alloc(), size);
+            self.setImage(Some(&empty));
+            let layer = CALayer::new();
+            // SAFETY: a layer takes a picture, and the filter is a constant of the system.
+            unsafe {
+                layer.setContents(Some(icon));
+                layer.setMinificationFilter(kCAFilterTrilinear);
+            }
+            let view = NSView::new(self.mtm());
+            view.setLayer(Some(&layer));
+            view.setWantsLayer(true);
+            self.addSubview(&view);
+            (view, icon.clone())
+        });
+        if icon.is_none() {
+            self.setImage(picture.as_deref());
+        }
+        if let Some((old, _)) = self.ivars().icon.replace(icon) {
+            old.removeFromSuperview();
+        }
+        self.setNeedsLayout(true);
+    }
+
+    /// For an automated run.
+    pub fn picture(&self) -> Option<Retained<NSImage>> {
+        let icon = self.ivars().icon.borrow().clone();
+        icon.map(|(_, icon)| icon).or_else(|| self.image())
     }
 }
 
@@ -110,7 +181,7 @@ define_class!(
         fn press(&self, button: &MarkButton) {
             let event = NSApplication::sharedApplication(self.mtm()).currentEvent();
             let behind = event.is_some_and(|event| command_is_down(&event));
-            match *button.ivars() {
+            match button.ivars().what {
                 What::Page(id) => self.open(id, behind),
                 what => {
                     let menu = self.menu_below(what);
@@ -197,6 +268,22 @@ impl BookmarkBar {
         self.place();
     }
 
+    /// Bruma kept another icon of a site. The buttons stay, because the pointer may be over one.
+    pub fn icon_changed(&self, changed: &str) {
+        let browser = self.browser();
+        for button in self.ivars().buttons.borrow().iter() {
+            let What::Page(id) = button.ivars().what else {
+                continue;
+            };
+            let tree = browser.bookmarks().kept.now();
+            let address = tree.get(id).and_then(|node| node.address());
+            if let Some(address) = address.filter(|address| site(address) == changed) {
+                button.show(browser.picture_of(address));
+            }
+        }
+        self.place();
+    }
+
     fn place(&self) {
         let iv = self.ivars();
         let count = iv.browser.bookmarks().kept.now().roots()[0].inside().len();
@@ -235,20 +322,30 @@ impl BookmarkBar {
 
     /// Makes the button of the bookmark at a position of the folder.
     fn add(&self, index: usize) -> Retained<MarkButton> {
-        let (what, name, hint) = {
+        let (what, name, hint, picture) = {
             let tree = self.browser().bookmarks().kept.now();
             let node = &tree.roots()[0].inside()[index];
-            let name = node.label().to_string();
+            let (name, label) = (node.name.clone(), node.label());
             match node.address() {
-                Some(address) if address != name => {
-                    let hint = format!("{name}\n{address}");
-                    (What::Page(node.id), name, hint)
+                Some(address) => {
+                    let hint = if address == label {
+                        address.into()
+                    } else {
+                        format!("{name}\n{address}")
+                    };
+                    let picture = self.browser().picture_of(address);
+                    (What::Page(node.id), name, hint, picture)
                 }
-                Some(_) => (What::Page(node.id), name.clone(), name),
-                None => (What::Folder(node.id), name.clone(), name),
+                None => (What::Folder(node.id), name, label.into(), folder_image()),
             }
         };
         let button = new_button(what, &name, &hint, self.mtm());
+        button.show(picture);
+        button.setImagePosition(if name.is_empty() {
+            NSCellImagePosition::ImageOnly
+        } else {
+            NSCellImagePosition::ImageLeading
+        });
         // SAFETY: the bar has the button and implements its action.
         unsafe { button.setTarget(Some(self)) };
         self.addSubview(&button);
@@ -325,7 +422,10 @@ fn fitting(
 }
 
 fn new_button(what: What, name: &str, hint: &str, mtm: MainThreadMarker) -> Retained<MarkButton> {
-    let this = MarkButton::alloc(mtm).set_ivars(what);
+    let this = MarkButton::alloc(mtm).set_ivars(Button {
+        what,
+        icon: RefCell::default(),
+    });
     // SAFETY: the signature of NSView's initializer. Whoever gets the button gives it a target with this action.
     let button: Retained<MarkButton> = unsafe {
         let button: Retained<MarkButton> = msg_send![super(this), init];
@@ -339,15 +439,11 @@ fn new_button(what: What, name: &str, hint: &str, mtm: MainThreadMarker) -> Reta
     button.setTitle(&NSString::from_str(name));
     button.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
     button.setToolTip(Some(&NSString::from_str(hint)));
-    if let What::Folder(_) = what {
-        button.setImage(folder_image().as_deref());
-        button.setImagePosition(NSCellImagePosition::ImageLeading);
-    }
     if !matches!(what, What::Page(_)) {
         button.sendActionOn(NSEventMask::LeftMouseDown);
         button.setAccessibilityRole(Some(unsafe { NSAccessibilityMenuButtonRole }));
     }
-    if what == What::More {
+    if what == What::More || name.is_empty() {
         button.setAccessibilityLabel(Some(&NSString::from_str(hint)));
     }
     button
@@ -355,14 +451,13 @@ fn new_button(what: What, name: &str, hint: &str, mtm: MainThreadMarker) -> Reta
 
 /// For an automated run.
 impl BookmarkBar {
-    /// The names in sight, and how many there are after them.
-    pub fn shown(&self) -> (Vec<String>, usize) {
+    /// The buttons in sight, and how many bookmarks there are after them.
+    pub fn shown(&self) -> (Vec<Retained<MarkButton>>, usize) {
         let iv = self.ivars();
         let fits = iv.fits.get();
         let all = iv.browser.bookmarks().kept.now().roots()[0].inside().len();
         let buttons = iv.buttons.borrow();
-        let names = buttons.iter().take(fits).map(|b| b.title().to_string());
-        (names.collect(), all - fits)
+        (buttons.iter().take(fits).cloned().collect(), all - fits)
     }
 
     /// The button at a position. After the last one comes the one with the rest.
@@ -380,9 +475,9 @@ impl BookmarkBar {
         let Some(button) = self.button_at(index) else {
             return false;
         };
-        let What::Page(_) = *button.ivars() else {
+        let What::Page(_) = button.ivars().what else {
             if middle {
-                self.press_middle(*button.ivars());
+                self.press_middle(button.ivars().what);
             }
             return middle;
         };
@@ -409,7 +504,7 @@ impl BookmarkBar {
         };
         if middle {
             // An event made like this one has no button number.
-            self.press_middle(*button.ivars());
+            self.press_middle(button.ivars().what);
             return true;
         }
         let app = NSApplication::sharedApplication(self.mtm());
@@ -420,7 +515,7 @@ impl BookmarkBar {
 
     /// What it opens, or what a right click on it offers.
     pub fn menu_at(&self, index: usize, is_right: bool) -> Option<Retained<NSMenu>> {
-        let what = *self.button_at(index)?.ivars();
+        let what = self.button_at(index)?.ivars().what;
         Some(if is_right {
             self.menu_of(what)
         } else {

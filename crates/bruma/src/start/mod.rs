@@ -188,6 +188,10 @@ impl Browser {
             start.icon_before_visit.replace(Some(icon));
             return;
         }
+        let bar = self.bookmarks().bar.borrow().clone();
+        if let Some(bar) = bar {
+            bar.icon_changed(&icon.site);
+        }
         let mut icons = start.icons.borrow_mut();
         icons.insert(icon.site.into_inner(), icon.width);
         drop(icons);
@@ -224,17 +228,19 @@ impl Browser {
         unsafe { NSOperationQueue::mainQueue().addOperationWithBlock(&look) };
     }
 
-    /// Deletes a part of the history, and with it what the new tab knew. A tile that the person fixed is not a visit, so it
-    /// keeps its icon.
+    /// Deletes a part of the history, and with it what the new tab knew. A tile that the person fixed and a bookmark are not
+    /// visits, so they keep their icons.
     pub fn forget_visits(&self, forget: impl FnOnce(&History) -> bool) -> bool {
         let start = self.start();
         let history = &self.visits().history;
-        let fixed = start.kept().now().fixed.clone();
-        let icons = fixed.iter().filter_map(|fixed| {
-            let site = site(&fixed.address);
-            Some((site.to_owned(), history.icon(site)?))
-        });
-        let icons: Vec<_> = icons.collect();
+        let icons: Vec<_> = {
+            let (now, marks) = (start.kept().now(), self.bookmarks().kept.now());
+            let mut sites = marks.sites();
+
+            sites.extend(now.fixed.iter().map(|fixed| site(&fixed.address)));
+            let icon = |site: &str| Some((site.to_owned(), history.icon(site)?));
+            sites.into_iter().filter_map(icon).collect()
+        };
         let is_deleted = forget(history);
         for (site, icon) in icons {
             history.put_icon(&site, &icon);
