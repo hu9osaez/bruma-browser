@@ -42,7 +42,12 @@ impl Browser {
 
     /// The pages of an extension can do whatever it can, so the web and the other extensions only open what it offers.
     /// A private tab opens none.
-    pub(super) fn can_open(&self, page: &WKWebView, url: &NSURL) -> bool {
+    pub(super) fn can_open(
+        &self,
+        page: &WKWebView,
+        action: &WKNavigationAction,
+        url: &NSURL,
+    ) -> bool {
         let Some(id) = extension_of(Some(url)) else {
             return true;
         };
@@ -51,8 +56,14 @@ impl Browser {
         }
         let path = url.path().unwrap_or_default().to_string();
         let extensions = self.installed_extensions();
-        self.extension_of_page(page).as_ref() == Some(&id)
-            || extensions.is_some_and(|extensions| extensions.offers(&id, &path))
+        let from = asking(action);
+        let is_own = match &from {
+            Some(from) => extension_of(Some(from)),
+            None if is_from_bruma(page, action) => self.extension_of_page(page),
+            None => None,
+        };
+        is_own.as_ref() == Some(&id)
+            || extensions.is_some_and(|extensions| extensions.offers(&id, &path, from.as_deref()))
     }
 
     pub(super) fn window_for(
@@ -119,7 +130,7 @@ impl Browser {
             self.ask_to_leave(page, url);
             return WKNavigationActionPolicy::Cancel;
         }
-        if !self.can_open(page, &url) {
+        if !self.can_open(page, action, &url) {
             return WKNavigationActionPolicy::Cancel;
         }
         if unsafe { action.shouldPerformDownload() } {
@@ -262,6 +273,32 @@ impl Browser {
         asked == Some(true)
             || is_loading && next.as_deref() != Some(failed) && next != url_on_screen(page)
     }
+}
+
+/// The frame that a navigation comes from. `None` for what Bruma asked for.
+pub fn source(action: &WKNavigationAction) -> Option<Retained<WKFrameInfo>> {
+    // SAFETY: the method takes nothing and returns a frame or null.
+    unsafe { msg_send![action, sourceFrame] }
+}
+
+/// The root of the site of that frame, which can be another one than the site of its page. `None` too for a frame without a
+/// site.
+pub fn asking(action: &WKNavigationAction) -> Option<Retained<NSURL>> {
+    let origin = unsafe { source(action)?.securityOrigin() };
+    let (scheme, host, port) = unsafe { (origin.protocol(), origin.host(), origin.port()) };
+    let port = Some(port).filter(|port| *port != 0);
+    let port = port.map_or(String::new(), |port| format!(":{port}"));
+    let site = NSString::from_str(&format!("{scheme}://{host}{port}/"));
+    NSURL::URLWithString(&site).filter(|_| !scheme.is_empty() && !host.is_empty())
+}
+
+/// Whether Bruma asked, or a page where nothing arrived yet, as one that comes back.
+fn is_from_bruma(page: &WKWebView, action: &WKNavigationAction) -> bool {
+    source(action).is_none_or(|frame| {
+        let is_own =
+            unsafe { frame.isMainFrame() && frame.webView().is_some_and(|own| *own == *page) };
+        is_own && url_on_screen(page).is_none()
+    })
 }
 
 /// A script can write in the window that it opens, but a link lets go of it.

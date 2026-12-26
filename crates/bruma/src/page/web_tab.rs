@@ -23,6 +23,9 @@ type Done = DynBlock<dyn Fn(*mut NSError)>;
 pub type AnyTab = ProtocolObject<dyn WKWebExtensionTab>;
 type AnyWindow = ProtocolObject<dyn WKWebExtensionWindow>;
 
+/// What Chrome says.
+const NOT_ALLOWED: &str = "Not allowed to load local resource.";
+
 define_class!(
     /// The only window, which also answers for the browser.
     // SAFETY: NSObject has no subclassing requirements, and `WebWindow` does not implement `Drop`.
@@ -92,8 +95,11 @@ define_class!(
         }
 
         #[unsafe(method(webExtensionController:openNewTabUsingConfiguration:forExtensionContext:completionHandler:))]
-        fn open_tab(&self, _controller: &WKWebExtensionController, wanted: &WKWebExtensionTabConfiguration, _context: &WKWebExtensionContext, done: &DynBlock<dyn Fn(*mut AnyTab, *mut NSError)>) {
+        fn open_tab(&self, _controller: &WKWebExtensionController, wanted: &WKWebExtensionTabConfiguration, context: &WKWebExtensionContext, done: &DynBlock<dyn Fn(*mut AnyTab, *mut NSError)>) {
             let (url, in_front) = unsafe { (wanted.url(), wanted.shouldBeActive()) };
+            if url.as_deref().is_some_and(|url| !self.browser().extension_can_open(context, url)) {
+                return done.call((null_mut(), Retained::as_ptr(&refusal(NOT_ALLOWED)).cast_mut()));
+            }
             let placement = if in_front { Placement::Front } else { Placement::Behind };
             let tab = ProtocolObject::from_retained(self.open(url.as_deref(), placement));
             done.call((Retained::as_ptr(&tab).cast_mut(), null_mut()));
@@ -101,8 +107,11 @@ define_class!(
 
         /// There is only one window, so what would be in another one goes in tabs.
         #[unsafe(method(webExtensionController:openNewWindowUsingConfiguration:forExtensionContext:completionHandler:))]
-        fn open_window(&self, _controller: &WKWebExtensionController, wanted: &WKWebExtensionWindowConfiguration, _context: &WKWebExtensionContext, done: &DynBlock<dyn Fn(*mut AnyWindow, *mut NSError)>) {
+        fn open_window(&self, _controller: &WKWebExtensionController, wanted: &WKWebExtensionWindowConfiguration, context: &WKWebExtensionContext, done: &DynBlock<dyn Fn(*mut AnyWindow, *mut NSError)>) {
             let urls = unsafe { wanted.tabURLs() };
+            if urls.iter().any(|url| !self.browser().extension_can_open(context, &url)) {
+                return done.call((null_mut(), Retained::as_ptr(&refusal(NOT_ALLOWED)).cast_mut()));
+            }
             for url in urls.iter() {
                 self.open(Some(&url), Placement::Front);
             }
@@ -296,8 +305,11 @@ define_class!(
         }
 
         #[unsafe(method(loadURL:forWebExtensionContext:completionHandler:))]
-        fn load(&self, url: &NSURL, _context: &WKWebExtensionContext, done: &Done) {
+        fn load(&self, url: &NSURL, context: &WKWebExtensionContext, done: &Done) {
             let browser = self.browser();
+            if !browser.extension_can_open(context, url) {
+                return done.call((Retained::as_ptr(&refusal(NOT_ALLOWED)).cast_mut(),));
+            }
             self.with_page(done, |page| browser.load_in(page, &NSURLRequest::requestWithURL(url)));
         }
 

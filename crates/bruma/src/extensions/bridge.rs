@@ -1,6 +1,7 @@
 //! What extensions ask of Bruma because WebKit does not have it. `bridge.js` asks, with the messages that WebKit lets an
 //! extension send to its app.
 
+use objc2_foundation::{NSArray, NSString, ns_string};
 use objc2_web_kit::WKWebExtensionContext;
 use serde_json::{Map, Value, json};
 
@@ -12,6 +13,7 @@ use crate::browser::Browser;
 const APP: &str = "app.bruma";
 pub const NO_APP: &str = "Specified native messaging host not found.";
 pub const NO_CALL: &str = "Bruma does not know that call.";
+const NO_PERMISSION: &str = "The manifest does not have the permission for that call.";
 
 pub type Options = Map<String, Value>;
 pub type Answer = Result<Value, String>;
@@ -70,6 +72,32 @@ impl Call {
     }
 }
 
+impl Call {
+    /// What the manifest has to have for it.
+    fn permission(&self) -> Option<&'static str> {
+        match self {
+            Self::Notify { .. }
+            | Self::ChangeNotice { .. }
+            | Self::ClearNotice { .. }
+            | Self::Notices
+            | Self::MayNotify
+            | Self::Events => Some("notifications"),
+            Self::OpenDocument { .. } | Self::CloseDocument | Self::HasDocument => {
+                Some("offscreen")
+            }
+            Self::Contexts => None,
+        }
+    }
+}
+
+/// WebKit does not know these permissions, so they are only in the manifest.
+fn asks_for(context: &WKWebExtensionContext, permission: &str) -> bool {
+    let manifest = unsafe { context.webExtension().manifest() };
+    let permissions = manifest.objectForKey(ns_string!("permissions"));
+    let permissions = permissions.and_then(|all| all.downcast::<NSArray>().ok());
+    permissions.is_some_and(|all| all.containsObject(&NSString::from_str(permission)))
+}
+
 /// How `bridge.js` reads an answer.
 pub fn write(answer: Answer) -> String {
     match answer {
@@ -92,7 +120,14 @@ impl Browser {
             .extension_of(context)
             .filter(|_| app.as_deref() == Some(APP));
         let id: Id = id.ok_or(NO_APP)?;
-        match Call::parse(message).ok_or(NO_CALL)? {
+        let call = Call::parse(message).ok_or(NO_CALL)?;
+        // `bridge.js` looks too, but an extension can send the message on its own.
+        if let Some(permission) = call.permission()
+            && !asks_for(context, permission)
+        {
+            return Err(NO_PERMISSION);
+        }
+        match call {
             Call::Notify { id: name, options } => {
                 self.notify(&id, name, options);
                 reply(Ok(Value::Null));

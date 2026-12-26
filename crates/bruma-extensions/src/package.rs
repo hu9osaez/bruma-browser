@@ -5,7 +5,9 @@ use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Child, Command, Stdio};
+use std::thread;
+use std::time::{Duration, Instant};
 
 use bruma_core::many;
 use objc2::AnyThread;
@@ -15,6 +17,7 @@ use serde_json::{Value, json};
 
 use crate::crx;
 use crate::sha256::sha256;
+use crate::store::LONGEST_HEADER;
 
 /// The error is the name of a text for the person who installs. `why` says it.
 pub type Result<T> = std::result::Result<T, &'static str>;
@@ -27,11 +30,22 @@ const MANIFEST: &str = "manifest.json";
 const NOT_A_PACKAGE: &str = "refused.not_a_package";
 pub(crate) const UNREADABLE: &str = "refused.unreadable";
 const NO_ROOM: &str = "refused.no_room";
+const TOO_LARGE: &str = "refused.too_large";
+/// What an unpacked package can have. A small file can unpack to more than what fits on the disk.
+const MOST_BYTES: u64 = 512 << 20;
+const MOST_FILES: usize = 50_000;
+const LONGEST_WAIT: Duration = Duration::from_secs(120);
+/// The largest file with data that Bruma reads whole, in bytes. The lists of rules have a few megabytes.
+const LONGEST_JSON: u64 = 64 << 20;
 /// A name longer than this would fill the window.
 const LONGEST_NAME: usize = 75;
 /// Chrome does not take a longer one.
 const LONGEST_DESCRIPTION: usize = 132;
 const MOST_SITES: usize = 6;
+/// How much a question shows of what the package wrote, so that it cannot push away what Bruma says.
+const LONGEST_SITE: usize = 60;
+const LONGEST_PERMISSION: usize = 40;
+const MOST_UNKNOWN: usize = 10;
 
 /// As Chrome writes it: 32 letters from `a` to `p`, one for each hexadecimal digit.
 #[derive(Clone, Debug, PartialEq)]
@@ -58,9 +72,19 @@ impl Id {
     }
 }
 
+/// Files that pages of the web can open, where `*` stands for any text.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Offer {
+    pub file: String,
+    /// Match patterns of the sites that can open it. `None` for all of them.
+    pub sites: Option<Vec<String>>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Package {
     pub id: Id,
+    /// Whether the signature of a .crx proves its identity. Any other package only says it.
+    pub is_signed: bool,
     pub name: String,
     pub version: String,
     /// What it cannot work without.
@@ -69,17 +93,20 @@ pub struct Package {
     pub sites: Vec<String>,
     /// Path of a file in the package.
     pub icon: Option<String>,
-    /// Files that a page of the web can open, where `*` stands for any text.
-    pub offered: Vec<String>,
+    pub offered: Vec<Offer>,
 }
 
 impl Package {
-    /// Whether a page of the web can open the file `path`. The package can also say which sites, and that is not read:
-    /// a file that it offers to one site is offered to all.
-    pub fn offers(&self, path: &str) -> bool {
+    /// Whether a page of the web can open the file `path`. `is_from` says whether that page fits a match pattern.
+    pub fn offers(&self, path: &str, is_from: impl Fn(&str) -> bool) -> bool {
         let path = path.trim_start_matches('/');
+        let mut files = self.offered.iter().filter(|offer| fits(path, &offer.file));
         // `offered/../secret.html` fits `offered/*`.
-        is_inside(path) && self.offered.iter().any(|pattern| fits(path, pattern))
+        is_inside(path)
+            && files.any(|offer| {
+                let sites = offer.sites.as_ref();
+                sites.is_none_or(|sites| sites.iter().any(|site| is_from(site)))
+            })
     }
 
     /// Leaves in the new folder `into` a copy of `source` (a folder, a .zip or a .crx) that WebKit can run.
@@ -129,6 +156,7 @@ impl Package {
         let shown_name = shown_name.unwrap_or_else(|| default_name.clone());
 
         let from_key = || Some(Id::from_hash_of(&decode_base64(text("key")?)?));
+        let is_signed = signed_id.is_some();
         let id = signed_id
             .or_else(from_key)
             .unwrap_or_else(|| Id::from_hash_of(default_name.as_bytes()));
@@ -143,19 +171,26 @@ impl Package {
         sites.dedup();
         // Version 2 has a list of files, and version 3 has lists of files with their sites.
         let offers = &manifest["web_accessible_resources"];
+        let offer = |file: String, sites| Offer {
+            file: file.trim_start_matches('/').into(),
+            sites,
+        };
         let lists = offers.as_array().into_iter().flatten();
-        let files = lists.flat_map(|list| strings(&list["resources"]));
-        let offered = strings(offers).chain(files);
+        let some = lists.flat_map(|list| {
+            let sites: Vec<_> = strings(&list["matches"]).collect();
+            strings(&list["resources"]).map(move |file| offer(file, Some(sites.clone())))
+        });
+        let offered = strings(offers).map(|file| offer(file, None)).chain(some);
+        let offered = offered.collect();
         Ok(Self {
             id,
+            is_signed,
             name: one_line(&shown_name, LONGEST_NAME),
             version: one_line(version, LONGEST_NAME),
             permissions,
             sites,
             icon: icon(&manifest["icons"]),
-            offered: offered
-                .map(|file| file.trim_start_matches('/').into())
-                .collect(),
+            offered,
         })
     }
 }
@@ -198,6 +233,17 @@ fn strings(list: &Value) -> impl Iterator<Item = String> {
     list.filter_map(|text| text.as_str().map(String::from))
 }
 
+/// The end of a host says whose it is.
+fn with_end(host: &str, longest: usize) -> String {
+    match host.char_indices().rev().nth(longest) {
+        Some(_) => {
+            let (start, _) = host.char_indices().rev().nth(longest - 2).expect("shorter");
+            format!("…{}", &host[start..])
+        }
+        None => host.into(),
+    }
+}
+
 fn one_line(text: &str, longest: usize) -> String {
     let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
     text.chars().take(longest).collect()
@@ -205,7 +251,12 @@ fn one_line(text: &str, longest: usize) -> String {
 
 /// Files that Windows editors made start with a byte order mark.
 fn read_json(file: &Path) -> Option<Value> {
-    let text = fs::read(file).ok()?;
+    let mut text = Vec::new();
+    let file = File::open(file).ok()?;
+    file.take(LONGEST_JSON + 1).read_to_end(&mut text).ok()?;
+    if text.len() as u64 > LONGEST_JSON {
+        return None;
+    }
     serde_json::from_slice(text.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&text)).ok()
 }
 
@@ -258,7 +309,7 @@ fn decode_base64(text: &str) -> Option<Vec<u8>> {
     data.map(|data| data.to_vec())
 }
 
-/// Returns the identity that a .crx carries.
+/// Returns the identity that a .crx proves. One that does not is refused.
 fn extract(file: &Path, into: &Path) -> Result<Option<Id>> {
     let mut package = File::open(file).map_err(|_| UNREADABLE)?;
     let mut start = [0; crx::START];
@@ -270,24 +321,29 @@ fn extract(file: &Path, into: &Path) -> Result<Option<Id>> {
         return Err("refused.old_crx");
     }
     let mut header = Vec::new();
+    if length > LONGEST_HEADER {
+        return Err(NOT_A_PACKAGE);
+    }
     let read = package.by_ref().take(length).read_to_end(&mut header);
-    let id = read.ok().and_then(|_| crx::signed_id(&header));
-    let id = id.ok_or(NOT_A_PACKAGE)?;
+    read.map_err(|_| UNREADABLE)?;
 
     // It has to be a file: read from a pipe, a .zip does not say which of its entries are links.
     let zip = into.with_extension("zip");
     let extracted = package
         .seek(SeekFrom::Start(crx::START as u64 + length))
         .and_then(|_| io::copy(&mut package, &mut File::create(&zip)?))
+        // The copy, because the file can change in the meantime.
+        .and_then(|_| crx::proven_id(&header, File::open(&zip)?))
         .map_err(|_| NO_ROOM)
-        .and_then(|_| extract_zip(&zip, into));
+        .and_then(|id| id.ok_or("refused.bad_signature"))
+        .and_then(|id| extract_zip(&zip, into).map(|()| Some(id)));
     let _ = fs::remove_file(&zip);
-    extracted.map(|()| Some(id))
+    extracted
 }
 
 /// `tar` refuses on its own absolute paths, `..`, and going through links.
 fn extract_zip(zip: &Path, into: &Path) -> Result<()> {
-    let status = Command::new("/usr/bin/tar")
+    let mut tar = Command::new("/usr/bin/tar")
         .args([OsStr::new("-xf"), zip.as_os_str()])
         .args([OsStr::new("-C"), into.as_os_str()])
         // Without a language it fails with any name that is not plain ASCII.
@@ -295,11 +351,55 @@ fn extract_zip(zip: &Path, into: &Path) -> Result<()> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .status();
-    match status {
-        Ok(status) if status.success() => Ok(()),
-        _ => Err(NOT_A_PACKAGE),
+        .spawn()
+        .map_err(|_| NOT_A_PACKAGE)?;
+    let extracted = watch(&mut tar, into);
+    if extracted.is_err() {
+        // It has ended already when nothing was too large.
+        let _ = tar.kill();
+        let _ = tar.wait();
     }
+    extracted
+}
+
+/// Waits for `tar`, and fails as soon as what it left in `into` is too large: what an archive says of its sizes can be false.
+fn watch(tar: &mut Child, into: &Path) -> Result<()> {
+    let start = Instant::now();
+    let mut pause = Duration::from_millis(5);
+    loop {
+        let ended = tar.try_wait().map_err(|_| NOT_A_PACKAGE)?;
+        let mut left = (MOST_BYTES, MOST_FILES);
+        if !fits_in(into, &mut left) || start.elapsed() > LONGEST_WAIT {
+            return Err(TOO_LARGE);
+        }
+        match ended {
+            Some(status) if status.success() => return Ok(()),
+            Some(_) => return Err(NOT_A_PACKAGE),
+            None => thread::sleep(pause),
+        }
+        pause = (pause * 2).min(Duration::from_millis(100));
+    }
+}
+
+/// Takes from `left` the bytes and the files of a folder. Something that goes away meanwhile does not count.
+fn fits_in(folder: &Path, left: &mut (u64, usize)) -> bool {
+    fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .all(|entry| {
+            let Ok(about) = entry.metadata() else {
+                return true;
+            };
+            let bytes = left
+                .0
+                .checked_sub(if about.is_dir() { 0 } else { about.len() });
+            let (Some(bytes), Some(files)) = (bytes, left.1.checked_sub(1)) else {
+                return false;
+            };
+            *left = (bytes, files);
+            !about.is_dir() || fits_in(&entry.path(), left)
+        })
 }
 
 const NOT_PLAIN: &str = "refused.not_plain";
@@ -530,8 +630,8 @@ pub fn explain_granted(permissions: &[String], sites: &[String]) -> String {
 
 /// `title` is a text with a place for the list.
 fn tell(title: &str, permissions: &[String], sites: &[String]) -> String {
-    let mut can = Vec::from_iter(about_sites(sites));
-    let mut missing = Vec::new();
+    let mut can = about_sites(sites);
+    let (mut missing, mut unknown) = (Vec::new(), 0);
     for permission in permissions {
         let known = MEANINGS.iter().find(|(name, _)| name == permission);
         match known.map(|(_, meaning)| meaning) {
@@ -543,7 +643,11 @@ fn tell(title: &str, permissions: &[String], sites: &[String]) -> String {
             }
             Some(Nothing) => {}
             Some(Missing(words)) => missing.push(t!(*words)),
-            None => missing.push(permission.into()),
+            None if unknown < MOST_UNKNOWN => {
+                unknown += 1;
+                missing.push(one_line(permission, LONGEST_PERMISSION).into());
+            }
+            None => {}
         }
     }
     let mut text = if can.is_empty() {
@@ -558,16 +662,23 @@ fn tell(title: &str, permissions: &[String], sites: &[String]) -> String {
     text
 }
 
-/// What it can do in the sites of those patterns. `None` without any.
-fn about_sites(patterns: &[String]) -> Option<Cow<'static, str>> {
-    let mut names: Vec<Cow<str>> = Vec::new();
+/// What it can do in the sites of those patterns. The files of the person go apart, because no list of sites may hide them.
+fn about_sites(patterns: &[String]) -> Vec<Cow<'static, str>> {
+    let is_file = |pattern: &String| pattern.starts_with("file:");
+    let files = patterns.iter().any(is_file);
+    let files = files.then(|| t!("powers.sites", sites = t!("powers.files")));
+    let sites = patterns.iter().filter(|pattern| !is_file(pattern));
+    files.into_iter().chain(name_sites(sites)).collect()
+}
+
+fn name_sites<'a>(patterns: impl Iterator<Item = &'a String>) -> Option<Cow<'static, str>> {
+    let mut names: Vec<String> = Vec::new();
     for pattern in patterns {
-        let (scheme, rest) = pattern.split_once("://").unwrap_or(("*", "*"));
+        let (_, rest) = pattern.split_once("://").unwrap_or(("*", "*"));
         let host = rest.split('/').next().unwrap_or_default();
-        let name = match (scheme, host.trim_start_matches("*.")) {
-            ("file", _) => t!("powers.files"),
-            (_, "*" | "") => return Some(t!("powers.all_sites")),
-            (_, host) => host.into(),
+        let name = match host.trim_start_matches("*.") {
+            "*" | "" => return Some(t!("powers.all_sites")),
+            host => with_end(&one_line(host, usize::MAX), LONGEST_SITE),
         };
         if !names.contains(&name) {
             names.push(name);
@@ -586,6 +697,7 @@ fn about_sites(patterns: &[String]) -> Option<Cow<'static, str>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::tests::Made;
 
     struct Folder(PathBuf);
 
@@ -696,31 +808,6 @@ mod tests {
     }
 
     #[test]
-    fn a_crx_unpacks_with_the_identity_of_its_header() {
-        let manifest = r#"{ "manifest_version": 3, "name": "a", "version": "1" }"#;
-        let folder = Folder::new("crx", &[("manifest.json", manifest)]);
-        let zip = folder.0.join("in.zip");
-        let made = Command::new("/usr/bin/tar")
-            .args(["--format", "zip", "-cf"])
-            .args([&zip, Path::new("-C"), &folder.0.join("in")])
-            .arg("manifest.json")
-            .status();
-        assert!(made.unwrap().success());
-        let zip = fs::read(zip).unwrap();
-        let header = [b"\x82\xf1\x04\x12\x0a\x10".as_slice(), &[0x10; 16]].concat();
-        let unpack = |version: u8, header: &[u8]| {
-            let start = [b'C', b'r', b'2', b'4', version, 0, 0, 0, 22, 0, 0, 0];
-            let file = folder.0.join("a.crx");
-            fs::write(&file, [&start, header, &zip].concat()).unwrap();
-            Package::unpack(&file, &folder.0.join("out"), &[])
-        };
-        let package = unpack(3, &header).unwrap();
-        assert_eq!(package.id.as_str(), "babababababababababababababababa");
-        assert_eq!(unpack(2, &header), Err("refused.old_crx"));
-        assert_eq!(unpack(3, &[0; 22]), Err(NOT_A_PACKAGE));
-    }
-
-    #[test]
     fn an_identity_is_32_letters_from_a_to_p() {
         assert!(Id::parse("abcdefghijklmnopabcdefghijklmnop").is_some());
         for text in [
@@ -751,13 +838,14 @@ mod tests {
     fn the_web_opens_only_what_is_offered() {
         for offers in [
             r#"["/page.html", "ui/*.html", "*a*b*"]"#,
-            r#"[{ "resources": ["page.html"], "matches": ["*://a.com/*"] }, { "resources": ["/ui/*.html", "*a*b*"] }]"#,
+            r#"[{ "resources": ["page.html"], "matches": ["*://a.com/*"] }, { "resources": ["/ui/*.html", "*a*b*"], "matches": ["*://b.com/*", "*://a.com/*"] }]"#,
         ] {
             let manifest = format!(
                 r#"{{ "manifest_version": 3, "name": "a", "version": "1", "web_accessible_resources": {offers} }}"#
             );
             let package = Folder::new("offers", &[("manifest.json", &manifest)]).unpack(&[]);
             let package = package.unwrap();
+            let offers = |path: &str| package.offers(path, |site| site == "*://a.com/*");
             for path in [
                 "/page.html",
                 "/ui/x.html",
@@ -765,7 +853,7 @@ mod tests {
                 "/1a2b3",
                 "/ab",
             ] {
-                assert!(package.offers(path), "{path}");
+                assert!(offers(path), "{path}");
             }
             for path in [
                 "/",
@@ -776,12 +864,20 @@ mod tests {
                 "/ui/../secret.html",
                 "/b1a",
             ] {
-                assert!(!package.offers(path), "{path}");
+                assert!(!offers(path), "{path}");
             }
         }
+        let some = r#"{ "manifest_version": 3, "name": "a", "version": "1",
+            "web_accessible_resources": [{ "resources": ["page.html"], "matches": ["*://a.com/*"] }] }"#;
+        let package = Folder::new("some", &[("manifest.json", some)]).unpack(&[]);
+        assert!(
+            !package
+                .unwrap()
+                .offers("/page.html", |site| site == "*://b.com/*")
+        );
         let silent = r#"{ "manifest_version": 3, "name": "a", "version": "1" }"#;
         let package = Folder::new("silent", &[("manifest.json", silent)]).unpack(&[]);
-        assert!(!package.unwrap().offers("/manifest.json"));
+        assert!(!package.unwrap().offers("/manifest.json", |_| true));
     }
 
     #[test]
@@ -954,16 +1050,96 @@ mod tests {
     fn names_few_sites() {
         for all in ["<all_urls>", "*://*/*", "https://*/*"] {
             assert_eq!(
-                about_sites(&list(&["*://a.com/*", all])).unwrap(),
-                "Leer y cambiar lo que ves en todos los sitios"
+                about_sites(&list(&["*://a.com/*", all])),
+                ["Leer y cambiar lo que ves en todos los sitios"]
             );
         }
         let many: Vec<_> = (0..8).map(|n| format!("*://{n}.com/*")).collect();
-        let named = about_sites(&many).unwrap();
         assert_eq!(
-            named,
-            "Leer y cambiar lo que ves en 0.com, 1.com, 2.com, 3.com, 4.com, 5.com y 2 sitios más"
+            about_sites(&many),
+            [
+                "Leer y cambiar lo que ves en 0.com, 1.com, 2.com, 3.com, 4.com, 5.com y 2 sitios más"
+            ]
         );
-        assert_eq!(about_sites(&[]), None);
+        assert!(about_sites(&[]).is_empty());
+    }
+
+    #[test]
+    fn no_list_hides_the_files_of_the_person() {
+        let files = "Leer y cambiar lo que ves en los archivos de este equipo";
+        let mut many: Vec<_> = (0..8).map(|n| format!("*://{n}.com/*")).collect();
+        many.push("file:///*".into());
+        assert_eq!(about_sites(&many)[0], files);
+        let all = about_sites(&list(&["*://*/*", "file:///*"]));
+        assert_eq!(
+            all,
+            [files, "Leer y cambiar lo que ves en todos los sitios"]
+        );
+    }
+
+    #[test]
+    fn a_package_cannot_push_away_what_bruma_says() {
+        let long = |end: &str| format!("*://{}.{end}/*", "a".repeat(240));
+        let sites: Vec<_> = (0..9).map(|n| long(&format!("{n}.com"))).collect();
+        let permissions: Vec<_> = (0..99)
+            .map(|n| format!("{n}\n{}", "b".repeat(999)))
+            .collect();
+        let text = explain(&permissions, &sites);
+        assert!(
+            text.contains("a.0.com, …a") && text.contains("y 3 sitios más"),
+            "{text}"
+        );
+        assert!(
+            text.chars().count() < 1000 && text.lines().count() < 10,
+            "{text}"
+        );
+        assert_eq!(with_end("ñandú.com", 9), "ñandú.com");
+        assert_eq!(with_end("ñandú.com", 8), "…ndú.com");
+    }
+
+    #[test]
+    fn a_crx_needs_the_signature_of_its_identity() {
+        let manifest =
+            r#"{ "manifest_version": 3, "name": "a", "version": "1", "key": "aG9sYQ==" }"#;
+        let folder = Folder::new("crx", &[("manifest.json", manifest)]);
+        let status = Command::new("/usr/bin/zip")
+            .args(["-qrj", "../a.zip", "."])
+            .current_dir(folder.0.join("in"))
+            .status();
+        assert!(status.unwrap().success());
+        let zip = fs::read(folder.0.join("a.zip")).unwrap();
+        let mut made = Made::new();
+        made.zip = zip;
+        let mut crx = made.good().bytes();
+        let (file, out) = (folder.0.join("a.crx"), folder.0.join("out"));
+        fs::write(&file, &crx).unwrap();
+        let package = Package::unpack(&file, &out, &[]).unwrap();
+        assert!(package.is_signed);
+        let signer = Id::from_bytes(made.developer.id());
+        assert_eq!(package.id, signer, "not the one of the manifest");
+        assert!(
+            !Package::unpack(&folder.0.join("a.zip"), &folder.0.join("zip"), &[])
+                .unwrap()
+                .is_signed
+        );
+
+        let last = crx.len() - 1;
+        crx[last] ^= 1;
+        fs::write(&file, &crx).unwrap();
+        let refused = Package::unpack(&file, &folder.0.join("bad"), &[]);
+        assert_eq!(refused, Err("refused.bad_signature"));
+        crx[4] = 2;
+        fs::write(&file, &crx).unwrap();
+        let old = Package::unpack(&file, &folder.0.join("old"), &[]);
+        assert_eq!(old, Err("refused.old_crx"));
+    }
+
+    #[test]
+    fn what_unpacks_has_a_limit() {
+        let folder = Folder::new("large", &[("a", "12345"), ("b/c", "123")]);
+        let inside = folder.0.join("in");
+        assert!(fits_in(&inside, &mut (8, 3)));
+        assert!(!fits_in(&inside, &mut (7, 3)));
+        assert!(!fits_in(&inside, &mut (8, 2)));
     }
 }

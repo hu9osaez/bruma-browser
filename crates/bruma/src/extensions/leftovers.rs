@@ -39,11 +39,16 @@ const DELETE: &str = "
     await Promise.allSettled(each.map(one => one()));
 ";
 
+struct Work {
+    page: Retained<WKWebView>,
+    done: Box<dyn Fn()>,
+}
+
 define_class!(
     // SAFETY: NSObject has no subclassing requirements, and `Cleaner` does not implement `Drop`.
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[ivars = RefCell<Option<Retained<WKWebView>>>]
+    #[ivars = RefCell<Option<Work>>]
     struct Cleaner;
 
     unsafe impl NSObjectProtocol for Cleaner {}
@@ -79,9 +84,7 @@ define_class!(
             // What is deleted from a database stays in its file until nobody has it open. Then WebKit removes the file, so
             // this page has to end as soon as it can.
             let this = self.retain();
-            let done = RcBlock::new(move |_, _| {
-                this.ivars().take();
-            });
+            let done = RcBlock::new(move |_, _| this.end());
             unsafe {
                 page.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler(
                     &NSString::from_str(DELETE),
@@ -95,8 +98,23 @@ define_class!(
     }
 );
 
-/// The extension is no longer loaded, or it would write again.
-pub fn delete(id: &Id, store: &WKWebsiteDataStore, mtm: MainThreadMarker) {
+impl Cleaner {
+    /// Only the first time does something.
+    fn end(&self) {
+        if let Some(Work { page, done }) = self.ivars().take() {
+            drop(page);
+            done();
+        }
+    }
+}
+
+/// The extension is not loaded, or it would write again. Calls `done` when nothing is left, or when it takes too long.
+pub fn delete(
+    id: &Id,
+    store: &WKWebsiteDataStore,
+    mtm: MainThreadMarker,
+    done: impl Fn() + 'static,
+) {
     let url = format!("{EXTENSION_SCHEME}://{}/", id.as_str());
     let url = NSURL::URLWithString(&NSString::from_str(&url)).expect("letters make a valid host");
     let this = Cleaner::alloc(mtm).set_ivars(RefCell::new(None));
@@ -116,11 +134,12 @@ pub fn delete(id: &Id, store: &WKWebsiteDataStore, mtm: MainThreadMarker) {
         );
         page.setNavigationDelegate(Some(ProtocolObject::from_ref(&*this)));
         page.loadRequest(&NSURLRequest::requestWithURL(&url));
-        this.ivars().replace(Some(page));
+        this.ivars().replace(Some(Work {
+            page,
+            done: Box::new(done),
+        }));
         // The page has this as its handler, so each keeps the other until the timer.
-        let end = RcBlock::new(move |_| {
-            this.ivars().take();
-        });
+        let end = RcBlock::new(move |_| this.end());
         NSTimer::scheduledTimerWithTimeInterval_repeats_block(PATIENCE, false, &end);
     }
 }

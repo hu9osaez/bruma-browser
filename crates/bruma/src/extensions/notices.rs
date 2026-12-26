@@ -603,6 +603,7 @@ mod tests {
 
     fn package() -> Package {
         Package {
+            is_signed: false,
             id: Id::parse(&"a".repeat(32)).unwrap(),
             name: "Control".into(),
             version: "1".into(),

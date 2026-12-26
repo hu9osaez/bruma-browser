@@ -1,8 +1,11 @@
 //! How a .crx starts: 12 bytes, and then a header with the signatures and the identity. The rest of the file is a .zip.
 
+use std::io::{self, Read};
 use std::iter;
 
 use crate::package::Id;
+use crate::sha256::{Hash, Sha256};
+use crate::signature;
 
 pub const START: usize = 12;
 /// The only one that Chrome still takes.
@@ -14,13 +17,20 @@ pub fn read_start(start: &[u8; START]) -> Option<(u32, u64)> {
     (start.starts_with(b"Cr24")).then(|| (number(4), number(8).into()))
 }
 
-/// Who the header says that the extension is. Nothing here checks it.
-pub fn signed_id(header: &[u8]) -> Option<Id> {
-    let first = |message, wanted| {
-        let mut found = fields(message).map_while(|field| field);
-        found.find_map(|(number, data)| (number == wanted).then_some(data))
+/// The identity that `header` proves for the .zip that `archive` reads, or `None`.
+pub fn proven_id(header: &[u8], mut archive: impl Read) -> io::Result<Option<Id>> {
+    let Some(header) = Header::read(header) else {
+        return Ok(None);
     };
-    read_id(first(first(header, SIGNED)?, ID)?)
+    let mut signed = header.start_signed();
+    let mut part = vec![0; 1 << 16];
+    loop {
+        match archive.read(&mut part)? {
+            0 => break,
+            read => signed.add(&part[..read]),
+        }
+    }
+    Ok(header.is_proven(&signed.finish()).then_some(header.id))
 }
 
 fn read_id(bytes: &[u8]) -> Option<Id> {
@@ -50,7 +60,7 @@ pub struct Proof<'a> {
 }
 
 impl<'a> Header<'a> {
-    /// Takes only a header that reads in one way: `signed_id` takes the first of two identities, and Chrome the last.
+    /// Takes only a header that reads in one way: of two identities, one program could take the first and Chrome the last.
     pub fn read(header: &'a [u8]) -> Option<Self> {
         let header = all_fields(header)?;
         let signed = only(&header, SIGNED)?;
@@ -70,6 +80,25 @@ impl<'a> Header<'a> {
             signed,
             proofs: proofs.collect::<Option<_>>()?,
         })
+    }
+
+    /// The hash of what the signatures cover, up to where the .zip starts.
+    pub fn start_signed(&self) -> Sha256 {
+        let mut signed = Sha256::new();
+        signed.add(b"CRX3 SignedData\0");
+        signed.add(&(self.signed.len() as u32).to_le_bytes());
+        signed.add(self.signed);
+        signed
+    }
+
+    /// Whether every signature is good, and one is of the key that the identity comes from.
+    pub fn is_proven(&self, signed: &Hash) -> bool {
+        let is_own = |proof: &Proof| Id::from_hash_of(proof.key) == self.id;
+        self.proofs.iter().any(is_own)
+            && self
+                .proofs
+                .iter()
+                .all(|proof| signature::is_good(proof, signed))
     }
 }
 
@@ -116,17 +145,33 @@ fn fields(mut message: &[u8]) -> impl Iterator<Item = Option<Field<'_>>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::tests::{Made, Signer};
 
     #[test]
-    fn the_header_of_a_crx_has_an_identity() {
-        let id: Vec<u8> = (0..16).map(|n| n * 17).collect();
-        let field = |tag: &[u8], data: &[u8]| [tag, &[data.len() as u8], data].concat();
-        let signed = field(&[0x82, 0xf1, 0x04], &field(&[0x0a], &id));
-        let header = [field(&[0x12], b"a signature"), signed].concat();
-        let found = signed_id(&header).unwrap();
-        assert_eq!(found.as_str(), "aabbccddeeffgghhiijjkkllmmnnoopp");
-        assert_eq!(signed_id(&header[..header.len() - 1]), None);
-        assert_eq!(signed_id(b""), None);
-        assert_eq!(signed_id(&[0xff; 20]), None);
+    fn only_the_key_of_an_identity_proves_it() {
+        let made = Made::new();
+        let proven = |signers: &[&Signer], zip: &[u8]| {
+            proven_id(&made.signed_by(signers).header(), zip).unwrap()
+        };
+        let own = Some(Id::from_bytes(made.developer.id()));
+        assert_eq!(proven(&[&made.developer], &made.zip), own);
+        assert_eq!(proven(&[&made.store, &made.developer], &made.zip), own);
+        assert_eq!(proven(&[&made.developer], &made.zip[1..]), None);
+        assert_eq!(proven(&[&made.store], &made.zip), None);
+        assert_eq!(proven(&[], &made.zip), None);
+    }
+
+    #[test]
+    fn a_header_that_makes_no_sense_proves_nothing() {
+        let made = Made::new();
+        let header = made.good().header();
+        for bad in [
+            b"".as_slice(),
+            &[0xff; 20],
+            &header[1..],
+            &header[..header.len() - 1],
+        ] {
+            assert_eq!(proven_id(bad, made.zip.as_slice()).unwrap(), None);
+        }
     }
 }

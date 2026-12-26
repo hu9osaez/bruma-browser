@@ -10,7 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Value, json};
 
-use crate::package::{Id, Package};
+use crate::package::{Id, Offer, Package};
 
 const INDEX: &str = "extensions.json";
 /// What the names of the package folders start with. Nothing else in the library is Bruma's to remove.
@@ -83,14 +83,20 @@ impl Library {
 
 fn to_json(record: &Record) -> Value {
     let package = &record.package;
+    let offered = package.offered.iter().map(|offer| match &offer.sites {
+        None => json!(offer.file),
+        Some(sites) => json!({ "file": offer.file, "sites": sites }),
+    });
+    let offered: Vec<_> = offered.collect();
     json!({
         "id": package.id.as_str(),
+        "signed": package.is_signed,
         "name": package.name,
         "version": package.version,
         "permissions": package.permissions,
         "sites": package.sites,
         "icon": package.icon,
-        "offered": package.offered,
+        "offered": offered,
         "folder": record.folder,
         "on": record.on,
     })
@@ -98,20 +104,33 @@ fn to_json(record: &Record) -> Value {
 
 fn from_json(value: &Value) -> Option<Record> {
     let text = |key: &str| value[key].as_str().map(String::from);
-    let texts = |key: &str| {
-        let list = value[key].as_array()?.iter();
+    let texts = |list: &Value| {
+        let list = list.as_array()?.iter();
         list.map(|text| text.as_str().map(String::from))
             .collect::<Option<Vec<_>>>()
     };
+    // Bruma wrote only the file until 26-12-2026, and with it any site can open it.
+    let offer = |offer: &Value| match offer.as_str() {
+        Some(file) => Some(Offer {
+            file: file.into(),
+            sites: None,
+        }),
+        None => Some(Offer {
+            file: offer["file"].as_str()?.into(),
+            sites: Some(texts(&offer["sites"])?),
+        }),
+    };
+    let offered = value["offered"].as_array()?.iter().map(offer);
     Some(Record {
         package: Package {
             id: Id::parse(value["id"].as_str()?)?,
+            is_signed: value["signed"] == true,
             name: text("name")?,
             version: text("version")?,
-            permissions: texts("permissions")?,
-            sites: texts("sites")?,
+            permissions: texts(&value["permissions"])?,
+            sites: texts(&value["sites"])?,
             icon: text("icon"),
-            offered: texts("offered")?,
+            offered: offered.collect::<Option<_>>()?,
         },
         folder: text("folder").filter(|name| is_package(name))?,
         on: value["on"].as_bool()?,
@@ -142,7 +161,17 @@ mod tests {
                 permissions: vec!["tabs".into()],
                 sites: vec!["<all_urls>".into()],
                 icon: Some("a.png".into()),
-                offered: vec!["a/*".into()],
+                is_signed: on,
+                offered: vec![
+                    Offer {
+                        file: "a/*".into(),
+                        sites: None,
+                    },
+                    Offer {
+                        file: "b".into(),
+                        sites: Some(vec!["*://a.com/*".into()]),
+                    },
+                ],
             },
             folder: format!("package-{id}"),
             on,
@@ -158,6 +187,13 @@ mod tests {
         fs::write(folder.join(INDEX), "{").unwrap();
         assert_eq!(library.open(), []);
         assert!(folder.join("package-a").exists());
+
+        let mut old = to_json(&records[0]);
+        old["offered"] = json!(["a/*"]);
+        old.as_object_mut().unwrap().remove("signed");
+        let read = from_json(&old).unwrap().package;
+        assert!(!read.is_signed);
+        assert_eq!(read.offered, records[0].package.offered[..1]);
 
         let mut outside = to_json(&records[0]);
         outside["folder"] = "package-/../../home".into();

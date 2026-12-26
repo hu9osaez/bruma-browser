@@ -13,8 +13,9 @@ use bruma_core::sites::Rule;
 use bruma_core::tabs::Placement;
 
 use crate::browser::Browser;
+use crate::browser::pages::asking;
 use crate::downloads::is_web;
-use crate::page::tab::Page;
+use crate::page::tab::{Page, extension_of};
 use crate::page::web_tab::WebTab;
 
 /// A sign-in asks its server before it opens a window. WebKit gives this time to some of those requests and none to others.
@@ -89,8 +90,9 @@ impl Browser {
         action: &WKNavigationAction,
         open: impl FnOnce() -> Page,
     ) -> Option<Page> {
-        // An extension can open tabs without asking a page.
-        if self.awake(opener, |awake| awake.made_for.is_some()) == Some(true) {
+        // An extension can open tabs without asking a page. The sites that its page shows inside cannot.
+        let own = self.extension_of_page(opener);
+        if own.is_some() && own == extension_of(asking(action).as_deref()) {
             return Some(open());
         }
         // From behind it would cover what the person is looking at.

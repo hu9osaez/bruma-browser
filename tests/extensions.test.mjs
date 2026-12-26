@@ -1,6 +1,6 @@
 // Chrome extensions as a person uses them, with a small extension made here. Nothing reaches the network.
 // Needs bench/setup.sh and bundle.sh. Run: node --test 'tests/*.test.mjs'
-import { test, before, after } from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs'; import path from 'node:path'; import { execFileSync } from 'node:child_process';
+import { test, before, after } from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs'; import path from 'node:path'; import { execFileSync } from 'node:child_process'; import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { launch, sleep, temporary, until } from '../bench/app.mjs'; import { listen, proxy } from '../bench/server.mjs';
 
 const manifest = version => ({
@@ -35,11 +35,17 @@ const files = version => ({
 const work = temporary('extensions');
 const folder = version => { const d = path.join(work, `control-${version}`); for (const [name, text] of Object.entries(files(version))) { fs.mkdirSync(path.dirname(path.join(d, name)), { recursive: true }); fs.writeFileSync(path.join(d, name), text); } return d; };
 const zip = version => { const f = path.join(work, `control-${version}.zip`); if (!fs.existsSync(f)) execFileSync('zip', ['-qr', f, '.'], { cwd: folder(version) }); return f; };
-/** The header carries the identity that the Chrome Web Store gives: `abcdefghijklmnop` twice. */
-const crx = version => {
-  const id = Buffer.from('0123456789abcdef0123456789abcdef', 'hex'), signed = Buffer.concat([Buffer.from([0x0a, 0x10]), id]), header = Buffer.concat([Buffer.from([0x82, 0xf1, 0x04, signed.length]), signed]), start = Buffer.alloc(12);
-  start.write('Cr24'); start.writeUInt32LE(3, 4); start.writeUInt32LE(header.length, 8);
-  const f = path.join(work, `control-${version}.crx`); fs.writeFileSync(f, Buffer.concat([start, header, fs.readFileSync(zip(version))])); return f;
+const keys = [1, 2].map(() => generateKeyPairSync('rsa', { modulusLength: 2048, publicKeyEncoding: { type: 'spki', format: 'der' }, privateKeyEncoding: { type: 'pkcs8', format: 'pem' } }));
+const hash = key => createHash('sha256').update(key.publicKey).digest().subarray(0, 16);
+/** As the Chrome Web Store writes it: the identity is the hash of the key that signs the package. */
+const identity = [...hash(keys[0]).toString('hex')].map(digit => 'abcdefghijklmnop'[parseInt(digit, 16)]).join('');
+const field = (number, data) => { const bytes = []; for (let value of [number * 8 + 2, data.length]) { for (; value > 127; value >>= 7) bytes.push(value & 127 | 128); bytes.push(value); } return Buffer.concat([Buffer.from(bytes), data]); };
+const uint = value => { const b = Buffer.alloc(4); b.writeUInt32LE(value); return b; };
+/** `by` signs it, and it always says that it is the one of the first key. */
+const crx = (version, by = keys[0]) => {
+  const signed = field(1, hash(keys[0])), archive = fs.readFileSync(zip(version)), whole = Buffer.concat([Buffer.from('CRX3 SignedData\0'), uint(signed.length), signed, archive]);
+  const proof = Buffer.concat([field(1, by.publicKey), field(2, sign('sha256', whole, by.privateKey))]), header = Buffer.concat([field(2, proof), field(10000, signed)]);
+  const f = path.join(work, `control-${version}-${keys.indexOf(by)}.crx`); fs.writeFileSync(f, Buffer.concat([Buffer.from('Cr24'), uint(3), uint(header.length), header, archive])); return f;
 };
 
 const html = (title, body = '') => `<!doctype html><html><title>${title}</title><body>${body}`;
@@ -267,9 +273,28 @@ test('Extensions', { concurrency: 3 }, async t => {
       await request(); assert.match((await dialog(app)).title, /Control/); await app.send('answer Cancelar'); await got('false'); await request(); await dialog(app); await app.send('answer Permitir'); await got('true');
     }),
     check('an update keeps its place and its data', async app => {
-      const { id } = await install(app, crx('1.0')); assert.equal(id, 'abcdefghijklmnopabcdefghijklmnop'); await press(app, id); await popup(app, 'return chrome.storage.local.set({ mark: "kept" })'); await app.send('close-popup');
+      const { id } = await install(app, crx('1.0')); assert.equal(id, identity); await press(app, id); await popup(app, 'return chrome.storage.local.set({ mark: "kept" })'); await app.send('close-popup');
       await app.send(`do install-extension ${crx('2.0')}`); assert.match((await dialog(app)).title, /Actualizar «Control»/); await app.send('answer Actualizar'); await until('2.0', async () => (await only(app)).version === '2.0');
       await press(app, id); assert.equal(await popup(app, 'return (await chrome.storage.local.get("mark")).mark'), 'kept'); await visit(app, 'b.test'); assert.equal(await mark(app), '2.0');
+    }),
+    check('a package that its signature does not prove is refused, and one without signature does not replace one that has it', async app => {
+      const refused = async (file, why) => { await app.send(`do install-extension ${file}`); const said = await dialog(app); assert.match(said.title, /No se pudo instalar/); assert.match(said.detail, why); assert.deepEqual(said.buttons, ['Aceptar']); await app.send('answer Aceptar'); await until('no question', async () => !(await app.state()).dialog); };
+      const changed = path.join(work, 'changed.crx'), bytes = fs.readFileSync(crx('1.0')); bytes[bytes.length - 30] ^= 1; fs.writeFileSync(changed, bytes);
+      await refused(changed, /su firma no es válida/); await refused(crx('1.0', keys[1]), /su firma no es válida/); assert.deepEqual((await app.state()).extensions, []);
+      const { id } = await install(app, crx('1.0')), claims = make('Control', ['tabs'], '', { key: keys[0].publicKey.toString('base64') });
+      await refused(claims, /«Control» tiene la firma de su autor, y este archivo no/); assert.deepEqual([(await only(app)).id, (await only(app)).version], [id, '1.0']);
+    }),
+    check('every site does not have the files of this Mac', async app => {
+      const file = path.join(work, 'private.html'); fs.writeFileSync(file, html('a file', 'secret'));
+      const reads = { content_scripts: [{ matches: ['<all_urls>'], js: ['content.js'] }], host_permissions: ['<all_urls>'] }, script = 'document.documentElement.dataset.control = "here";';
+      const seen = async (name, more) => {
+        const d = make(name, ['scripting', 'tabs'], '', { ...reads, ...more }); fs.writeFileSync(path.join(d, 'content.js'), script); const { id } = await install(app, d);
+        await visit(app, 'b.test'); await until('a site', async () => await mark(app) === 'here'); await app.send(`do new-tab file://${file}`); await app.loaded(`file://${file}`); await sleep(500);
+        const alone = await mark(app); await press(app, id);
+        const asked = await popup(app, 'const [tab] = await chrome.tabs.query({ active: true }); return chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => document.body.innerText }).then(r => JSON.stringify(r), e => "refused: " + e.message)');
+        await app.send(`do remove-extension ${id}`); await dialog(app); await app.send('answer Quitar'); return [alone, asked]; };
+      const [alone, asked] = await seen('Sitios', {}); assert.equal(alone, 'none'); assert.match(asked, /^refused: .*does not have access/);
+      assert.match((await seen('Archivos', { host_permissions: ['<all_urls>', 'file:///*'] }))[1], /"secret"/, 'with a permission of its own it does');
     }),
     check('its page turns it on and off, says what it can do, opens its options and removes it', async app => {
       await app.send('do manage-extensions'); const page = () => app.send('inner'), texts = async () => (await page()).texts.join('|'), on = async () => (await page()).controls.find(c => c.button === 'Activar Control').on;

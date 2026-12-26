@@ -116,7 +116,7 @@ Comando: `node bench/extensions-memory.mjs <paquetes>`, 3 repeticiones, mediana 
 - **Dark Reader y Bitwarden despiertan cada minuto, por unos 30 s.** Lo medí en 160 s, juntas y por separado, y vuelven con unos 35 y 127 MB. Lo piden ellas: Dark Reader crea una alarma de 1 minuto y Bitwarden revisa cada minuto si debe bloquearse [C, código de sus paquetes].
 - **Abrir Bruma con las cuatro instaladas cuesta por un momento.** Usó 493 MB a los 10 s y 167 MB cuando descansaron, en una sola corrida.
 
-**Límites conocidos.** Faltan los atajos de teclado de las extensiones y sus opciones en el menú del botón. uBlock Origin Lite no muestra su página de aviso en sitios peligrosos, y su versión para Safari también la trae apagada [C]. Bruma no verifica la firma de los `.crx`.
+**Límites conocidos.** Faltan los atajos de teclado de las extensiones y sus opciones en el menú del botón. uBlock Origin Lite no muestra su página de aviso en sitios peligrosos, y su versión para Safari también la trae apagada [C]. Una extensión de un `.zip` o de una carpeta no lleva firma, así que nadie comprueba quién la hizo.
 
 **Doce extensiones más, probadas el 25-12-2026** con sus paquetes oficiales:
 

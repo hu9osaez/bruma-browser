@@ -120,8 +120,7 @@ impl Browser {
     pub fn new_alert(&self, question: &Question) -> Retained<NSAlert> {
         let alert = NSAlert::new(self.mtm());
         alert.setMessageText(&NSString::from_str(&question.title));
-        let detail = shorten(&question.detail.to_string());
-        alert.setInformativeText(&NSString::from_str(&detail));
+        alert.setInformativeText(question.detail);
         alert.addButtonWithTitle(&NSString::from_str(question.accept));
         if question.can_refuse {
             let cancel = alert.addButtonWithTitle(&say!("common.cancel"));

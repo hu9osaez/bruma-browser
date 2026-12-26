@@ -30,6 +30,12 @@ extensions:
   ask_update:
     es: "¿Actualizar «%{name}»?"
     en: "Update “%{name}”?"
+  update_signed:
+    es: "Recibe los datos y los permisos de la que ya tienes. La firma de su autor es válida."
+    en: "It gets the data and permissions of the one that you already have. The signature of its author is valid."
+  not_signed:
+    es: "«%{name}» tiene la firma de su autor, y este archivo no. Para usar este archivo, quita antes la que tienes."
+    en: "“%{name}” has the signature of its author, and this file doesn’t. To use this file, remove the one that you have first."
   update_detail:
     es: "Recibe los datos y los permisos de la que ya tienes. Bruma no puede comprobar quién hizo el archivo."
     en: "It gets the data and permissions of the one that you already have. Bruma cannot check who made the file."

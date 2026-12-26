@@ -6,7 +6,7 @@
 pub mod command;
 pub mod dock;
 pub mod menu;
-mod pages;
+pub mod pages;
 mod run;
 mod setup;
 mod shown;

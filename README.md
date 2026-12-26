@@ -168,7 +168,7 @@ Bruma dice su nombre, y dice lo mismo a todos los sitios:
 
 **El botón de la Chrome Web Store instala y quita la extensión que muestra su página.** Si Google cambia la página y ese botón deja de servir, la pieza de puzle al final de la dirección hace lo mismo.
 
-- **Bruma solo instala lo que la tienda firmó.** Comprueba la firma antes de abrir el paquete, y tampoco acepta una versión más antigua que la que tienes. Un archivo que eliges tú no pasa por esa comprobación.
+- **Bruma solo instala lo que la tienda firmó.** Comprueba la firma antes de abrir el paquete, y tampoco acepta una versión más antigua que la que tienes. De un archivo `.crx` que eliges tú comprueba que lo firmó el dueño de esa extensión, aunque no venga de la tienda. Un `.zip` o una carpeta no llevan firma, y por eso no pueden reemplazar a una extensión que sí la tiene.
 - **Google recibe la identidad de la extensión que instalas**, y nada tuyo aparte de la conexión: la pregunta y la descarga van sin cookies. La página de la tienda solo sabe si tienes la extensión que muestra, no cuáles son las demás. En una pestaña privada no sabe nada ni puede instalar.
 - **Todavía no se actualizan solas.** Para actualizar una, instala el archivo nuevo encima, o quítala y vuelve a instalarla desde la tienda, lo que borra sus datos.
 - La tienda sigue recomendando Chrome en sus avisos. Puedes cerrarlos.

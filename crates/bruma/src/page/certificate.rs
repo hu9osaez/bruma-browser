@@ -11,11 +11,12 @@ use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2_foundation::*;
-use objc2_web_kit::{WKFrameInfo, WKNavigationAction, WKWebView, WKWebsiteDataRecord};
+use objc2_web_kit::{WKNavigationAction, WKWebView, WKWebsiteDataRecord};
 
 use bruma_core::lasting::Privacy;
 
 use crate::browser::Browser;
+use crate::browser::pages::source;
 
 /// Where the button of the error page goes. Only that page can use it.
 pub const ENTER: &str = "bruma-certificate";
@@ -108,9 +109,7 @@ impl Browser {
 
     /// For the button of the error page. Another page can send the one with the error to the same address.
     pub fn enter_anyway(&self, page: &WKWebView, action: &WKNavigationAction) {
-        // SAFETY: the method returns a frame, or null for what no page asked for.
-        let source: Option<Retained<WKFrameInfo>> = unsafe { msg_send![action, sourceFrame] };
-        let is_own = source.is_some_and(|frame| unsafe {
+        let is_own = source(action).is_some_and(|frame| unsafe {
             frame.isMainFrame() && frame.webView().is_some_and(|own| *own == *page)
         });
         let refused = self.awake(page, |awake| {

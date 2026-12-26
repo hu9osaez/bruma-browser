@@ -37,7 +37,7 @@ use crate::extensions::offscreen::Hidden;
 use crate::extensions::store::Store;
 use crate::page::dialogs::Question;
 use crate::page::held::wait_until_seen;
-use crate::page::tab::{EXTENSION_SCHEME, Page};
+use crate::page::tab::{EXTENSION_SCHEME, Page, extension_of};
 use crate::page::web_tab::{WebTab, WebWindow};
 use crate::ui::spoken::Spoken;
 use crate::usage::{self, Pid};
@@ -67,8 +67,8 @@ pub struct Extensions {
     installed: RefCell<Vec<Installed>>,
     menu: Spoken<Retained<ExtensionsMenu>>,
     popup: RefCell<Option<Popup>>,
-    /// The new ones whose worker is not ready yet, and whether the person pressed their button in the meantime.
-    starting: RefCell<Vec<(Id, bool)>>,
+    /// The new ones whose worker is not ready yet, and what the person pressed their button for in the meantime.
+    starting: RefCell<Vec<(Id, Option<Press>)>>,
     known: RefCell<Known>,
     notices: Notices,
     hidden: Hidden,
@@ -88,11 +88,19 @@ enum State {
     Off,
     /// WebKit is reading the package. A press waits for it.
     Loading {
-        pressed: bool,
+        pressed: Option<Press>,
     },
     On(Context, Retained<BarButton>),
     /// WebKit does not want it.
     Broken,
+}
+
+/// What was in front when the person pressed a button that could not answer yet. The press gives access to that and to
+/// nothing else.
+#[derive(Clone, PartialEq)]
+struct Press {
+    tab: Retained<WebTab>,
+    url: Retained<NSString>,
 }
 
 struct Popup {
@@ -184,19 +192,21 @@ impl Source {
     }
 }
 
+/// What it can do goes at the end: it is the only part that the package makes long.
 fn explain(is_from_store: bool, package: &Package, powers: &str, old: Option<&str>) -> String {
     let mut parts = vec![t!("extensions.version", version = package.version)];
     if is_from_store {
         parts.push(t!("extensions.from_store"));
         parts.extend(published::known_problem(&package.id).map(package::why));
     }
-    parts.push(powers.into());
     parts.extend(old.map(|old| match (is_from_store, old == package.name) {
+        (false, true) if package.is_signed => t!("extensions.update_signed"),
         (false, true) => t!("extensions.update_detail"),
         (true, true) => t!("extensions.update_detail_store"),
         (false, false) => t!("extensions.replace_detail", old = old),
         (true, false) => t!("extensions.replace_detail_store", old = old),
     }));
+    parts.push(powers.into());
     parts.join("\n\n")
 }
 
@@ -274,7 +284,7 @@ impl Extensions {
         let library = Library::new(folder);
         let installed = library.open().into_iter().map(|record| {
             let state = if record.on {
-                State::Loading { pressed: false }
+                State::Loading { pressed: None }
             } else {
                 State::Off
             };
@@ -345,10 +355,25 @@ impl Extensions {
         ids.map(|id| id.as_str().into()).collect()
     }
 
-    /// Whether a page of the web can open `path`, a file of the extension.
-    pub fn offers(&self, id: &Id, path: &str) -> bool {
+    /// Whether the page at `from` can open `path`, a file of the extension. Without `from`, whether any page can.
+    pub fn offers(&self, id: &Id, path: &str, from: Option<&NSURL>) -> bool {
+        let mtm = self.window.mtm();
+        let is_from = |site: &str| {
+            let Some(from) = from else { return true };
+            let site = NSString::from_str(site);
+            let site = unsafe { WKWebExtensionMatchPattern::matchPatternWithString(&site, mtm) };
+            site.is_some_and(|site| unsafe { site.matchesURL(Some(from)) })
+        };
         self.find(id)
-            .is_some_and(|installed| installed.record.package.offers(path))
+            .is_some_and(|installed| installed.record.package.offers(path, is_from))
+    }
+
+    /// Whether the person let the extension read files of this Mac, and not only sites.
+    fn reads_files(&self, id: &Id) -> bool {
+        self.find(id).is_some_and(|installed| {
+            let mut sites = installed.record.package.sites.iter();
+            sites.any(|site| site.starts_with("file:"))
+        })
     }
 
     /// The configuration for the pages of an extension, which only works while it is on.
@@ -445,12 +470,21 @@ impl Extensions {
         let _ = unsafe { self.controller.unloadExtensionContext_error(context) };
     }
 
-    /// Removes what WebKit keeps for an extension that is not loaded.
-    fn remove_data(&self, id: &Id) {
+    /// Removes what WebKit keeps for an extension that is not loaded, and then calls `done`.
+    fn remove_data(&self, id: &Id, done: impl Fn() + 'static) {
         let mtm = self.window.mtm();
         let wanted = NSString::from_str(id.as_str());
         let types = unsafe { WKWebExtensionController::allExtensionDataTypes(mtm) };
         let (controller, all) = (self.controller.clone(), types.clone());
+        let (id, done) = (id.clone(), Rc::new(done));
+        let store = unsafe { controller.configuration().defaultWebsiteDataStore() };
+        let removed = RcBlock::new(move || match &store {
+            Some(store) => {
+                let done = Rc::clone(&done);
+                leftovers::delete(&id, store, mtm, move || done());
+            }
+            None => done(),
+        });
         let found = RcBlock::new(move |records: std::ptr::NonNull<NSArray<_>>| {
             // SAFETY: WebKit passes a valid array.
             let records: &NSArray<WKWebExtensionDataRecord> = unsafe { records.as_ref() };
@@ -458,19 +492,14 @@ impl Extensions {
                 .iter()
                 .filter(|record| unsafe { record.uniqueIdentifier() } == wanted);
             let own: Retained<NSArray<_>> = own.collect();
-            let done = RcBlock::new(|| ());
             unsafe {
-                controller.removeDataOfTypes_fromDataRecords_completionHandler(&types, &own, &done);
+                controller
+                    .removeDataOfTypes_fromDataRecords_completionHandler(&types, &own, &removed);
             }
         });
         unsafe {
             self.controller
                 .fetchDataRecordsOfTypes_completionHandler(&all, &found);
-        }
-
-        let store = unsafe { self.controller.configuration().defaultWebsiteDataStore() };
-        if let Some(store) = store {
-            leftovers::delete(id, &store, mtm);
         }
     }
 }
@@ -554,9 +583,7 @@ impl Browser {
             .unwrap_or(State::Broken);
         extensions.set_state(id, state);
         self.show_extensions();
-        if pressed && self.press_extension(id).is_err() {
-            NSBeep();
-        }
+        self.press_later(id, pressed);
     }
 
     fn run_extension(
@@ -618,8 +645,13 @@ impl Browser {
             Ok(package) => package,
             Err(reason) => return refuse(&package::why(reason)),
         };
-        // It gets what the old one has. Of a file nobody knows whether both come from the same people.
         let old = extensions.find(&package.id).map(|old| old.record.package);
+        // It would get what the old one has, and only a signature says that both come from the same people.
+        if let Some(old) = old.as_ref().filter(|old| old.is_signed)
+            && !package.is_signed
+        {
+            return refuse(&t!("extensions.not_signed", name = old.name));
+        }
         let is_from_store = matches!(source, Source::Store { .. });
         if let Some(old) = old.as_ref().filter(|_| is_from_store)
             && published::is_older(&package.version, &old.version)
@@ -665,17 +697,32 @@ impl Browser {
                 return source.end(&this, Outcome::Cancelled);
             }
             let (this, package, folder) = (this.clone(), package.clone(), folder.clone());
-            let source = source.clone();
-            extensions.read(&folder.clone(), move |extension| {
-                let done = extension.and_then(|e| this.put_extension(&package, &folder, &e));
-                if done.is_none() {
-                    this.discard_package(&folder);
-                    let reason = t!("extensions.cannot_load").into();
-                    return source.end(&this, Outcome::Refused(reason));
-                }
-                source.end(&this, Outcome::Installed);
-                this.tell_store_pages(&package.id);
-            });
+            let (source, id) = (source.clone(), package.id.clone());
+            let put = move || this.read_and_put(&package, &folder, &source);
+            // An old one with the same identity, or a removal that did not end, could have left data that is not of this one.
+            if extensions.find(&id).is_none() {
+                extensions.remove_data(&id, put);
+            } else {
+                put();
+            }
+        });
+    }
+
+    fn read_and_put(&self, package: &Package, folder: &str, source: &Source) {
+        let Ok(extensions) = self.extensions() else {
+            return;
+        };
+        let (this, package, source) = (self.retain(), package.clone(), source.clone());
+        let own = folder.to_owned();
+        extensions.read(folder, move |extension| {
+            let done = extension.and_then(|e| this.put_extension(&package, &own, &e));
+            if done.is_none() {
+                this.discard_package(&own);
+                let reason = t!("extensions.cannot_load").into();
+                return source.end(&this, Outcome::Refused(reason));
+            }
+            source.end(&this, Outcome::Installed);
+            this.tell_store_pages(&package.id);
         });
     }
 
@@ -821,7 +868,7 @@ impl Browser {
         let mut record = one.record;
         record.on = on;
         let state = if on {
-            State::Loading { pressed: false }
+            State::Loading { pressed: None }
         } else {
             State::Off
         };
@@ -882,7 +929,7 @@ impl Browser {
             }
         });
         extensions.library.discard(&one.record.folder);
-        extensions.remove_data(id);
+        extensions.remove_data(id, || ());
         self.show_extensions();
     }
 
@@ -891,7 +938,7 @@ impl Browser {
     fn wait_for_worker(&self, extensions: &Extensions, id: &Id) {
         let mut starting = extensions.starting.borrow_mut();
         starting.retain(|(one, _)| one != id);
-        starting.push((id.clone(), false));
+        starting.push((id.clone(), None));
         drop(starting);
         let (this, own) = (self.retain(), id.clone());
         let ready = Rc::new(move || this.worker_is_ready(&own));
@@ -913,16 +960,30 @@ impl Browser {
             let place = starting.iter().position(|(one, _)| one == id);
             place.map(|place| starting.remove(place))
         };
-        if waited.is_some_and(|(_, pressed)| pressed) && self.press_extension(id).is_err() {
+        self.press_later(id, waited.and_then(|(_, pressed)| pressed));
+    }
+
+    /// Does what the person pressed for, if that is still in front.
+    fn press_later(&self, id: &Id, pressed: Option<Press>) {
+        if let Some(pressed) = pressed
+            && (self.press_in_front().as_ref() != Some(&pressed)
+                || self.press_extension(id).is_err())
+        {
             NSBeep();
         }
+    }
+
+    fn press_in_front(&self) -> Option<Press> {
+        let tab = self.front_known_tab()?;
+        let url = self.tab(&tab)?.url();
+        Some(Press { tab, url })
     }
 
     pub fn press_extension(&self, id: &Id) -> Result<(), &'static str> {
         let extensions = self.extensions()?;
         let mut starting = extensions.starting.borrow_mut();
         if let Some((_, pressed)) = starting.iter_mut().find(|(one, _)| one == id) {
-            *pressed = true;
+            *pressed = self.press_in_front();
             return Ok(());
         }
         drop(starting);
@@ -939,7 +1000,8 @@ impl Browser {
                 }
             }
             State::Loading { .. } => {
-                extensions.set_state(id, State::Loading { pressed: true });
+                let pressed = self.press_in_front();
+                extensions.set_state(id, State::Loading { pressed });
             }
             State::Off | State::Broken => return Err(NOT_READY),
         }
@@ -1011,6 +1073,22 @@ impl Browser {
         };
         let is_own = self.extension_of(&*context?).as_ref() == Some(id);
         extensions.open_popup().filter(|_| is_own)
+    }
+
+    /// Whether an extension can open `url` in a tab. The pages of another one can do whatever that one can.
+    pub fn extension_can_open(&self, context: &WKWebExtensionContext, url: &NSURL) -> bool {
+        let (Some(own), Some(extensions)) =
+            (self.extension_of(context), self.installed_extensions())
+        else {
+            return false;
+        };
+        if url.isFileURL() {
+            return extensions.reads_files(&own);
+        }
+        let path = url.path().unwrap_or_default().to_string();
+        let base = unsafe { context.baseURL() };
+        extension_of(Some(url))
+            .is_none_or(|other| other == own || extensions.offers(&other, &path, Some(&base)))
     }
 
     pub fn extension_of(&self, context: &WKWebExtensionContext) -> Option<Id> {
@@ -1465,6 +1543,7 @@ mod tests {
     fn says_what_does_not_work_before_what_it_can_do() {
         let tampermonkey = Package {
             id: Id::parse("dhdgffkkebhmkfjojejmpbldmpobfkfo").unwrap(),
+            is_signed: true,
             name: "Tampermonkey".into(),
             version: "5.4.1".into(),
             permissions: Vec::new(),
@@ -1479,5 +1558,11 @@ mod tests {
         assert!(place(problem) < place("Puede volar."));
         let from_file = explain(false, &tampermonkey, "Puede volar.", None);
         assert_eq!(from_file, "Versión 5.4.1\n\nPuede volar.");
+        let update = explain(false, &tampermonkey, "Puede volar.", Some("Tampermonkey"));
+        assert!(update.contains("La firma de su autor es válida."));
+        assert!(
+            update.ends_with("Puede volar."),
+            "the warning is not at the end"
+        );
     }
 }

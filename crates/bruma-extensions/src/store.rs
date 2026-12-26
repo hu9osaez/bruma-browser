@@ -10,7 +10,6 @@ use objc2_foundation::{NSData, NSString, NSURL, NSXMLDocument, NSXMLElement, NSX
 use crate::crx::{self, Header};
 use crate::package::{Id, Result, UNREADABLE};
 use crate::sha256::{Sha256, sha256};
-use crate::signature;
 
 pub use crate::sha256::Hash;
 
@@ -105,7 +104,7 @@ pub fn question(id: &Id) -> String {
 }
 
 /// Far more than the signatures of a package with tens of thousands of files.
-const LONGEST_HEADER: u64 = 16 << 20;
+pub(crate) const LONGEST_HEADER: u64 = 16 << 20;
 
 /// Checks the bytes of a downloaded .crx, before anything reads what is inside: they are the ones of `offer`, every
 /// signature is good, and one is of the key that its identity comes from and another one of `publisher`.
@@ -137,10 +136,7 @@ fn is_published(file: &mut File, offer: &Offer, publisher: &Hash) -> std::io::Re
     let Some(header) = Header::read(&header) else {
         return Ok(false);
     };
-    let mut signed = Sha256::new();
-    signed.add(b"CRX3 SignedData\0");
-    signed.add(&(header.signed.len() as u32).to_le_bytes());
-    signed.add(header.signed);
+    let mut signed = header.start_signed();
 
     let mut part = vec![0; 1 << 16];
     loop {
@@ -152,16 +148,13 @@ fn is_published(file: &mut File, offer: &Offer, publisher: &Hash) -> std::io::Re
         signed.add(&part[..read]);
     }
     let signed = signed.finish();
-    let has_key =
-        |is_it: &dyn Fn(&[u8]) -> bool| header.proofs.iter().any(|proof| is_it(proof.key));
     Ok(whole.finish() == offer.hash
         && header.id == offer.id
-        && has_key(&|key| Id::from_hash_of(key) == header.id)
-        && has_key(&|key| sha256(key) == *publisher)
         && header
             .proofs
             .iter()
-            .all(|proof| signature::is_good(proof, &signed)))
+            .any(|proof| sha256(proof.key) == *publisher)
+        && header.is_proven(&signed))
 }
 
 /// Whether a program that looks for the end of a .zip could find one here. Chrome does not take such a header.
@@ -221,7 +214,7 @@ fn read_version(text: &str) -> Option<[u32; 4]> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::fs;
     use std::ptr::null_mut;
     use std::sync::atomic::{AtomicU32, Ordering};
@@ -463,7 +456,7 @@ mod tests {
         [&[kind], length, data].concat()
     }
 
-    struct Signer {
+    pub struct Signer {
         is_rsa: bool,
         key: CFRetained<SecKey>,
         info: Vec<u8>,
@@ -506,7 +499,7 @@ mod tests {
             }
         }
 
-        fn id(&self) -> [u8; 16] {
+        pub fn id(&self) -> [u8; 16] {
             sha256(&self.info)[..16].try_into().unwrap()
         }
 
@@ -545,7 +538,7 @@ mod tests {
     }
 
     #[derive(Clone)]
-    struct Parts {
+    pub struct Parts {
         id: [u8; 16],
         more: Vec<u8>,
         proofs: Vec<Proof>,
@@ -581,7 +574,7 @@ mod tests {
             [field(1, &self.id), self.more.clone()].concat()
         }
 
-        fn header(&self) -> Vec<u8> {
+        pub fn header(&self) -> Vec<u8> {
             let proofs = self.proofs.iter().map(|proof| {
                 let parts = [field(1, &proof.key), field(2, &proof.signature)];
                 field(proof.field, &parts.concat())
@@ -592,21 +585,21 @@ mod tests {
             header
         }
 
-        fn bytes(&self) -> Vec<u8> {
+        pub fn bytes(&self) -> Vec<u8> {
             let header = self.header();
             let length = (header.len() as u32).to_le_bytes();
             [b"Cr24\x03\0\0\0", &length[..], &header, &self.zip].concat()
         }
     }
 
-    struct Made {
-        developer: Signer,
-        store: Signer,
-        zip: Vec<u8>,
+    pub struct Made {
+        pub developer: Signer,
+        pub store: Signer,
+        pub zip: Vec<u8>,
     }
 
     impl Made {
-        fn new() -> Self {
+        pub fn new() -> Self {
             Self {
                 developer: Signer::rsa(1024),
                 store: Signer::elliptic(),
@@ -614,11 +607,11 @@ mod tests {
             }
         }
 
-        fn good(&self) -> Parts {
+        pub fn good(&self) -> Parts {
             self.signed_by(&[&self.developer, &self.store])
         }
 
-        fn signed_by(&self, signers: &[&Signer]) -> Parts {
+        pub fn signed_by(&self, signers: &[&Signer]) -> Parts {
             Parts::new(self.developer.id(), signers, &self.zip)
         }
 

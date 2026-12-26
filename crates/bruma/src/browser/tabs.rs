@@ -102,7 +102,7 @@ impl Browser {
         (page, extension)
     }
 
-    pub(super) fn extension_of_page(&self, page: &WKWebView) -> Option<Id> {
+    pub fn extension_of_page(&self, page: &WKWebView) -> Option<Id> {
         self.awake(page, |awake| awake.made_for.clone()).flatten()
     }
 
