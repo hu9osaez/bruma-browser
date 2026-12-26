@@ -52,6 +52,12 @@ test('Rules of a site', { concurrency: 4 }, async t => {
       const app = await at.start(`${CHAT}/`), found = await app.js(`JSON.stringify([navigator.webdriver, Object.getOwnPropertyNames(navigator), ['webdriver', 'userAgent', 'plugins'].map(name => /\\{\\s*\\[native code\\]\\s*\\}$/.test(Function.prototype.toString.call(Object.getOwnPropertyDescriptor(Navigator.prototype, name).get)))])`);
       assert.deepEqual(JSON.parse(found), [false, [], [true, true, true]]);
     }),
+    check('a page finds the size of its window, and a private one only its own size', async at => {
+      const app = await at.start(`${CHAT}/`), sizes = async () => JSON.parse(await app.js('JSON.stringify([outerWidth, outerHeight, innerWidth, innerHeight])'));
+      const [wide, high, width, height] = await sizes(); assert.ok(wide >= width && high > height && width > 0, `${[wide, high, width, height]}`);
+      await app.send('do toggle-column'); await until('a narrower page', async () => (await sizes())[2] !== width); assert.deepEqual((await sizes()).slice(0, 2), [wide, high]);
+      await app.send('do new-private-tab'); await app.send(`do go ${CHAT}/`); await app.loaded(`${CHAT}/`); const hidden = await sizes(); assert.deepEqual(hidden.slice(0, 2), hidden.slice(2));
+    }),
     check('opens with the rules of a version that could say that it was Chrome, and keeps the others', async at => {
       const first = await at.start(`${CHAT}/`); await first.send('do toggle-rule stays-awake'); await first.quit(); const kept = at.settings(); assert.deepEqual(kept.sites, { 'chat.test': ['stays-awake'] });
       fs.writeFileSync(at.file, JSON.stringify({ ...kept, sites: { 'chat.test': ['sees-chrome', 'stays-awake'], 'news.test': ['sees-chrome'], 'web.test': ['sees-bruma'] } })); await at.said({ js: () => '' });
