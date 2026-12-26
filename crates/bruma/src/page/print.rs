@@ -30,6 +30,9 @@ impl Browser {
         if !self.can_ask(page) {
             return done.call(());
         }
+        if self.awake(page, |awake| awake.dialogs.may_print()) == Some(false) {
+            return done.call(());
+        }
         self.printing().replace(Some(done.copy()));
         let of_frame = sel!(_printOperationWithPrintInfo:forFrame:);
         if page.respondsToSelector(of_frame) {

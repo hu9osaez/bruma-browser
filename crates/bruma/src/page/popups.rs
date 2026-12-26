@@ -77,7 +77,7 @@ fn has_room<T: PartialEq>(openers: &[T], opener: &T) -> bool {
 }
 
 /// Somebody who does not use a mouse or a keyboard: what they press reaches the page without any event.
-fn is_assisted() -> bool {
+pub fn is_assisted() -> bool {
     let workspace = NSWorkspace::sharedWorkspace();
     workspace.isVoiceOverEnabled() || workspace.isSwitchControlEnabled()
 }

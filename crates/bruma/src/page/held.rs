@@ -14,8 +14,10 @@ use crate::page::tab::Page;
 
 /// How many wait in a tab. The next ones get a no.
 const MOST: usize = 5;
+/// How many panels to print come before somebody does something with the page.
+const MOST_PANELS: usize = 3;
 /// Seconds that the buttons of a question wait: a click or a key that was for the page would answer it.
-const UNSEEN: f64 = 0.5;
+pub const UNSEEN: f64 = 0.5;
 
 /// Learns whether it can ask. When it cannot, the page has to get a no.
 type Ask = Box<dyn FnOnce(&Browser, bool)>;
@@ -42,6 +44,13 @@ impl Row {
 
     pub fn is_stopped(&self) -> bool {
         self.is_stopped
+    }
+
+    /// Whether the page may show the panel to print, which has no button to stop it.
+    pub fn may_print(&mut self) -> bool {
+        let may = !self.is_stopped && self.shown < MOST_PANELS;
+        self.next();
+        may
     }
 
     /// Whether the one that is about to be shown can stop the ones after it.
@@ -130,7 +139,7 @@ pub fn wait_until_seen(alert: &NSAlert) {
 
 #[cfg(test)]
 mod tests {
-    use super::Row;
+    use super::{MOST_PANELS, Row};
 
     #[test]
     fn the_second_dialog_in_a_row_can_stop_the_rest() {
@@ -143,5 +152,16 @@ mod tests {
         row.end();
         assert!(!row.is_stopped());
         assert!(!row.next());
+    }
+
+    #[test]
+    fn a_page_prints_a_few_times_and_never_once_it_is_stopped() {
+        let mut row = Row::default();
+        let printed = (0..9).filter(|_| row.may_print()).count();
+        assert_eq!(printed, MOST_PANELS);
+        row.end();
+        assert!(row.may_print());
+        row.stop();
+        assert!(!row.may_print());
     }
 }

@@ -14,6 +14,7 @@ use bruma_core::tabs::open_tabs::{self, OpenTab};
 
 use crate::browser::Browser;
 use crate::browser::command::Command;
+use crate::page::tab::address_to_show;
 use crate::page::web_tab::WebTab;
 use crate::window::suggestions::{List, Row as RowView, rounded_mask, say, short};
 
@@ -95,7 +96,7 @@ impl Browser {
         let (tabs, front) = self.tabs();
         let open = tabs.iter().enumerate().map(|(index, tab)| OpenTab {
             title: tab.label().to_string(),
-            address: tab.url().to_string(),
+            address: address_to_show(&tab.url().to_string()),
             seen: tab.seen,
             is_front: index == front,
         });
@@ -443,10 +444,13 @@ fn cell(row: &Row, mtm: MainThreadMarker) -> Retained<NSView> {
         label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
         label
     };
-    let (title, address) = (label(&row.title), label(short(&row.address)));
+    let has_title = row.title != row.address;
+    let address = short(&row.address);
+    let title = label(if has_title { &row.title } else { &address });
+    let address = label(&address);
     address.setTextColor(Some(&NSColor::secondaryLabelColor()));
     // The label of a page without a title is its address.
-    address.setHidden(row.title == row.address);
+    address.setHidden(!has_title);
     let across = NSLayoutConstraintOrientation::Horizontal;
     title.setContentCompressionResistancePriority_forOrientation(400.0, across);
     address.setContentCompressionResistancePriority_forOrientation(300.0, across);

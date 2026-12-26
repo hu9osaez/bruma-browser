@@ -29,6 +29,9 @@ use crate::reader::{Probe, Reader};
 use crate::sites::blocker;
 use crate::strip::picture::Mark;
 
+/// How much of a title or an address the window shows. A page can write megabytes.
+const LONGEST_LABEL: usize = 500;
+
 /// The scheme that WebKit has for the pages of extensions.
 pub const EXTENSION_SCHEME: &str = "webkit-extension";
 
@@ -112,6 +115,7 @@ pub struct Document {
     pub can_return: bool,
     /// Whether it only says why the page of its address is not there.
     pub is_error: bool,
+    pub since: Instant,
     /// The frames where something was edited.
     pub edited: Vec<Retained<WKFrameInfo>>,
     pub blocked: Blocked,
@@ -306,6 +310,14 @@ impl Tab {
     /// What to call the tab in the window.
     pub fn label(&self) -> Retained<NSString> {
         let title = self.title();
+        if title.length() > LONGEST_LABEL {
+            let start = title
+                .to_string()
+                .chars()
+                .take(LONGEST_LABEL)
+                .collect::<String>();
+            return NSString::from_str(&start);
+        }
         if !title.is_empty() {
             return title;
         }
@@ -315,9 +327,14 @@ impl Tab {
         } else if url.is_empty() {
             say!("common.new_tab")
         } else {
-            url
+            NSString::from_str(&address_to_show(&url.to_string()))
         }
     }
+}
+
+/// An address in place of a title, without who enters there: it looks like another server.
+pub fn address_to_show(url: &str) -> String {
+    without_password(url).chars().take(LONGEST_LABEL).collect()
 }
 
 impl Asleep {

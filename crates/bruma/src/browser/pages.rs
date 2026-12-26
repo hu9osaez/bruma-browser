@@ -77,7 +77,7 @@ impl Browser {
             return None;
         }
         if let Some(url) = url.filter(|url| self.is_for_another_app(url)) {
-            self.ask_to_leave(opener, url);
+            self.ask_to_leave(opener, source(action).as_deref(), url);
             return None;
         }
         let page = self.open_window(opener, action, || {
@@ -127,7 +127,7 @@ impl Browser {
             return WKNavigationActionPolicy::Cancel;
         }
         if self.is_for_another_app(&url) {
-            self.ask_to_leave(page, url);
+            self.ask_to_leave(page, source(action).as_deref(), url);
             return WKNavigationActionPolicy::Cancel;
         }
         if !self.can_open(page, action, &url) {

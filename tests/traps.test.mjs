@@ -13,6 +13,8 @@ const pages = {
   '/apps': page('P', `let n = 0; setInterval(() => location = 'bruma-nobody://' + n++, 200)`),
   // Like the pages of a call, it asks once it has loaded.
   '/launch': page('L', `setTimeout(() => location = 'bruma-nobody://typed', 1500)`),
+  '/mail': page('P', `setTimeout(() => location = 'mailto:somebody@a.test', 100)`),
+  '/prints': page('P', `setTimeout(() => { for (let i = 0; i < 6; i++) print(); document.title = 'printed' }, 300)`),
   '/confirm': page('P', `window.ask = () => setTimeout(() => document.title = 'got ' + confirm('¿Seguro?'), 500)`),
   '/names': page('P', '', Array.from({ length: 7 }, (_, i) => `<iframe src=/locked/${i}></iframe>`).join('')),
   '/loop': page('P', `window.ask = () => setTimeout(() => { let n = 0; while (n < 9) { document.title = 'n' + ++n; alert(n) } document.title = 'free' }, 50)`),
@@ -69,6 +71,15 @@ test('Traps', { concurrency: 4 }, async t => {
       const asks = async () => { await asked(app); await app.send('answer Aceptar'); await sleep(1500); assert.equal((await app.state()).dialog, null); };
       await asks(); await app.click('#go'); await asks(); await app.send(`do go ${at('/launch')}`); assert.equal((await asked(app)).detail, 'bruma-nobody://typed');
     }),
+    check('the question to open another app says who asks', '/mail', async app => { assert.match((await asked(app)).title, new RegExp(`^localhost:${server.port} quiere abrir un enlace en «.+»$`)); await app.send('answer Cancelar'); }),
+    check('a page does not show the panel to print without end', '/prints', async app => {
+      let seen = 0; for (; seen < 9; seen++) { if (!await until('panel', async () => (await app.state()).covered, 2500).catch(() => false)) break; await app.send('close-sheet'); } assert.equal(seen, 3); assert.equal(await titles(app), 'printed');
+    }),
+    check('the person can stop a site that does not stop asking for a password', '/b', async app => {
+      await app.send(`do new-tab ${at('/names')}`);
+      assert.deepEqual((await asked(app)).buttons, ['Entrar', 'Cancelar']); await app.send('answer Cancelar'); await sleep(100); assert.deepEqual((await asked(app)).buttons, ['Entrar', 'Cancelar', 'No mostrar más']);
+      await app.send('answer No mostrar más'); await sleep(1500); assert.equal((await app.state()).dialog, null);
+    }),
     check('the question of a tab behind waits for the person, awake and with a mark', '/confirm', async app => {
       await ask(app); await open(app, '/b'); await until('mark', async () => (await app.state()).tabs[0].asks); await sleep(4000);
       let s = await app.state(); assert.equal(s.dialog, null); assert.equal(s.tabs[0].asleep, false); assert.equal(await titles(app), 'P,B');
@@ -93,13 +104,15 @@ test('Traps', { concurrency: 4 }, async t => {
     check('a frame without an origin does not speak for the page around it', '/frame', async app => assert.equal((await asked(app)).title, `Un contenido incrustado en localhost:${server.port} dice:`)),
     check('a server with its own certificate opens when the person says so, and only for this run', '/b', async app => {
       await app.send(`do go ${home}`); const error = () => until('error page', async () => /certificado/.test(await app.js('document.body?.innerText ?? ""'))); await error(); assert.equal((await app.state()).unsafe, false);
+      // Nobody pressed the button, and then a click comes that was for the page before.
+      await app.js('location = "bruma-certificate:"; 0'); await app.send(`do reload`); await sleep(300); await error(); await sleep(600); await app.js('location = "bruma-certificate:"; 0'); await sleep(500); await error();
       await app.click('button:last-of-type'); await shows(app, 'Router'); assert.equal((await app.state()).unsafe, true); await app.send('do reload'); await app.loaded(home); assert.equal(await titles(app), 'Router');
       await app.send(`do go ${at('/b')}`); await app.loaded(at('/b')); assert.equal((await app.state()).unsafe, false);
       const other = await launch({}, home); try { await until('error page', async () => /certificado/.test(await other.js('document.body?.innerText ?? ""'))); } finally { await other.kill(); }
     }),
     check('what the person lets in from a private tab is only for the private ones, and ends with them', '/b', async app => {
       const refused = () => until('error page', async () => /certificado/.test(await app.js('document.body?.innerText ?? ""')));
-      await app.send(`do new-private-tab ${home}`); await refused(); await app.click('button:last-of-type'); await shows(app, 'B,Router');
+      await app.send(`do new-private-tab ${home}`); await refused(); await sleep(600); await app.click('button:last-of-type'); await shows(app, 'B,Router');
       await app.send('do select-tab 0'); await app.send(`do go ${home}`); await refused(); assert.equal((await app.state()).unsafe, false);
       await app.send('do select-tab 1'); await app.send('do close-tab'); await app.send(`do new-private-tab ${home}`); await refused();
     }),

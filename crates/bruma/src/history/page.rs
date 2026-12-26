@@ -539,6 +539,8 @@ impl HistoryPage {
         for text in [&time, &site] {
             text.setTextColor(Some(&NSColor::secondaryLabelColor()));
         }
+        // The end of a site says whose it is.
+        site.setLineBreakMode(NSLineBreakMode::ByTruncatingHead);
         // A long title gives way to the site.
         site.setContentCompressionResistancePriority_forOrientation(
             NSLayoutPriorityDefaultLow + 1.0,

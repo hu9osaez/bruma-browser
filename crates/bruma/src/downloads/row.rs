@@ -182,7 +182,15 @@ pub fn has_bar(one: &Download) -> bool {
 /// Puts in a cell what changes while the download runs.
 pub fn update(parts: &Parts, one: &Download) {
     if let [_, line] = &parts.texts[..] {
-        line.setStringValue(&NSString::from_str(&describe(one)));
+        let text = NSString::from_str(&describe(one));
+        line.setStringValue(&text);
+        // The end of a site says whose it is.
+        let is_done = matches!(one.state, State::Done);
+        line.setLineBreakMode(match is_done {
+            true => NSLineBreakMode::ByTruncatingMiddle,
+            false => NSLineBreakMode::ByTruncatingTail,
+        });
+        line.setToolTip(is_done.then_some(&text));
     }
     if let (Some(bar), Some(total)) = (&parts.bar, one.total()) {
         bar.setDoubleValue(one.received() as f64 / total as f64);

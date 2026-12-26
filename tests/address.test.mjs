@@ -50,6 +50,11 @@ test('Address', { concurrency: 4 }, async t => {
     check('a user name does not pass for the server', '/a', async app => {
       await app.send(`do go http://www.paypal.com-signin@evil.localhost:${server.port}/user`); await until('page', async () => (await app.state()).tabs[0].title === '/user'); assert.equal(await address(app), evil('/user'));
     }),
+    check('a window that gets narrower still shows the end of a long server', '/a', async app => {
+      const host = `bank.test.${'x'.repeat(50)}.evil.localhost`; await app.send('size 1200 700'); await app.send(`do go http://${host}:${server.port}/`); await until('all of it', async () => (await app.state()).address === `http://${host}:${server.port}/`);
+      await app.send('size 480 700'); const shown = (await app.state()).address; assert.ok(shown.startsWith('http://…') && shown.endsWith(`.evil.localhost:${server.port}/`), shown);
+      await app.send('size 1200 700'); assert.equal((await app.state()).address, `http://${host}:${server.port}/`);
+    }),
     check('a click anywhere in the bar selects all of it, ready to write another', '/a', async app => {
       const press = async (...where) => (await app.send(`press-address ${where.join(' ')}`)).selected, leave = () => app.send('key escape');
       for (const [x, y] of [[40, 16], [330, 16], [40, 2], [40, 30], [4, 16]]) { assert.equal(await press(x, y), evil('/a'), `at ${x}, ${y}`); await leave(); }

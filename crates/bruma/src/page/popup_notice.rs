@@ -1,9 +1,13 @@
 //! The button next to the address that says that a page could not open a window, and its menu. It is only there meanwhile.
 
+use std::cell::RefCell;
+
 use objc2::rc::Retained;
 use objc2::{DefinedClass, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::*;
 use objc2_foundation::*;
+
+use bruma_core::address::{with_end_of_host, without_password};
 
 use crate::browser::Browser;
 use crate::browser::command::Command;
@@ -16,6 +20,8 @@ const LONGEST: usize = 60;
 pub struct Ivars {
     browser: Retained<Browser>,
     button: Retained<HandButton>,
+    /// The site and the addresses of the menu that is open. The page can change its own meanwhile.
+    offered: RefCell<(Option<String>, Vec<String>)>,
 }
 
 define_class!(
@@ -35,13 +41,23 @@ define_class!(
 
         #[unsafe(method(open:))]
         fn open(&self, item: &NSMenuItem) {
-            let index = item.tag() as usize;
-            self.ivars().browser.run_from_window(Command::OpenBlocked(index));
+            let iv = self.ivars();
+            let wanted = iv.offered.borrow().1.get(item.tag() as usize).cloned();
+            let blocked = iv.browser.blocked_windows();
+            let index = blocked.addresses().position(|address| Some(address) == wanted.as_deref());
+            match index.filter(|_| self.is_same_site()) {
+                Some(index) => iv.browser.run_from_window(Command::OpenBlocked(index)),
+                None => NSBeep(),
+            }
         }
 
         #[unsafe(method(allow:))]
         fn allow(&self, _item: &NSMenuItem) {
-            self.ivars().browser.run_from_window(Command::AllowWindows);
+            if self.is_same_site() {
+                self.ivars().browser.run_from_window(Command::AllowWindows);
+            } else {
+                NSBeep();
+            }
         }
     }
 );
@@ -53,6 +69,7 @@ impl Notice {
         let this = Self::alloc(mtm).set_ivars(Ivars {
             browser: browser.retain(),
             button: button.clone(),
+            offered: RefCell::default(),
         });
         // SAFETY: the signature of NSObject's initializer. The browser keeps this as long as the button is on the screen.
         let this: Retained<Self> = unsafe {
@@ -79,6 +96,12 @@ impl Notice {
         this
     }
 
+    /// Whether the page in front is still of the site that the menu names.
+    fn is_same_site(&self) -> bool {
+        let iv = self.ivars();
+        iv.browser.site_of(&iv.browser.page()).ok() == iv.offered.borrow().0
+    }
+
     fn menu(&self) -> Retained<NSMenu> {
         let menu = NSMenu::new(self.mtm());
         let browser = &self.ivars().browser;
@@ -95,7 +118,12 @@ impl Notice {
             unsafe { item.setTarget(Some(self)) };
             item
         };
-        for (index, title) in openings(&browser.blocked_windows()).iter().enumerate() {
+        let blocked = browser.blocked_windows();
+        self.ivars().offered.replace((
+            browser.site_of(&browser.page()).ok(),
+            blocked.addresses().map(String::from).collect(),
+        ));
+        for (index, title) in openings(&blocked).iter().enumerate() {
             add(title, sel!(open:)).setTag(index as NSInteger);
         }
         if let Some(title) = browser.permission() {
@@ -164,11 +192,17 @@ fn openings(blocked: &Blocked) -> Vec<String> {
         .collect()
 }
 
-/// Its start says whose it is.
+/// The end of its server says whose it is, and what comes after it gives way.
 fn short(address: &str) -> String {
-    let address = address.split_once("://").map_or(address, |(_, rest)| rest);
+    let after_scheme = |text: &str| -> String {
+        let rest = text.split_once("://").map_or(text, |(_, rest)| rest);
+        rest.into()
+    };
+    let address = without_password(address);
+    let fits = |text: &str| after_scheme(text).chars().count() <= LONGEST;
+    let address = after_scheme(&with_end_of_host(&address, fits).unwrap_or(address));
     if address.chars().count() <= LONGEST {
-        return address.into();
+        return address;
     }
     let start: String = address.chars().take(LONGEST).collect();
     start + "…"
@@ -184,5 +218,11 @@ mod tests {
         let long = short(&format!("https://a.test/{}", "x".repeat(500)));
         assert!(long.starts_with("a.test/x") && long.ends_with("x…"));
         assert_eq!(long.chars().count(), LONGEST + 1);
+        assert_eq!(short("https://bank.test@bad.test/in"), "bad.test/in");
+        let host = short(&format!("https://bank.test.{}.bad.test/in", "x".repeat(60)));
+        assert!(
+            host.starts_with('…') && host.ends_with("x.bad.test…"),
+            "{host}"
+        );
     }
 }

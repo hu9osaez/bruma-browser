@@ -9,6 +9,9 @@ question:
   open_in_app:
     es: "¿Abrir este enlace en «%{app}»?"
     en: "Open this link in “%{app}”?"
+  wants_app:
+    es: "%{who} quiere abrir un enlace en «%{app}»"
+    en: "%{who} wants to open a link in “%{app}”"
   this_page:
     es: "esta página"
     en: "this page"

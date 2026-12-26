@@ -438,7 +438,7 @@ define_class!(
                 if let Some(last) = &awake.document {
                     awake.left.leave(last.can_return, Instant::now());
                 }
-                awake.document = Some(Document { can_return, is_error, edited: Vec::new(), blocked: Blocked::default(), icon: 0 });
+                awake.document = Some(Document { can_return, is_error, since: Instant::now(), edited: Vec::new(), blocked: Blocked::default(), icon: 0 });
                 awake.probe = Probe::default();
                 awake.going.as_ref()?.request.clone()
             });

@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use block2::RcBlock;
 use objc2::msg_send;
@@ -17,9 +18,14 @@ use bruma_core::lasting::Privacy;
 
 use crate::browser::Browser;
 use crate::browser::pages::source;
+use crate::page::held::UNSEEN;
+use crate::page::popups::is_assisted;
 
 /// Where the button of the error page goes. Only that page can use it.
 pub const ENTER: &str = "bruma-certificate";
+
+/// Between a press on the button and what it asks for.
+const PRESS: Duration = Duration::from_secs(1);
 
 #[link(name = "Security", kind = "framework")]
 unsafe extern "C" {
@@ -107,14 +113,19 @@ impl Browser {
         })
     }
 
-    /// For the button of the error page. Another page can send the one with the error to the same address.
+    /// For the button of the error page. Another page can send the one with the error to the same address, so can the script of
+    /// an extension, and a click that was for the page before can fall on the button.
     pub fn enter_anyway(&self, page: &WKWebView, action: &WKNavigationAction) {
         let is_own = source(action).is_some_and(|frame| unsafe {
             frame.isMainFrame() && frame.webView().is_some_and(|own| *own == *page)
         });
         let refused = self.awake(page, |awake| {
-            let is_error = awake.document.as_ref().is_some_and(|d| d.is_error);
-            awake.refused.take_if(|_| is_own && is_error)
+            let document = awake.document.as_ref();
+            let was_seen =
+                document.is_some_and(|d| d.is_error && d.since.elapsed().as_secs_f64() >= UNSEEN);
+            let is_asked =
+                is_own && was_seen && (is_assisted() || awake.gesture.take(Instant::now(), PRESS));
+            awake.refused.take_if(|_| is_asked)
         });
         if let Some(refused) = refused.flatten()
             && let Some(url) = self.url_of(page)

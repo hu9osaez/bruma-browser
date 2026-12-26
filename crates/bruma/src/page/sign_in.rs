@@ -44,10 +44,13 @@ impl Browser {
                 std::ptr::null_mut(),
             )),
         };
-        let challenge = challenge.retain();
+        if self.is_stopped(page) {
+            return reply(None);
+        }
+        let (challenge, asking) = (challenge.retain(), page.retain());
         self.when_in_front(page, move |this, can| {
-            if can {
-                this.ask_for_password(&challenge, reply);
+            if can && !this.is_stopped(&asking) {
+                this.ask_for_password(&asking, &challenge, reply);
             } else {
                 reply(None);
             }
@@ -56,6 +59,7 @@ impl Browser {
 
     fn ask_for_password(
         &self,
+        page: &WKWebView,
         challenge: &NSURLAuthenticationChallenge,
         reply: impl Fn(Option<Retained<NSURLCredential>>) + 'static,
     ) {
@@ -78,17 +82,14 @@ impl Browser {
         fields.setFrameSize(fields.fittingSize());
         // SAFETY: both live in the same window.
         unsafe { user.setNextKeyView(Some(&password)) };
-        let detail = match (
-            challenge.previousFailureCount(),
-            space.receivesCredentialSecurely(),
-        ) {
-            (0, true) => "".into(),
-            (0, false) => t!("sign_in.not_safe"),
-            _ => t!("sign_in.wrong"),
-        };
+        let was_wrong = challenge.previousFailureCount() > 0;
+        let is_safe = space.receivesCredentialSecurely();
+        let detail = [(was_wrong, "sign_in.wrong"), (!is_safe, "sign_in.not_safe")];
+        let detail = detail.iter().filter(|(is_so, _)| *is_so);
+        let detail: Vec<_> = detail.map(|(_, text)| t!(*text)).collect();
         let question = Question {
             title: t!("sign_in.title", host = space.host()).into(),
-            detail: &NSString::from_str(&detail),
+            detail: &NSString::from_str(&detail.join(" ")),
             accept: &t!("sign_in.enter"),
             can_refuse: true,
             field: None,
@@ -96,7 +97,14 @@ impl Browser {
         let alert = self.new_alert(&question);
         alert.setAccessoryView(Some(&fields));
         alert.window().setInitialFirstResponder(Some(&user));
+        if self.awake(page, |awake| awake.dialogs.next()) == Some(true) {
+            alert.addButtonWithTitle(&say!("question.stop"));
+        }
+        let (this, asking) = (self.retain(), page.retain());
         self.show_for_page(&alert, move |button| {
+            if button == Some(2) {
+                this.awake(&asking, |awake| awake.dialogs.stop());
+            }
             reply((button == Some(0)).then(|| {
                 NSURLCredential::credentialWithUser_password_persistence(
                     &user.stringValue(),

@@ -23,6 +23,8 @@ pub const END: f64 = 24.0;
 /// What each view between the text and the star takes.
 const AT_END: NSSize = NSSize::new(30.0, 28.0);
 const MARK_SPACE: f64 = 8.0;
+/// How much of an address is drawn. A page can write megabytes in its own.
+const LONGEST: usize = 2000;
 
 type View = Retained<NSView>;
 
@@ -30,6 +32,8 @@ type View = Retained<NSView>;
 #[derive(Default)]
 pub struct Ivars {
     has_grown: Cell<bool>,
+    /// The address of the page in front.
+    address: RefCell<String>,
     /// The whole address, when only a part of it is in the field.
     whole: RefCell<Option<String>>,
     /// Before the text, only while a private tab is in front.
@@ -66,6 +70,13 @@ define_class!(
                 self.setStringValue(&NSString::from_str(&whole));
             }
             unsafe { msg_send![super(self), becomeFirstResponder] }
+        }
+
+        /// What fitted before may not fit now.
+        #[unsafe(method(setFrameSize:))]
+        fn resized(&self, size: NSSize) {
+            let _: () = unsafe { msg_send![super(self), setFrameSize: size] };
+            self.fit();
         }
 
         /// AppKit asks before every change, whatever makes it: a key, a menu or a drop.
@@ -160,10 +171,30 @@ impl AddressField {
 
     /// Without the user that an address can have before its server, which looks like another server.
     pub fn show(&self, address: &str) {
-        let address = without_password(address);
+        let iv = self.ivars();
+        iv.address.replace(without_password(address));
+        if iv.address.borrow().is_empty() {
+            self.setStringValue(&NSString::new());
+            iv.whole.take();
+        }
+        self.fit();
+    }
+
+    /// Writes as much of the address as there is room for, unless somebody is writing another one.
+    fn fit(&self) {
+        let iv = self.ivars();
+        let address = iv.address.borrow().clone();
+        if address.is_empty() || self.currentEditor().is_some() {
+            return;
+        }
         let shown = with_end_of_host(&address, |text| self.fits(text));
-        self.setStringValue(&NSString::from_str(shown.as_ref().unwrap_or(&address)));
-        self.ivars().whole.replace(shown.map(|_| address));
+        let shown = shown.unwrap_or_else(|| address.clone());
+        let shown: String = shown.chars().take(LONGEST).collect();
+        let text = NSString::from_str(&shown);
+        if self.stringValue() != text {
+            self.setStringValue(&text);
+        }
+        iv.whole.replace((shown != address).then_some(address));
     }
 
     fn fits(&self, text: &str) -> bool {

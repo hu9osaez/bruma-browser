@@ -14,7 +14,7 @@ use objc2::{
 use objc2_app_kit::*;
 use objc2_foundation::*;
 
-use bruma_core::address::Address;
+use bruma_core::address::{Address, with_end_of_host};
 use bruma_core::history::{self, Completion};
 use bruma_core::search::read_suggestions;
 
@@ -29,6 +29,8 @@ const MOST: usize = 6;
 const VISITED: usize = 3;
 /// How many rows to show, with what to search.
 const MOST_ROWS: usize = 9;
+/// How much of the name of a server is in a row, in characters.
+const LONGEST_SITE: usize = 32;
 /// How long to wait for the next key before asking the engine, in seconds.
 const PAUSE: f64 = 0.1;
 const ROW_HEIGHT: f64 = 30.0;
@@ -610,12 +612,16 @@ impl Panel {
                 };
                 let has_title = !page.title.is_empty();
                 let address = has_title.then(|| short(&page.address));
-                (symbol, kind, page.name(), address)
+                let name = match has_title {
+                    true => page.title.clone(),
+                    false => short(&page.address),
+                };
+                (symbol, kind, name, address)
             }
             Suggested::Search(text) => (
                 "magnifyingglass",
                 t!("suggestions.search"),
-                text.as_str(),
+                text.clone(),
                 None,
             ),
         };
@@ -625,7 +631,7 @@ impl Panel {
             label.setTranslatesAutoresizingMaskIntoConstraints(false);
             label
         };
-        let (title, address) = (label(title), label(address.unwrap_or_default()));
+        let (title, address) = (label(&title), label(&address.unwrap_or_default()));
         address.setTextColor(Some(&NSColor::secondaryLabelColor()));
         let across = NSLayoutConstraintOrientation::Horizontal;
         title.setContentCompressionResistancePriority_forOrientation(400.0, across);
@@ -682,10 +688,12 @@ fn add_symbol(cell: &NSTableCellView, symbol: &str, label: &str) {
     ]);
 }
 
-/// The address as people read it.
-pub fn short(address: &str) -> &str {
-    let rest = history::without_scheme_and_www(address);
-    rest.strip_suffix('/').unwrap_or(rest)
+/// The address as people read it. The end of its server says whose it is, so the start of a long one goes.
+pub fn short(address: &str) -> String {
+    let fits = |text: &str| history::without_scheme_and_www(text).chars().count() <= LONGEST_SITE;
+    let cut = with_end_of_host(address, fits);
+    let rest = history::without_scheme_and_www(cut.as_deref().unwrap_or(address));
+    rest.strip_suffix('/').unwrap_or(rest).into()
 }
 
 /// VoiceOver follows the keyboard, which stays in the field.
@@ -725,6 +733,16 @@ pub fn rounded_mask() -> Retained<NSImage> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_address_says_whose_it_is() {
+        assert_eq!(short("https://www.a.test/"), "a.test");
+        let long = short(&format!("https://bank.test.{}.bad.test/in", "x".repeat(60)));
+        assert!(
+            long.starts_with('…') && long.ends_with("x.bad.test/in"),
+            "{long}"
+        );
+    }
 
     #[test]
     fn bookmarks_go_first_and_leave_room_for_the_history() {

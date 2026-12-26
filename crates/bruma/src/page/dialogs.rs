@@ -1,6 +1,8 @@
 //! Questions, as sheets. One from a page belongs to the page in front: the others wait until they are there, and leaving
 //! the page answers no to what it was asking. That way WebKit always gets exactly one answer.
 
+use std::time::Instant;
+
 use block2::{DynBlock, RcBlock};
 use objc2::rc::{Retained, Weak};
 use objc2::{MainThreadOnly, Message};
@@ -10,7 +12,7 @@ use objc2_web_kit::{WKFrameInfo, WKOpenPanelParameters, WKWebView};
 
 use crate::browser::Browser;
 use crate::browser::command::Command;
-use crate::page::held::wait_until_seen;
+use crate::page::held::{UNSEEN, wait_until_seen};
 use crate::page::tab::url_on_screen;
 
 pub struct Question<'a> {
@@ -42,7 +44,12 @@ impl Browser {
         });
     }
 
-    /// For what the scripts of `frame` ask. The title says who asks. From the second one in a row the person can stop them.
+    /// Whether the person does not want more questions of `page`.
+    pub fn is_stopped(&self, page: &WKWebView) -> bool {
+        self.awake(page, |awake| awake.dialogs.is_stopped()) == Some(true)
+    }
+
+    /// For what the scripts of `frame` ask. The title says who asks.
     pub fn ask_from(
         &self,
         page: &WKWebView,
@@ -50,10 +57,6 @@ impl Browser {
         question: Question,
         answer: impl Fn(Option<Retained<NSString>>) + 'static,
     ) {
-        let is_stopped = self.awake(page, |awake| awake.dialogs.is_stopped());
-        if is_stopped == Some(true) {
-            return answer(None);
-        }
         let who = at_start(site(frame));
         let title = if question.can_refuse {
             t!("question.asks", who = who)
@@ -61,7 +64,20 @@ impl Browser {
             t!("question.says", who = who)
         };
         let title = title.into();
-        let question = Own::new(Question { title, ..question });
+        self.ask_in_a_row(page, Question { title, ..question }, answer);
+    }
+
+    /// From the second one in a row the person can stop them.
+    fn ask_in_a_row(
+        &self,
+        page: &WKWebView,
+        question: Question,
+        answer: impl Fn(Option<Retained<NSString>>) + 'static,
+    ) {
+        if self.is_stopped(page) {
+            return answer(None);
+        }
+        let question = Own::new(question);
         let asking = page.retain();
         self.when_in_front(page, move |this, can| {
             if !can {
@@ -150,8 +166,13 @@ impl Browser {
         alert.window()
     }
 
-    /// Nothing happens when the page already asked and nobody did anything since.
-    pub fn ask_to_leave(&self, page: &WKWebView, url: Retained<NSURL>) {
+    /// Nothing happens when the page already asked and nobody did anything since. `frame` is the one that asks, if it is one.
+    pub fn ask_to_leave(
+        &self,
+        page: &WKWebView,
+        frame: Option<&WKFrameInfo>,
+        url: Retained<NSURL>,
+    ) {
         if !self.may_leave(page) {
             return;
         }
@@ -161,10 +182,16 @@ impl Browser {
             .URLForApplicationToOpenURL(&url)
             .and_then(|app| app.path())
             .map(|path| NSFileManager::defaultManager().displayNameAtPath(&path));
+        // What the person wrote in the address comes from no site.
+        let has_origin = |frame: &&WKFrameInfo| unsafe {
+            !frame.isMainFrame() || frame.securityOrigin().host().length() > 0
+        };
+        let who = frame.filter(has_origin).map(|frame| at_start(site(frame)));
         let question = Question {
-            title: match &app {
-                Some(app) => t!("question.open_in_app", app = app).into(),
-                None => t!("question.no_app").into(),
+            title: match (&app, who) {
+                (Some(app), Some(who)) => t!("question.wants_app", who = who, app = app).into(),
+                (Some(app), None) => t!("question.open_in_app", app = app).into(),
+                (None, _) => t!("question.no_app").into(),
             },
             detail: &detail,
             accept: &if app.is_some() {
@@ -175,7 +202,7 @@ impl Browser {
             can_refuse: app.is_some(),
             field: None,
         };
-        self.ask(page, question, move |answer| {
+        self.ask_in_a_row(page, question, move |answer| {
             if answer.is_some() && app.is_some() {
                 workspace.openURL(&url);
             }
@@ -196,9 +223,11 @@ impl Browser {
             panel.setAllowsMultipleSelection(parameters.allowsMultipleSelection());
             panel.setCanChooseDirectories(parameters.allowsDirectories());
         }
-        let (chosen, answer) = (panel.clone(), answer.copy());
+        let (chosen, answer, start) = (panel.clone(), answer.copy(), Instant::now());
         let done = RcBlock::new(move |response| {
-            let urls = (response == NSModalResponseOK).then(|| chosen.URLs());
+            // The panel begins with a folder, and a key that was for the page would give it.
+            let was_seen = start.elapsed().as_secs_f64() >= UNSEEN;
+            let urls = (response == NSModalResponseOK && was_seen).then(|| chosen.URLs());
             answer.call((urls.as_deref().map_or(std::ptr::null_mut(), |urls| {
                 std::ptr::from_ref(urls).cast_mut()
             }),));
