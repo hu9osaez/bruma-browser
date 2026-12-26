@@ -15,7 +15,7 @@ use super::BUTTONS;
 use crate::automation::{self, Config};
 use crate::extensions;
 use crate::page::tab::Page;
-use crate::page::{floating, inspector, sleep};
+use crate::page::{floating, inspector, passkeys, sleep};
 use crate::ui::window;
 use crate::window::bar::BarButton;
 
@@ -132,6 +132,7 @@ pub(super) fn new_page(
         // What a page blocks depends on its site. Pop-ups come with the controller of their opener.
         let controller = WKUserContentController::new(mtm);
         sleep::watch_edits(&controller);
+        passkeys::tell_the_truth(&controller);
         if extension.is_some() {
             extensions::add_what_chrome_has(&controller);
         }
