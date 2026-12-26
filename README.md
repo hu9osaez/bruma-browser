@@ -48,6 +48,8 @@ La primera vez, Bruma saluda en una pestaña con tres pasos: dónde van las pest
 
 **Las descargas van a tu carpeta Descargas** con la marca de seguridad que macOS pone a los archivos de internet. Bruma pregunta antes de que una página baje un segundo archivo sin que hagas nada. Un botón junto a la dirección muestra el avance y abre las de esta sesión. Se va cinco minutos después de la última, y si alguna falló espera a que la veas. La página de descargas recuerda los últimos 200 archivos terminados, pero nunca los de una pestaña privada. Quitarlos de la lista no borra los archivos.
 
+**Al pasar el puntero sobre un enlace**, su dirección aparece abajo a la izquierda de la página. Si el puntero está ahí, aparece a la derecha. No muestra el usuario ni la contraseña que lleve la dirección.
+
 **Los menús Archivo y Visualización** también duplican una pestaña, comparten la página, la exportan como PDF y detienen su sonido. El clic derecho en la dirección tiene «Pegar e ir». Bruma recuerda el tamaño de texto que eliges para cada sitio.
 
 **Qué queda en el disco:** las direcciones, los títulos y el texto que escribiste en campos comunes, en archivos que solo tu usuario puede leer. Bruma no guarda contraseñas. Las pestañas, los marcadores, el historial y la lista de descargas están en `~/Library/Application Support/app.bruma.Bruma`.

@@ -212,6 +212,8 @@ pub enum Request {
         y: f64,
         command: bool,
     },
+    /// A real mouse that moves to there without any button, in CSS pixels of the page in front, or out of the page.
+    Hover(Option<(f64, f64)>),
     /// A real mouse that goes down at `x` and up at `to`, in points of the capsule of the address, from its left and its bottom.
     PressAddress {
         x: f64,
@@ -324,6 +326,7 @@ impl Request {
             "fill" => Ok(Self::Fill(rest.split(' ').map(Into::into).collect())),
             "close-sheet" => Ok(Self::CloseSheet),
             "click" => parse_click(rest).ok_or("click <x> <y> [command]".into()),
+            "hover" => parse_hover(rest).ok_or("hover <x> <y>|out".into()),
             "press-address" => {
                 parse_press_address(rest).ok_or("press-address <x> <y> [to x]".into())
             }
@@ -379,6 +382,14 @@ fn parse_click(text: &str) -> Option<Request> {
     let y = words.next()?.parse().ok()?;
     let command = parse_modifier(words.next())?;
     Some(Request::Click { x, y, command })
+}
+
+fn parse_hover(text: &str) -> Option<Request> {
+    if text == "out" {
+        return Some(Request::Hover(None));
+    }
+    let (x, y) = text.split_once(' ')?;
+    Some(Request::Hover(Some((x.parse().ok()?, y.parse().ok()?))))
 }
 
 fn parse_press_address(text: &str) -> Option<Request> {
@@ -766,6 +777,8 @@ mod tests {
                     command: true,
                 },
             ),
+            ("hover 1.5 2", Request::Hover(Some((1.5, 2.0)))),
+            ("hover out", Request::Hover(None)),
             (
                 "press-address 40 16",
                 Request::PressAddress {
@@ -807,6 +820,7 @@ mod tests {
             "do resume-download",
             "do remove-extension ../..",
             "click 1",
+            "hover 1",
             "mouse jump 1 2",
             "menu 1",
             "click 1 2 x",

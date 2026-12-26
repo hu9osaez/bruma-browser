@@ -12,7 +12,7 @@ use block2::{DynBlock, RcBlock};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
-use objc2_app_kit::{NSAutoresizingMaskOptions, NSBeep, NSMenu};
+use objc2_app_kit::{NSAutoresizingMaskOptions, NSBeep, NSEventModifierFlags, NSMenu};
 use objc2_foundation::*;
 use objc2_web_kit::*;
 
@@ -111,6 +111,12 @@ define_class!(
         #[unsafe(method(_webView:contextMenuDidCreateDownload:))]
         fn menu_downloads(&self, _view: &WKWebView, download: &WKDownload) {
             self.ivars().browser.person_downloads(&self.ivars().page, download);
+        }
+
+        /// The same as in the pages.
+        #[unsafe(method(_webView:mouseDidMoveOverElement:withFlags:userInfo:))]
+        fn pointer_over(&self, view: &WKWebView, element: &AnyObject, _keys: NSEventModifierFlags, _info: Option<&AnyObject>) {
+            self.ivars().browser.pointer_moved(view, element);
         }
     }
 );

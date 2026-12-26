@@ -45,13 +45,13 @@ export async function launch(config, ...urls) {
   const { pid } = await answer();
   const state = () => send('state');
   const js = async code => (await send(`js ${code}`)).js;
+  const middle = selector => js(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return (r.x + r.width / 2) + " " + (r.y + r.height / 2) })()`);
   return {
     pid, exited, send, state, js,
     /** A real mouse click on the middle of the first element that matches. */
-    click: async (selector, keys = '') => {
-      const at = await js(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return (r.x + r.width / 2) + " " + (r.y + r.height / 2) })()`);
-      await send(`click ${at} ${keys}`.trim());
-    },
+    click: async (selector, keys = '') => send(`click ${await middle(selector)} ${keys}`.trim()),
+    /** The pointer goes over the middle of the first element that matches, until its page shows the address of a link: WebKit may not look at the first time. Gives what the state says of it. */
+    hover: selector => until(`a link in ${selector}`, async () => { await send(`hover ${await middle(selector)}`); await sleep(100); return (await state()).link; }),
     /** Waits until the active tab has finished loading `url` (or whatever it is loading, without an argument). A page may add a fragment to its own address. */
     loaded: url => until(`load ${url ?? ''}`, async () => { const s = await state(), t = s.tabs[s.active]; return !t.loading && t.url && (!url || t.url.split('#')[0] === url) && s; }),
     blocking: value => until(`blocking ${value}`, async () => (await state()).blocking === value, 120_000),

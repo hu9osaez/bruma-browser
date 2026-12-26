@@ -14,7 +14,7 @@ mod tabs;
 
 pub use setup::{new_configuration, profile, use_proxy, user_agent};
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::ffi::c_void;
 use std::mem;
 use std::ptr;
@@ -78,6 +78,7 @@ use crate::welcome::is_for_somebody_new;
 use crate::window::address_field::AddressField;
 use crate::window::bar::{Bar, BarButton};
 use crate::window::column::Column;
+use crate::window::link_preview::LinkPreview;
 use crate::window::rows::Rows;
 use crate::window::suggestions::Suggestions;
 use crate::window::switcher::Switcher;
@@ -164,6 +165,8 @@ pub struct Ivars {
     suggestions: Suggestions,
     /// `None` while it is closed.
     switcher: RefCell<Option<Retained<Switcher>>>,
+    /// Made with the first link under the pointer.
+    link_preview: OnceCell<Retained<LinkPreview>>,
     downloads: Retained<Downloads>,
     download_list: Spoken<Retained<DownloadList>>,
     clipboard: Retained<NSPasteboard>,
@@ -240,6 +243,12 @@ define_class!(
             self.show_page_menu(menu, done);
         }
 
+        /// The name is private: without it nobody sees where a link goes.
+        #[unsafe(method(_webView:mouseDidMoveOverElement:withFlags:userInfo:))]
+        fn pointer_over(&self, page: &WKWebView, element: &AnyObject, _keys: NSEventModifierFlags, _info: Option<&AnyObject>) {
+            self.pointer_moved(page, element);
+        }
+
         /// The button of a PDF. The name is private: without it the button does nothing.
         #[unsafe(method(_webView:saveDataToFile:suggestedFilename:mimeType:originatingURL:))]
         fn save_pdf(&self, page: &WKWebView, bytes: &NSData, name: &NSString, _kind: &NSString, _url: &NSURL) {
@@ -311,6 +320,8 @@ define_class!(
         #[unsafe(method(windowDidResignKey:))]
         fn window_did_resign_key(&self, _notification: &NSNotification) {
             self.close_suggestions();
+            // WebKit does not look at the pointer in a window behind.
+            self.hide_link();
         }
 
         #[unsafe(method(windowDidEndSheet:))]
@@ -426,6 +437,9 @@ define_class!(
                 awake.probe = Probe::default();
                 awake.going.as_ref()?.request.clone()
             });
+            if *self.page() == *page {
+                self.hide_link();
+            }
             self.leave_inner(page);
             self.zoom_as_its_site(page);
             self.leave_reader(page);
@@ -461,6 +475,7 @@ define_class!(
             if self.is_reading() {
                 return;
             }
+            self.hide_link();
             let crash = (ptr::from_ref(page), Instant::now());
             let last = self.ivars().last_crash.replace(Some(crash));
             if last.is_some_and(|(p, at)| p == crash.0 && at.elapsed() < CRASH_LOOP) {
@@ -713,6 +728,7 @@ impl Browser {
             bookmarks: Bookmarks::open(profile.as_deref()),
             suggestions: Suggestions::default(),
             switcher: RefCell::default(),
+            link_preview: OnceCell::new(),
             downloads: Downloads::new(downloads, profile.clone(), stays, mtm),
             download_list: Spoken::default(),
             clipboard: new_clipboard(ephemeral),
@@ -976,6 +992,10 @@ impl Browser {
 
     pub fn switcher(&self) -> &RefCell<Option<Retained<Switcher>>> {
         &self.ivars().switcher
+    }
+
+    pub fn link_preview(&self) -> &OnceCell<Retained<LinkPreview>> {
+        &self.ivars().link_preview
     }
 
     pub fn address_field(&self) -> &AddressField {

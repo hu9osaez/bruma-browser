@@ -72,6 +72,7 @@ const scenes = {
     await keep(app, ...Object.keys(sites)); const { tree } = await app.send('bookmarks'); for (const { id } of tree.bar.slice(3)) await app.send(`do rename-bookmark ${id} `);
     await app.send('do new-bookmark-folder 1 Recetas de casa'); await app.send(`do redirect-bookmark ${tree.bar[1].id} http://jardines.test/`); await app.send(`do rename-bookmark ${tree.bar[1].id} Jardines`); await app.send('do toggle-bookmark-bar');
   },
+  enlace: async app => { await visit(app, 'mapas.test'); await app.js('document.body.insertAdjacentHTML("beforeend", "<p><a href=/rutas/costa-norte?dia=domingo>La ruta de la costa norte</a></p>"); 0'); await app.hover('a'); },
   estrella: async app => { await visit(app, 'mapas.test'); await app.send('do keep-page'); },
   importar: async app => { await app.send('do show-import'); },
   ajustes: async app => { await app.send('do show-settings'); },

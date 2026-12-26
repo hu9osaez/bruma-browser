@@ -113,6 +113,12 @@ test('Reading mode', { concurrency: 4 }, async t => {
       await read(app); await app.send('do find'); await app.send('find la nota del final'); await until('found', async () => (await inside('getSelection().toString()')).toLowerCase() === 'la nota del final');
       await app.send('do toggle-reader'); assert.equal((await app.state()).finding, false);
     }),
+    check('the address of the link under the pointer shows in the article too, and leaves with it', '/long', async (app, inside) => {
+      await read(app); await inside('document.querySelector(`a[href$="/other"]`).scrollIntoView({ block: "center" }); 0');
+      const place = await inside('(() => { const r = document.querySelector(`a[href$="/other"]`).getBoundingClientRect(); return (r.x + r.width / 2) + " " + (r.y + r.height / 2) })()');
+      const link = await until('the address', async () => { await app.send(`hover ${place}`); await sleep(100); return (await app.state()).link; }); assert.equal(link.text, at('/other'));
+      await app.send('do toggle-reader'); await has(app, 'reading', false); assert.equal((await app.state()).link, null);
+    }),
   ]);
   await t.test('looks as the person left it, in the next run too', async () => {
     const profile = temporary('reader'); const looks = `(() => { const s = getComputedStyle(document.documentElement); return [s.backgroundColor, s.fontSize, s.fontFamily.includes('serif') && !s.fontFamily.includes('sans')].join(' ') })()`;

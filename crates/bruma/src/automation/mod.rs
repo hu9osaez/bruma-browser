@@ -2,6 +2,7 @@
 
 pub mod bookmarks;
 pub mod inner;
+mod pointer;
 pub mod strip;
 pub mod texts;
 
@@ -408,6 +409,10 @@ fn answer_line(browser: &Browser, line: &str, reply: mpsc::Sender<Value>) {
             click(browser, NSPoint::new(x, y), command);
             json!({ "ok": true })
         }
+        Ok(Request::Hover(point)) => {
+            pointer::hover(browser, point.map(|(x, y)| NSPoint::new(x, y)));
+            json!({ "ok": true })
+        }
         Ok(Request::PressAddress { x, y, to }) => {
             press_address(browser, NSPoint::new(x, y), to);
             typing(browser)
@@ -767,6 +772,7 @@ fn state(browser: &Browser) -> Value {
         "floating": browser.floating_tab().map(|(index, _)| index),
         "dock": browser.dock().shown().map(|dock| json!({ "running": dock.running, "percent": dock.percent })),
         "covered": browser.window().attachedSheet().is_some(),
+        "link": browser.link_preview().get().and_then(|it| it.shown()).map(|(text, is_right)| json!({ "text": text, "right": is_right })),
         "finding": browser.used_finder().is_some_and(|finder| finder.is_open()),
         "foundNothing": browser.used_finder().is_some_and(|finder| finder.found_nothing()),
     })

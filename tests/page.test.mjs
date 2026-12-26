@@ -14,6 +14,9 @@ const pdf = Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 
 /** Two seconds of one color, without sound. */
 const video = 'AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAM9bW9vdgAAAGxtdmhkAAAAAAAAAAAAAAAAAAAD6AAAB9AAAQAAAQAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAgAAAox0cmFrAAAAXHRraGQAAAADAAAAAAAAAAAAAAABAAAAAAAAB9AAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAABAAAAAACAAAAAgAAAAAAAkZWR0cwAAABxlbHN0AAAAAAAAAAEAAAfQAABAAAABAAAAAAIEbWRpYQAAACBtZGhkAAAAAAAAAAAAAAAAAABAAAAAgABVxAAAAAAALWhkbHIAAAAAAAAAAHZpZGUAAAAAAAAAAAAAAABWaWRlb0hhbmRsZXIAAAABr21pbmYAAAAUdm1oZAAAAAEAAAAAAAAAAAAAACRkaW5mAAAAHGRyZWYAAAAAAAAAAQAAAAx1cmwgAAAAAQAAAW9zdGJsAAAAv3N0c2QAAAAAAAAAAQAAAK9hdmMxAAAAAAAAAAEAAAAAAAAAAAAAAAAAAAAAACAAIABIAAAASAAAAAAAAAABDExhdmMgbGlieDI2NAAAAAAAAAAAAAAAAAAAAAAAAAAAGP//AAAANWF2Y0MBZAAK/+EAGGdkAAqs2UlsBEAAAAMAQAAAAwEDxIllgAEABmjr4OSyLP34+AAAAAAQcGFzcAAAAAEAAAABAAAAFGJ0cnQAAAAAAAAA/AAAAAAAAAAYc3R0cwAAAAAAAAABAAAABAAAIAAAAAAUc3RzcwAAAAAAAAABAAAAAQAAAChjdHRzAAAAAAAAAAMAAAABAABAAAAAAAEAAIAAAAAAAgAAIAAAAAAcc3RzYwAAAAAAAAABAAAAAQAAAAQAAAABAAAAJHN0c3oAAAAAAAAAAAAAAAQAAAAbAAAADAAAAAwAAAAMAAAAFHN0Y28AAAAAAAAAAQAAA20AAAA9dWR0YQAAADVtZXRhAAAAAAAAACFoZGxyAAAAAAAAAABtZGlyYXBwbAAAAAAAAAAAAAAAAAhpbHN0AAAACGZyZWUAAABHbWRhdAAAABdliIQAFf/+nrvgUnL5Bh6IiIM66bE2/QAAAAhBmiNsQS8V0AAAAAhBnkF4gn+LgQAAAAgBnmJqQS+QgA==';
 const pages = {
+  '/links': `<title>Links</title><style>body { margin: 0 } a, p, iframe { display: block; width: 300px; height: 50px; margin: 0; border: 0 }</style><a id=one href=/b>one</a><p id=none>none</p><iframe src=/inside></iframe>
+    <a id=trick href="http://www.bank.test:secret@evil.test/login">trick</a><a id=far href="http://${'www.bank.test.'.repeat(17)}evil.test/">far</a><a id=corner href=/a style="position:fixed;bottom:0;left:0;width:20px;height:20px">corner</a><script>one.insertAdjacentHTML('afterend', '<a id=huge href="data:text/html,' + 'x'.repeat(3e6) + '">huge</a>')</script>`,
+  '/inside': '<body style="margin:0"><a href=/kept style="display:block;height:50px">inside</a>',
   '/a': '<title>A</title><p>a</p>', '/b': '<title>B</title><p>b</p>', '/kept': '<title>Kept</title><script src=/kept.js></script>',
   '/video': `<title>Video</title><button id=go style="width:100px;height:50px">go</button><video id=small width=50 muted loop autoplay src="data:video/mp4;base64,${video}"></video><video id=big width=200 muted loop autoplay src="data:video/mp4;base64,${video}"></video><script>go.onclick = () => small.requestPictureInPicture()</script>`,
   '/sound': '<title>Sound</title><button id=go style="width:100px;height:50px">go</button><audio id=one src=/sound.wav loop></audio><audio id=two src=/sound.wav loop></audio><script>go.onclick = () => { one.play(); two.play(); }</script>',
@@ -74,6 +77,19 @@ test('A page and its tab', { concurrency: 4 }, async t => {
     check('a PDF of it goes to the downloads', '/b', async (app, folder) => {
       await app.send('do export-pdf'); await until('the file', async () => (await app.state()).downloads[0]?.state === 'done'); assert.deepEqual(fs.readdirSync(folder), ['B.pdf']); assert.equal(fs.readFileSync(path.join(folder, 'B.pdf')).subarray(0, 5).toString(), '%PDF-');
       await app.send(`do go ${at('/doc.pdf')}`); await app.loaded(at('/doc.pdf')); await app.send('do export-pdf'); await until('the other file', () => fs.existsSync(path.join(folder, 'doc.pdf'))); assert.ok(fs.readFileSync(path.join(folder, 'doc.pdf')).equals(pdf));
+    }),
+    check('the address of the link under the pointer shows while it is there', '/links', async app => {
+      const gone = why => until(`nothing ${why}`, async () => !(await app.state()).link), over = async () => assert.deepEqual(await app.hover('#one'), { text: at('/b'), right: false });
+      await over(); await app.send('hover 100 125'); await gone('off the link'); await over(); await app.send('hover out'); await gone('out of the page');
+      assert.equal((await app.hover('iframe')).text, at('/kept')); await app.send('hover out'); await gone('out of the frame');
+      await app.send(`do new-tab ${at('/a')}`); await app.loaded(at('/a')); await app.send('do select-tab 0'); await over(); await app.send('do select-tab 1'); assert.equal((await app.state()).link, null);
+      await app.send('do select-tab 0'); assert.equal((await app.state()).link, null);
+      await over(); await app.send(`do go ${at('/b')}`); await app.loaded(at('/b')); await gone('in another page');
+    }),
+    check('the address of a link says where it goes, whatever its page wrote', '/links', async app => {
+      const shown = async selector => { await app.send('hover out'); await until('nothing', async () => !(await app.state()).link); return app.hover(selector); };
+      assert.equal((await shown('#trick')).text, 'http://evil.test/login'); assert.match((await shown('#far')).text, /^http:\/\/….*evil\.test/); const { text } = await shown('#huge'); assert.match(text, /^data:text\/html,x+$/); assert.equal(text.length, 1000);
+      assert.deepEqual(await shown('#corner'), { text: at('/a'), right: true });
     }),
   ]);
 });

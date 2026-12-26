@@ -145,6 +145,7 @@ impl Browser {
             return;
         }
         self.dismiss_sheet();
+        self.hide_link();
         if let Some(finder) = self.used_finder() {
             finder.close();
         }
