@@ -24,7 +24,7 @@ const from = (...names) => names.map(n => `http://localhost:${lists.port}/${n}`)
 test('Blocking', { concurrency: 4 }, async t => {
   const check = (name, body) => t.test(name, async () => {
     const asked = [], store = temporary('test'), apps = [];
-    const web = await proxy((q, s) => { asked.push(q.headers.host + q.url); s.writeHead(200, { 'content-type': q.url.endsWith('.js') ? 'text/javascript' : 'text/html', 'cache-control': 'no-store' }).end(q.url.endsWith('.js') ? '' : page); });
+    const web = await proxy((q, s) => { asked.push(q.headers.host + q.url); if (q.url === '/never') return; s.writeHead(200, { 'content-type': q.url.endsWith('.js') ? 'text/javascript' : 'text/html', 'cache-control': 'no-store' }).end(q.url.endsWith('.js') ? '' : page); });
     const open = async (names, ...urls) => { const app = await launch({ proxy: web.port, blocking: { store, lists: from(...names) } }, ...urls); apps.push(app); return app; };
     /** What a visit to `url` asked for, page included. */
     const visit = async (app, url) => { asked.length = 0; await app.send(`do go ${url}`); await app.loaded(url); await sleep(200); return withoutIcon(asked); };
@@ -58,6 +58,13 @@ test('Blocking', { concurrency: 4 }, async t => {
       await app.send('do select-tab 0'); assert.equal((await app.state()).blocking, 'on'); assert.ok(!(await visit(app, 'http://news.test/')).includes('ads.test/ad.js'));
       await app.send('do select-tab 1'); await app.send('do close-tab'); await app.send('do new-private-tab'); assert.ok(!(await visit(app, 'http://news.test/')).includes('ads.test/ad.js'), 'it ended with the last private tab');
       await app.send('do select-tab 0'); await app.send('do toggle-rule shows-ads'); await app.blocking('off'); await app.send('do select-tab 1'); await app.blocking('off');
+    }),
+    check('a page cannot turn it off with a visit that it does not make', async ({ open, visit, asked }) => {
+      const app = await open(['good.txt'], 'http://free.test/'); await app.blocking('on'); await app.loaded('http://free.test/'); await app.send('do toggle-rule shows-ads'); await app.blocking('off'); await app.loaded();
+      await visit(app, 'http://news.test/'); await app.js("location.hash = 'x'; location = 'http://free.test/never'; 0"); await until('it asks', () => asked.includes('free.test/never')); await app.js('stop(); 0'); await sleep(500); asked.length = 0;
+      await app.js("new Image().src = 'http://ads.test/a.gif'; new Image().src = 'http://cdn.test/b.gif'; 0"); await until('the images', () => asked.includes('cdn.test/b.gif')); await sleep(200); assert.deepEqual(withoutIcon(asked), ['cdn.test/b.gif']);
+      assert.ok((await visit(app, 'http://free.test/')).includes('ads.test/ad.js'));
+      await visit(app, 'http://news.test/'); asked.length = 0; await app.js("location = 'http://free.test/'; setTimeout(() => location = 'http://free.test/', 1); 0"); await app.loaded('http://free.test/'); await until('its ads', () => asked.includes('ads.test/ad.js'));
     }),
     check('turning it off in one tab does not change a tab it opened', async ({ open, asked }) => {
       const app = await open(['good.txt'], 'http://news.test/'); await app.blocking('on'); await app.loaded('http://news.test/');

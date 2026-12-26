@@ -1,6 +1,6 @@
 //! A tab, and what it holds in each of its two states.
 
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use objc2::rc::{Retained, Weak};
 use objc2::runtime::AnyObject;
@@ -26,7 +26,7 @@ use crate::page::popups::Blocked;
 use crate::page::site_icon::Icon;
 use crate::page::web_tab::WebTab;
 use crate::reader::{Probe, Reader};
-use crate::sites::blocker;
+use crate::sites::blocker::{self, Status};
 use crate::strip::picture::Mark;
 
 /// How much of a title or an address the window shows. A page can write megabytes.
@@ -91,6 +91,11 @@ pub struct Awake {
     /// What the main frame asked for last. `None` for a form, which nobody sends twice.
     pub request: Option<Retained<NSURLRequest>>,
     pub due: Option<Due>,
+    /// How many times the main frame got a yes to go somewhere, and neither arrived nor failed.
+    pub leaving: usize,
+    pub titles: Titles,
+    /// What the lists of the page do now.
+    pub blocks: Option<Status>,
     pub gesture: Gesture,
     pub dialogs: Row,
     /// What the error page of the tab can let in.
@@ -108,6 +113,34 @@ pub struct Awake {
     pub beginning: Option<Beginning>,
 }
 
+/// How many titles a page had in the last second.
+#[derive(Clone, Default)]
+pub struct Titles {
+    since: Option<Instant>,
+    count: usize,
+}
+
+impl Titles {
+    /// As many as a page that loads, or that counts something, can need.
+    const MOST: usize = 10;
+
+    /// Whether there is room for another one.
+    pub fn next(&mut self, now: Instant) -> bool {
+        let is_old = |since: Instant| now.duration_since(since) >= Duration::from_secs(1);
+        if self.since.is_none_or(is_old) {
+            *self = Self {
+                since: Some(now),
+                count: 0,
+            };
+        }
+        self.count += 1;
+        self.count <= Self::MOST
+    }
+}
+
+/// A page can make frames without end. One with this many counts as one with something to lose.
+pub const MOST_EDITED: usize = 200;
+
 /// What would be lost with the document that a page shows.
 #[derive(Clone)]
 pub struct Document {
@@ -116,7 +149,7 @@ pub struct Document {
     /// Whether it only says why the page of its address is not there.
     pub is_error: bool,
     pub since: Instant,
-    /// The frames where something was edited.
+    /// The frames where something was edited, up to `MOST_EDITED`.
     pub edited: Vec<Retained<WKFrameInfo>>,
     pub blocked: Blocked,
     /// How wide its icon is, in pixels. Zero until it arrives.
@@ -154,6 +187,9 @@ impl Awake {
             downloads: Allowance::default(),
             request: None,
             due: None,
+            leaving: 0,
+            titles: Titles::default(),
+            blocks: None,
             gesture: Gesture::default(),
             dialogs: Row::default(),
             refused: None,
@@ -486,5 +522,18 @@ fn title(page: &WKWebView) -> Retained<NSString> {
             .filter(|item| Some(item.URL()) == page.URL())
             .and_then(|item| item.title())
             .unwrap_or_default()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_page_has_a_few_titles_in_a_second() {
+        let (mut titles, start) = (Titles::default(), Instant::now());
+        let shown = (0..1000).filter(|_| titles.next(start)).count();
+        assert_eq!(shown, Titles::MOST);
+        assert!(titles.next(start + Duration::from_secs(1)));
     }
 }

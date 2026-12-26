@@ -20,6 +20,13 @@ test('Address', { concurrency: 4 }, async t => {
       const before = waiting; await app.js(`location = ${JSON.stringify(bank())}; 0`); await until('request', () => waiting > before); await sleep(500);
       const { address, tabs: [tab] } = await app.state(); assert.deepEqual([address, tab.url, tab.title], [evil('/a'), evil('/a'), '/a']);
     }),
+    check('a click in the address does not keep the one of the page before, and what somebody writes stays', '/a', async app => {
+      await app.send('do edit-address'); assert.equal(await address(app), evil('/a')); await app.js("location = '/b'; 0"); await reaches(app, evil('/b'));
+      assert.equal((await app.send('type z')).address, 'z', 'it is still all chosen'); await app.js("location = '/c'; 0"); await until('the page', async () => (await app.state()).tabs[0].url === evil('/c')); await sleep(300); assert.equal(await address(app), 'z');
+    }),
+    check('a page that changes its title all the time ends with the last one', '/a', async app => {
+      await app.js("for (let i = 0; i <= 3000; i++) setTimeout(() => document.title = 't' + i, i / 5); 0"); await until('the last one', async () => (await app.state()).tabs[0].title === 't3000'); await until('in the history', async () => JSON.stringify(await app.send('history')).includes('t3000'));
+    }),
     check('nor does one that writes in the window that it opened', '/a', async app => {
       await app.send('do toggle-rule opens-windows'); await app.loaded(evil('/a')); const before = waiting;
       await app.js(`w = open(${JSON.stringify(bank())}); setTimeout(() => { try { w.document.write('Tu clave:') } catch {} }, 300); 0`);

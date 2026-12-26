@@ -9,4 +9,5 @@ mkdir -p "$app/Contents/MacOS"
 cp Info.plist "$app/Contents/"
 cp -R locales "$app/Contents/Resources"
 cp "${CARGO_TARGET_DIR:-target}/release/bruma" "$app/Contents/MacOS/"
-codesign --force --sign - "$app"
+# With this runtime no other program can put its code in Bruma, and use the camera or the folders that the person gave it.
+codesign --force --options runtime --entitlements Bruma.entitlements --sign - "$app"

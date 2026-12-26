@@ -17,6 +17,7 @@ test('Rules of a site', { concurrency: 4 }, async t => {
     const web = await proxy((q, s) => {
       const url = new URL(q.url, `http://${q.headers.host}`), target = url.searchParams.get('to');
       if (url.pathname !== '/favicon.ico') asked.push(`${url.host}${url.pathname} ${browser(q.headers['user-agent'])}`);
+      if (url.pathname === '/locked' && !q.headers.authorization) return s.writeHead(401, { 'www-authenticate': 'Basic realm="x"', 'content-type': 'text/html' }).end('out');
       if (url.pathname === '/redirect') s.writeHead(302, { location: target }).end();
       else if (url.pathname === '/file') s.writeHead(200, { 'content-type': 'application/octet-stream', 'content-disposition': 'attachment' }).end('x');
       else s.writeHead(200, { 'content-type': url.pathname === '/x.js' ? 'text/javascript' : 'text/html', 'cache-control': url.pathname === '/again' ? 'no-store' : 'max-age=0' }).end(url.pathname === '/x.js' ? '' : page(url));
@@ -80,6 +81,11 @@ test('Rules of a site', { concurrency: 4 }, async t => {
       await app.send('do ask-to-clear-data news.test'); await app.send('answer Borrar'); await until('only one', async () => (await sites()).join() === 'chat.test'); await until('one to choose', async () => await choices() === 'chat.test'); await at.go(app, `${CHAT}/`); assert.equal(await saved(), 'who=me me'); await at.go(app, `${NEWS}/`); assert.equal(await saved(), ' null');
       await app.js(save); await app.send('do ask-to-clear-data'); assert.equal((await app.state()).dialog.title, '¿Borrar los datos de todos los sitios?'); await app.send('answer Borrar'); await until('none', async () => !(await sites()).length); await at.go(app, `${CHAT}/`); assert.equal(await saved(), ' null');
       assert.ok((await app.send('history')).length >= 2);
+    }),
+    check('without the data of a site its server asks for the password again', async at => {
+      const app = await at.start(`${CHAT}/`), enter = async () => { await app.send(`do go ${NEWS}/locked`); await until('question', async () => (await app.state()).dialog); };
+      await enter(); await app.send('fill ana clave'); await app.send('answer Entrar'); await app.loaded(`${NEWS}/locked`); await at.go(app, `${CHAT}/`); await at.go(app, `${NEWS}/locked`); assert.equal((await app.state()).dialog, null);
+      await at.go(app, `${CHAT}/`); await app.send('do clear-data news.test'); await until('nothing', async () => !(await app.send('site-data')).sites.includes('news.test')); await enter();
     }),
     check('there is nothing to decide where there is no site', async at => {
       const app = await at.start(); for (const rule of ['stays-awake', 'opens-windows', 'shows-ads']) await assert.rejects(app.send(`do toggle-rule ${rule}`), /no site/);

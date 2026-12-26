@@ -162,8 +162,9 @@ impl Browser {
                     self.sync();
                     return WKNavigationActionPolicy::Cancel;
                 }
-                self.block(page, Some(&url));
+                self.block_on_the_way(page, &url);
                 self.awake(page, |awake| {
+                    awake.leaving += 1;
                     awake.sending_form = sending_form;
                     awake.form_on_its_way |= sending_form;
                     awake.request = (!sending_form).then(|| request.clone());

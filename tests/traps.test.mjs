@@ -69,9 +69,12 @@ test('Traps', { concurrency: 4 }, async t => {
     }),
     check('a page asks for another app once for each thing that a person does', '/apps', async app => {
       const asks = async () => { await asked(app); await app.send('answer Aceptar'); await sleep(1500); assert.equal((await app.state()).dialog, null); };
-      await asks(); await app.click('#go'); await asks(); await app.send(`do go ${at('/launch')}`); assert.equal((await asked(app)).detail, 'bruma-nobody://typed');
+      await asks(); await app.click('#go'); await asks(); await app.send(`do go ${at('/launch')}`); await app.loaded(at('/launch')); assert.equal((await asked(app)).detail, 'bruma-nobody://typed');
     }),
     check('the question to open another app says who asks', '/mail', async app => { assert.match((await asked(app)).title, new RegExp(`^localhost:${server.port} quiere abrir un enlace en «.+»$`)); await app.send('answer Cancelar'); }),
+    check('the question of a page goes away with it', '/mail', async app => {
+      await asked(app); await app.js("location = '/b'; 0"); await shows(app, 'B'); await until('no question', async () => !(await app.state()).dialog);
+    }),
     check('a page does not show the panel to print without end', '/prints', async app => {
       let seen = 0; for (; seen < 9; seen++) { if (!await until('panel', async () => (await app.state()).covered, 2500).catch(() => false)) break; await app.send('close-sheet'); } assert.equal(seen, 3); assert.equal(await titles(app), 'printed');
     }),

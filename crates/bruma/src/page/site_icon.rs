@@ -21,7 +21,7 @@ use objc2_web_kit::WKWebView;
 use bruma_core::history;
 
 use crate::browser::Browser;
-use crate::page::tab::Page;
+use crate::page::tab::{self, Page};
 use crate::sites::blocker;
 use crate::start::SiteIcon;
 
@@ -180,8 +180,9 @@ impl Browser {
     pub fn icon_found(&self, page: &WKWebView, icon: &AnyObject, taker: &Taker) {
         // SAFETY: `_WKLinkIconParameters` has it.
         let kind: isize = unsafe { msg_send![icon, iconType] };
-        let Some(site) = blocker::site(self.url_of(page).as_deref()).filter(|_| kind == FAVICON)
-        else {
+        // The tab can be on its way to another site, and the icon is of the page that is there.
+        let shown = tab::url_on_screen(page);
+        let Some(site) = blocker::site(shown.as_deref()).filter(|_| kind == FAVICON) else {
             return taker.call((ptr::null_mut(),));
         };
         let (this, page) = (self.retain(), page.retain());
@@ -190,7 +191,7 @@ impl Browser {
             let file = unsafe { file.as_ref() };
             if let Some(file) = file.filter(|file| (1..=MOST).contains(&file.length())) {
                 this.draw_icon(&page, &site, file);
-                this.keep_tile_icon(&page, file);
+                this.keep_tile_icon(&page, shown.as_deref(), file);
             }
         });
         taker.call((RcBlock::as_ptr(&take),));
@@ -214,8 +215,8 @@ impl Browser {
     }
 
     /// The new tab shows it when no page of the site is open. What a private tab visits is not kept.
-    fn keep_tile_icon(&self, page: &Page, file: &NSData) {
-        let address = self.url_of(page).and_then(|url| url.absoluteString());
+    fn keep_tile_icon(&self, page: &Page, shown: Option<&NSURL>, file: &NSData) {
+        let address = shown.and_then(|url| url.absoluteString());
         let address = address.and_then(|url| history::address_to_keep(&url.to_string()));
         let site = address.map(|address| history::site(&address).to_owned());
         let site = site.and_then(|site| self.privacy_of(page).lasting(site));

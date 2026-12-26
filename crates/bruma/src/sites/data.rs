@@ -8,7 +8,7 @@ use std::ptr::NonNull;
 
 use block2::RcBlock;
 use objc2::rc::Retained;
-use objc2::{MainThreadMarker, MainThreadOnly, Message};
+use objc2::{ClassType, MainThreadMarker, MainThreadOnly, Message, msg_send, sel};
 use objc2_foundation::{NSArray, NSSet, NSString, NSTimer};
 use objc2_web_kit::{
     WKWebsiteDataRecord, WKWebsiteDataStore, WKWebsiteDataTypeDiskCache,
@@ -131,7 +131,20 @@ fn kinds(what: What, mtm: MainThreadMarker) -> Retained<NSSet<NSString>> {
     let kept = all
         .iter()
         .filter(|kind| kind.to_string() != "WKWebsiteDataTypeScreenTime");
-    NSSet::from_retained_slice(&kept.collect::<Vec<_>>())
+    NSSet::from_retained_slice(&kept.chain(credentials(mtm)).collect::<Vec<_>>())
+}
+
+/// The users and passwords that the person gave to a server that asked for them, which last until Bruma ends. The name is
+/// private: a WebKit without it does not get it.
+fn credentials(mtm: MainThreadMarker) -> Option<Retained<NSString>> {
+    let _main_thread = mtm;
+    let store = WKWebsiteDataStore::class();
+    store.class_method(sel!(_allWebsiteDataTypesIncludingPrivate))?;
+    // SAFETY: the method takes nothing and returns a set of strings.
+    let all: Retained<NSSet<NSString>> =
+        unsafe { msg_send![store, _allWebsiteDataTypesIncludingPrivate] };
+    all.iter()
+        .find(|kind| kind.to_string() == "_WKWebsiteDataTypeCredentials")
 }
 
 fn name(record: &WKWebsiteDataRecord) -> String {

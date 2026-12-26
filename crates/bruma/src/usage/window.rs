@@ -619,7 +619,8 @@ impl Browser {
     pub fn ask_to_sleep(&self, index: usize) -> Result<(), &'static str> {
         let window = self.usage_window().borrow().clone();
         let tab = self.tabs().0.into_iter().nth(index);
-        let name = tab.ok_or(NO_TAB)?.label().to_string();
+        let tab = tab.ok_or(NO_TAB)?;
+        let (name, web, this) = (tab.label().to_string(), tab.web.clone(), self.retain());
         if let Some(window) = &window {
             // It stays there when the page does not answer.
             window.write(&t!("usage.checking"));
@@ -628,6 +629,10 @@ impl Browser {
             index,
             Rc::new(move |result: Result<(), Stays>| {
                 let Some(window) = &window else { return };
+                // The name of a tab that is closed has nothing to do here, and less if it was private.
+                if this.index_of(&web).is_none() {
+                    return window.write("");
+                }
                 window.say(&match result {
                     Ok(()) => t!("usage.sleeps", name = name),
                     Err(why) => t!("usage.stays_awake", name = name, why = why.text()),

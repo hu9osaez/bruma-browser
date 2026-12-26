@@ -5,7 +5,7 @@
 
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use gpui::{
     AtlasKey, AtlasTextureId, AtlasTile, Bounds, DevicePixels, PlatformAtlas, Point,
@@ -22,6 +22,37 @@ struct Kept {
     pixels: HashMap<u32, Vec<u8>>,
     next: u32,
     removed: bool,
+}
+
+/// How many bytes of letters stay for a later frame. One letter has about a thousand.
+const MOST: usize = 4_000_000;
+
+impl Stamps {
+    /// GPUI never lets go of a letter, and the titles of the pages can bring all the ones that there are. With too many,
+    /// only those of `scene` stay, because it can come to the screen again.
+    pub fn trim(&self, scene: &Scene) {
+        let kept = &mut *self.0.borrow_mut();
+        if kept.pixels.values().map(Vec::len).sum::<usize>() <= MOST {
+            return;
+        }
+        let letters = scene
+            .monochrome_sprites
+            .iter()
+            .map(|one| one.tile.tile_id.0);
+        let pictures = scene.polychrome_sprites.iter();
+        let used: HashSet<_> = letters
+            .chain(pictures.map(|one| one.tile.tile_id.0))
+            .collect();
+        kept.tiles.retain(|key, tile| {
+            // GPUI says when it does not need an image any more.
+            let stays = used.contains(&tile.tile_id.0) || matches!(key, AtlasKey::Image(_));
+            if !stays {
+                kept.pixels.remove(&tile.tile_id.0);
+                kept.removed |= matches!(key, AtlasKey::Glyph(_));
+            }
+            stays
+        });
+    }
 }
 
 impl PlatformAtlas for Stamps {
@@ -345,6 +376,38 @@ mod tests {
         let mut scene = Scene::default();
         scene.monochrome_sprites = vec![sprite];
         painted(&scene, &stamps)
+    }
+
+    #[test]
+    fn with_too_many_letters_only_the_ones_on_the_screen_stay() {
+        let stamps = Stamps::default();
+        let add = |name: &str| {
+            let size = gpui::size(DevicePixels(1000), DevicePixels(1000));
+            let key = AtlasKey::Svg(gpui::RenderSvgParams {
+                path: name.to_string().into(),
+                size,
+            });
+            let mut build = || Ok(Some((size, Cow::Owned(vec![0; 1_000_000]))));
+            stamps.get_or_insert_with(key, &mut build).unwrap().unwrap()
+        };
+        let tiles = ["a", "b", "c", "d"].map(add);
+        let mut scene = Scene::default();
+        scene.monochrome_sprites = vec![MonochromeSprite {
+            order: 0,
+            animation: Default::default(),
+            tile: tiles[1],
+            bounds: all(),
+            content_mask: ContentMask { bounds: all() },
+            color: hsla(0.0, 0.0, 1.0, 1.0),
+            transformation: Default::default(),
+        }];
+        stamps.trim(&scene);
+        assert_eq!(stamps.0.borrow().pixels.len(), 4, "there is room for these");
+        add("e");
+        stamps.trim(&scene);
+        let kept = stamps.0.borrow();
+        assert_eq!(kept.tiles.len(), 1);
+        assert!(kept.pixels.contains_key(&tiles[1].tile_id.0));
     }
 
     #[test]

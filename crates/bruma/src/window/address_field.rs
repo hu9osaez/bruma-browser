@@ -169,10 +169,24 @@ impl AddressField {
         self.ivars().has_grown.get()
     }
 
+    /// Whether somebody is in the field and wrote nothing: what it has is still the address of the page.
+    pub fn is_untouched(&self) -> bool {
+        let editor = self.currentEditor();
+        editor.is_some_and(|editor| editor.string().to_string() == *self.ivars().address.borrow())
+    }
+
     /// Without the user that an address can have before its server, which looks like another server.
     pub fn show(&self, address: &str) {
         let iv = self.ivars();
-        iv.address.replace(without_password(address));
+        let last = iv.address.replace(without_password(address));
+        if let Some(editor) = self.currentEditor()
+            && last != *iv.address.borrow()
+            && editor.string().to_string() == last
+        {
+            self.setStringValue(&NSString::from_str(&iv.address.borrow()));
+            iv.whole.take();
+            return unsafe { editor.selectAll(None) };
+        }
         if iv.address.borrow().is_empty() {
             self.setStringValue(&NSString::new());
             iv.whole.take();

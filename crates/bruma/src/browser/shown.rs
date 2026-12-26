@@ -91,7 +91,7 @@ impl Browser {
             groups,
             active,
         });
-        if iv.address.currentEditor().is_none() {
+        if iv.address.currentEditor().is_none() || iv.address.is_untouched() {
             self.show_address();
         }
         self.show_star();

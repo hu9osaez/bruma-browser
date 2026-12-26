@@ -110,13 +110,12 @@ impl Allowance {
         }
     }
 
-    /// Another document is in the page. A no stays, or a page could ask again by loading itself. Returns whether the
-    /// last one was asking, which is about nothing now.
-    pub fn leave(&mut self) -> bool {
+    /// Another document is in the page. A no stays, or a page could ask again by loading itself. A question goes away on
+    /// its own with the last one, and that is a no.
+    pub fn leave(&mut self) {
         if matches!(self.more, More::Yes(_)) {
             self.more = More::NotAsked;
         }
-        matches!(self.more, More::Asking(_))
     }
 }
 
@@ -602,15 +601,14 @@ mod tests {
     }
 
     #[test]
-    fn a_question_ends_with_the_document() {
+    fn an_answer_without_a_question_is_nothing() {
         let mut page = Allowance::default();
         assert_eq!(
             (page.start("a"), page.start("a")),
             (Verdict::Go, Verdict::Ask)
         );
-        assert!(page.leave());
+        page.leave();
         page.answer(false);
-        assert!(!page.leave());
         page.answer(true);
         assert_eq!(page.start("a"), Verdict::Refuse);
     }

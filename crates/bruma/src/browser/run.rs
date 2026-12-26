@@ -18,7 +18,7 @@ use super::{Browser, NO_GROUP, NO_TAB, SHIELD};
 use crate::browser::command::Command;
 use crate::page::find::Step;
 use crate::page::inspector;
-use crate::page::tab::Tab;
+use crate::page::tab::{Tab, url_on_screen};
 use crate::sites::blocker::Status;
 
 impl Browser {
@@ -34,7 +34,39 @@ impl Browser {
     /// Makes `page` block what it has to while it shows `url`.
     pub(super) fn block(&self, page: &WKWebView, url: Option<&NSURL>) {
         let status = self.blocking_at(page, url);
+        self.awake(page, |awake| awake.blocks = Some(status));
         self.ivars().blocker.apply(page, status);
+    }
+
+    /// `page` asks to go to `url`, and may never get there. Until something comes from there it blocks what it did, or it
+    /// could show its ads with a visit to a site that may.
+    pub(super) fn block_on_the_way(&self, page: &WKWebView, url: &NSURL) {
+        let has_document = self.awake(page, |awake| awake.document.is_some());
+        if has_document != Some(true) || self.blocking_at(page, Some(url)) != Status::Off {
+            self.block(page, Some(url));
+        }
+    }
+
+    /// The same as `block`, without telling WebKit what it knows.
+    pub(super) fn block_there(&self, page: &WKWebView, url: Option<&NSURL>) {
+        let status = self.blocking_at(page, url);
+        if self.awake(page, |awake| awake.blocks) != Some(Some(status)) {
+            self.block(page, url);
+        }
+    }
+
+    /// `page` did not get where it asked to go. It blocks again what its own site has to, and not what the other one does,
+    /// unless it already asked for another place.
+    pub(super) fn stays_where_it_was(&self, page: &WKWebView) {
+        let goes_on = self.awake(page, |awake| {
+            awake.leaving = awake.leaving.saturating_sub(1);
+            awake.leaving > 0
+        });
+        if goes_on == Some(false)
+            && let Some(url) = url_on_screen(page)
+        {
+            self.block_there(page, Some(&url));
+        }
     }
 
     /// Pages keep what they already loaded. The ones asleep get their rules when they load again.

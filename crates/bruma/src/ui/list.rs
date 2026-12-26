@@ -101,6 +101,16 @@ define_class!(
             self.ivars().held.set(self.row_under(event));
         }
 
+        /// With more or fewer rows, the one under a button that is down can be another one.
+        #[unsafe(method(reloadData))]
+        fn reload(&self) {
+            let before = self.numberOfRows();
+            let _: () = unsafe { msg_send![super(self), reloadData] };
+            if self.numberOfRows() != before {
+                self.ivars().held.take();
+            }
+        }
+
         #[unsafe(method(mouseUp:))]
         fn mouse_up(&self, event: &NSEvent) {
             let has_command = event.modifierFlags().contains(NSEventModifierFlags::Command);

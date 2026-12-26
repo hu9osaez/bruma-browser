@@ -21,7 +21,7 @@ use std::ptr;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
-use block2::DynBlock;
+use block2::{DynBlock, RcBlock};
 use objc2::rc::{Retained, Weak};
 use objc2::runtime::{AnyObject, Bool, ProtocolObject, Sel};
 use objc2::{DefinedClass, MainThreadOnly, Message, define_class, msg_send, sel};
@@ -45,8 +45,8 @@ use crate::automation::{self, Config};
 use crate::bookmarks::Bookmarks;
 use crate::browser::command::Command;
 use crate::browser::dock::Dock;
-use crate::downloads::Downloads;
 use crate::downloads::list::DownloadList;
+use crate::downloads::{Downloads, is_web};
 use crate::extensions::{Extensions, bridge};
 use crate::history::visits::Visits;
 use crate::language;
@@ -61,7 +61,7 @@ use crate::page::print::Printing;
 use crate::page::reopen::Kept;
 use crate::page::site_icon::Taker;
 use crate::page::sleep::Clock;
-use crate::page::tab::{self, Asleep, Awake, Document, Page, State, Tab};
+use crate::page::tab::{self, Asleep, Awake, Document, MOST_EDITED, Page, State, Tab};
 use crate::page::web_tab::{WebTab, WebWindow};
 use crate::page::{context_menu, inspector, sign_in};
 use crate::private::Private;
@@ -157,6 +157,8 @@ pub struct Ivars {
     popups: Popups,
     notice: RefCell<Option<Retained<Notice>>>,
     certificates: AcceptedServers,
+    /// The pages with a new title that nobody saw yet.
+    late_titles: RefCell<Vec<Page>>,
     last_crash: Cell<Option<(*const WKWebView, Instant)>>,
     kept: Kept,
     printing: Printing,
@@ -267,7 +269,11 @@ define_class!(
         #[unsafe(method(observeValueForKeyPath:ofObject:change:context:))]
         fn page_changed(&self, key: Option<&NSString>, page: Option<&WKWebView>, _change: *mut AnyObject, _context: *mut c_void) {
             if let (Some(key), Some(page)) = (key, page) {
-                self.follow_visit(&key.to_string(), page);
+                let key = key.to_string();
+                if key == "title" && self.title_waits(page) {
+                    return;
+                }
+                self.follow_visit(&key, page);
             }
             self.sync();
         }
@@ -391,7 +397,11 @@ define_class!(
 
         #[unsafe(method(webView:decidePolicyForNavigationResponse:decisionHandler:))]
         fn decide_response_policy(&self, page: &WKWebView, response: &WKNavigationResponse, decide: &DynBlock<dyn Fn(WKNavigationResponsePolicy)>) {
-            decide.call((self.response_policy(page, response),));
+            let policy = self.response_policy(page, response);
+            if policy == WKNavigationResponsePolicy::Allow && unsafe { response.isForMainFrame() } {
+                self.block_there(page, unsafe { response.response().URL() }.as_deref());
+            }
+            decide.call((policy,));
         }
 
         #[unsafe(method(webView:navigationAction:didBecomeDownload:))]
@@ -409,6 +419,7 @@ define_class!(
         #[unsafe(method(webView:didStartProvisionalNavigation:))]
         fn navigation_started(&self, page: &WKWebView, navigation: Option<&WKNavigation>) {
             self.awake(page, |awake| {
+                awake.leaving = 1;
                 match &mut awake.going {
                     Some(going) if going.is(navigation) => going.has_begun = true,
                     Some(going) if going.has_begun => awake.going = None,
@@ -428,11 +439,11 @@ define_class!(
             let url = unsafe { page.URL() };
             let written_by_another = tab::is_written_by_another(url.as_deref());
             let has_password = tab::has_password(url.as_deref());
-            let mut asks_for_files = false;
             let forgotten = self.awake(page, |awake| {
                 awake.secret_in_history |= mem::take(&mut awake.form_on_its_way) || has_password;
                 let can_return = !awake.sending_form && !written_by_another;
-                asks_for_files = awake.downloads.leave();
+                awake.downloads.leave();
+                awake.leaving = 0;
                 awake.gesture.leave();
                 awake.failure = None;
                 if !is_error {
@@ -445,11 +456,13 @@ define_class!(
                 awake.probe = Probe::default();
                 awake.going.as_ref()?.request.clone()
             });
-            if asks_for_files {
-                self.dismiss_sheet();
-            }
             if *self.page() == *page {
+                self.dismiss_sheet();
                 self.hide_link();
+            }
+            // What comes from memory has no answer of a server.
+            if url.as_deref().is_some_and(is_web) {
+                self.block_there(page, url.as_deref());
             }
             self.leave_inner(page);
             self.zoom_as_its_site(page);
@@ -470,6 +483,7 @@ define_class!(
         #[unsafe(method(webView:didFailProvisionalNavigation:withError:))]
         fn load_failed(&self, page: &WKWebView, navigation: Option<&WKNavigation>, error: &NSError) {
             self.navigation_ended(page, navigation);
+            self.stays_where_it_was(page);
             self.wait_for_download(page);
             self.page_failed(page, error);
         }
@@ -599,7 +613,9 @@ define_class!(
             self.awake(&page, |awake| {
                 if is_leaving {
                     awake.left.leave_text();
-                } else if let Some(document) = &mut awake.document {
+                } else if let Some(document) = &mut awake.document
+                    && document.edited.len() < MOST_EDITED
+                {
                     document.edited.push(frame);
                 }
             });
@@ -619,6 +635,30 @@ define_class!(
 );
 
 impl Browser {
+    /// Whether `page` had too many titles in this second. The last one is shown at the end of it, because each one writes
+    /// in the history and paints the window, and a page can have a thousand.
+    fn title_waits(&self, page: &WKWebView) -> bool {
+        if self.awake(page, |awake| awake.titles.next(Instant::now())) != Some(false) {
+            return false;
+        }
+        let mut late = self.ivars().late_titles.borrow_mut();
+        if late.is_empty() {
+            let this = self.retain();
+            let show = RcBlock::new(move |_| {
+                for page in this.ivars().late_titles.take() {
+                    this.follow_visit("title", &page);
+                }
+                this.sync();
+            });
+            // SAFETY: the main thread schedules the timer and runs it.
+            unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(1.0, false, &show) };
+        }
+        if !late.iter().any(|own| **own == *page) {
+            late.push(page.retain());
+        }
+        true
+    }
+
     /// Opens the window with the tabs of the last time and one per address, or with an empty one.
     /// With a `config` it only sees and leaves what is in the folders that it says.
     pub fn open(
@@ -746,6 +786,7 @@ impl Browser {
             notice: RefCell::default(),
             certificates: AcceptedServers::default(),
             printing: Printing::default(),
+            late_titles: RefCell::default(),
             last_crash: Cell::new(None),
             kept: Kept::default(),
             visits: Visits::open(profile.as_deref()),

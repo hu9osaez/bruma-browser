@@ -25,7 +25,7 @@ use bruma_core::tabs::memory;
 use crate::browser::{Browser, NO_TAB};
 use crate::page::floating;
 use crate::page::inspector;
-use crate::page::tab::{Asleep, Awake, Page, State, Tab};
+use crate::page::tab::{Asleep, Awake, MOST_EDITED, Page, State, Tab};
 
 /// Name of the handler that `unsent.js` calls.
 const EDITED: &str = "edited";
@@ -289,12 +289,11 @@ impl Browser {
         let edited = self.awake(page, |awake| {
             awake.document.as_ref().map(|d| d.edited.clone())
         });
-        find_unsent_in(
-            page.clone(),
-            edited.flatten().unwrap_or_default(),
-            world(self.mtm()),
-            answer,
-        );
+        let edited = edited.flatten().unwrap_or_default();
+        if edited.len() >= MOST_EDITED {
+            return answer(true);
+        }
+        find_unsent_in(page.clone(), edited, world(self.mtm()), answer);
     }
 
     /// Without any check. Does nothing to a page that is not in a tab any more.

@@ -123,6 +123,7 @@ impl Surface {
                 data,
             }
             .paint(scene, &self.stamps);
+            self.stamps.trim(scene);
             CGBitmapContextCreateImage(Some(&context))
         };
         CATransaction::begin();

@@ -210,6 +210,17 @@ pub struct Picture {
     motions: Vec<Motion>,
     /// The ones that GPUI still has and no tab uses.
     old_icons: Vec<Arc<RenderImage>>,
+    /// The ones of the last frame.
+    painted_icons: Vec<Arc<RenderImage>>,
+}
+
+fn icons(look: &Look) -> impl Iterator<Item = Arc<RenderImage>> {
+    look.things
+        .iter()
+        .filter_map(|thing| match &thing.face.mark {
+            Mark::Site(icon) => Some(icon.picture.clone()),
+            _ => None,
+        })
 }
 
 impl Picture {
@@ -247,14 +258,14 @@ impl Picture {
                 is_animated && !line.is_held,
             );
         }
-        let icon = |thing: &Thing| match &thing.face.mark {
-            Mark::Site(icon) => Some(icon.picture.clone()),
-            _ => None,
-        };
-        let used: Vec<_> = look.things.iter().filter_map(icon).collect();
-        let old = self.look.things.iter().filter_map(icon);
-        self.old_icons
-            .extend(old.filter(|icon| !used.contains(icon)));
+        let used: Vec<_> = icons(&look).collect();
+        // Nothing empties the list while nobody sees the strip, and GPUI has nothing of an icon that it never painted.
+        for old in icons(&self.look) {
+            let is_painted = self.painted_icons.contains(&old);
+            if is_painted && !used.contains(&old) && !self.old_icons.contains(&old) {
+                self.old_icons.push(old);
+            }
+        }
         self.look = look;
     }
 
@@ -276,6 +287,7 @@ impl Render for Picture {
             // It only fails for one that GPUI never had.
             let _ = window.drop_image(icon);
         }
+        self.painted_icons = icons(&self.look).collect();
         if self.is_moving() {
             window.request_animation_frame();
         }
