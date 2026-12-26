@@ -24,9 +24,14 @@ use objc2_app_kit::{
     NSApplication, NSApplicationDelegate, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType,
     NSModalResponseCancel, NSTextField, NSTextInputClient, NSWindowStyleMask,
 };
+use objc2_core_foundation::{
+    CFRunLoop, CFRunLoopActivity, CFRunLoopObserver, kCFRunLoopCommonModes,
+};
+use objc2_core_graphics::{CGWindowLevelForKey, CGWindowLevelKey};
 use objc2_foundation::{
-    NSArray, NSDate, NSDefaultRunLoopMode, NSError, NSNotFound, NSPoint, NSProcessInfo, NSRange,
-    NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSTimer, NSURL, ns_string,
+    NSArray, NSBundle, NSDate, NSDefaultRunLoopMode, NSDictionary, NSError, NSNotFound, NSNumber,
+    NSPoint, NSProcessInfo, NSRange, NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSTimer,
+    NSURL, NSUserDefaults, ns_string,
 };
 use objc2_web_kit::{WKContentWorld, WKWebViewConfiguration};
 use serde_json::{Value, json};
@@ -59,9 +64,9 @@ pub struct Config {
     pub profile: Option<PathBuf>,
     /// Whether the pages keep their data in the home folder, where extensions have theirs, as in a person's run.
     pub keeps_data: bool,
-    /// Whether the pages count as seen when the screen is off or something covers them. A page that nobody sees gets no
-    /// camera and no full screen.
-    pub in_sight: bool,
+    /// Whether it opens in front, as in a person's run. Without it nobody sees its windows and it never takes the
+    /// keyboard, and its pages count as seen even so: a page that nobody sees gets no camera and no full screen.
+    pub front: bool,
     /// Local port of the server that answers what Bruma asks on its own. Without one nobody does.
     pub answers: Option<u16>,
     /// Whether somebody new sees the welcome, as in a person's run.
@@ -114,7 +119,7 @@ impl Config {
                 None => None,
             },
             keeps_data: has_own_home && config["keeps_data"] == true,
-            in_sight: config["in_sight"] == true,
+            front: config["front"] == true,
             welcome: config["welcome"] == true,
             place: match config.get("place") {
                 Some(place) => Some((place[0].as_f64()?, place[1].as_f64()?)),
@@ -179,6 +184,43 @@ pub fn proxy(port: u16) -> Retained<AnyObject> {
     }
 }
 
+/// Before the app exists: macOS decides then whether it comes to the front, by what the bundle says, and
+/// `setActivationPolicy` is too late.
+pub fn leave_the_keyboard() {
+    let info = NSBundle::mainBundle().infoDictionary();
+    let (yes, name) = (ns_string!("1"), ns_string!("LSUIElement"));
+    // SAFETY: the dictionary of the main bundle is a mutable one, and nobody else reads it yet.
+    let _: () = unsafe { msg_send![&info.expect("a bundle"), setObject: yes, forKey: name] };
+}
+
+/// Every window under the picture of the desktop. Some open on their own, so it looks at them on each turn of the run loop.
+pub fn hide_windows(app: &Retained<NSApplication>) {
+    // While a window grows as it opens, a click lands beside its place.
+    let still = NSDictionary::from_slices(
+        &[ns_string!("NSAutomaticWindowAnimationsEnabled")],
+        &[&*NSNumber::new_bool(false) as &AnyObject],
+    );
+    // SAFETY: the value is of the type that AppKit reads.
+    unsafe { NSUserDefaults::standardUserDefaults().registerDefaults(&still) };
+    let level = CGWindowLevelForKey(CGWindowLevelKey::DesktopWindowLevelKey) as isize - 1;
+    let app = app.clone();
+    let lower = RcBlock::new(move |_: *mut CFRunLoopObserver, _: CFRunLoopActivity| {
+        for window in app.windows() {
+            if window.level() != level {
+                window.setLevel(level);
+            }
+        }
+    });
+    // A busy run loop does not wait.
+    let each_turn = CFRunLoopActivity::BeforeSources | CFRunLoopActivity::BeforeWaiting;
+    // SAFETY: the block matches the signature, and it runs on the main run loop, where the windows live.
+    let observer =
+        unsafe { CFRunLoopObserver::with_handler(None, each_turn.0, true, 0, Some(&lower)) };
+    let main = CFRunLoop::main().expect("a main run loop");
+    // SAFETY: a constant of the system.
+    main.add_observer(observer.as_deref(), unsafe { kCFRunLoopCommonModes });
+}
+
 pub fn start(browser: Retained<Browser>) {
     let mtm = browser.mtm();
     let browser = Arc::new(MainThreadBound::new(browser, mtm));
@@ -194,7 +236,11 @@ pub fn start(browser: Retained<Browser>) {
 
 fn serve(browser: &Arc<MainThreadBound<Retained<Browser>>>) -> io::Result<()> {
     let mut out = io::stdout();
-    writeln!(out, "{}", json!({ "ready": true }))?;
+    writeln!(
+        out,
+        "{}",
+        json!({ "ready": true, "pid": std::process::id() })
+    )?;
     for line in io::stdin().lines() {
         let line = line?;
         let (reply, answer) = mpsc::channel();

@@ -12,7 +12,7 @@ if (second) {
 } else {
   const { port } = await listen(files(fileURLToPath(new URL('../build/speedometer', import.meta.url)), () => {}));
   const texts = LISTS.map(f => fs.readFileSync(f)), lists = await listen((q, s) => s.end(texts[+q.url.slice(1)]));
-  const app = await launch({ blocking: { store: temporary('rules'), lists: texts.map((_, i) => `http://localhost:${lists.port}/${i}`) }, extensions: temporary('extensions'), ...(IDLE && { memory: { idle_ms: +IDLE, awake: 10 } }) }, url(0, port));
+  const app = await launch({ front: true, blocking: { store: temporary('rules'), lists: texts.map((_, i) => `http://localhost:${lists.port}/${i}`) }, extensions: temporary('extensions'), ...(IDLE && { memory: { idle_ms: +IDLE, awake: 10 } }) }, url(0, port));
   try {
     await app.loaded(url(0, port)); for (let n = 1; n < TABS; n++) { await app.send(`do new-tab ${url(n, port)}`); await app.loaded(url(n, port)); await sleep(300); }
     // The GPU helper keeps drawings for up to 13 s after a page loads.

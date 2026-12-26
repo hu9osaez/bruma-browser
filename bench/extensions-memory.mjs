@@ -12,7 +12,7 @@ const samples = {};
 const add = (name, value) => (samples[name] ??= []).push(value);
 
 async function run(names) {
-  const app = await launch({ extensions: temporary('extensions') }, 'about:blank');
+  const app = await launch({ front: true, extensions: temporary('extensions') }, 'about:blank');
   const extensions = async () => (await app.state()).extensions;
   for (const [i, name] of names.entries()) {
     await app.send(`do install-extension ${packages}/${name}.zip`);
