@@ -4,7 +4,7 @@
 use std::path::Path;
 use std::time::Instant;
 
-use bruma_core::history::{self, History};
+use bruma_core::history::{self, By, History};
 use bruma_core::lasting::Lasting;
 
 const TIMES: usize = 21;
@@ -49,7 +49,12 @@ fn main() {
     }
     measure("sites of the new tab", || history.most_used(10, now));
     measure("visit", || {
-        history.visit(&Lasting::was_kept("https://new.test/".into()), "New", now)
+        history.visit(
+            &Lasting::was_kept("https://new.test/".into()),
+            "New",
+            By::Person,
+            now,
+        )
     });
     history.forget_pages(&["https://new.test/".into()]);
     drop(history);
@@ -88,7 +93,12 @@ fn fill(folder: &Path, pages: usize, now: i64) {
             random(usize::MAX)
         );
         let before = random(300 * 24 * 3_600_000) as i64;
-        history.visit(&Lasting::was_kept(address), &words.join(" "), now - before);
+        history.visit(
+            &Lasting::was_kept(address),
+            &words.join(" "),
+            By::Person,
+            now - before,
+        );
     }
 }
 

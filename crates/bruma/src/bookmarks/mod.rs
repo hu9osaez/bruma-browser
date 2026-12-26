@@ -498,7 +498,7 @@ impl Browser {
             );
             return Ok(());
         };
-        let (pages, skipped) = (imported.pages, imported.skipped);
+        let (pages, skipped, is_cut) = (imported.pages, imported.skipped, imported.is_cut);
         let mut place = None;
         self.bookmarks().kept.change(|tree| {
             place = Some(file::put(imported, tree));
@@ -514,6 +514,9 @@ impl Browser {
         let mut detail = place.into_owned();
         if skipped > 0 {
             detail = format!("{detail} {}", many!("bookmarks.skipped", skipped));
+        }
+        if is_cut {
+            detail = format!("{detail} {}", t!("bookmarks.cut"));
         }
         self.say_about_bookmarks(&title, &detail);
         Ok(())

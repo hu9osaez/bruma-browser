@@ -4,7 +4,7 @@
 
 use std::iter;
 
-use super::{Found, Gathering};
+use super::{Found, Gathering, MOST};
 use crate::bookmarks::file::Imported;
 
 pub(super) const FILE: &str = "Bookmarks.plist";
@@ -29,7 +29,9 @@ pub(super) fn read(bytes: &[u8]) -> Option<Imported> {
     list.value(top, "Children")?;
     let mut gathering = Gathering::new();
     let (mut bar, mut other) = (Vec::new(), Vec::new());
-    for index in 0..list.count(top) {
+    let count = list.count(top);
+    // These do not go through `gather`, and all of them can be the same one.
+    for index in 0..count.min(MOST) {
         let Some(root) = list.child(top, index) else {
             continue;
         };
@@ -47,6 +49,7 @@ pub(super) fn read(bytes: &[u8]) -> Option<Imported> {
             break;
         }
     }
+    gathering.all.is_cut |= count > MOST;
     Some(Imported {
         bar,
         other,
@@ -382,6 +385,18 @@ mod tests {
             file.extend(u64::to_be_bytes(number));
         }
         assert_eq!(read(&file).unwrap().pages, 0);
+    }
+
+    #[test]
+    fn a_file_with_one_folder_many_times_has_an_end() {
+        let mut own = Writer::default();
+        let bar = own.folder(BAR, Vec::new());
+        let page = own.page("a", "https://a.test/");
+        let mut all = vec![bar; MOST];
+        all.push(page);
+        let top = own.folder("", all);
+        let read = read(&own.write(top)).unwrap();
+        assert_eq!((read.pages, read.is_cut), (0, true));
     }
 
     #[test]

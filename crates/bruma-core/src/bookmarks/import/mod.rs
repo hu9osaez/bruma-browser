@@ -17,17 +17,13 @@ use rust_i18n::t;
 use serde_json::{Deserializer, Value};
 
 use self::files::Unread;
-use crate::bookmarks::file::Imported;
+use crate::bookmarks::file::{Imported, MOST, TEXT};
 use crate::bookmarks::{
     BAR, DEEPEST, Mark, New, Node, OTHER, Tree, address_to_keep, one_short_line,
 };
 
 /// Leaves room for "Otros marcadores", for the folder of the browser and for the one of its bar.
 const LEVELS: usize = DEEPEST - 3;
-/// How many things a reader looks at. Nobody has as many, and a file that says one thing many times over ends here.
-const MOST: usize = 100_000;
-/// How many bytes all their names and addresses have. A small file can say the same long address many times.
-const TEXT: usize = 16 * 1024 * 1024;
 /// The name for what Chrome and Firefox bring from the phone of the person.
 const PHONE: &str = "bookmarks.phone";
 

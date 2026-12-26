@@ -17,7 +17,7 @@ use objc2_web_kit::{WKBackForwardListItem, WKWebView};
 
 use bruma_core::address::Address;
 use bruma_core::address::inner::Inner;
-use bruma_core::history::{self, History};
+use bruma_core::history::{self, By, History};
 use bruma_core::lasting::Privacy;
 use bruma_core::tabs::Placement;
 
@@ -117,12 +117,16 @@ impl Browser {
                 None => Visit::None,
             };
             let last = mem::replace(&mut awake.visit, visit);
-            address.filter(|address| !matches!(last, Visit::Returning(before) if before == *address))
+            let address = address.filter(|address| !matches!(last, Visit::Returning(before) if before == *address))?;
+            let by = if awake.gesture.take_place() { By::Person } else { By::Itself };
+            Some((address, by))
         });
         let privacy = self.privacy_of(page);
-        if let Some(address) = new.flatten().and_then(|new| privacy.lasting(new)) {
+        let new = new.flatten();
+        let new = new.and_then(|(address, by)| Some((privacy.lasting(address)?, by)));
+        if let Some((address, by)) = new {
             let history = &self.visits().history;
-            history.visit(&address, &title.to_string(), history::now());
+            history.visit(&address, &title.to_string(), by, history::now());
             self.visit_counted();
             self.inner_changed(Inner::History);
         }

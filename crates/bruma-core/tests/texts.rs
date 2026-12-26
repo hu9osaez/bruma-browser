@@ -64,9 +64,13 @@ const SAME_IN_EVERY_LANGUAGE: [(&str, &str); 15] = [
 ];
 
 /// How the literals start that are code for a page, with places for its texts.
-const CODE: [(&str, &str); 7] = [
+const CODE: [(&str, &str); 8] = [
     ("Mozilla/5.0 ", "what the sites hear"),
     ("window.opener", "a question to a page"),
+    (
+        "Not allowed to load local",
+        "what Chrome says to an extension",
+    ),
     ("(() => {{ const root", "it moves the text of the reader"),
     ("\n    const each = [", "it deletes what an extension left"),
     ("<!DOCTYPE html><html lang", "the page of the reader"),
@@ -78,7 +82,9 @@ const CODE: [(&str, &str); 7] = [
 ];
 
 /// Why a request of a test, or of the terminal, could not be done. The person hears a beep.
-const REFUSED: [&str; 12] = [
+const REFUSED: [&str; 14] = [
+    "the server has no good answer",
+    "the answer is too long",
     "no such bookmark",
     "no such tab",
     "no such group",
@@ -174,7 +180,9 @@ fn read(file: String, source: &str) -> Source {
         }
     }
     let code = String::from_utf8(code).expect("a source is text");
-    let end = code.find("#[cfg(test)]\nmod ").unwrap_or(code.len());
+    let starts = ["mod ", "pub(crate) mod "].map(|start| format!("#[cfg(test)]\n{start}"));
+    let end = starts.iter().filter_map(|start| code.find(start)).min();
+    let end = end.unwrap_or(code.len());
     let literals = found
         .into_iter()
         .filter(|(at, ..)| *at < end)

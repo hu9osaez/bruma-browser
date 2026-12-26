@@ -23,8 +23,12 @@ const html = {
     <p>Un formulario: <input type=password name=p><button formaction=/stolen>Entrar</button></p><math><mtext><style><img src=x onerror="fetch('/ran?math')"></style></mtext></math>
     <iframe src=/frame></iframe><object data=/frame></object><link rel=stylesheet href=/cover.css><meta http-equiv=refresh content="60;url=/stolen">${prose(4)}</article></form>`,
 };
+// Two images that the policy of the page lets in or not, one that comes later, and more text than anybody reads.
+html['/pictures'] = article(`<h1>Fotos</h1>${prose(6)}<figure><img src=/a.png></figure>${prose(3)}<figure><img src="http://127.0.0.1:PORT/tracker.png"></figure>${prose(3)}<figure><img loading=lazy src=/a.png?late></figure>${prose(40)}`);
+html['/endless'] = article(`<h1>Sin fin</h1>${prose(6)}<p id=endless></p><p>El final</p>`) + '<script>endless.textContent = "x".repeat(17e6)</script>';
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAAD0lEQVR4nGNowAEYhpYEAILzYAGc7g8kAAAAAElFTkSuQmCC', 'base64');
 let server, asked = [];
-before(async () => { server = await listen((q, s) => { asked.push(q.url); const body = html[q.url.split('?')[0]]; body ? s.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(body) : s.writeHead(404).end(); }); });
+before(async () => { server = await listen((q, s) => { asked.push(q.url); const name = q.url.split('?')[0], body = html[name]?.replace('PORT', server.port); name === '/a.png' ? s.writeHead(200, { 'content-type': 'image/png' }).end(PNG) : body ? s.writeHead(200, { 'content-type': 'text/html; charset=utf-8', ...(name === '/pictures' && { 'content-security-policy': "img-src 'self'" }) }).end(body) : s.writeHead(404).end(); }); });
 after(() => server.close());
 const at = p => `http://localhost:${server.port}${p}`;
 const times = p => asked.filter(url => url === p).length;
@@ -62,6 +66,12 @@ test('Reading mode', { concurrency: 4 }, async t => {
       await inside(`document.body.insertAdjacentHTML('beforeend', '<div id=in onclick="fetch(\\'/ran?in\\')">x</div><img src=/none.png onerror="fetch(\\'/ran?onerror\\')"><iframe src=/frame></iframe><form action=/stolen><button id=send>x</button></form>'); const s = document.createElement('script'); s.textContent = 'fetch("/ran?script")'; document.body.append(s); 0`);
       await press(app, inside, '#in'); await press(app, inside, '#send'); await sleep(700);
       assert.deepEqual(asked.slice(before).filter(url => /ran|stolen|frame|cover/.test(url)), []); assert.equal((await app.state()).reading, true);
+    }),
+    check('an image that the page may not have is not asked for by its article', '/pictures', async (app, inside) => {
+      await has(app, 'article'); await read(app); await sleep(300); assert.deepEqual([await inside('[...document.images].map(i => new URL(i.src).pathname).join()'), times('/tracker.png')], ['/a.png,/a.png', 0]);
+    }),
+    check('an article without an end is cut', '/endless', async (app, inside) => {
+      await read(app); const text = await inside('document.body.textContent.length + " " + document.body.innerText.includes("El final")'); assert.match(text, /^\d{4,5} true$/);
     }),
     check('a link goes on in the tab and ends the mode, and back returns to the page', '/long', async (app, inside) => {
       await read(app); await press(app, inside, 'a[href$="/other"]', 'command'); await until('a tab behind', async () => (await app.state()).tabs.length === 2); assert.equal((await app.state()).reading, true);

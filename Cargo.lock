@@ -342,6 +342,7 @@ dependencies = [
  "block2",
  "objc2",
  "objc2-foundation",
+ "psl",
  "rusqlite",
  "rust-i18n",
  "serde_json",

@@ -2,7 +2,7 @@
 //!
 //! Nobody has to know when it fails: a visit that cannot be written is lost, and a search that cannot be made finds nothing.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fs::{self, OpenOptions, Permissions};
 use std::io;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -27,6 +27,11 @@ const COMPANIONS: [&str; 2] = ["history.db-wal", "history.db-shm"];
 /// Longer addresses hold data and not a place, and a page can make as many as it wants.
 const LONGEST_ADDRESS: usize = 4096;
 const LONGEST_TITLE: usize = 500;
+/// How many pages stay, the newest ones. A page can make a new address as often as it wants.
+const MOST_PAGES: i64 = 200_000;
+const MOST_PAGES_OF_A_SITE: i64 = 20_000;
+/// How many visits there are between two looks at how many pages there are.
+const VISITS_BETWEEN_LOOKS: u32 = 100;
 
 const HOUR: i64 = 3_600_000;
 const YEAR: i64 = 365 * 24 * HOUR;
@@ -62,6 +67,15 @@ pub struct History {
     /// `None` for one that lives in memory.
     folder: Option<PathBuf>,
     db: RefCell<Connection>,
+    visits: Cell<u32>,
+}
+
+/// Who took a page to its address.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum By {
+    Person,
+    /// It went there alone, again and again. It is in the history, but it says nothing about what the person likes.
+    Itself,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -115,9 +129,11 @@ impl History {
         let this = Self {
             folder: folder.map(Path::to_path_buf),
             db: RefCell::new(connect(folder)),
+            visits: Cell::default(),
         };
         this.with(|db| {
             let old = db.execute("DELETE FROM page WHERE last < ?", [now - YEAR])?;
+            let old = old + forget_oldest(db, None, MOST_PAGES)?;
             if old == 0 {
                 return Ok(());
             }
@@ -143,16 +159,32 @@ impl History {
     }
 
     /// `address` comes from `address_to_keep`. An empty title leaves the one that the page had the last time.
-    pub fn visit(&self, address: &Lasting<String>, title: &str, now: i64) {
+    pub fn visit(&self, address: &Lasting<String>, title: &str, by: By, now: i64) {
         let own = address.as_str();
         self.with(|db| {
             db.execute(
-                "INSERT INTO page (address, title, folded, site, visits, last) VALUES (?1, '', ?2, ?3, 1, ?4)
-                 ON CONFLICT (address) DO UPDATE SET visits = visits + 1, last = excluded.last",
-                params![own, searchable(own, ""), site(own), now],
+                "INSERT INTO page (address, title, folded, site, visits, last) VALUES (?1, '', ?2, ?3, ?5, ?4)
+                 ON CONFLICT (address) DO UPDATE SET visits = visits + excluded.visits, last = excluded.last",
+                params![own, searchable(own, ""), site(own), now, by == By::Person],
             )
         });
         self.set_title(address, title);
+        let visits = self.visits.get() + 1;
+        self.visits.set(visits % VISITS_BETWEEN_LOOKS);
+        if visits == VISITS_BETWEEN_LOOKS {
+            self.keep_newest(site(own), MOST_PAGES_OF_A_SITE, MOST_PAGES);
+        }
+    }
+
+    fn keep_newest(&self, site: &str, of_the_site: i64, of_all: i64) {
+        self.with(|db| {
+            let old =
+                forget_oldest(db, Some(site), of_the_site)? + forget_oldest(db, None, of_all)?;
+            if old > 0 {
+                db.execute(FORGET_ICONS, [])?;
+            }
+            Ok(())
+        });
     }
 
     pub fn set_title(&self, address: &Lasting<String>, title: &str) {
@@ -234,13 +266,20 @@ impl History {
                 .next()
                 .transpose()
         })?;
-        let (scheme, rest) = address.split_once("://")?;
+        let (mut scheme, rest) = address.split_once("://")?;
         let host = rest.split(['/', '?', '#']).next()?;
         let whole = if start.len() < text.len() {
             host
         } else {
             site(&address)
         };
+        // Somebody in the network can answer without the S as often as they want.
+        let safe = format!("https://{host}/");
+        let is_safe =
+            "SELECT EXISTS (SELECT 1 FROM page WHERE site = ?1 AND instr(address, ?2) = 1)";
+        if self.with(|db| db.query_row(is_safe, [site(&address), &safe], |row| row.get(0))) {
+            scheme = "https";
+        }
         let typed = whole.get(..text.len())?;
         let rest = &whole[text.len()..];
         (typed.eq_ignore_ascii_case(text) && !rest.is_empty()).then(|| Completion {
@@ -269,6 +308,7 @@ impl History {
             "SELECT site, address, title FROM page WHERE site = ?2 AND {is_place}
              ORDER BY address IN ('https://' || site || '/', 'https://www.' || site || '/',
                                   'http://' || site || '/', 'http://www.' || site || '/') DESC,
+             instr(address, 'https://') = 1 DESC,
              {WORTH} DESC LIMIT 1"
         );
         self.with(|db| {
@@ -354,6 +394,19 @@ impl History {
         if let Some(folder) = &self.folder {
             let _ = fs::remove_file(folder.join(BROKEN));
         }
+    }
+}
+
+/// Leaves the `most` newest pages of a site, or of all of them, and says how many are gone.
+fn forget_oldest(db: &Connection, site: Option<&str>, most: i64) -> rusqlite::Result<usize> {
+    let of_the_site = site.map_or("", |_| "WHERE site = ?2");
+    let sql = format!(
+        "DELETE FROM page WHERE id IN
+         (SELECT id FROM page {of_the_site} ORDER BY last DESC, id DESC LIMIT -1 OFFSET ?1)"
+    );
+    match site {
+        Some(site) => db.execute(&sql, params![most, site]),
+        None => db.execute(&sql, [most]),
     }
 }
 
@@ -511,9 +564,9 @@ mod tests {
     #[test]
     fn a_page_is_one_row_with_its_visits_its_last_title_and_its_last_time() {
         let history = History::open(None, NOW);
-        history.visit(&kept("https://a.test/"), "One", NOW);
-        history.visit(&kept("https://b.test/"), "", NOW + 1);
-        history.visit(&kept("https://a.test/"), "", NOW + 2);
+        history.visit(&kept("https://a.test/"), "One", By::Person, NOW);
+        history.visit(&kept("https://b.test/"), "", By::Person, NOW + 1);
+        history.visit(&kept("https://a.test/"), "", By::Person, NOW + 2);
         let pages = history.find("", None, 100);
         let [a, b] = &pages[..] else {
             panic!("{pages:?}")
@@ -537,9 +590,15 @@ mod tests {
         history.visit(
             &kept("https://www.musica.test/x"),
             "La bruma — Canción",
+            By::Person,
             NOW,
         );
-        history.visit(&kept("https://es.test/wiki/Ping%C3%BCino"), "", NOW);
+        history.visit(
+            &kept("https://es.test/wiki/Ping%C3%BCino"),
+            "",
+            By::Person,
+            NOW,
+        );
         for text in [
             "cancion bruma",
             "CANCIÓN",
@@ -562,7 +621,7 @@ mod tests {
         let history = History::open(None, NOW);
         let visit = |address: &str, title: &str, times: usize, days: i64| {
             for _ in 0..times {
-                history.visit(&kept(address), title, NOW - days * 24 * HOUR);
+                history.visit(&kept(address), title, By::Person, NOW - days * 24 * HOUR);
             }
         };
         visit("https://www.youtube.com/", "YouTube", 3, 0);
@@ -598,7 +657,7 @@ mod tests {
             ("http://router.test:8080/x", 1),
         ] {
             for _ in 0..times {
-                history.visit(&kept(address), "", NOW);
+                history.visit(&kept(address), "", By::Person, NOW);
             }
         }
         for (text, rest, address) in [
@@ -634,6 +693,7 @@ mod tests {
             history.visit(
                 &kept(&format!("https://a.test/{index}")),
                 "page",
+                By::Person,
                 NOW + index / 4,
             );
         }
@@ -656,7 +716,7 @@ mod tests {
     fn comes_back_and_only_for_its_owner() {
         let folder = folder("round");
         let history = History::open(Some(&folder), NOW);
-        history.visit(&kept("https://a.test/"), "A", NOW);
+        history.visit(&kept("https://a.test/"), "A", By::Person, NOW);
         for file in fs::read_dir(&folder).unwrap() {
             let file = file.unwrap();
             let mode = file.metadata().unwrap().permissions().mode();
@@ -676,9 +736,9 @@ mod tests {
         let fill = || {
             for index in 0..500 {
                 let address = format!("https://old.test/{index}");
-                history.visit(&kept(&address), "an-old-title", NOW - 3 * HOUR);
+                history.visit(&kept(&address), "an-old-title", By::Person, NOW - 3 * HOUR);
             }
-            history.visit(&kept("https://new.test/"), "a-new-title", NOW);
+            history.visit(&kept("https://new.test/"), "a-new-title", By::Person, NOW);
         };
         fs::write(folder.join(BROKEN), "https://old.test/").unwrap();
         fill();
@@ -706,8 +766,8 @@ mod tests {
     fn a_year_is_enough() {
         let folder = folder("year");
         let history = History::open(Some(&folder), NOW);
-        history.visit(&kept("https://old.test/"), "", NOW - YEAR - 1);
-        history.visit(&kept("https://new.test/"), "", NOW - YEAR + 1);
+        history.visit(&kept("https://old.test/"), "", By::Person, NOW - YEAR - 1);
+        history.visit(&kept("https://new.test/"), "", By::Person, NOW - YEAR + 1);
         drop(history);
         let history = History::open(Some(&folder), NOW);
         assert_eq!(found(&history, ""), ["https://new.test/"]);
@@ -721,7 +781,12 @@ mod tests {
         let file = folder.join(FILE);
         let history = History::open(Some(&folder), NOW);
         for index in 0..500 {
-            history.visit(&kept(&format!("https://old.test/{index}")), "", NOW);
+            history.visit(
+                &kept(&format!("https://old.test/{index}")),
+                "",
+                By::Person,
+                NOW,
+            );
         }
         drop(history);
         let whole = fs::read(&file).unwrap();
@@ -732,7 +797,7 @@ mod tests {
             fs::write(&file, &broken).unwrap();
             let history = History::open(Some(&folder), NOW);
             history.find("old", None, 10);
-            history.visit(&kept("https://new.test/"), "", NOW);
+            history.visit(&kept("https://new.test/"), "", By::Person, NOW);
             drop(history);
             assert_eq!(fs::read(folder.join(BROKEN)).unwrap(), broken);
             let history = History::open(Some(&folder), NOW);
@@ -744,7 +809,7 @@ mod tests {
     #[test]
     fn works_where_nothing_can_be_written() {
         let history = History::open(Some(Path::new("/dev/null/folder")), NOW);
-        history.visit(&kept("https://a.test/"), "", NOW);
+        history.visit(&kept("https://a.test/"), "", By::Person, NOW);
         assert_eq!(found(&history, ""), ["https://a.test/"]);
     }
 
@@ -783,7 +848,7 @@ mod tests {
         let history = History::open(None, NOW);
         let visit = |address: &str, times: usize, days: i64| {
             for _ in 0..times {
-                history.visit(&kept(address), address, NOW - days * 24 * HOUR);
+                history.visit(&kept(address), address, By::Person, NOW - days * 24 * HOUR);
             }
         };
         visit("https://www.news.test/story", 5, 0);
@@ -813,7 +878,7 @@ mod tests {
         history.keep_icon_if_visited(&kept("never.test"), b"nobody was there");
         assert_eq!(history.icon("never.test"), None);
         for address in ["https://a.test/", "https://a.test/x", "https://b.test/"] {
-            history.visit(&kept(address), "", NOW);
+            history.visit(&kept(address), "", By::Person, NOW);
         }
         history.keep_icon_if_visited(&kept("a.test"), b"first picture");
         history.keep_icon_if_visited(&kept("a.test"), b"second picture");
@@ -824,5 +889,56 @@ mod tests {
         assert!(holding(&folder, "second picture").is_empty());
         drop(history);
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_page_that_goes_to_places_alone_does_not_win() {
+        let history = History::open(None, NOW);
+        history.visit(&kept("https://bank.test/"), "", By::Person, NOW);
+        for index in 0..50 {
+            let place = kept(&format!("https://bad.test/{}", index % 10));
+            history.visit(&place, "", By::Itself, NOW);
+        }
+        assert_eq!(found(&history, "bad").len(), 10);
+        assert_eq!(history.complete("b", NOW).unwrap().rest, "ank.test");
+    }
+
+    #[test]
+    fn a_site_with_https_is_never_opened_without_it() {
+        let history = History::open(None, NOW);
+        let visit = |address| history.visit(&kept(address), "", By::Person, NOW);
+        visit("https://bank.test/in");
+        visit("http://plain.test/");
+        visit("https://www.plain.test/");
+        for _ in 0..9 {
+            visit("http://bank.test/");
+            visit("http://bank.test/more");
+        }
+        let opens = |text| history.complete(text, NOW).unwrap().address;
+        assert_eq!(opens("ba"), "https://bank.test/");
+        // Nobody knows whether this host has it.
+        for _ in 0..3 {
+            visit("http://plain.test/");
+        }
+        assert_eq!(opens("pl"), "http://plain.test/");
+    }
+
+    #[test]
+    fn only_the_newest_pages_of_a_site_stay_and_they_do_not_take_the_place_of_the_others() {
+        let history = History::open(None, NOW);
+        for index in 0..10 {
+            let place = kept(&format!("https://bad.test/{index}"));
+            history.visit(&place, "", By::Itself, NOW + index);
+        }
+        history.visit(&kept("https://old.test/"), "", By::Person, NOW - HOUR);
+        history.keep_newest("bad.test", 2, 100);
+        let left = [
+            "https://bad.test/9",
+            "https://bad.test/8",
+            "https://old.test/",
+        ];
+        assert_eq!(found(&history, ""), left);
+        history.keep_newest("bad.test", 2, 1);
+        assert_eq!(found(&history, ""), left[..1]);
     }
 }

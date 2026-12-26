@@ -81,10 +81,10 @@ impl Sites {
     }
 }
 
-/// `www.com` keeps its `www.`, or it would stand for every site that ends in `.com`.
+/// `www.com` and `www.gov.uk` keep their `www.`, or they would stand for every site that ends in `.com` or `.gov.uk`.
 pub fn name(host: &str) -> &str {
     host.strip_prefix("www.")
-        .filter(|rest| rest.contains('.'))
+        .filter(|rest| psl::suffix_str(rest) != Some(rest))
         .unwrap_or(host)
 }
 
@@ -127,6 +127,10 @@ mod tests {
         let sites = off(&["www.com"]);
         assert!(sites.has("www.com", ShowsAds));
         assert!(!sites.has("news.com", ShowsAds));
+        let sites = off(&["www.gov.uk", "www.github.io"]);
+        assert!(sites.has("www.gov.uk", ShowsAds));
+        assert!(!sites.has("tax.gov.uk", ShowsAds));
+        assert!(!sites.has("somebody.github.io", ShowsAds));
     }
 
     #[test]

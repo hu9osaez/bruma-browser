@@ -56,6 +56,9 @@ bookmarks:
     other:
       es: "Se importaron %{count} marcadores"
       en: "%{count} bookmarks imported"
+  cut:
+    es: "El archivo tiene más de los que caben, y el resto quedó fuera."
+    en: "The file has more than Bruma can keep, so the rest were left out."
   skipped:
     one:
       es: "Uno quedó fuera porque su dirección no es una página."

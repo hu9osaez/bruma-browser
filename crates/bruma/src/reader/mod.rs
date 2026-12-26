@@ -26,6 +26,8 @@ use crate::page::tab::{Page, State, Tab};
 const PROBE: &str = include_str!("article_probe.js");
 /// How long a page is in front before it is looked at, in seconds.
 const DELAY: f64 = 0.5;
+/// In UTF-16 units. `reader.js` takes fewer letters than this, and some of them are longer in JSON.
+const LONGEST_ANSWER: usize = 40_000_000;
 const EXTRACTOR: &str = concat!(
     include_str!("../../../../vendor/readability/Readability.js"),
     "\n",
@@ -252,6 +254,7 @@ impl Browser {
             // SAFETY: WebKit passes a valid object or null.
             let answer =
                 unsafe { answer.as_ref() }.and_then(|answer| answer.downcast_ref::<NSString>());
+            let answer = answer.filter(|json| json.length() <= LONGEST_ANSWER);
             let article = answer.and_then(|json| Article::read(&json.to_string()));
             // The person may have gone somewhere else, or asked twice.
             let is_here = *this.page() == *from && this.url_of(&from).as_ref() == Some(&url);

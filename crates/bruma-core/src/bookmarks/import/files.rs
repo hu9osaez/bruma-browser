@@ -14,6 +14,8 @@ use crate::bookmarks::file::{Imported, LARGEST_FILE};
 use crate::bookmarks::one_short_line;
 use crate::disk::OWNER_ONLY;
 
+/// `O_NONBLOCK` and `O_NOFOLLOW`. A pipe does not make this wait, and a link does not make it read a file of somewhere else.
+const OPEN_FLAGS: i32 = 0x4 | 0x100;
 /// The database of Firefox also has years of history.
 const LARGEST_DATABASE: u64 = 2 * 1024 * 1024 * 1024;
 
@@ -213,7 +215,7 @@ impl Kind {
 /// Where the bookmarks can be. The folder itself is one of them: Opera has no profiles, and a person who chooses the folder
 /// can choose the one of a profile.
 fn profiles(kind: Kind, folder: &Path) -> Vec<Profile> {
-    let list = |name| read_some(&folder.join(name)).unwrap_or_default();
+    let list = |name| read_all(&folder.join(name)).unwrap_or_default();
     let mut all = match kind {
         Kind::Chromium => chromium::profiles(&list(chromium::PROFILES)),
         Kind::Firefox => firefox::profiles(&String::from_utf8_lossy(&list(firefox::PROFILES))),
@@ -243,24 +245,29 @@ enum Seen {
 }
 
 fn see(file: &Path) -> Seen {
-    let open = || {
-        // Something that is not a file could make this wait forever.
-        let is_file = fs::metadata(file)?.is_file();
-        is_file.then(|| File::open(file)).transpose()
-    };
-    match open() {
-        Ok(Some(_)) => Seen::Open,
+    match open(file, u64::MAX) {
+        Ok(_) => Seen::Open,
         Err(error) if error.kind() == ErrorKind::PermissionDenied => Seen::Closed,
-        Ok(None) | Err(_) => Seen::Missing,
+        Err(_) => Seen::Missing,
     }
 }
 
-fn read_some(file: &Path) -> io::Result<Vec<u8>> {
+/// Opens a file that has up to `largest` bytes, and nothing that is not a file.
+fn open(file: &Path, largest: u64) -> io::Result<File> {
+    let mut how = OpenOptions::new();
+    let file = how.read(true).custom_flags(OPEN_FLAGS).open(file)?;
+    let about = file.metadata()?;
+    let is_good = about.is_file() && about.len() <= largest;
+    is_good
+        .then_some(file)
+        .ok_or_else(|| ErrorKind::InvalidData.into())
+}
+
+fn read_all(file: &Path) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    if fs::metadata(file)?.is_file() {
-        let most = LARGEST_FILE as u64;
-        File::open(file)?.take(most).read_to_end(&mut bytes)?;
-    }
+    let most = LARGEST_FILE as u64;
+    // It can grow while it is read.
+    open(file, most)?.take(most).read_to_end(&mut bytes)?;
     Ok(bytes)
 }
 
@@ -284,10 +291,7 @@ impl Copies {
     }
 
     fn add(&self, file: &Path, largest: u64) -> io::Result<PathBuf> {
-        let about = fs::metadata(file)?;
-        if !about.is_file() || about.len() > largest {
-            return Err(ErrorKind::InvalidData.into());
-        }
+        let mut from = open(file, largest)?.take(largest);
         let copy = self
             .0
             .join(file.file_name().ok_or(ErrorKind::InvalidInput)?);
@@ -298,7 +302,7 @@ impl Copies {
             .create_new(true)
             .mode(OWNER_ONLY)
             .open(&copy)?;
-        io::copy(&mut File::open(file)?, &mut new)?;
+        io::copy(&mut from, &mut new)?;
         Ok(copy)
     }
 }
@@ -308,22 +312,19 @@ impl Source {
         self.files.is_none()
     }
 
-    /// Reads a copy in a folder of its own inside of `temporary`.
+    /// The database of Firefox is read from a copy in a folder of its own inside of `temporary`. The others stay in memory:
+    /// macOS protects their folder, and not that one.
     pub fn read(&self, temporary: &Path) -> Result<Imported, Unread> {
         let files = self.files.as_ref().ok_or(Unread::Closed)?;
         let read = || {
-            let copies = Copies::new(temporary)?;
             let kind = self.browser.kind;
-            let largest = match kind {
-                Kind::Firefox => LARGEST_DATABASE,
-                _ => LARGEST_FILE as u64,
-            };
-            let own = files.iter().map(|file| copies.add(file, largest));
-            let own = own.collect::<io::Result<Vec<_>>>()?;
             if kind == Kind::Firefox {
+                let copies = Copies::new(temporary)?;
+                let own = files.iter().map(|file| copies.add(file, LARGEST_DATABASE));
+                let own = own.collect::<io::Result<Vec<_>>>()?;
                 return Ok(firefox::read(&own[0]));
             }
-            let own = own.iter().map(fs::read);
+            let own = files.iter().map(|file| read_all(file));
             let own = own.collect::<io::Result<Vec<_>>>()?;
             Ok(match kind {
                 Kind::Chromium => chromium::read(&own),
@@ -345,7 +346,7 @@ impl Source {
 #[cfg(test)]
 mod tests {
     use std::fs::Permissions;
-    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::fs::{PermissionsExt, symlink};
     use std::process::Command;
 
     use rusqlite::Connection;
@@ -468,7 +469,7 @@ mod tests {
     }
 
     #[test]
-    fn a_locked_file_is_read_and_its_copy_goes_away() {
+    fn a_locked_file_is_read() {
         let home = Home::new("locked");
         let file = home.write(&format!("{CHROME}/Default/Bookmarks"), bookmarks("a"));
         let lock = |flag| {
@@ -515,6 +516,16 @@ mod tests {
         let made = Command::new("/usr/bin/mkfifo").arg(&file).status();
         assert!(made.unwrap().success());
         home.write("Application Support/Arc/StorableSidebar.json/x", "");
+        assert_eq!(home.labels(), [""; 0]);
+    }
+
+    #[test]
+    fn a_link_does_not_bring_a_file_of_somewhere_else() {
+        let home = Home::new("link");
+        let secret = home.write("secret", bookmarks("a"));
+        let file = home.write(&format!("{CHROME}/Default/Bookmarks"), "");
+        fs::remove_file(&file).unwrap();
+        symlink(&secret, &file).unwrap();
         assert_eq!(home.labels(), [""; 0]);
     }
 

@@ -1,6 +1,6 @@
 // The body of a function that takes the article out of the page, after Readability.js. It runs once, where the page cannot see it, and changes nothing there.
 // The answer is a tree of texts and `[tag, attributes, ...children]`. What of it gets into the reading view is decided in article.rs.
-const DEEPEST = 60, MOST = 100_000, NEVER_DRAWN = /^(noscript|script|style)$/;
+const DEEPEST = 60, MOST = 100_000, MOST_LETTERS = 16_000_000, LONGEST_LINE = 1000, NEVER_DRAWN = /^(noscript|script|style)$/;
 const DROPPED = new Set('script style noscript template object embed input button select textarea svg canvas audio video link meta title head dialog annotation annotation-xml'.split(' '));
 /** Elements that only say how their text looks, or nothing. */
 const BLOCKS = new Set('div section article main header footer aside nav center address details summary form fieldset legend hgroup'.split(' '));
@@ -14,7 +14,10 @@ const pair = (here, there) => {
   for (const e of elements) {
     const twin = twins.get(e);
     if (!NEVER_DRAWN.test(e.localName) && getComputedStyle(e).display === 'none') { twin.remove(); twins.delete(e); continue; }
-    if (e.localName !== 'img' || !e.complete || e.naturalWidth < 4) continue;
+    if (e.localName !== 'img' || !e.complete) continue;
+    // The page asked for it and has nothing: maybe its policy does not let it, and the reading view has another one.
+    if (e.currentSrc && !e.naturalWidth) { twin.remove(); twins.delete(e); continue; }
+    if (e.naturalWidth < 4) continue;
     twin.src = e.currentSrc;
     twin.removeAttribute('srcset');
     const isIcon = e.width > 0 && e.width <= 64;
@@ -57,15 +60,17 @@ for (const link of found.content.querySelectorAll('a[href]')) {
 }
 function decode(text) { try { return decodeURIComponent(text); } catch { return text; } }
 
-let left = MOST;
-const present = o => Object.fromEntries(Object.entries(o).filter(([, value]) => value));
+let left = MOST, letters = MOST_LETTERS;
+/** Takes the letters of `text` from the ones that are left. */
+const fits = text => text.length <= letters && (letters -= text.length, true);
+const present = o => Object.fromEntries(Object.entries(o).filter(([, value]) => value && fits(value)));
 /** A list, because an element that is not wanted leaves its children in its place. */
 function read(node, depth, inCode) {
-  if (node.nodeType === Node.TEXT_NODE) return node.data ? [node.data] : [];
+  if (node.nodeType === Node.TEXT_NODE) return node.data && fits(node.data) ? [node.data] : [];
   if (node.nodeType !== Node.ELEMENT_NODE || left-- < 0) return [];
   const tag = node.localName;
   if (DROPPED.has(tag)) return [];
-  if (depth > DEEPEST) return [node.textContent];
+  if (depth > DEEPEST) return fits(node.textContent) ? [node.textContent] : [];
   const children = [];
   for (const child of node.childNodes) children.push(...read(child, depth + 1, inCode || tag === 'pre'));
   const attribute = name => node.getAttribute(name) ?? '';
@@ -81,12 +86,12 @@ function read(node, depth, inCode) {
       const src = attribute('src') || attribute('srcset').trim().split(/[\s,]+/)[0];
       const url = src && parse(src);
       // What is left with an empty picture was going to be put by a script.
-      if (!url || (url.protocol === 'data:' && url.href.length < 200)) return [];
+      if (!url || (url.protocol === 'data:' && url.href.length < 200) || !fits(url.href)) return [];
       return [['img', { ...about, src: url.href, ...present({ alt: attribute('alt'), width: attribute('width'), height: attribute('height') }) }]];
     }
     case 'iframe': {
       const url = parse(attribute('src'));
-      return url?.protocol === 'https:' ? [['p', {}, ['a', { href: url.href }, `Contenido de ${url.hostname.replace(/^www\./, '')}`]]] : [];
+      return url?.protocol === 'https:' && fits(url.href) ? [['p', {}, ['a', { href: url.href }, `Contenido de ${url.hostname.replace(/^www\./, '')}`]]] : [];
     }
     case 'td': case 'th': return [[tag, { ...about, ...present({ colspan: attribute('colspan'), rowspan: attribute('rowspan') }) }, ...children]];
     case 'ol': return [[tag, { ...about, ...present({ start: attribute('start') }) }, ...children]];
@@ -97,11 +102,11 @@ function read(node, depth, inCode) {
 
 const when = new Date(found.publishedTime ?? day ?? NaN);
 return JSON.stringify({
-  title: found.title || document.title,
+  title: (found.title || document.title).slice(0, LONGEST_LINE),
   // Some give the address of the author.
-  author: /^https?:/.test(found.byline ?? '') ? '' : found.byline ?? '',
+  author: /^https?:/.test(found.byline ?? '') ? '' : (found.byline ?? '').slice(0, LONGEST_LINE),
   date: isNaN(when) ? '' : when.toLocaleDateString('es', { dateStyle: 'long' }),
-  lang: document.documentElement.lang,
+  lang: document.documentElement.lang.slice(0, LONGEST_LINE),
   rtl: getComputedStyle(document.body).direction === 'rtl',
   body: read(found.content, 0, false),
 });

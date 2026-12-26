@@ -15,6 +15,10 @@ const START: usize = 1024;
 const MARK: &str = "netscape-bookmark-file";
 /// Leaves room for the folder that gets what is imported.
 const LEVELS: usize = DEEPEST - 2;
+/// How many things a reader looks at. Nobody has as many, and a file that says one thing many times over ends here.
+pub const MOST: usize = 100_000;
+/// How many bytes all their names and addresses have.
+pub const TEXT: usize = 16 * 1024 * 1024;
 /// The longest thing between `&` and `;`.
 const LONGEST_ENTITY: usize = 10;
 
@@ -47,6 +51,8 @@ struct Reader {
     folders: Vec<Open>,
     /// A folder whose list did not come yet.
     waiting: Option<(String, bool)>,
+    left: usize,
+    text: usize,
 }
 
 /// `None` when it is not a file with bookmarks.
@@ -61,6 +67,8 @@ pub fn read(bytes: &[u8]) -> Option<Imported> {
         file: Open::new(String::new(), false),
         folders: Vec::new(),
         waiting: None,
+        left: MOST,
+        text: TEXT,
     };
     reader.read(&text);
     Some(reader.imported)
@@ -86,6 +94,9 @@ impl Reader {
                 "h3" => {
                     self.no_list();
                     let (name, after) = text_until_a_mark(rest);
+                    if !self.can_take(name.len()) {
+                        break;
+                    }
                     let is_bar = tag.value("personal_toolbar_folder").is_some();
                     self.waiting = Some((name, is_bar));
                     rest = after;
@@ -93,6 +104,10 @@ impl Reader {
                 "a" => {
                     self.no_list();
                     let (name, after) = text_until_a_mark(rest);
+                    let address = tag.value("href").unwrap_or_default();
+                    if !self.can_take(name.len() + address.len()) {
+                        break;
+                    }
                     self.add_page(name, &tag);
                     rest = after;
                 }
@@ -110,6 +125,16 @@ impl Reader {
             self.close();
         }
         self.imported.other = mem::take(&mut self.file.inside);
+    }
+
+    fn can_take(&mut self, text: usize) -> bool {
+        let can = self.left > 0 && self.text >= text;
+        if can {
+            self.left -= 1;
+            self.text -= text;
+        }
+        self.imported.is_cut |= !can;
+        can
     }
 
     fn top(&mut self) -> &mut Open {
@@ -564,6 +589,19 @@ mod tests {
             }
         }
         assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());
+    }
+
+    #[test]
+    fn a_file_with_more_than_a_person_has_is_cut() {
+        let page = |name: &str| format!("<A HREF=https://a.test/>{name}</A>");
+        let all = body(&page("a").repeat(MOST));
+        assert_eq!((all.pages, all.is_cut), (MOST, false));
+        let more = body(&("<DT><H3>f</H3><DL>".to_owned() + &page("a").repeat(MOST)));
+        assert_eq!((more.pages, more.is_cut), (MOST - 1, true));
+        assert_eq!(more.other.len(), 1);
+        let long = page(&"x".repeat(TEXT / 4));
+        let long = body(&long.repeat(5));
+        assert_eq!((long.pages, long.is_cut), (3, true));
     }
 
     #[test]
