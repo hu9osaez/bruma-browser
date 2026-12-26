@@ -71,9 +71,12 @@ async function chromium(app, args = [], env = {}, flag = '--user-data-dir=', pre
   const { version, send } = await devtools(port);
   let first = (await send('Target.getTargets')).result.targetInfos.filter(t => t.type === 'page').map(t => t.targetId);
   let last;
-  return { pid, version, send, dir, stop: stopper(pid, dir), run: async script => {
-    const { result: { sessionId } } = await send('Target.attachToTarget', { targetId: last, flatten: true });
-    const { result } = await send('Runtime.evaluate', { returnByValue: true, expression: `(() => { ${script} })()` }, sessionId);
+  /** The addresses of the pages that are open, without those of extensions. */
+  const pages = async () => (await send('Target.getTargets')).result.targetInfos.filter(t => t.type === 'page' && t.url.startsWith('http')).map(t => t.url);
+  return { pid, version, send, dir, pages, stop: stopper(pid, dir), run: async script => {
+    const { result: attached, error } = await send('Target.attachToTarget', { targetId: last, flatten: true });
+    if (error) throw Error(`${error.message}: ${last}`);
+    const { sessionId } = attached, { result } = await send('Runtime.evaluate', { returnByValue: true, expression: `(() => { ${script} })()` }, sessionId);
     await send('Target.detachFromTarget', { sessionId }); return result.result.value;
   }, shot: async () => {
     const { result: { sessionId } } = await send('Target.attachToTarget', { targetId: last, flatten: true });

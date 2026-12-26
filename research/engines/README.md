@@ -41,6 +41,7 @@ LISTS=<carpeta con las tres listas> node site.mjs <speedometer a9ba16a> <JetStre
 | Speedometer y JetStream | `fill.sh speedometer <salida> 5` y `fill.sh jetstream <salida> 3` |
 | API web | `node api.mjs <motor> <carpeta>`, luego `python3 bcd.py <carpeta>` |
 | Sitios reales | `node web.mjs <motor> news` o `apps`. `SHOTS=<carpeta>` guarda capturas, y `sheet.py` las junta |
+| Bruma contra Ardia, con bloqueo | `blocking.sh 6 results/web-blocking.jsonl` |
 | Extensiones | `node extensions.mjs <chromium, ardia o ladybird> <paquetes>` |
 | Suspender antes | `node suspend.mjs <default, soon o slow> <timers, apps o news>` |
 | Lo mismo dentro de Bruma | `node suspend-bruma.mjs 3` |
@@ -49,7 +50,7 @@ LISTS=<carpeta con las tres listas> node site.mjs <speedometer a9ba16a> <JetStre
 
 ## Resultados
 
-`results/summary.md` sale de los otros archivos con `summary.py`. `results/bcd.md` es la tabla de API web.
+`results/summary.md` sale de los otros archivos con `summary.py`. `results/bcd.md` es la tabla de API web. `web-blocking-first.jsonl` es una primera tanda que el informe no usa.
 
 `notes/` tiene la lectura del código de cada motor, hecha por agentes antes de medir. Donde una nota y el informe no coinciden, vale el informe:
 

@@ -186,7 +186,7 @@ La prueba compara peticiones de red. No mide si quedan espacios vacíos en la p�
 - **Volver tardó 86 ms** de mediana (58-140), con páginas locales. En internet será más.
 - **Se conservó:** el texto escrito en un campo simple, el scroll y la dirección.
 - **Se perdió:** todo el estado de JavaScript. Un editor o un chat vuelve a cargar.
-- **Congelar parecía no aportar, y era un error de la prueba.** La política `suspend` de WebKit gastó lo mismo que la normal, cerca de 10% de CPU con 10 pestañas ocupadas. Pero se leyó a los 14 segundos y WebKit espera 8 minutos. Con esa espera en 20 segundos la CPU baja a 0%, medido el 26-12-2026 en [`motores.md`](motores.md).
+- **Que congelar no aporta quedó sin probar.** La política `suspend` de WebKit gastó lo mismo que la normal, cerca de 10% de CPU con 10 pestañas ocupadas. Pero se leyó a los 14 segundos y WebKit espera 8 minutos antes de detener una pestaña, así que quizá no había actuado [I]. Con otra palanca, que baja esa espera a 20 segundos, la CPU llega a 0% [M]. Está en [`motores.md`](motores.md).
 
 **Etapa 3, ya en la app:**
 - **Un formulario enviado se podía enviar dos veces.** WebKit lo repite al recuperar o recargar esa página, y Bruma lo permitía. Ahora esa pestaña no se duerme, y Bruma pregunta antes de reenviar.
@@ -203,7 +203,7 @@ La prueba compara peticiones de red. No mide si quedan espacios vacíos en la p�
 | Páginas anteriores de una pestaña que pasó por 5 sitios reales, todos los procesos | 583 MB, 1 corrida | 119 y 132 MB, 2 corridas | `IDLE=9000 node research/memory/back.mjs` |
 | Proceso de Bruma, 1 pestaña | 29,0 MB (29,0-29,0) | 26,0 MB (26,0-26,0) | `node research/memory/appmem.mjs 5 1 row`, por turnos |
 
-- **WebKit conserva las dos páginas anteriores de cada pestaña con sus procesos.** De esos 583 MB, 429 eran de páginas que ya no se veían. Bruma las suelta con el mismo tiempo con que duerme pestañas. Se quedan las que tienen texto escrito o responden a un formulario.
+- **WebKit conserva páginas anteriores con sus procesos.** Son hasta dos por grupo de procesos, no por pestaña como decía aquí [L]. De esos 583 MB, 429 eran de páginas que ya no se veían. Bruma las suelta con el mismo tiempo con que duerme pestañas. Se quedan las que tienen texto escrito o responden a un formulario.
 - **El buscador y tres paneles se crean cuando los usas.** Eso explica los 3 MB de la última fila.
 - **Una pestaña en llamada no se duerme.** Se comprobó con la cámara y el micrófono simulados de WebKit. La pantalla completa también la mantiene despierta, visto una vez a mano. La señal real de poca memoria de macOS sigue sin probarse, porque pide permisos de administrador.
 

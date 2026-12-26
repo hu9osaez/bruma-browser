@@ -66,7 +66,8 @@ def speed():
 
 def web():
     for name, title in (('web', 'Seis portadas de noticias, sin bloqueo'), ('web-blocking', 'Seis portadas de noticias, cada uno con su bloqueo')):
-        runs = [run for run in rows(name) if run['list'] == 'news']
+        # The rounds of `web` only looked at the window at the end, so all of them count there.
+        runs = [run for run in rows(name) if run['list'] == 'news' and (name == 'web' or run['seen'] == 1)]
         lines = [[engine, span([run['mb'] for run in found]), span([run['idle_cpu'] for run in found], 1), len(found)] for (engine,), found in group(runs, 'engine').items()]
         table(title, ['motor', 'memoria, MB', 'CPU en reposo, %', 'rondas'], lines)
 
