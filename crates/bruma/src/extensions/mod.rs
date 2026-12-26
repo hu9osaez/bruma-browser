@@ -129,28 +129,20 @@ pub enum Ask {
     Sites(Vec<String>),
 }
 
-/// Where a package comes from.
 #[derive(Clone)]
 enum Source {
-    /// The person chose it, and nobody knows who made it.
     File,
-    /// Somebody checked that it is the one that the store published.
     Store {
-        /// Where the person asked for it.
         page: Page,
-        /// Learns how it ended, once.
         told: Rc<dyn Fn(Outcome)>,
     },
 }
 
-/// How an installation ended.
 #[derive(Clone, Debug, PartialEq)]
 enum Outcome {
     Installed,
     Cancelled,
-    /// There was another one for the same extension, which goes on.
     InProgress,
-    /// With what the person can read.
     Refused(String),
 }
 
@@ -165,7 +157,6 @@ impl Outcome {
         }
     }
 
-    /// `None` when it is installed.
     fn reason(&self) -> Option<String> {
         match self {
             Self::Installed => None,
@@ -193,7 +184,6 @@ impl Source {
     }
 }
 
-/// What the person reads before installing. `old` is the name of the one that gives its place.
 fn explain(is_from_store: bool, package: &Package, powers: &str, old: Option<&str>) -> String {
     let mut parts = vec![t!("extensions.version", version = package.version)];
     if is_from_store {
@@ -689,7 +679,6 @@ impl Browser {
         });
     }
 
-    /// What `page` wants waits for the person to be in it, and goes away with it.
     fn ask_about_extension(
         &self,
         page: Option<&WKWebView>,
@@ -1472,7 +1461,6 @@ fn background_of(context: &WKWebExtensionContext) -> Option<Pid> {
 mod tests {
     use super::*;
 
-    /// No test can sign a package as the one that this is about.
     #[test]
     fn says_what_does_not_work_before_what_it_can_do() {
         let tampermonkey = Package {

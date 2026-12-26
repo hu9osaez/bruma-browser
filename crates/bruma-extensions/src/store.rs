@@ -25,7 +25,6 @@ pub const PUBLISHER: Hash = [
     0x25, 0x4c, 0x65, 0x8f, 0x79, 0xf2, 0x14, 0x53, 0x92, 0x86, 0x7e, 0xa8, 0x36, 0x63, 0x67, 0xcf,
 ];
 
-/// What the store has now for an extension.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Offer {
     pub id: Id,
@@ -114,7 +113,6 @@ pub fn verify(file: &Path, offer: &Offer, publisher: &Hash) -> Result<()> {
     let mut file = File::open(file).map_err(|_| UNREADABLE)?;
     match is_published(&mut file, offer, publisher) {
         Ok(true) => Ok(()),
-        // It ends before its header does.
         Err(error) if error.kind() == ErrorKind::UnexpectedEof => Err(NOT_PUBLISHED),
         Ok(false) => Err(NOT_PUBLISHED),
         Err(_) => Err(UNREADABLE),
@@ -144,7 +142,6 @@ fn is_published(file: &mut File, offer: &Offer, publisher: &Hash) -> std::io::Re
     signed.add(&(header.signed.len() as u32).to_le_bytes());
     signed.add(header.signed);
 
-    // A package can have hundreds of megabytes.
     let mut part = vec![0; 1 << 16];
     loop {
         let read = file.read(&mut part)?;
@@ -184,7 +181,6 @@ pub fn shown_in(path: &str) -> Option<Id> {
         .or_else(|| Id::parse(first))
 }
 
-/// What happened with the extensions that somebody tried.
 const PROBLEMS: &[(&str, &str)] = &[
     // Tampermonkey.
     (
@@ -214,7 +210,6 @@ pub fn is_older(version: &str, than: &str) -> bool {
     matches!((read_version(version), read_version(than)), (Some(a), Some(b)) if a < b)
 }
 
-/// Up to four numbers. The ones that are missing are 0.
 fn read_version(text: &str) -> Option<[u32; 4]> {
     let mut version = [0; 4];
     for (at, part) in text.split('.').enumerate() {
@@ -247,7 +242,6 @@ mod tests {
 
     const DARK_READER: &str = "eimadpbcbfnmbkopoojfekhnkhdbieeh";
 
-    /// What the store answers, with this inside of the application.
     fn answer(status: &str, check: &str) -> String {
         format!(
             r#"<?xml version="1.0" encoding="UTF-8"?><gupdate xmlns="http://www.google.com/update2/response" protocol="2.0" server="prod"><daystart elapsed_days="7299"/><app appid="{DARK_READER}" cohort="1::" status="{status}">{check}</app></gupdate>"#
@@ -359,7 +353,6 @@ mod tests {
             "/detail/{}/",
             "/detail/{}/reviews",
             "/detail/%E6%9A%97/{}",
-            // Its name is the identity of another one.
             &format!("/detail/{other}/{{}}"),
         ] {
             let path = path.replace("{}", DARK_READER);
@@ -440,7 +433,6 @@ mod tests {
         }
     }
 
-    /// A file of its own that goes away.
     struct File(std::path::PathBuf);
 
     impl File {
@@ -474,7 +466,6 @@ mod tests {
     struct Signer {
         is_rsa: bool,
         key: CFRetained<SecKey>,
-        /// Its SubjectPublicKeyInfo.
         info: Vec<u8>,
     }
 
@@ -553,14 +544,11 @@ mod tests {
         signature: Vec<u8>,
     }
 
-    /// The parts of a package, to change them.
     #[derive(Clone)]
     struct Parts {
         id: [u8; 16],
-        /// More of what is signed.
         more: Vec<u8>,
         proofs: Vec<Proof>,
-        /// More of the header, that nobody signs.
         unsigned: Vec<u8>,
         zip: Vec<u8>,
     }
@@ -611,7 +599,6 @@ mod tests {
         }
     }
 
-    /// Someone who makes an extension, and the store.
     struct Made {
         developer: Signer,
         store: Signer,
@@ -623,7 +610,6 @@ mod tests {
             Self {
                 developer: Signer::rsa(1024),
                 store: Signer::elliptic(),
-                // More than what is read at once.
                 zip: (0..100_000u32).map(|n| (n % 251) as u8).collect(),
             }
         }
@@ -645,7 +631,6 @@ mod tests {
             }
         }
 
-        /// Checks these bytes when the store says that they are the ones it has.
         fn verify(&self, package: &[u8]) -> Result<()> {
             self.verify_as(package, &self.offer(package))
         }
@@ -675,7 +660,6 @@ mod tests {
         let mut changed = good.clone();
         changed.zip[70_000] ^= 1;
         assert_eq!(made.verify_as(&changed.bytes(), &offer), Err(NOT_PUBLISHED));
-        // Whoever changed it can also say so in the answer of the store, and has no key.
         assert_eq!(made.verify(&changed.bytes()), Err(NOT_PUBLISHED));
 
         // The signatures do not cover this, and the hash does.
@@ -697,7 +681,6 @@ mod tests {
         let other = made.signed_by(&[&made.developer, &stranger]);
         assert_eq!(made.verify(&other.bytes()), Err(NOT_PUBLISHED));
 
-        // The key of the store is not a secret.
         let mut borrowed = other.clone();
         borrowed.proofs[1].key = made.store.info.clone();
         assert_eq!(made.verify(&borrowed.bytes()), Err(NOT_PUBLISHED));
@@ -709,10 +692,8 @@ mod tests {
     fn refuses_another_extension() {
         let made = Made::new();
         let stranger = Signer::rsa(1024);
-        // One of the store, that is not the one of the offer.
         let other = Parts::new(stranger.id(), &[&stranger, &made.store], &made.zip);
         assert_eq!(made.verify(&other.bytes()), Err(NOT_PUBLISHED));
-        // It says that it is the one of the offer, and does not have its key.
         let false_id = made.signed_by(&[&stranger, &made.store]);
         assert_eq!(made.verify(&false_id.bytes()), Err(NOT_PUBLISHED));
     }
@@ -728,7 +709,6 @@ mod tests {
             bad.proofs[at].signature[40] ^= 1;
             assert_eq!(made.verify(&bad.bytes()), Err(NOT_PUBLISHED), "{at}");
         }
-        // Good signatures of keys that are not written as they have to be.
         type Change = fn(&mut Proof);
         let changes: [(&str, Change); 9] = [
             ("more at the end", |proof| proof.key.push(0)),

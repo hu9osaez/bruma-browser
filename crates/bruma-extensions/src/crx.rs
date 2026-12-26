@@ -4,7 +4,6 @@ use std::iter;
 
 use crate::package::Id;
 
-/// How many bytes `read_start` wants.
 pub const START: usize = 12;
 /// The only one that Chrome still takes.
 pub const VERSION: u32 = 3;

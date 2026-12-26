@@ -17,7 +17,6 @@ use crate::browser::user_agent;
 const LIMIT: Duration = Duration::from_secs(10);
 /// No answer that Bruma reads is as long as this one.
 const LONGEST: usize = 1 << 20;
-/// For a file, which can have hundreds of megabytes.
 const DOWNLOAD_LIMIT: Duration = Duration::from_secs(15 * 60);
 
 pub struct Asker {
@@ -43,7 +42,6 @@ pub struct Asked {
 }
 
 impl Asked {
-    /// Without this no answer comes.
     pub fn is_on_its_way(&self) -> bool {
         self.task.is_some()
     }
@@ -137,7 +135,7 @@ fn is_good(response: Option<&NSURLResponse>) -> bool {
     response.is_some_and(|response| response.statusCode() == 200)
 }
 
-/// macOS deletes `file` as soon as it said where it is.
+/// macOS deletes `file` when the block that gets it returns.
 fn keep(file: Option<&NSURL>, response: Option<&NSURLResponse>, into: &Path) -> Option<()> {
     let file = file.filter(|_| is_good(response))?.to_file_path()?;
     fs::create_dir_all(into.parent()?).ok()?;

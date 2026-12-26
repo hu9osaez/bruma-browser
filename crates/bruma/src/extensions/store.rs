@@ -31,12 +31,9 @@ const STORE: &str = "https://chromewebstore.google.com";
 const HANDLER: &str = "store";
 
 pub struct Store {
-    /// As the pages say it.
     address: String,
     origin: Origin,
-    /// Who has to sign the packages.
     publisher: Hash,
-    /// What was asked for each one that is on its way, until its installation ends.
     coming: RefCell<Vec<(Id, Asked)>>,
     button: Spoken<Retained<BarButton>>,
 }
@@ -63,7 +60,6 @@ impl Store {
         self.coming.borrow().iter().any(|(one, _)| one == id)
     }
 
-    /// `asked` ends what was asked before for the same one.
     fn wait_for(&self, id: &Id, asked: Asked) {
         let _old = self.stop_waiting(id);
         self.coming.borrow_mut().push((id.clone(), asked));
@@ -106,7 +102,6 @@ impl Origin {
     }
 }
 
-/// What a page of the store asks.
 #[derive(Debug, PartialEq)]
 enum Call {
     IsPrivate,
@@ -134,7 +129,6 @@ impl Call {
     }
 }
 
-/// A file of Bruma that goes away with this.
 struct Temporary(PathBuf);
 
 impl Drop for Temporary {
@@ -144,7 +138,6 @@ impl Drop for Temporary {
 }
 
 impl Browser {
-    /// Lets `page` talk with Bruma while it shows the store.
     pub fn listen_to_store(&self, page: &WKWebView) {
         let Some(extensions) = self.installed_extensions() else {
             return;
@@ -189,7 +182,6 @@ impl Browser {
         let Some(call) = body.and_then(|body| Call::parse(&body)) else {
             return reply(Err(NO_CALL.into()));
         };
-        // What else is installed is none of its business.
         let shown = self.extension_shown_in(&page);
         let of_shown = |id: &Id| {
             let id = Some(id).filter(|id| shown.as_ref() == Some(id))?;
@@ -221,14 +213,12 @@ impl Browser {
                         Err(t!("extensions.not_removed").into())
                     });
                 };
-                // It is installed, so there is a question.
                 let _ = self.ask_to_remove_extension(&id, Some(&page), answer);
             }
             Call::Complete(_) | Call::Remove(_) => reply(Err(NOT_INSTALLED.into())),
         }
     }
 
-    /// The page that sent `message`, when it is one of the store in a tab, and not something that it has inside.
     fn store_page_of(&self, message: &WKScriptMessage) -> Option<Page> {
         let (page, frame) = unsafe { (message.webView()?, message.frameInfo()) };
         let is_store = Origin::of_frame(&frame) == self.installed_extensions()?.store.origin;
@@ -238,7 +228,6 @@ impl Browser {
         self.awake(&page, |awake| awake.page.clone())
     }
 
-    /// The one that a page of the store is about. A private tab is about none, because Bruma tells it nothing.
     fn extension_shown_in(&self, page: &WKWebView) -> Option<Id> {
         let url = url_on_screen(page)?;
         let is_store = Origin::of(&url)? == self.installed_extensions()?.store.origin;
@@ -262,7 +251,6 @@ impl Browser {
         }))
     }
 
-    /// Tells the open pages about `id` whether it is installed now.
     pub(super) fn tell_store_pages(&self, id: &Id) {
         let change = json!({ "id": id.as_str(), "extension": self.extension_info(id) });
         let code = NSString::from_str(&format!("globalThis.brumaStoreChanged?.({change})"));
@@ -282,7 +270,6 @@ impl Browser {
         }
     }
 
-    /// Asks the store for `id`, checks what comes and asks the person. `told` learns how it ended, once.
     fn install_from_store(&self, id: Id, page: &Page, told: impl Fn(Outcome) + 'static) {
         let refuse = |reason: &str| told(Outcome::Refused(reason.into()));
         let Some(extensions) = self.installed_extensions() else {
@@ -333,8 +320,8 @@ impl Browser {
         let Some(extensions) = self.installed_extensions() else {
             return;
         };
-        // With the name of a package, the library deletes what a run that ended in the middle left.
         let library = &extensions.library;
+        // With the name of a package, the library deletes what a run that ended in the middle left.
         let into = library.path(&library.new_folder());
         let file = Cell::new(Some(Temporary(into.clone())));
         let publisher = extensions.store.publisher;
@@ -348,13 +335,11 @@ impl Browser {
                 store::verify(&file.0, &offer, &publisher)?;
                 Package::unpack(&file.0, into, languages)
             });
-            // The run has extensions, or nobody would have asked.
             debug_assert!(unpacked.is_ok());
         });
         self.wait_for_store(&offer.id, asked, &source);
     }
 
-    /// The one of the page in front, when Bruma does not have it.
     fn extension_to_install(&self) -> Option<(Id, Page)> {
         let page = self.page();
         let id = self.extension_shown_in(&page)?;
@@ -375,7 +360,6 @@ impl Browser {
         Ok(())
     }
 
-    /// The button at the end of the address that does it, while there is something to install.
     pub fn store_button(&self) -> Option<Retained<BarButton>> {
         let (id, _) = self.extension_to_install()?;
         let store = &self.installed_extensions()?.store;

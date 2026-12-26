@@ -4,7 +4,6 @@ import { test, before, after } from 'node:test'; import assert from 'node:assert
 import { launch, sleep, temporary, until } from '../bench/app.mjs'; import { listen, proxy } from '../bench/server.mjs';
 
 const work = temporary('store-work'), sha256 = data => createHash('sha256').update(data).digest(), spki = key => key.export({ type: 'spki', format: 'der' });
-/** The one that signs everything in this store, as Google does in the real one. */
 const publisher = generateKeyPairSync('ec', { namedCurve: 'P-256' });
 
 const number = n => { const bytes = []; for (; n > 127; n = Math.floor(n / 128)) bytes.push(n % 128 | 128); return Buffer.from([...bytes, n]); };
@@ -16,7 +15,6 @@ const crx = (zip, id, author, by = publisher) => {
   const proof = ({ publicKey, privateKey }) => Buffer.concat([field(1, spki(publicKey)), field(2, sign('sha256', signed, privateKey))]);
   const header = Buffer.concat([field(2, proof(author)), ...by ? [field(3, proof(by))] : [], field(10000, own)]); return Buffer.concat([start(header), header, zip]);
 };
-/** An extension of its own author, which marks the pages with its version. */
 const extension = name => {
   const author = generateKeyPairSync('rsa', { modulusLength: 2048 }), bytes = sha256(spki(author.publicKey)).subarray(0, 16);
   const zip = version => {
@@ -27,7 +25,6 @@ const extension = name => {
   return { name, id: [...bytes.toString('hex')].map(digit => String.fromCharCode(97 + parseInt(digit, 16))).join(''), bytes, author, pack: (version, by) => crx(zip(version), bytes, author, by) };
 };
 
-/** What the store offers for each identity, and what Bruma asked it. */
 const offered = new Map(), asked = []; let web, google;
 const offer = ({ id }, version, bytes) => { offered.set(id, { version, bytes }); };
 const requests = ({ id }) => asked.filter(url => url.includes(id)).length;
@@ -49,7 +46,6 @@ const page = (body = '') => `<!doctype html><title>store</title><body><button id
     $('add').onclick = () => store.beginInstallWithManifest3({ id, manifest: '{}', localizedName: 'x' }, result => { if (result === '' || result === 'success') store.completeInstall(id, () => { say('added'); look(); }); else say(result + ' | Download error: ' + chrome.runtime.lastError.message); });
     $('remove').onclick = () => all.uninstall(id, { showConfirmDialog: true }, () => { say(chrome.runtime.lastError ? 'kept' : 'removed'); look(); });
   }</script>`;
-/** Tries to install as soon as it is there, without its button. */
 const EAGER = `<script>document.dispatchEvent(new CustomEvent('bruma-store-ask', { detail: JSON.stringify({ number: 1, call: 'install', id }) })); window.webkit?.messageHandlers?.store?.postMessage(JSON.stringify({ call: 'install', id }));</script>`;
 const ARTICLE = `<article><h1>About</h1>${'<p>The long words of somebody who explains, with commas, what this extension does for whoever reads it, one day after the other, until there is enough to read.</p>'.repeat(20)}</article>`;
 before(async () => {
@@ -65,16 +61,13 @@ const ADD = 'Instalar esta extensión en Bruma';
 const at = ({ id }, name = 'some-name') => `http://store.test/detail/${name}/${id}`;
 const visit = async (app, url, how = 'new-tab') => { await app.send(`do ${how} ${url}`); await app.loaded(url); };
 const dialog = app => until('dialog', async () => (await app.state()).dialog);
-/** The buttons of a question that comes on its own wait a moment. */
 const answers = (app, title) => until(`button ${title}`, () => app.send(`answer ${title}`).then(() => true, () => false));
 const said = (app, what) => until(`the page says ${what}`, async () => { const text = await app.js('document.getElementById("said").textContent'); return what.test(text) && text; });
 const installed = async app => (await app.state()).extensions.map(({ id, version }) => [id, version]);
 const press = async (app, which = 'add') => { await until(`button ${which}`, () => app.js(`String(!document.getElementById("${which}").disabled && !document.getElementById("${which}").hidden)`).then(on => on === 'true')); await app.click(`#${which}`); };
 const has = async (app, text) => (await app.send('texts')).windows.flat().includes(text);
 const packages = store => fs.existsSync(store) ? fs.readdirSync(store).filter(name => name.startsWith('package-')) : [];
-/** What Bruma would show or ask a moment later. */
 const nothing = async (app, one, why) => { await sleep(700); assert.equal((await app.state()).dialog, null, `${why}: no question`); assert.equal(requests(one), 0, `${why}: nobody asked the store`); };
-/** What a page tells Bruma, sent from the world of its scripts. A question that stays open is an answer too. */
 const own = (app, call, frame = 'window') => app.send(`own-world return await Promise.race([${frame}.webkit.messageHandlers.store.postMessage(JSON.stringify(${JSON.stringify(call)})), new Promise(r => setTimeout(r, 1500, "it waits for the person"))])`).then(({ js }) => js);
 
 test('Chrome Web Store', { concurrency: 3 }, async t => {
@@ -82,7 +75,6 @@ test('Chrome Web Store', { concurrency: 3 }, async t => {
     const store = temporary('store'); let app;
     try { app = await launch({ proxy: web.port, answers: google.port, extensions: store, store: { origin: 'http://store.test', publisher: sha256(spki(publisher.publicKey)).toString('hex') }, ...config }, 'http://a.test/'); await app.loaded('http://a.test/'); await body(app, store); } finally { await app?.kill(); }
   });
-  /** Puts it there without the page. */
   const put = async (app, one, version) => { offer(one, version, one.pack(version)); await visit(app, at(one)); await press(app); await answers(app, 'Instalar'); await said(app, /added/); };
   await Promise.all([
     check('its button installs, and then removes', async (app, store) => {
@@ -164,6 +156,11 @@ test('Chrome Web Store', { concurrency: 3 }, async t => {
       const one = extension('Doble'); offer(one, '1.0', one.pack('1.0')); await visit(app, at(one));
       await app.js(`window.got = []; for (let i = 0; i < 2; i++) chrome.webstorePrivate.beginInstallWithManifest3({ id: "${one.id}", manifest: "{}" }, r => window.got.push(r)); 0`); await dialog(app); assert.equal(await app.js('window.got.join()'), 'install_in_progress');
       await answers(app, 'Instalar'); await until('both', async () => await app.js('window.got.join()') === 'install_in_progress,'); await sleep(500); assert.equal((await app.state()).dialog, null); assert.equal((await installed(app)).length, 1); assert.equal(requests(one), 2, 'one question and one download');
+    }),
+    check('closing the page of the store gives up the installation, and it can be asked again', async app => {
+      const one = extension('Cierre'); offer(one, '1.0', one.pack('1.0'));
+      await visit(app, at(one)); await press(app); await dialog(app); await app.send('do close-tab'); await until('no question', async () => !(await app.state()).dialog); assert.deepEqual(await installed(app), []);
+      await visit(app, at(one)); await press(app); assert.match((await dialog(app)).title, /Cierre/); await answers(app, 'Instalar'); await until('installed', async () => (await installed(app)).length === 1);
     }),
   ]);
 });

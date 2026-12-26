@@ -150,7 +150,6 @@ impl Config {
     }
 }
 
-/// In hexadecimal.
 fn read_hash(text: &str) -> Option<Hash> {
     let bytes = (0..text.len()).step_by(2);
     let bytes = bytes.map(|at| u8::from_str_radix(text.get(at..at + 2)?, 16).ok());

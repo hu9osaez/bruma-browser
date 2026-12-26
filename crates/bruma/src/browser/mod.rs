@@ -601,7 +601,6 @@ define_class!(
     }
 
     unsafe impl WKScriptMessageHandlerWithReply for Browser {
-        /// `store_bridge.js` brings what a page of the store asks.
         #[unsafe(method(userContentController:didReceiveScriptMessage:replyHandler:))]
         fn store_asked(&self, _controller: &WKUserContentController, message: &WKScriptMessage, reply: &DynBlock<dyn Fn(*mut AnyObject, *mut NSString)>) {
             let reply = reply.copy();

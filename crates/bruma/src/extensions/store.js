@@ -22,7 +22,6 @@ origin => {
     if (error !== undefined) Object.defineProperty(runtime, 'lastError', { value: { message: error }, configurable: true });
     try { callback(value); } finally { delete runtime.lastError; }
   };
-  /** Whoever gives no callback gets a promise. */
   const method = run => (...given) => {
     const callback = typeof given.at(-1) === 'function' ? given.pop() : undefined;
     const answer = run(...given);
