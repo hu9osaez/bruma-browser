@@ -13,6 +13,7 @@ use std::sync::mpsc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use block2::RcBlock;
+use bruma_core::receive;
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2_foundation::*;
@@ -28,6 +29,8 @@ pub const SCRIPTLETS: &str = "--scriptlets";
 const MANIFEST: &str = "manifest.json";
 /// In seconds. Without a limit, a server that never finishes would block every later update.
 const DOWNLOAD_LIMIT: f64 = 300.0;
+/// In bytes. The longest of the lists that Bruma asks for has less than five megabytes.
+const LONGEST_LIST: usize = 32 << 20;
 
 pub struct Manifest {
     /// Since 1970.
@@ -163,18 +166,10 @@ fn download(urls: &[&str]) -> Result<Vec<String>> {
     for url in urls {
         let address = NSURL::URLWithString(&NSString::from_str(url)).ok_or("not a URL")?;
         let (send, answer) = mpsc::channel();
-        let done = RcBlock::new(
-            move |data: *mut NSData, response: *mut NSURLResponse, error: *mut NSError| {
-                // SAFETY: NSURLSession passes valid objects or null.
-                let (data, response, error) =
-                    unsafe { (data.as_ref(), response.as_ref(), error.as_ref()) };
-                let _ = send.send(match error {
-                    Some(error) => Err(error.localizedDescription().to_string()),
-                    None => filter_list(data, response).ok_or_else(|| "not a filter list".into()),
-                });
-            },
-        );
-        unsafe { session.dataTaskWithURL_completionHandler(&address, &done) }.resume();
+        receive::get(&session, &address, LONGEST_LIST, move |got| {
+            let list = got.and_then(|data| filter_list(data).ok_or("not a filter list".into()));
+            let _ = send.send(list);
+        });
         answers.push((url, answer));
     }
     answers
@@ -184,10 +179,9 @@ fn download(urls: &[&str]) -> Result<Vec<String>> {
 }
 
 /// A network with a sign-in page answers any address with that page, and says that all went well.
-fn filter_list(data: Option<&NSData>, response: Option<&NSURLResponse>) -> Option<String> {
-    let status = response?.downcast_ref::<NSHTTPURLResponse>()?.statusCode();
-    let text = String::from_utf8(data?.to_vec()).ok()?;
-    (status == 200 && text.starts_with(['[', '!'])).then_some(text)
+fn filter_list(data: Vec<u8>) -> Option<String> {
+    let text = String::from_utf8(data).ok()?;
+    text.starts_with(['[', '!']).then_some(text)
 }
 
 fn compile(store: &WKContentRuleListStore, name: &str, rules: &str) -> Result<()> {

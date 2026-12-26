@@ -17,6 +17,7 @@ pub mod history;
 pub mod lasting;
 pub mod newtab;
 pub mod pins;
+pub mod receive;
 pub mod search;
 pub mod session;
 pub mod settings;

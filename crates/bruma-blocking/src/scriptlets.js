@@ -64,9 +64,32 @@
     return url => pattern.test(url);
   };
   /** Text in, the same text out when it has nothing to take out. Another key of the same length leaves the rest where it was, for a page that reads the answer as it comes. */
+  /** Whether a place of a JSON text is inside a string. The places have to go forward. */
+  const insideOf = text => {
+    let at = 0, inside = false;
+    return place => {
+      for (; at < place; at++) if (text[at] === '"') inside = !inside; else if (text[at] === '\\' && inside) at++;
+      return inside || at > place;
+    };
+  };
+  const isWhole = text => !insideOf(text)(text.length);
+  /** What a person wrote is always inside a string, so taking out only what starts and ends outside cannot make it something else.
+   *  What stays has to be the end of what was found, because then it is known where it starts. */
+  const without = (text, found, keep, all) => {
+    const isInside = insideOf(text); let left = '', from = 0;
+    found.lastIndex = 0;
+    for (let match; match = found.exec(text);) {
+      const [taken, part] = match, kept = keep && part || '', { index } = match;
+      if (taken && !isInside(index) && taken.endsWith(kept) && isWhole(kept) && isWhole(taken.slice(0, taken.length - kept.length))) {
+        left += text.slice(from, index) + kept; from = index + taken.length;
+        if (!all) break;
+      } else found.lastIndex = index + 1;
+    }
+    return left + text.slice(from);
+  };
   const edits = {
     key: ({ key }) => text => text.replaceAll(`"${key}"`, `"${'_'.repeat(key.length)}"`),
-    pattern: ({ pattern, flags, keep }) => { const found = new RegExp(pattern, flags); return text => text.replace(found, keep); },
+    pattern: ({ pattern, flags, keep }) => { const all = flags.includes('g'), found = new RegExp(pattern, all ? flags : `${flags}g`); return text => without(text, found, keep, all); },
     prune: rule => text => { const value = parse(text); return prune(value, rule) ? stringify(value) : text; },
   };
   const editors = by => {

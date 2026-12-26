@@ -339,6 +339,8 @@ name = "bruma-core"
 version = "0.1.0"
 dependencies = [
  "base64",
+ "block2",
+ "objc2",
  "objc2-foundation",
  "rusqlite",
  "rust-i18n",

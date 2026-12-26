@@ -9,6 +9,9 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use block2::RcBlock;
+use bruma_core::receive;
+use dispatch2::MainThreadBound;
+use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2_foundation::*;
 
@@ -70,18 +73,16 @@ impl Asker {
         let is_wanted = Rc::new(Cell::new(true));
         let task = self.address(url).map(|url| {
             let is_wanted = Rc::clone(&is_wanted);
-            let answered = RcBlock::new(
-                move |data: *mut NSData, response: *mut NSURLResponse, _error: *mut NSError| {
-                    if is_wanted.get() {
-                        // SAFETY: NSURLSession passes valid objects or null.
-                        done(unsafe { good(data.as_ref(), response.as_ref()) });
-                    }
-                },
-            );
             let session = self.session.get_or_init(|| new_session(LIMIT));
-            // SAFETY: the block runs in the main queue, where it was made.
-            let task = unsafe { session.dataTaskWithURL_completionHandler(&url, &answered) };
-            task.resume();
+            // The session calls everything in the main queue.
+            let mtm = MainThreadMarker::new().expect("the main thread");
+            let back = MainThreadBound::new((is_wanted, done), mtm);
+            let task = receive::get(session, &url, LONGEST, move |answer| {
+                let (is_wanted, done) = back.get(MainThreadMarker::new().expect("the main queue"));
+                if is_wanted.get() {
+                    done(answer.ok());
+                }
+            });
             Retained::into_super(task)
         });
         Asked { task, is_wanted }
@@ -123,11 +124,6 @@ impl Asker {
         };
         NSURL::URLWithString(&NSString::from_str(&url))
     }
-}
-
-fn good(data: Option<&NSData>, response: Option<&NSURLResponse>) -> Option<Vec<u8>> {
-    let data = data.filter(|data| is_good(response) && data.length() <= LONGEST)?;
-    Some(data.to_vec())
 }
 
 fn is_good(response: Option<&NSURLResponse>) -> bool {

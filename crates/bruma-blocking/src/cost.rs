@@ -8,6 +8,8 @@ use regex_syntax::ast::{AssertionKind, Ast, RepetitionKind, RepetitionRange};
 use serde_json::Value;
 
 const MOST_WAYS: usize = 8;
+/// How many letters the parts that repeat a number of times can take from each place.
+const MOST_REPEATED: usize = 100;
 const MOST_PATHS: usize = 20;
 const LONGEST_PATH: usize = 12;
 const MOST_EACH_STEPS: usize = 2;
@@ -16,12 +18,20 @@ pub const MOST: usize = 200;
 
 pub fn if_allowed(rule: &Value) -> Option<usize> {
     let text = |name: &str| rule[name].as_str();
-    if let Some((pattern, _)) = text("url").and_then(|url| url.strip_prefix('/')?.rsplit_once('/'))
+    // Any other flag changes what the pattern means, and so how long it takes.
+    let has_only =
+        |flags: &str, known: &str| flags.chars().all(|flag| known.contains(flag)).then_some(());
+    if let Some((pattern, flags)) =
+        text("url").and_then(|url| url.strip_prefix('/')?.rsplit_once('/'))
     {
+        has_only(flags, "gis")?;
         ways(pattern, MatchedText::Address)?;
     }
     match text("do")? {
-        "pattern" => Some(3 * ways(text("pattern")?, MatchedText::Answer)?),
+        "pattern" => {
+            has_only(text("flags").unwrap_or_default(), "gs")?;
+            Some(3 * ways(text("pattern")?, MatchedText::Answer)?)
+        }
         "prune" => {
             let paths = ["paths", "needs"]
                 .iter()
@@ -116,32 +126,45 @@ struct Tries {
     ways: usize,
     /// How many parts of one way go on for as long as the text.
     long: usize,
+    /// How many letters its counts can take.
+    repeated: usize,
 }
 
 impl Tries {
+    const LETTER: Self = Self {
+        ways: 1,
+        long: 0,
+        repeated: 0,
+    };
+
     /// `None` for too many. Numbers stay small, because each step has to fit.
     fn of(ast: &Ast) -> Option<Self> {
         let tries = match ast {
             Ast::Flags(_) => return None,
             Ast::Group(group) => Self::of(&group.ast)?,
             Ast::Concat(parts) => {
-                let mut all = Self { ways: 1, long: 0 };
+                let mut all = Self::LETTER;
                 for part in &parts.asts {
                     let one = Self::of(part)?;
                     all.ways *= one.ways;
                     all.long += one.long;
-                    if all.ways > MOST_WAYS {
+                    all.repeated += one.repeated;
+                    if all.ways > MOST_WAYS || all.repeated > MOST_REPEATED {
                         return None;
                     }
                 }
                 all
             }
             Ast::Alternation(parts) => {
-                let mut all = Self { ways: 0, long: 0 };
+                let mut all = Self {
+                    ways: 0,
+                    ..Self::LETTER
+                };
                 for part in &parts.asts {
                     let one = Self::of(part)?;
                     all.ways += one.ways;
                     all.long = all.long.max(one.long);
+                    all.repeated = all.repeated.max(one.repeated);
                 }
                 all
             }
@@ -152,7 +175,12 @@ impl Tries {
                     RepetitionKind::Range(RepetitionRange::Exactly(times)) => (*times, *times),
                     RepetitionKind::Range(RepetitionRange::Bounded(least, most)) => (*least, *most),
                     // Something that repeats inside of what repeats can be split in more ways for each letter.
-                    _ => return is_letter(&times.ast).then_some(Self { ways: 1, long: 1 }),
+                    _ => {
+                        return is_letter(&times.ast).then_some(Self {
+                            long: 1,
+                            ..Self::LETTER
+                        });
+                    }
                 };
                 if most.saturating_sub(least) as usize >= MOST_WAYS {
                     return None;
@@ -162,11 +190,16 @@ impl Tries {
                     ways = ways.checked_add(one.ways.checked_pow(number)?)?;
                 }
                 let long = one.long.checked_mul(most as usize)?;
-                Self { ways, long }
+                let repeated = one.repeated.max(1).checked_mul(most as usize)?;
+                Self {
+                    ways,
+                    long,
+                    repeated,
+                }
             }
-            _ => Self { ways: 1, long: 0 },
+            _ => Self::LETTER,
         };
-        (tries.ways <= MOST_WAYS).then_some(tries)
+        (tries.ways <= MOST_WAYS && tries.repeated <= MOST_REPEATED).then_some(tries)
     }
 }
 
@@ -259,6 +292,10 @@ mod tests {
             r#"(?:a|"adSlots).*?x"#,
             r#"(?:"adSlots)?.*?x"#,
             r"^.*?x",
+            // Many letters from each place.
+            r#".{100000}x"#,
+            r#"(?:.{20}){20}x"#,
+            r#".{60}.{60}x"#,
             // What WebKit reads in another way.
             r#""adSlots(?=.*x)"#,
             r#""adSlots(.)\1"#,
@@ -271,6 +308,18 @@ mod tests {
         for slow in [r"/(\w+)+$/", r"/.*.*x/", r"/e.+x/"] {
             assert_eq!(url(slow), None, "{slow}");
         }
+    }
+
+    #[test]
+    fn a_flag_cannot_change_what_the_pattern_costs() {
+        let with = |flags: &str| {
+            let pattern = r#""adPlacements.*?x"#;
+            if_allowed(&json!({ "do": "pattern", "pattern": pattern, "flags": flags }))
+        };
+        assert_eq!([with(""), with("g"), with("gs")], [Some(3); 3]);
+        assert_eq!([with("i"), with("gi"), with("v"), with("m")], [None; 4]);
+        assert_eq!(url("/player/i"), Some(1));
+        assert_eq!(url("/player/v"), None);
     }
 
     #[test]

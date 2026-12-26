@@ -16,6 +16,12 @@ news.test##+js(set, newAds.list, undefined)
 const COSTLY = String.raw`! Title: costly
 www.youtube-nocookie.com##+js(trusted-rpfr, /[^~]*[^~]*[^~]*[^~]*~/, , player?)
 `;
+/** The first takes out what is there. The others would make what a person wrote in a title part of the answer, or cut the answer in the middle of it. */
+const PATTERNS = String.raw`! Title: patterns
+www.youtube-nocookie.com##+js(trusted-rpfr, /"adsHere.*?"\}\]\,/, , other?)
+www.youtube-nocookie.com##+js(trusted-rpfr, /\\(")/g, $1, title?)
+www.youtube-nocookie.com##+js(trusted-rpfr, /"adsHere.*?q/, , title?)
+`;
 /** What says how to play a video. The server makes who gets the ads wait, unless it was asked as for a preview. */
 const player = (id, ads) => ({
   playabilityStatus: { status: 'OK' }, videoDetails: { videoId: id, title: 'say "adSlots" and "adPlacements"' }, playbackTracking: ads ? 'of the person' : 'of nobody',
@@ -32,8 +38,10 @@ const watch = id => `<title>Video</title><script>window.ytcfg = { get: name => (
 const plain = answer => ({ ads: ['adPlacements', 'adSlots', 'playerAds'].filter(key => answer[key] !== undefined), video: answer.streamingData.url });
 const CLEAN = { ads: [], video: 'fast' }, WITH_ADS = { ads: ['adPlacements', 'adSlots', 'playerAds'], video: 'slow' };
 
+const WRITTEN = { title: 'say "adsHere", "q": 1', adsHere: [{ a: 'q"' }], last: 1 };
+
 let lists;
-before(async () => { lists = await listen((q, s) => q.url === '/blocking.txt' ? s.end('[Adblock Plus 2.0]\n||ads.test^\n') : q.url === '/newer.txt' ? s.end(NEWER) : q.url === '/costly.txt' ? s.end(COSTLY) : q.url === '/undo.txt' ? s.end('! Title: undo\nyoutube-nocookie.com#@#+js()\n') : q.url === '/never.txt' ? undefined : s.writeHead(404).end()); });
+before(async () => { lists = await listen((q, s) => q.url === '/blocking.txt' ? s.end('[Adblock Plus 2.0]\n||ads.test^\n') : q.url === '/newer.txt' ? s.end(NEWER) : q.url === '/costly.txt' ? s.end(COSTLY) : q.url === '/patterns.txt' ? s.end(PATTERNS) : q.url === '/undo.txt' ? s.end('! Title: undo\nyoutube-nocookie.com#@#+js()\n') : q.url === '/never.txt' ? undefined : s.writeHead(404).end()); });
 after(() => lists.close());
 const from = names => names.map(name => `http://localhost:${lists.port}/${name}`);
 
@@ -50,6 +58,7 @@ test('YouTube', { concurrency: 4 }, async t => {
       if (url.pathname === '/youtubei/v1/get_watch') return json([{ playerResponse: player(sent.playerRequest.videoId, true) }, { watchNextResponse: { contents: 'more' } }]);
       if (url.pathname === '/youtubei/v1/reel_watch_sequence') return json({ entries: [{ command: { id: 1 } }, { command: { id: 2, isAd: true } }, { command: { id: 3 } }] });
       if (url.pathname === '/youtubei/v1/other') return json({ adSlots: [1] });
+      if (url.pathname === '/written') return json(WRITTEN);
       s.setHeader('content-type', 'text/html').end(q.headers.host.includes('youtube') ? watch(url.searchParams.get('v') ?? 'one') : q.url === '/embed' ? `<iframe src="${SITE}/embed/one"></iframe>` : watch('other'));
     });
     const open = async ({ scriptlets = [], blocking = ['blocking.txt'], ready = 'on' }, url) => {
@@ -67,6 +76,10 @@ test('YouTube', { concurrency: 4 }, async t => {
   const post = (path, sent, more = '') => `fetch('/youtubei/v1/${path}?key=1', { method: 'POST', headers: { authorization: 'me' }, body: JSON.stringify(${JSON.stringify(sent)}) }).then(answer => answer${more})`;
 
   await Promise.all([
+    check('a pattern of a list only takes out whole parts of an answer', async ({ open }) => {
+      const app = await open({ scriptlets: ['patterns.txt'] }, `${SITE}/watch?v=one`), get = what => app.run(`fetch('/written?${what}?').then(answer => answer.json())`);
+      const { adsHere, ...rest } = WRITTEN; assert.deepEqual(await get('other'), rest); assert.deepEqual(await get('title'), WRITTEN);
+    }),
     check('takes the ads out of the answer in the page, and does not wait for them', async ({ open }) => {
       const app = await open({}, `${SITE}/watch?v=one`); assert.deepEqual(plain(JSON.parse(await app.js('first'))).ads, []); await app.isClean();
       const got = JSON.parse(await app.js('JSON.stringify(later)')); assert.equal(got.videoDetails.title, 'say "adSlots" and "adPlacements"');
