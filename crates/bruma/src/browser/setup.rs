@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use objc2::rc::Retained;
-use objc2::{MainThreadMarker, MainThreadOnly, msg_send};
+use objc2::{MainThreadMarker, msg_send};
 use objc2_app_kit::*;
 use objc2_foundation::*;
 use objc2_web_kit::*;
@@ -15,7 +15,7 @@ use super::BUTTONS;
 use crate::automation::{self, Config};
 use crate::extensions;
 use crate::page::tab::Page;
-use crate::page::{floating, inspector, passkeys, sleep};
+use crate::page::{floating, inspector, passkeys, sleep, view};
 use crate::ui::window;
 use crate::window::bar::BarButton;
 
@@ -139,8 +139,7 @@ pub(super) fn new_page(
         configuration.setUserContentController(&controller);
         inspector::allow(configuration);
         floating::allow(configuration);
-        let page =
-            WKWebView::initWithFrame_configuration(WKWebView::alloc(mtm), frame, configuration);
+        let page = view::new(frame, configuration, mtm);
         if extension.is_none() {
             page.setCustomUserAgent(Some(&user_agent()));
         }

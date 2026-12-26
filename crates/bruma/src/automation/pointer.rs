@@ -5,7 +5,7 @@ use std::mem::transmute;
 use std::ptr;
 
 use objc2::rc::Retained;
-use objc2::runtime::{Bool, Imp, Sel};
+use objc2::runtime::{AnyClass, Bool, Imp, Sel};
 use objc2::{ClassType, msg_send, sel};
 use objc2_app_kit::*;
 use objc2_foundation::*;
@@ -51,7 +51,20 @@ pub fn hover(browser: &Browser, point: Option<NSPoint>) {
     }
 }
 
+/// The one that the app wants. The person sees the one of the app in front.
+pub fn cursor() -> &'static str {
+    let now = NSCursor::currentCursor();
+    let names = [
+        (NSCursor::arrowCursor(), "arrow"),
+        (NSCursor::pointingHandCursor(), "hand"),
+        (NSCursor::IBeamCursor(), "text"),
+    ];
+    let known = names.iter().find(|(cursor, _)| *cursor == now);
+    known.map_or("other", |(_, name)| name)
+}
+
 type Getter<T> = extern "C-unwind" fn(&NSWindow, Sel) -> T;
+type WindowAt = extern "C-unwind" fn(&AnyClass, Sel, NSPoint, NSInteger) -> NSInteger;
 
 /// Only the window says so. The app stays behind, and the person keeps the keyboard and the pointer.
 fn pretend_to_have_the_keyboard(browser: &Browser) {
@@ -61,6 +74,9 @@ fn pretend_to_have_the_keyboard(browser: &Browser) {
     extern "C-unwind" fn pointer(_: &NSWindow, _: Sel) -> NSPoint {
         POINTER.get().unwrap_or(NSPoint::ZERO)
     }
+    extern "C-unwind" fn window_at(_: &AnyClass, _: Sel, _: NSPoint, _: NSInteger) -> NSInteger {
+        WINDOW.get()
+    }
     let window = browser.window();
     WINDOW.set(window.windowNumber());
     let method = |name| {
@@ -68,11 +84,16 @@ fn pretend_to_have_the_keyboard(browser: &Browser) {
             .instance_method(name)
             .expect("a method of every window")
     };
-    // SAFETY: both have the signature of the method that they take the place of.
+    let of_class = NSWindow::class()
+        .class_method(sel!(windowNumberAtPoint:belowWindowWithWindowNumber:))
+        .expect("a method of the class of windows");
+    // SAFETY: all have the signature of the method that they take the place of.
     unsafe {
         method(sel!(isKeyWindow)).set_implementation(transmute::<Getter<Bool>, Imp>(is_key));
         method(sel!(mouseLocationOutsideOfEventStream))
             .set_implementation(transmute::<Getter<NSPoint>, Imp>(pointer));
+        // A page only changes the cursor when the pointer is in its window.
+        of_class.set_implementation(transmute::<WindowAt, Imp>(window_at));
         // WebKit asks the window again when it hears this.
         NSNotificationCenter::defaultCenter()
             .postNotificationName_object(NSWindowDidBecomeKeyNotification, Some(window));

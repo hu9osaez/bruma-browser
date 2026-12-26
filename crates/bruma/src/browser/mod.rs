@@ -266,6 +266,13 @@ define_class!(
             }
         }
 
+        /// The name is private: without it a page believes that its window is 0 wide and 0 high.
+        #[unsafe(method(_webView:getWindowFrameWithCompletionHandler:))]
+        fn window_of_page(&self, page: &WKWebView, done: &DynBlock<dyn Fn(NSRect)>) {
+            let frame = page.window().map_or_else(|| self.window().frame(), |window| window.frame());
+            done.call((frame,));
+        }
+
         #[unsafe(method(observeValueForKeyPath:ofObject:change:context:))]
         fn page_changed(&self, key: Option<&NSString>, page: Option<&WKWebView>, _change: *mut AnyObject, _context: *mut c_void) {
             if let (Some(key), Some(page)) = (key, page) {
