@@ -1,0 +1,22 @@
+{
+  "manifest_version": 3,
+  "name": "Bruma API list",
+  "version": "1.0",
+  "browser_specific_settings": { "gecko": { "id": "apis@bruma.test" } },
+  "background": { "service_worker": "bg.js", "scripts": ["bg.js"] },
+  "content_security_policy": { "extension_pages": "script-src 'self'" },
+  "action": {},
+  "devtools_page": "blank.html",
+  "side_panel": { "default_path": "blank.html" },
+  "omnibox": { "keyword": "bruma" },
+  "commands": { "one": { "suggested_key": { "default": "Alt+Shift+9" }, "description": "one" } },
+  "host_permissions": ["<all_urls>"],
+  "permissions": [
+    "activeTab", "alarms", "bookmarks", "browsingData", "clipboardWrite", "contentSettings", "contextMenus", "cookies",
+    "debugger", "declarativeNetRequest", "declarativeNetRequestFeedback", "downloads", "favicon", "fontSettings", "gcm", "history",
+    "identity", "idle", "management", "menus", "nativeMessaging", "notifications", "offscreen", "pageCapture", "power", "privacy",
+    "proxy", "readingList", "scripting", "search", "sessions", "sidePanel", "storage", "system.cpu", "system.display",
+    "system.memory", "system.storage", "tabCapture", "tabGroups", "tabs", "topSites", "tts", "unlimitedStorage", "userScripts",
+    "webNavigation", "webRequest", "webRequestBlocking"
+  ]
+}

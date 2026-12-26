@@ -1,0 +1,103 @@
+{
+ "profiles": {
+  "default": {
+   "id": "default",
+   "name": "Personal",
+   "color": "plum",
+   "icon": null,
+   "createdAt": 0,
+   "presetThemes": {},
+   "seenTheme": null,
+   "seenColor": "plum",
+   "containers": [
+    {
+     "id": "default-personal",
+     "name": "Personal",
+     "color": "blue",
+     "icon": "symbol:house.fill"
+    },
+    {
+     "id": "default-work",
+     "name": "Work",
+     "color": "purple",
+     "icon": "symbol:briefcase.fill"
+    },
+    {
+     "id": "default-banking",
+     "name": "Banking",
+     "color": "green",
+     "icon": "symbol:creditcard.fill"
+    },
+    {
+     "id": "default-shopping",
+     "name": "Shopping",
+     "color": "pink",
+     "icon": "symbol:cart.fill"
+    }
+   ]
+  }
+ },
+ "profileOrder": [
+  "default"
+ ],
+ "orphanedProfileData": [],
+ "windows": [
+  {
+   "id": "w-my4mlr1kqcuh-1",
+   "kind": "main",
+   "profileId": "default",
+   "tabIds": [
+    "tab-my4mlr1kqcuh-2"
+   ],
+   "activeTabIds": {
+    "default": "tab-my4mlr1kqcuh-2"
+   },
+   "frame": [
+    280,
+    142,
+    1360,
+    860
+   ],
+   "createdAt": 1798302040715
+  }
+ ],
+ "windowOrder": [
+  "w-my4mlr1kqcuh-1"
+ ],
+ "focusedWindowId": "w-my4mlr1kqcuh-1",
+ "lastProfileId": "default",
+ "tabs": [
+  {
+   "id": "tab-my4mlr1kqcuh-2",
+   "windowId": "w-my4mlr1kqcuh-1",
+   "profileId": "default",
+   "url": "",
+   "title": "",
+   "favicon": null,
+   "pin": null,
+   "muted": false,
+   "zoom": 1,
+   "customTitle": null,
+   "customIcon": null,
+   "pinnedUrl": null,
+   "page": {
+    "kind": "idle"
+   },
+   "openerId": null,
+   "createdAt": 1798302040715,
+   "lastActiveAt": 1798302040715
+  }
+ ],
+ "groups": [],
+ "splits": [],
+ "closedTabs": [],
+ "closedWindows": [],
+ "parkedPins": {},
+ "pinChoices": {},
+ "pinSync": {},
+ "topAppsMerged": "",
+ "closedGroups": [],
+ "deletedGroups": [],
+ "cleanedTabs": [],
+ "version": 11
+}

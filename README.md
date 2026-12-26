@@ -217,7 +217,7 @@ cargo run --release --example history -- <carpeta nueva> 100000   # el historial
 | `bench/` | Medidores, páginas de prueba y presupuesto |
 | `tests/` | Lo que una persona puede observar en la app real |
 | `locales/` | Lo que macOS dice en nombre de Bruma, como el permiso para usar la cámara |
-| `research/` | Experimentos que justifican las decisiones. No es producto |
+| `research/` | Experimentos que justifican las decisiones, como la [comparación de motores](docs/motores.md). No es producto |
 | `vendor/` | Código de otros, sin cambios |
 
 | Paquete | Qué hace | De qué depende |

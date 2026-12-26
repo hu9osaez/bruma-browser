@@ -11,7 +11,7 @@ Los scripts y resultados están en [`research/`](../research/README.md).
 
 | Decisión | Recomendación | Qué me haría cambiarla |
 |---|---|---|
-| Motor | WebKit del sistema (`WKWebView`) | Que un sitio intocable falle en WebKit sin arreglo, o que Linux o Windows pasen a ser requisito |
+| Motor | WebKit del sistema (`WKWebView`). Confirmado contra cinco motores en [`motores.md`](motores.md) | Que un sitio intocable falle en WebKit sin arreglo, o que Linux o Windows pasen a ser requisito |
 | Lenguaje | Rust | Que Blood permita crear objetos de macOS de forma segura y salga de pre-alpha |
 | Anuncios | Listas convertidas a reglas de WebKit con `adblock-rust` | Que las reglas de WebKit dejen de alcanzar. Para YouTube ya no alcanzan, y Bruma agrega un script propio, sección 2.14 |
 | Extensiones | `WKWebExtension`, con una lista de extensiones probadas | Que una extensión intocable dependa de una API que WebKit no tiene |
@@ -186,7 +186,7 @@ La prueba compara peticiones de red. No mide si quedan espacios vacíos en la p�
 - **Volver tardó 86 ms** de mediana (58-140), con páginas locales. En internet será más.
 - **Se conservó:** el texto escrito en un campo simple, el scroll y la dirección.
 - **Se perdió:** todo el estado de JavaScript. Un editor o un chat vuelve a cargar.
-- **Congelar no aportó:** la política `suspend` de WebKit gastó lo mismo que la normal, cerca de 10% de CPU con 10 pestañas ocupadas.
+- **Congelar parecía no aportar, y era un error de la prueba.** La política `suspend` de WebKit gastó lo mismo que la normal, cerca de 10% de CPU con 10 pestañas ocupadas. Pero se leyó a los 14 segundos y WebKit espera 8 minutos. Con esa espera en 20 segundos la CPU baja a 0%, medido el 26-12-2026 en [`motores.md`](motores.md).
 
 **Etapa 3, ya en la app:**
 - **Un formulario enviado se podía enviar dos veces.** WebKit lo repite al recuperar o recargar esa página, y Bruma lo permitía. Ahora esa pestaña no se duerme, y Bruma pregunta antes de reenviar.

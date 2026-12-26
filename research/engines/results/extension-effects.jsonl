@@ -1,0 +1,14 @@
+{"engine": "chromium", "extension": "none", "package": null, "probe": {"blocked": 2, "of": 6, "control": "loaded", "background": "rgb(255, 255, 255)", "darkreader": 0}}
+{"engine": "chromium", "extension": "ubol", "package": "ubol", "probe": {"blocked": 5, "of": 6, "control": "loaded", "background": "rgb(255, 255, 255)", "darkreader": 0}}
+{"engine": "chromium", "extension": "ublock", "package": "ublock", "probe": {"blocked": 2, "of": 6, "control": "loaded", "background": "rgb(255, 255, 255)", "darkreader": 0}}
+{"engine": "chromium", "extension": "darkreader", "package": "darkreader", "probe": {"blocked": 2, "of": 6, "control": "loaded", "background": "rgb(24, 26, 27)", "darkreader": 9}}
+{"engine": "ardia", "extension": "none", "package": null, "probe": {"blocked": 5, "of": 6, "control": "loaded", "background": "rgb(255, 255, 255)", "darkreader": 0}}
+{"engine": "ardia", "extension": "ubol", "package": "ubol", "probe": {"blocked": 5, "of": 6, "control": "loaded", "background": "rgb(255, 255, 255)", "darkreader": 0}}
+{"engine": "ardia", "extension": "ublock", "package": "ublock", "probe": {"blocked": 5, "of": 6, "control": "loaded", "background": "rgb(255, 255, 255)", "darkreader": 0}}
+{"engine": "ardia", "extension": "darkreader", "package": "darkreader", "probe": {"blocked": 5, "of": 6, "control": "loaded", "background": "rgb(24, 26, 27)", "darkreader": 9}}
+{"engine": "ladybird", "extension": "none", "package": null, "probe": {"blocked": 2, "of": 6, "control": "loaded", "background": "rgb(255, 255, 255)", "darkreader": 0}}
+{"engine": "ladybird", "extension": "ublock", "package": "ublock.xpi", "probe": {"blocked": 5, "of": 6, "control": "loaded", "background": "rgb(255, 255, 255)", "darkreader": 0}}
+{"engine": "ladybird", "extension": "ublock", "package": "ublock", "probe": {"blocked": 5, "of": 6, "control": "loaded", "background": "rgb(255, 255, 255)", "darkreader": 0}}
+{"engine": "ladybird", "extension": "darkreader", "package": "darkreader.xpi", "probe": {"blocked": 2, "of": 6, "control": "loaded", "background": "rgb(24, 26, 27)", "darkreader": 9}}
+{"engine": "ladybird", "extension": "darkreader", "package": "darkreader", "probe": {"blocked": 2, "of": 6, "control": "loaded", "background": "rgb(255, 255, 255)", "darkreader": 0}}
+{"engine": "ladybird", "extension": "apis", "package": "apis", "probe": {"blocked": 2, "of": 6, "control": "loaded", "background": "rgb(255, 255, 255)", "darkreader": 0}}

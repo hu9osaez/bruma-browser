@@ -1,0 +1,14 @@
+<!doctype html><html><head><title>probe</title></head><body style="background:#fff;color:#000"><h1>Probe page</h1><p>Plain white page.</p>
+<script>
+// What an extension did to this page: which scripts of others it kept out, and whether it changed the colors.
+const get = address => new Promise(done => {
+  const script = document.createElement('script'); script.src = address;
+  script.onload = () => done('loaded'); script.onerror = () => done('blocked'); document.head.append(script); setTimeout(() => done('timeout'), 6000);
+});
+const others = ['https://www.clarity.ms/tag/abcdefgh', 'https://static.hotjar.com/c/hotjar-1.js?sv=6', 'https://cdn.taboola.com/libtrc/unip/1/tfa.js', 'https://widgets.outbrain.com/outbrain.js', 'https://static.criteo.net/js/ld/publishertag.js', 'https://mc.yandex.ru/metrika/tag.js'];
+const wait = Number(new URLSearchParams(location.search).get('wait') ?? 2500);
+if (location.search !== '?quiet') addEventListener('load', () => setTimeout(async () => {
+  const said = await Promise.all([...others, 'https://code.jquery.com/jquery-3.7.1.min.js'].map(get));
+  __send('probe', { blocked: said.slice(0, -1).filter(s => s === 'blocked').length, of: others.length, control: said.at(-1), background: getComputedStyle(document.body).backgroundColor, darkreader: document.querySelectorAll('.darkreader').length });
+}, wait));
+</script></body></html>
