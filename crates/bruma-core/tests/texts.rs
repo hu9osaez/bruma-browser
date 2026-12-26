@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 const LANGUAGES: [&str; 2] = ["en", "es"];
 
 /// Sources where no literal is for the person.
-const NOT_FOR_THE_PERSON: [(&str, &str); 10] = [
+const NOT_FOR_THE_PERSON: [(&str, &str); 9] = [
     (
         "bruma-blocking/src/cost.rs",
         "the names in the answers of YouTube",
@@ -22,7 +22,6 @@ const NOT_FOR_THE_PERSON: [(&str, &str); 10] = [
         "bruma/src/page/context_menu.rs",
         "the names of the texts of WebKit",
     ),
-    ("bruma/src/page/user_agent.rs", "what the sites hear"),
     (
         "bruma/src/extensions/offscreen.rs",
         "what an extension hears, as Chrome says it",
