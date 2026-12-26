@@ -68,7 +68,7 @@ fn main() -> ExitCode {
             Some(config) => (Some(config), addresses),
             None => {
                 eprintln!(
-                    "--automation takes {{ proxy?: port, blocking?: {{ store, lists, scriptlets? }}, memory?: {{ idle_ms }}, extensions?: folder, profile?: folder, keeps_data?: bool, in_sight?: bool, answers?: port, welcome?: bool, downloads?: {{ stays_ms }}, language?: \"es\"|\"en\" }}, and extensions need CFFIXED_USER_HOME"
+                    "--automation takes {{ proxy?: port, blocking?: {{ store, lists, scriptlets? }}, memory?: {{ idle_ms }}, extensions?: folder, profile?: folder, keeps_data?: bool, front?: bool, answers?: port, welcome?: bool, downloads?: {{ stays_ms }}, language?: \"es\"|\"en\" }}, and extensions need CFFIXED_USER_HOME"
                 );
                 return ExitCode::FAILURE;
             }
@@ -88,14 +88,23 @@ fn main() -> ExitCode {
         .iter()
         .filter_map(|text| Address::from_typed(text));
 
+    let hidden = config.as_ref().is_some_and(|config| !config.front);
     let claim = browser::profile(config.as_ref()).map(|folder| session::claim(&folder));
     if matches!(claim, Some(None)) {
-        show_the_other_run();
+        if !hidden {
+            show_the_other_run();
+        }
         return ExitCode::SUCCESS;
     }
 
-    let app = NSApplication::sharedApplication(mtm);
     let automated = config.is_some();
+    if hidden {
+        automation::leave_the_keyboard();
+    }
+    let app = NSApplication::sharedApplication(mtm);
+    if hidden {
+        automation::hide_windows(&app);
+    }
     // The pool of `run` never sees what is made here, and the first tabs would keep their processes until the end.
     let browser = autoreleasepool(|_| Browser::open(&app, addresses, config));
     if automated {

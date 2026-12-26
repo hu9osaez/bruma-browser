@@ -17,11 +17,11 @@ export function temporary(name) {
   return folders.at(-1);
 }
 
-/** `disclaim` makes Bruma responsible for its own helpers; without it macOS charges them to the terminal. */
+/** `disclaim` makes Bruma responsible for its own helpers; without it macOS charges them to the terminal. Without `front` the process that this gives is not Bruma, but it ends with it. */
 export function start({ exe = EXE, ...config }, urls, stdio) {
   const env = { ...process.env };
   if (config.extensions) fs.mkdirSync(env.CFFIXED_USER_HOME = path.join(config.extensions, 'home'), { recursive: true });
-  return spawn(`${build}disclaim`, [exe, '--automation', JSON.stringify(config), ...urls], { stdio, env });
+  return spawn(`${build}disclaim`, [...config.front ? [] : ['--orphan'], exe, '--automation', JSON.stringify(config), ...urls], { stdio, env });
 }
 
 /** The time is for a busy computer: with every suite at once, a process took 16 s to end. */
@@ -32,6 +32,7 @@ export async function until(what, check, ms = 30_000) {
 
 /** `config`: `proxy` is a local port that answers for every site. `blocking` is `{ store, lists }`: a folder for the compiled rules and the URLs of the filter lists.
  *  `language` is the one of the system, `es` or `en`: without it Bruma speaks Spanish. `exe` is another build, and Bruma does not get it.
+ *  `front` opens it in front, for what has to be measured as a person sees it. Without it nobody sees its windows.
  *  `profile` is a folder for what the run keeps for the next one, like its tabs.
  *  `keeps_data` keeps the data of the pages next to the one of the extensions, as in a person's run. Only with `extensions`.
  *  `extensions` is a folder for the installed extensions. WebKit keeps their data under the home folder, so such a run gets a home of its own inside it. */
@@ -41,11 +42,11 @@ export async function launch(config, ...urls) {
   createInterface({ input: p.stdout }).on('line', l => waiting.shift()?.ok(JSON.parse(l)));
   const answer = () => new Promise((ok, no) => end ? no(end) : waiting.push({ ok, no }));
   const send = async line => { const a = answer(); p.stdin.write(line + '\n'); const r = await a; if (r.error) throw Error(`${line}: ${r.error}`); return r; };
-  await answer();
+  const { pid } = await answer();
   const state = () => send('state');
   const js = async code => (await send(`js ${code}`)).js;
   return {
-    pid: p.pid, exited, send, state, js,
+    pid, exited, send, state, js,
     /** A real mouse click on the middle of the first element that matches. */
     click: async (selector, keys = '') => {
       const at = await js(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return (r.x + r.width / 2) + " " + (r.y + r.height / 2) })()`);
@@ -56,6 +57,6 @@ export async function launch(config, ...urls) {
     blocking: value => until(`blocking ${value}`, async () => (await state()).blocking === value, 120_000),
     /** Ends it as a person would. */
     quit: async () => { p.stdin.end(); await exited; },
-    kill: async () => { p.kill('SIGKILL'); await exited; },
+    kill: async () => { if (!end) process.kill(pid, 'SIGKILL'); await exited; },
   };
 }

@@ -235,7 +235,7 @@ Dos reglas que el código hace cumplir: `bruma-core` no puede usar AppKit ni Web
 
 En el código, `t!("downloads.more", site = name)` da el texto y `say!` lo da como lo recibe AppKit. Si cambia con una cantidad, el texto tiene `one` y `other`, y se pide con `many!("history.remove", count)`. `cargo test -p bruma-core --test texts` falla si falta un idioma, si sobra un texto, si el código pide uno que no existe o si quedó uno escrito en el código.
 
-Las pruebas usan `bruma --automation`, que recibe una orden por línea y responde en JSON. Ese modo nunca usa tus datos: guarda las sesiones solo en memoria. Habla español, salvo que la prueba pida otro idioma.
+Las pruebas usan `bruma --automation`, que recibe una orden por línea y responde en JSON. Ese modo nunca usa tus datos: guarda las sesiones solo en memoria. Tampoco te quita el teclado ni tapa tus ventanas: las suyas quedan debajo del fondo de escritorio. Con `front: true` se abre al frente, como hacen las pruebas de rendimiento. Habla español, salvo que la prueba pida otro idioma.
 
 ## Código de otros
 

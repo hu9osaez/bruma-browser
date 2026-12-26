@@ -262,6 +262,7 @@ define_class!(
         /// The links that opened Bruma come before this.
         #[unsafe(method(applicationDidFinishLaunching:))]
         fn did_launch(&self, _notification: &NSNotification) {
+            self.say_when_bookmarks_broke();
             self.welcome();
         }
 
@@ -593,7 +594,7 @@ impl Browser {
     ) -> Retained<Self> {
         let mtm = app.mtm();
         let ephemeral = config.is_some();
-        let in_sight = config.as_ref().is_some_and(|config| config.in_sight);
+        let in_sight = config.as_ref().is_some_and(|config| !config.front);
         let profile = profile(config.as_ref());
         // Before anything is made in that folder.
         let wants_welcome = config.as_ref().is_none_or(|config| config.welcome);
@@ -751,7 +752,6 @@ impl Browser {
         this.window().makeKeyAndOrderFront(None);
         this.place_column();
         this.focus_page();
-        this.say_when_bookmarks_broke();
         let browser = this.clone();
         this.ivars()
             .blocker

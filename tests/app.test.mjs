@@ -133,6 +133,14 @@ test('Bruma', { concurrency: 4 }, async t => {
   ]);
 });
 
+test('a run of the tests has nothing in sight, and no app that gives it the front', async () => {
+  const app = await launch({}, at('/a'));
+  try {
+    await app.loaded(at('/a')); const said = execFileSync('/usr/bin/lsappinfo', ['info', '-app', String(app.pid)], { encoding: 'utf8' });
+    assert.match(said, /type="UIElement"/); assert.doesNotMatch(said, /parentASN/);
+  } finally { await app.kill(); }
+});
+
 test('an option that Bruma does not know opens nothing', () => {
   const home = temporary('home'), run = option => spawnSync(EXE, [option], { env: { ...process.env, CFFIXED_USER_HOME: home }, timeout: 5000, encoding: 'utf8' });
   const version = run('--version'), other = run('--verison');
