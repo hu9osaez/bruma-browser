@@ -459,7 +459,7 @@ define_class!(
                 if let Some(last) = &awake.document {
                     awake.left.leave(last.can_return, Instant::now());
                 }
-                awake.document = Some(Document { can_return, is_error, since: Instant::now(), edited: Vec::new(), blocked: Blocked::default(), icon: 0 });
+                awake.document = Some(Document { can_return, is_error, since: Instant::now(), edited: Vec::new(), has_files: false, blocked: Blocked::default(), icon: 0 });
                 awake.probe = Probe::default();
                 awake.runs = None;
                 awake.going.as_ref()?.request.clone()
@@ -618,6 +618,9 @@ define_class!(
             let Some(page) = page else {
                 return;
             };
+            if body.downcast_ref::<NSString>().is_some_and(|body| *body == *ns_string!("files")) {
+                return self.got_files(&page);
+            }
             self.awake(&page, |awake| {
                 if is_leaving {
                     awake.left.leave_text();

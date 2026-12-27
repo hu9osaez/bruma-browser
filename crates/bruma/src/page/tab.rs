@@ -154,6 +154,8 @@ pub struct Document {
     pub since: Instant,
     /// The frames where something was edited, up to `MOST_EDITED`.
     pub edited: Vec<Retained<WKFrameInfo>>,
+    /// Whether somebody gave it a file, which it may send piece by piece.
+    pub has_files: bool,
     pub blocked: Blocked,
     /// How wide its icon is, in pixels. Zero until it arrives.
     pub icon: usize,

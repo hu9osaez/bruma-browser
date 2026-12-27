@@ -132,22 +132,19 @@ async function hemoglobin() {
     { stdio: 'ignore', env: { ...process.env, XDG_CONFIG_HOME: dir, XDG_DATA_HOME: dir, XDG_CACHE_HOME: dir, HOME: dir } });
   return { pid: child.pid, version: 'Hemoglobin 61199f0', hidden: true, stop: stopper(child.pid, dir), ...await webdriver(port) };
 }
-/** Bruma as it is, without extensions. Needs a build with bruma-at.patch for its window to be in sight, and another bundle name
- *  (`app.bruma.bench`), so that `soon` does not touch the preferences of the person. `lists` turns on the blocking, as people have it;
- *  `soon` has WebKit suspend a hidden page after 20 s. */
-async function bruma({ lists = [], soon = false } = {}) {
-  try { execFileSync('defaults', ['delete', 'app.bruma.bench'], { stdio: 'ignore' }); } catch { /* there is none */ }
-  if (soon) execFileSync('defaults', ['write', 'app.bruma.bench', 'DebugWebProcessSuspensionDelay', '-int', '20']);
-  const config = { front: true, ...(lists.length && { blocking: { store: profile(), lists } }) };
-  const child = spawn(path.join(bin, 'disclaim'), ['--orphan', path.join(root, 'bruma/Bruma.app/Contents/MacOS/bruma'), '--automation', JSON.stringify(config), 'about:blank'],
-    { stdio: ['pipe', 'pipe', 'ignore'], env: { ...process.env, BENCH_AT: `${left},${mainHeight - top - size.height}` } });
+/** The build of bundle.sh, without extensions. `lists` turns on the blocking, as people have it. `suspends` is how many seconds
+ *  a hidden page runs before WebKit suspends it: the 480 of WebKit were also the ones of Bruma when docs/motores.md compared them. */
+async function bruma({ lists = [], suspends = 480 } = {}) {
+  const config = { front: true, place: [left, mainHeight - top - size.height], suspends_s: suspends, ...(lists.length && { blocking: { store: profile(), lists } }) };
+  const app = process.env.BRUMA ?? new URL('../../build/Bruma.app/Contents/MacOS/bruma', import.meta.url).pathname;
+  const child = spawn(path.join(bin, 'disclaim'), ['--orphan', app, '--automation', JSON.stringify(config), 'about:blank'], { stdio: ['pipe', 'pipe', 'ignore'] });
   const answers = [];
   const answer = () => new Promise(done => answers.push(done));
   createInterface({ input: child.stdout }).on('line', line => answers.shift()?.(JSON.parse(line)));
   const { pid } = await answer(); let first = true;
   const send = async line => { const done = answer(); child.stdin.write(`${line}\n`); const said = await done; if (said.error) throw Error(said.error); return said; };
   if (lists.length) await until('the rules', async () => (await send('state')).blocking === 'on', 120_000);
-  return { pid, version: 'Bruma f96af3c', stop: stopper(pid), send,
+  return { pid, version: 'Bruma', stop: stopper(pid), send,
     open: url => { const line = `do ${first ? 'go' : 'new-tab'} ${url}`; first = false; return send(line); },
     run: async script => JSON.parse((await send(`js JSON.stringify((() => { ${script.replace(/\n\s*/g, ' ')} })())`)).js) };
 }
@@ -161,7 +158,7 @@ export async function ladybirdWith(extension, url) {
 
 const lists = ['easylist', 'easyprivacy', 'easylistspanish'].map(list => `http://localhost:8765/__lists/${list}.txt`);
 
-export const engines = { webkit, bruma: () => bruma(), 'bruma-blocking': () => bruma({ lists }), 'bruma-soon': () => bruma({ lists, soon: true }), 'bruma-suspends': () => bruma({ soon: true }), servo, ladybird, hemoglobin,
+export const engines = { webkit, bruma: () => bruma(), 'bruma-blocking': () => bruma({ lists }), 'bruma-soon': () => bruma({ lists, suspends: 20 }), 'bruma-suspends': () => bruma({ suspends: 20 }), servo, ladybird, hemoglobin,
   // Google's own build of Chromium, with the optimizations that the public snapshots lack.
   chromium: (more = []) => chromium(path.join(root, 'apps/cft/chrome-mac-arm64/Google Chrome for Testing.app'), [...plain, ...more, 'about:blank']),
   ardia: (more = []) => chromium(path.join(root, 'apps/ardia/Ardia.app'), ['--no-onboarding', '--no-ipc', '--use-mock-keychain', ...more], {}, '--data-dir', dir => {

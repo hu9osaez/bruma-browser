@@ -34,6 +34,10 @@
   // Going back can bring a whole document from memory. By then the app has forgotten it.
   addEventListener('pageshow', event => { if (event.persisted && edited.size) tell(false); });
 
+  // The ones that somebody chooses in a dialog come from the app.
+  addEventListener('drop', event => { if (event.dataTransfer?.files.length) webkit.messageHandlers.edited.postMessage('files'); }, true);
+  addEventListener('paste', event => { if (event.clipboardData?.files.length) webkit.messageHandlers.edited.postMessage('files'); }, true);
+
   const unsent = () => [...edited].filter(([e, before]) => e.isConnected && !e.closest(SEARCH) && now(e) !== before).map(([e]) => e);
   globalThis.brumaUnsent = () => unsent().length > 0;
 

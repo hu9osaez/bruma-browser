@@ -144,12 +144,15 @@ impl Browser {
     }
 
     /// WebKit may suspend the pages that time may put to sleep. The one in front runs also while another app covers it.
-    /// By itself WebKit keeps running what loads, uploads, sounds or records, and what changes its title.
+    /// By itself WebKit keeps running what loads, sounds or records, and what changes its title. It only keeps an upload until
+    /// it ends, and sites send a large file in many, so a page that got a file runs until it goes somewhere else.
     pub fn let_rest(&self) {
         let behind = self.idle().map_or_else(Vec::new, |_| self.behind());
         for awake in self.tabs().0.iter().filter_map(Tab::as_awake) {
             let page = &awake.page;
+            let has_files = awake.document.as_ref().is_some_and(|d| d.has_files);
             let rests = behind.iter().any(|(other, _)| other == page)
+                && !has_files
                 && !floating::has_video(page)
                 && !inspector::is_open(page);
             if rests && awake.runs.is_some() {
@@ -158,6 +161,15 @@ impl Browser {
                 self.keep_running(page);
             }
         }
+    }
+
+    pub fn got_files(&self, page: &WKWebView) {
+        self.awake(page, |awake| {
+            if let Some(document) = &mut awake.document {
+                document.has_files = true;
+            }
+        });
+        self.let_rest();
     }
 
     fn keep_running(&self, page: &Page) {

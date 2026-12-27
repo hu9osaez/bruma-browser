@@ -9,15 +9,14 @@ const scripts = {
   opener: `onmessage = e => { document.title = 'got ' + e.data; e.source.postMessage('welcome', '*') }`,
   login: `onmessage = e => document.title = e.data; setTimeout(() => opener.postMessage('token', '*'), 6000)`,
 };
-let web, beats, sent, received;
+let web, beats, sent;
 before(async () => {
-  beats = {}; sent = new Set(); received = 0;
+  beats = {}; sent = new Set();
   web = await proxy((q, s) => {
     const { host } = q.headers, { pathname } = new URL(q.url, 'http://x'), name = pathname.slice(1);
     if (name === 'beat') { (beats[host] ??= []).push(Date.now()); return s.writeHead(204).end(); }
     if (name === 'silence.wav') return s.writeHead(200, { 'content-type': 'audio/wav', 'content-length': silence.length }).end(silence);
-    // Takes about four seconds to read what the page uploads.
-    if (name === 'upload') { q.on('data', part => { received += part.length; q.pause(); setTimeout(() => q.resume(), 40); }); return q.on('end', () => s.end('ok')); }
+    if (name === 'upload') { q.on('data', () => { q.pause(); setTimeout(() => q.resume(), 40); }); return q.on('end', () => s.end('ok')); }
     if (name === 'stream') { let n = 0; const timer = setInterval(() => { s.write('x'); if (++n === 12) { clearInterval(timer); s.end(); } }, 500); return; }
     if (name === 'sent') { sent.add(host); return s.writeHead(204).end(); }
     const answer = () => s.writeHead(200, { 'content-type': 'text/html' }).end(`<title>${name}</title><input id=f><a id=open href="http://login-${host}/login" target=_blank rel=opener>x</a><script>setInterval(() => fetch('/beat'), 250); ${scripts[name] ?? ''}</script>`);
@@ -70,10 +69,12 @@ test('Suspended tabs', { concurrency: 4 }, async t => {
       await app.send('do new-tab http://slow.test/slow'); await app.send('do select-tab 0');
       await until('it arrived', async () => (await app.state()).tabs[1].title === 'slow'); await stops('slow.test');
     }),
-    check('an upload ends, and its page hears of it', 'http://upload.test/a', async app => {
-      await app.js(`fetch('/upload', { method: 'POST', body: new Uint8Array(6e6) }).then(() => fetch('/sent')); 0`); await open(app, 'http://over-upload.test/b');
-      await until('the page heard', () => sent.has('upload.test')); assert.equal(received, 6e6); await stops('upload.test');
-    }),
+    ...['drop', 'paste'].map(kind => check(`a file that comes with a ${kind} arrives whole, though its page sends it piece by piece`, `http://${kind}.test/a`, async app => {
+      await app.js(`addEventListener('${kind}', async () => { for (let n = 0; n < 12; n++) { await fetch('/upload', { method: 'POST', body: new Uint8Array(1e6) }); await new Promise(done => setTimeout(done, 300)); } fetch('/sent'); });
+        const files = new DataTransfer(); files.items.add(new File(['x'], 'x.txt')); document.body.dispatchEvent(${kind === 'drop' ? `new DragEvent('drop', { bubbles: true, dataTransfer: files })` : `new ClipboardEvent('paste', { bubbles: true, clipboardData: files })`}); 0`.replaceAll('\n', ' '));
+      await open(app, `http://over-${kind}.test/b`); await until('all of it', () => sent.has(`${kind}.test`));
+      await app.send('do select-tab 0'); await app.send('do reload'); await sleep(1500); await app.send('do select-tab 1'); await stops(`${kind}.test`);
+    })),
     check('an answer that comes in pieces is whole when the person is back', 'http://pieces.test/a', async app => {
       await app.js(`got = ''; fetch('/stream').then(async r => { const parts = r.body.getReader(); for (let p; !(p = await parts.read()).done;) got += new TextDecoder().decode(p.value); }); 0`);
       await open(app, 'http://over-pieces.test/b'); await stops('pieces.test'); await sleep(5000); await app.send('do select-tab 0'); await until('all of it', async () => await app.js('got.length + ""') === '12');
