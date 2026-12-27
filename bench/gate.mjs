@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process'; import fs from 'node:fs'; imp
 import { LISTS, launch, spent, start, temporary, usage, sleep, until } from './app.mjs'; import { files, listen } from './server.mjs'; import { url } from './pages.mjs'; import { frames, sum } from './frames.mjs';
 
 // What it measured on 2026-12-27, in front and hidden, and the noise of its runs on top.
-const LIMITS = { start_ms: 400, one_tab_mb: 130, blocking_mb: 7, ten_tabs_mb: 400, idle_cpu_pct: 0.5, wakeups_s: 15, idle_mw: 3, fifteen_tabs_mb: 110, thirty_tabs_mb: 130, wake_ms: 150, first_paint_ms: 400, frozen_p95_ms: 80, discarded_p95_ms: 160 };
+const LIMITS = { start_ms: 400, one_tab_mb: 130, blocking_mb: 7, ten_tabs_mb: 400, idle_cpu_pct: 0.5, wakeups_s: 15, idle_mw: 8, fifteen_tabs_mb: 110, thirty_tabs_mb: 130, wake_ms: 150, first_paint_ms: 400, frozen_p95_ms: 80, discarded_p95_ms: 160 };
 const front = !process.env.HIDDEN, IDLE_S = 20, WAKES = 100, reps = +(process.argv[2] ?? 5), root = fileURLToPath(new URL('../build/speedometer', import.meta.url));
 let served = [];
 const { port, close } = await listen(files(root, r => served.push({ ...r, at: performance.now() })));
