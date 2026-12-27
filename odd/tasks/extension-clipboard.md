@@ -71,10 +71,19 @@ S5
 >
 > Entrega la causa raíz demostrada, la matriz de resultados antes y después, la justificación de la solución seleccionada y las limitaciones residuales. Distingue explícitamente los resultados comprobados de las hipótesis y las pruebas que no pudieron ejecutarse.
 
+S6
+
+> Dale, continúa con el diagnóstico y busca una solución general para cualquier extensión que use este mecanismo.
+>
+> Dale, implementa la solución general y verifica que funcione.
+
+Scope: the tested offscreen copy workaround for invisible space-only editable selections. Preserve native authorization, existing styles and unrelated pages. Exercise permitted and unpermitted synthetic extensions.
+
 ## Tasks
 
 - T1 S1-S3, S5 partial, def8119. Inline fixture and driver, delegated independent WebKit control and offline build. 14 policy rows. Safari, Chrome and activated cases outstanding.
 - T2 S1, S3-S5 partial, def8119. Inline differential tests. No product divergence on matched controls. Real writes and original symptom not verified.
+- T3 S4-S6 implemented, partial verification. Inline, one coupled fix and regression. Offline builds and suite delegated. Risk: item 2 (clipboard authorization boundary). Base 646c358, RED 44073fb, fix a5e9c8f. Native HTML persistence still needs an isolated GUI.
 
 ## Log
 
@@ -142,3 +151,10 @@ L3. The automated Bruma pasteboard is private. The browser API may use the syste
 L4. 2026-12-27. Baseline built offline. The first Swift popup timed out. Loading the worker and reporting permission and message errors produced a complete run. The first host reused the extension web configuration for the regular tab. Its content script stayed pending with the grant. Replacing the user content controller, changing the extension identity, storage and user agent did not reproduce Bruma's rejection. Neither existing-tab navigation nor waiting before navigation changed Bruma. Separating web configurations in the control matched Bruma.
 L5. Risk: item 2 (permission grants in an isolated test host only). RDD disabled globally. Independent verification found that absent declarations could masquerade as optional. Observed RED: Missing expected exception. Added declaration checks and a withheld-grant control. Recheck passed. Node 6/6, existing extensions suite 41/41, matrix 14/14. See research/extensions/clipboard/observations.jsonl. No production changes. 504 authored lines excluding generated rows and this log. One experiment kept together.
 L6. The matched runs had no document focus or activation. No physical click, personal browser profile change or real write. Recheck in a disposable GUI session with clipboard sharing disabled and permitted Safari and Chrome test profiles. Compare a real click to delayed execution. No correction is justified by current evidence. No post-fix run.
+L7. 2026-12-27: Te dejo la extensión en la que me falla, analizala como puedas
+https://chromewebstore.google.com/detail/paper-snapshot/lidfahaahiogmnlccifabccgplofocck
+L8. 2026-12-27: Dale, continúa con el diagnóstico y busca una solución general para cualquier extensión que use este mecanismo.
+L9. The extension uses an editable space and a copy listener in an offscreen document. A synthetic test reproduced false with zero copy events. Preserving whitespace and reapplying the range during trusted beforecopy worked together. Either alone failed. Avoid changing the shared configuration or granting anything.
+L10. 2026-12-27: Dale, implementa la solución general y verifica que funcione.
+L11. RED: the baseline returned false with no copy event for one and two spaces, even with clipboardWrite. GREEN: the same test on build/Bruma.app returned true with one trusted event and no activation. No grant still blocked. Separate offscreen user content controller, main frame only, isolated world. No change to authorization. Work units 44073fb (59 lines) and a5e9c8f (91), RDD disabled globally.
+L12. Node extensions 43/43, Rust bruma-extensions 36/36, clipboard probes 6/6, rustfmt, JS syntax, signed build and diff checks passed. Independent verifier found no blocker. Separate probes confirmed optional, ungranted permission remained blocked and popups were unaffected. On a private named pasteboard the observer distinguished unchanged, plain text and HTML. The web copy event was deliberately canceled without a payload. No end-to-end HTML write, Safari, Chrome, or personal profile test. The opt-in native HTML check is documented in research/extensions/clipboard/README.md.
