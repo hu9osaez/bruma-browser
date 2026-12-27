@@ -384,6 +384,16 @@ impl Extensions {
         }
     }
 
+    /// Whether the person let the extension put things in the clipboard.
+    pub fn can_copy(&self, id: &Id) -> bool {
+        match self.find(id).map(|installed| installed.state) {
+            Some(State::On(context, _)) => unsafe {
+                context.hasPermission(ns_string!("clipboardWrite"))
+            },
+            _ => false,
+        }
+    }
+
     pub fn notices(&self) -> &Notices {
         &self.notices
     }

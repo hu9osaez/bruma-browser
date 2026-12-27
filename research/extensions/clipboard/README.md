@@ -85,82 +85,64 @@ These real-write cases were not run. No disposable login with verified clipboard
 
 ## Offscreen HTML copy
 
-The offscreen regression uses `execCommand('copy')`, not the Async Clipboard API above.
-The ordinary test cancels the default action without setting any clipboard data.
-It verifies the trusted event, command result, permission boundary and style cleanup.
+The offscreen path uses `execCommand('copy')`, not the Async Clipboard API above.
+An extension selects a space in a hidden document and its `copy` handler
+supplies `text/html`. Chrome writes that string to the pasteboard as it is,
+after `<meta charset='utf-8'>`. WebKit sanitizes it first: it parses the
+string in a staging page of 800×600, adds inherited styles to the outer
+element, replaces each percentage with the pixels computed there, and removes
+comments and handlers. Importers that expect the string of the extension
+then get something else.
+
+Bruma does not give that HTML to WebKit. The isolated script of the offscreen
+document handles a trusted, canceled copy as it bubbles to the window. It
+reads `text/html` and `text/plain` from the outgoing event, clears the event,
+and sends both to Bruma. With no data left WebKit writes nothing. Bruma checks
+that the message comes from the main frame of the offscreen document of an
+extension with `clipboardWrite`, and writes the HTML as Chrome does. Types
+other than those two are dropped, and half of a pair of UTF-16 becomes U+FFFD.
+A copy without HTML stays with WebKit, and so does one whose handler stops
+the event before the window. Data that a later listener on the window adds
+still goes through WebKit, which then writes after Bruma. The Async Clipboard
+API, pop-ups and content scripts are not covered.
+
+This removes WebKit's sanitizer from this path only. Scripts and handlers in
+that HTML reach other apps, as they do from Chrome.
 
 ```sh
 node --test --test-name-pattern='^offscreen copy' tests/extensions.test.mjs
-```
-
-Only in the disposable GUI session described above, build and export `BOARD` and
-set `DISPOSABLE_GUI` as shown there. The following command **replaces the system clipboard**.
-The denied case must leave the sentinel unchanged. The granted case must leave the unique
-marker in the native HTML type. Neither check depends on the return value of the command.
-
-```sh
-printf clipboard-fixture-only | pbcopy
-BRUMA_TEST_OFFSCREEN_HTML=1 node --test --test-name-pattern='^offscreen copy' tests/extensions.test.mjs
-```
-
-### HTML format markers
-
-Some applications look for a literal, attribute-free custom tag inside HTML.
-On this Mac, WebKit put inherited styles on that tag when it was the outer
-element. The extension reported success in both cases. The opt-in HTML test
-above now checks the bare opening tag, the inner styled element and the marker.
-Run the event-store controls without touching a pasteboard:
-
-```sh
 node --test research/extensions/clipboard/*.test.mjs
 ```
 
-The isolated offscreen script handles a trusted, canceled copy as it bubbles
-to the window. It reads only the outgoing event data, not the system clipboard.
-For an unadorned lowercase hyphenated tag with a matching final close, it gives
-WebKit an outer div to style. The div uses `display: table` so a leading
-empty line does not split the marker from its contents in the cases below.
-WebKit still sanitizes the whole fragment. No
-permission, native write, or extension-specific rule is involved.
+The first command checks the trusted event, the permission boundary, the
+style cleanup and the exact string that other apps would get. An automated
+run has a pasteboard of its own, so it never touches the one of the Mac.
+The second models only the event store and the message.
 
-Manual check (2026-12-27): use a synthetic offscreen document with a selected
-editable space and a document copy handler setting only text/html. Paste into
-a blank Paper Desktop canvas using Edit → Paste. Compare the tree and computed
-styles, not just the text or promise. The test contained a flex div (width 180,
-gap 11, padding 14, radius 9, background rgb(12,34,56)) and a span (19px, weight
-700, color rgb(210,35,65)) inside a bare x-paper-html tag.
+### Measured with Snapshot 0.4.13 (2026-12-27)
 
-| Input | Native marker | Paper result |
+A synthetic page with a 170px sidebar and Poppins as a web font. Each item is
+`display: flex; width: 100%` and measures 154px in the page. The unchanged
+extension captured the sidebar in an automated run of each build.
+
+| Build | HTML for other apps | Items |
 | --- | --- | --- |
-| Unmodified reference HTML | Bare | Frame + Text, 9/9 properties |
-| Baseline WebKit HTML | Styled | Text only, 1/9 (weight) |
-| Outer div prototype | Bare inside div | Frame + Text, 9/9 |
-| Fixed Bruma, synthetic extension | Bare inside div | Frame + Text, 9/9 |
-| Fixed Bruma, unchanged Snapshot 0.4.13 offscreen script in fixture | Bare inside div | Frame + Text, 9/9 |
+| 968838a, WebKit writes | 16,860 characters, 0 percentages | `width: 114px` |
+| This change, Bruma writes | 32,581 characters, 18 percentages | `width: 100%`, as captured |
 
-The reference and baseline were replays of public HTML. The last two pastes
-used the actual WebKit clipboard. This does not test page capture or arbitrary
-CSS. Consumers that require a marker at byte zero may still reject the outer
-div. A handler stopping propagation or writing later on window is not covered.
-Ordinary HTML, attributed roots, and the asynchronous Clipboard API are not
-targeted.
+The second is the capture plus the charset prefix. The first also carried the
+`display: table` wrapper that kept the marker of the format, which this
+change removes. The picker of Snapshot waits for a click in a window with no
+focus, then takes a hover and a second click.
 
-### Leading empty block
+### Manual check in another app
 
-The native offscreen fixture starts the marked fragment with an empty div
-of height 20px, followed by a padded block with the unique token. On the
-previous build (6d1ba54), the outgoing data contained the marker, but the
-public HTML started with an Apple interchange newline and lost the marker.
-Adding a second ordinary div did not help. A table formatting context kept
-both the spacer and the marker without adding text. Avoid setting a wrapper
-width: WebKit resolved 100% to 784px in the test.
+Launch with `clipboard: true` to copy to the pasteboard of the Mac, as in a
+person's run. It **replaces the system clipboard**.
 
-With the same synthetic input and Snapshot 0.4.13 offscreen handler,
-Paper Desktop imported a single Text layer before the change. Afterward it
-imported a 260px column frame with a 20px spacer and editable 19px bold text.
-The 16px padding, 12px gap, 14px radius and both colors matched the source.
-An independent `design-fragment` probe retained its original marker with
-and without the spacer. This does not establish which element triggered the
-reported site failure. A subtree using `content-visibility: auto` still lost
-its synthetic text in both builds. Consumers rendering the wrapper itself
-may lay out the table differently from a normal block.
+```js
+const app = await launch({ extensions: temporary('copy'), clipboard: true }, 'about:blank');
+```
+
+Paste with Edit → Paste. Compare the tree and the computed styles, not only
+the text.

@@ -9,7 +9,9 @@ use block2::{DynBlock, RcBlock};
 use objc2::rc::Retained;
 use objc2::runtime::{NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadOnly, Message, define_class, msg_send};
-use objc2_foundation::{NSError, NSRect, NSString, NSTimer, NSURL, NSURLRequest};
+use objc2_foundation::{
+    NSDictionary, NSError, NSRect, NSString, NSTimer, NSURL, NSURLRequest, ns_string,
+};
 use objc2_web_kit::*;
 use serde_json::{Value, json};
 
@@ -22,6 +24,8 @@ use crate::page::tab::{EXTENSION_SCHEME, Page};
 const ONLY_ONE: &str = "Only a single offscreen document may be created.";
 const NONE: &str = "No current offscreen document.";
 const NOT_OWN: &str = "The document has to be a page of the extension.";
+/// What `offscreen_copy.js` calls to say what a document copied.
+pub const COPIED: &str = "copied";
 /// Every package has it, and it asks for nothing else.
 const EMPTY_PAGE: &str = "manifest.json";
 /// Enough for what a page sent to arrive.
@@ -239,19 +243,25 @@ impl Browser {
         else {
             return reply(Err(NOT_OWN.into()));
         };
-        // The extension's other pages share the original controller. Only this document needs the copy fix.
+        // The extension's other pages share the original controller. Only this document copies through Bruma.
         let mtm = self.mtm();
         unsafe {
             let controller = WKUserContentController::new(mtm);
             super::add_what_chrome_has(&controller);
+            let world = crate::page::sleep::world(mtm);
             controller.addUserScript(
                 &WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
                     WKUserScript::alloc(mtm),
                     &NSString::from_str(include_str!("offscreen_copy.js")),
                     WKUserScriptInjectionTime::AtDocumentStart,
                     true,
-                    &crate::page::sleep::world(mtm),
+                    &world,
                 ),
+            );
+            controller.addScriptMessageHandler_contentWorld_name(
+                ProtocolObject::from_ref(self),
+                &world,
+                &NSString::from_str(COPIED),
             );
             configuration.setUserContentController(&controller);
         }
@@ -260,6 +270,37 @@ impl Browser {
             extension: id.clone(),
             watcher,
         });
+    }
+
+    /// Puts in the clipboard what the document of an extension copied, as the extension gave it.
+    /// `offscreen_copy.js` says why WebKit does not.
+    pub fn copy_from_document(&self, message: &WKScriptMessage) {
+        let (page, frame, body) =
+            unsafe { (message.webView(), message.frameInfo(), message.body()) };
+        let extension = self.hidden().zip(page).and_then(|(hidden, page)| {
+            let documents = hidden.documents.borrow();
+            let mut documents = documents.iter();
+            let own = documents.find(|one| **one.watcher.page() == *page)?;
+            Some(own.extension.clone())
+        });
+        let can_copy = extension.is_some_and(|id| {
+            let extensions = self.installed_extensions();
+            extensions.is_some_and(|extensions| extensions.can_copy(&id))
+        });
+        // The frames in it are pages of the web.
+        if !can_copy || !unsafe { frame.isMainFrame() } {
+            return;
+        }
+        let Some(copied) = body.downcast_ref::<NSDictionary>() else {
+            return;
+        };
+        let part = |name| {
+            let part = copied.objectForKey(name)?.downcast::<NSString>().ok()?;
+            Some(part).filter(|part| part.length() > 0)
+        };
+        if let Some(html) = part(ns_string!("html")) {
+            self.copy_html(&html, part(ns_string!("text")).as_deref());
+        }
     }
 
     pub fn close_document(&self, id: &Id) -> Answer {

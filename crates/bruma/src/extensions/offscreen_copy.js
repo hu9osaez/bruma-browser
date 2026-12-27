@@ -24,20 +24,17 @@ window.addEventListener('beforecopy', event => {
   selection.addRange(range);
 }, true);
 
-// WebKit adds inherited styles to top-level elements when sanitizing clipboard
-// HTML. Some importers use a bare custom tag as a format marker. Give WebKit
-// a parent to style, after the extension's document copy handler has run.
+// WebKit rewrites the HTML that a page copies before other apps get it: it adds
+// inherited styles, turns percentages into the pixels of a page of its own and
+// can lose a custom tag. Chrome gives it as it is, and extensions count on that.
+// So Bruma writes it, and WebKit is left with nothing to write.
 window.addEventListener('copy', event => {
   if (!event.isTrusted || !event.defaultPrevented || !event.clipboardData) return;
 
   const html = event.clipboardData.getData('text/html');
-  const tag = /^<([a-z][a-z0-9._]*-[a-z0-9._-]+)>/.exec(html)?.[1];
-  if (!tag) return;
-  const close = '</' + tag + '>';
-  if (!html.endsWith(close) || html.indexOf(close) !== html.length - close.length) return;
-
-  // With a normal block, WebKit can turn a leading empty line into an
-  // interchange newline and drop the enclosing marker. A table formatting
-  // context keeps the fragment together without adding any text.
-  event.clipboardData.setData('text/html', '<div style="display:table">' + html + '</div>');
+  if (!html) return;
+  const text = event.clipboardData.getData('text/plain');
+  event.clipboardData.clearData();
+  // Half of a pair of UTF-16 becomes U+FFFD, as when Chrome writes it.
+  webkit.messageHandlers.copied.postMessage({ html: html.toWellFormed(), text: text.toWellFormed() });
 });

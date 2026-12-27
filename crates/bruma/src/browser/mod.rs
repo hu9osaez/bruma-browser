@@ -635,8 +635,12 @@ define_class!(
 
     unsafe impl WKScriptMessageHandler for Browser {
         /// `unsent.js` sends `false` when something is edited for the first time in a document, and `true` when somebody leaves one with text.
+        /// The hidden document of an extension sends what it copied.
         #[unsafe(method(userContentController:didReceiveScriptMessage:))]
         fn frame_edited(&self, _controller: &WKUserContentController, message: &WKScriptMessage) {
+            if unsafe { message.name() }.to_string() == crate::extensions::offscreen::COPIED {
+                return self.copy_from_document(message);
+            }
             let (page, frame, body) = unsafe { (message.webView(), message.frameInfo(), message.body()) };
             let is_leaving = body.downcast_ref::<NSNumber>().is_some_and(NSNumber::as_bool);
             let Some(page) = page else {
@@ -703,6 +707,7 @@ impl Browser {
     ) -> Retained<Self> {
         let mtm = app.mtm();
         let ephemeral = config.is_some();
+        let own_clipboard = config.as_ref().is_some_and(|config| !config.clipboard);
         let in_sight = config.as_ref().is_some_and(|config| !config.front);
         let profile = profile(config.as_ref());
         // Before anything is made in that folder.
@@ -834,7 +839,7 @@ impl Browser {
             link_preview: OnceCell::new(),
             downloads: Downloads::new(downloads, profile.clone(), stays, mtm),
             download_list: Spoken::default(),
-            clipboard: new_clipboard(ephemeral),
+            clipboard: new_clipboard(own_clipboard),
             asker: Asker::new(answers),
             start: Start::new(profile.as_deref(), place),
             dock: Dock::default(),

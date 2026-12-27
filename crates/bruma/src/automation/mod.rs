@@ -79,6 +79,8 @@ pub struct Config {
     pub answers: Option<u16>,
     /// Whether somebody new sees the welcome, as in a person's run.
     pub welcome: bool,
+    /// Whether it copies to the clipboard of the Mac, as in a person's run. Without it the run has one of its own.
+    pub clipboard: bool,
     /// Where this Mac says that it is: how far north and how far east. Without one it does not say.
     pub place: Option<(f64, f64)>,
     /// The language of the system. The tests look for Spanish names when they do not say it.
@@ -140,6 +142,7 @@ impl Config {
             keeps_data: has_own_home && config["keeps_data"] == true,
             front: config["front"] == true,
             welcome: config["welcome"] == true,
+            clipboard: config["clipboard"] == true,
             place: match config.get("place") {
                 Some(place) => Some((place[0].as_f64()?, place[1].as_f64()?)),
                 None => None,
@@ -333,7 +336,8 @@ fn answer_line(browser: &Browser, line: &str, reply: mpsc::Sender<Value>) {
             if !text.is_empty() {
                 browser.copy(&NSString::from_str(&text));
             }
-            json!({ "text": browser.copied_text().map(|text| text.to_string()) })
+            let text = |copied: Option<Retained<NSString>>| copied.map(|text| text.to_string());
+            json!({ "text": text(browser.copied_text()), "html": text(browser.copied_html()) })
         }
         Ok(Request::AddressMenu(title)) => address_menu(browser, title.as_deref()),
         Ok(Request::HideApp) => {

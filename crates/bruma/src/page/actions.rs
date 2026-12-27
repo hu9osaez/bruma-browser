@@ -5,7 +5,9 @@ use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{AllocAnyThread, Message};
-use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString, NSSharingServicePicker};
+use objc2_app_kit::{
+    NSPasteboard, NSPasteboardTypeHTML, NSPasteboardTypeString, NSSharingServicePicker,
+};
 use objc2_foundation::*;
 
 use bruma_core::address::Address;
@@ -20,9 +22,9 @@ use crate::sites::blocker;
 
 const NO_PAGE: &str = "no page in this tab";
 
-/// Where a run copies and pastes. An automated one never touches what the person has there.
-pub fn new_clipboard(ephemeral: bool) -> Retained<NSPasteboard> {
-    if ephemeral {
+/// Where a run copies and pastes. An automated one never touches what the person has there, unless it asks to.
+pub fn new_clipboard(own: bool) -> Retained<NSPasteboard> {
+    if own {
         NSPasteboard::pasteboardWithUniqueName()
     } else {
         NSPasteboard::generalPasteboard()
@@ -50,6 +52,25 @@ impl Browser {
         // SAFETY: a constant of AppKit.
         let kind = unsafe { NSPasteboardTypeString };
         self.clipboard().setString_forType(text, kind);
+    }
+
+    /// Leaves the HTML for other apps as it came, with its plain text when it has one.
+    pub fn copy_html(&self, html: &NSString, text: Option<&NSString>) {
+        // The same start as Chrome, for the apps that take HTML with no charset for Latin-1.
+        let html = ns_string!("<meta charset='utf-8'>").stringByAppendingString(html);
+        self.clipboard().clearContents();
+        // SAFETY: constants of AppKit.
+        let (as_html, as_text) = unsafe { (NSPasteboardTypeHTML, NSPasteboardTypeString) };
+        self.clipboard().setString_forType(&html, as_html);
+        if let Some(text) = text {
+            self.clipboard().setString_forType(text, as_text);
+        }
+    }
+
+    pub fn copied_html(&self) -> Option<Retained<NSString>> {
+        // SAFETY: a constant of AppKit.
+        self.clipboard()
+            .stringForType(unsafe { NSPasteboardTypeHTML })
     }
 
     pub fn copied_text(&self) -> Option<Retained<NSString>> {
