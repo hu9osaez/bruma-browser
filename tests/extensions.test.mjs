@@ -136,7 +136,9 @@ for (const write of [false, true]) {
     const board = (...args) => execFileSync(process.env.BOARD, ['isolated-html', token, ...args], { encoding: 'utf8' }).trim();
     if (isolated) assert.equal(process.env.DISPOSABLE_GUI, 'no-clipboard-sharing');
     const before = isolated ? board() : null;
-    const html = isolated ? '<b>after-' + token + '</b>' : null;
+    const html = isolated
+      ? '<design-fragment><div style="padding: 14px;"><b>after-' + token + '</b></div></design-fragment>'
+      : null;
     const d = make('Copy', write ? ['offscreen', 'clipboardWrite'] : ['offscreen'], copyWorker);
     fs.writeFileSync(path.join(d, 'hidden.js'), '(' + copyInHiddenPage + ')(' + JSON.stringify(html) + ')');
     const app = await launch({ extensions: temporary('copy') }, 'about:blank');
