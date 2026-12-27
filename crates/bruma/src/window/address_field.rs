@@ -15,6 +15,7 @@ use bruma_core::address::{with_end_of_host, without_password};
 use crate::browser::command::Command;
 use crate::browser::menu;
 use crate::private::notice::symbol;
+use crate::ui::layout::box_around;
 use crate::ui::shape::ARROW;
 use crate::ui::theme;
 
@@ -29,6 +30,9 @@ const NOTICE_HEIGHT: f64 = 24.0;
 /// The border is always there, because the text moves with its width.
 const BORDER: f64 = theme::RING;
 const MARK_SPACE: f64 = 8.0;
+/// What the notice leaves to the address, down to the width where only the symbol of the notice is left.
+const LEAST_TEXT: f64 = 120.0;
+const LEAST_NOTICE: f64 = 24.0;
 /// How much of an address is drawn. A page can write megabytes in its own.
 const LONGEST: usize = 2000;
 
@@ -50,6 +54,8 @@ pub struct Ivars {
     own: RefCell<Option<View>>,
     /// After the text, the notice of the windows that did not open.
     notice: RefCell<Option<View>>,
+    /// How wide it wants to be.
+    notice_width: Cell<f64>,
     /// After it.
     buttons: RefCell<Vec<View>>,
 }
@@ -129,6 +135,12 @@ define_class!(
             }
         }
 
+        #[unsafe(method(setFrameSize:))]
+        fn resized(&self, size: NSSize) {
+            let _: () = unsafe { msg_send![super(self), setFrameSize: size] };
+            self.ivars().arrange();
+        }
+
         #[unsafe(method(resetCursorRects))]
         fn cursor(&self) {
             let text = self.ivars().frame();
@@ -159,15 +171,14 @@ impl AddressField {
         field
     }
 
+    /// Nobody says that the editing ended.
+    pub fn stop_editing(&self) {
+        self.abortEditing();
+        self.show_focus(false);
+    }
+
     fn show_focus(&self, has_focus: bool) {
-        // SAFETY: the capsule holds the field, inside the view that a box has for what it holds.
-        let holder = unsafe { self.superview() };
-        let capsule = holder.and_then(|view| match view.downcast::<NSBox>() {
-            Ok(capsule) => Some(capsule),
-            // SAFETY: as above.
-            Err(inner) => unsafe { inner.superview() }?.downcast().ok(),
-        });
-        if let Some(capsule) = capsule {
+        if let Some(capsule) = box_around(self) {
             let color = if has_focus {
                 theme::accent()
             } else {
@@ -175,6 +186,11 @@ impl AddressField {
             };
             capsule.setBorderColor(&color);
         }
+    }
+
+    /// Whether the capsule says that the keys go here.
+    pub fn has_ring(&self) -> bool {
+        box_around(self).is_some_and(|capsule| capsule.borderColor() == theme::accent())
     }
 
     fn add_to(&self, menu: &NSMenu) {
@@ -310,6 +326,15 @@ impl AddressField {
     /// Puts these after the text, in the place of the ones that were there.
     pub fn show_at_end(&self, notice: Option<View>, buttons: Vec<View>) {
         let iv = self.ivars();
+        let wanted = notice
+            .as_ref()
+            .map_or(0.0, |notice| notice.intrinsicContentSize().width + ARROW);
+        if iv.notice_width.replace(wanted) == wanted
+            && *iv.notice.borrow() == notice
+            && *iv.buttons.borrow() == buttons
+        {
+            return;
+        }
         let is_gone = |old: &&View| notice.as_ref() != Some(*old) && !buttons.contains(old);
         let (old_notice, old_buttons) = (iv.notice.borrow(), iv.buttons.borrow());
         for old in old_notice.iter().chain(&*old_buttons).filter(is_gone) {
@@ -348,21 +373,22 @@ impl AddressField {
             start += size.width.ceil() + MARK_SPACE;
         }
         let mut end = capsule.bounds().size.width - END - 6.0;
-        let mut put_at_end = |view: &NSView, size: NSSize| {
-            end -= size.width;
-            view.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
-            put(view, end, size);
-        };
         for button in iv.buttons.borrow().iter().rev() {
-            put_at_end(button, BUTTON);
+            end -= BUTTON.width;
+            put(button, end, BUTTON);
         }
         if let Some(notice) = &*iv.notice.borrow() {
             // In a narrow window the address goes first.
-            let most = capsule.bounds().size.width / 2.0;
-            let width = (notice.intrinsicContentSize().width + ARROW).min(most);
-            put_at_end(notice, NSSize::new(width, NOTICE_HEIGHT));
+            let most = (end - start - LEAST_TEXT).max(LEAST_NOTICE);
+            let width = iv.notice_width.get().min(most);
+            end -= width;
+            put(notice, end, NSSize::new(width, NOTICE_HEIGHT));
         }
-        put(self, start, NSSize::new(end - start, TEXT_HEIGHT));
+        put(
+            self,
+            start,
+            NSSize::new((end - start).max(0.0), TEXT_HEIGHT),
+        );
     }
 
     pub fn capsule_on_screen(&self) -> NSRect {

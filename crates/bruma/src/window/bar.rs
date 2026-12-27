@@ -16,7 +16,7 @@ use objc2_foundation::{
 };
 
 use crate::browser::Browser;
-use crate::ui::button::show_hand;
+use crate::ui::button::HandButton;
 use crate::ui::shape::VeilCell;
 use crate::ui::theme;
 
@@ -89,6 +89,8 @@ pub struct Ivars {
     ring: Cell<Option<Ring>>,
     /// While its popover is open.
     is_open: Cell<bool>,
+    /// The color of the symbol while nothing happens to the button. `TEXT` without one.
+    rest: Cell<Option<theme::Ink>>,
 }
 
 define_class!(
@@ -108,8 +110,8 @@ define_class!(
 );
 
 define_class!(
-    // SAFETY: NSButton has no subclassing requirements, and `BarButton` does not implement `Drop`.
-    #[unsafe(super(NSButton))]
+    // SAFETY: `HandButton` has no subclassing requirements, and `BarButton` does not implement `Drop`.
+    #[unsafe(super(HandButton))]
     #[thread_kind = MainThreadOnly]
     #[ivars = Ivars]
     pub struct BarButton;
@@ -137,35 +139,12 @@ define_class!(
             NSSize::new(BUTTON.width + badge, BUTTON.height)
         }
 
-        #[unsafe(method(becomeFirstResponder))]
-        fn gets_keyboard(&self) -> bool {
-            NSView::setNeedsDisplay(self, true);
-            unsafe { msg_send![super(self), becomeFirstResponder] }
-        }
-
-        #[unsafe(method(resignFirstResponder))]
-        fn loses_keyboard(&self) -> bool {
-            NSView::setNeedsDisplay(self, true);
-            unsafe { msg_send![super(self), resignFirstResponder] }
-        }
-
-        #[unsafe(method(resetCursorRects))]
-        fn hand(&self) {
-            if self.isEnabled() {
-                show_hand(self);
-            }
-        }
-
         #[unsafe(method(setEnabled:))]
         fn enable(&self, enabled: bool) {
             let changes = self.isEnabled() != enabled;
             let _: () = unsafe { msg_send![super(self), setEnabled: enabled] };
             if changes {
-                let ink = if enabled { theme::TEXT } else { theme::OFF };
-                self.setContentTintColor(Some(&theme::color(ink)));
-            }
-            if changes && let Some(window) = self.window() {
-                window.invalidateCursorRectsForView(self);
+                self.tint();
             }
         }
     }
@@ -216,9 +195,26 @@ impl BarButton {
 
     fn set_open(&self, is_open: bool) {
         self.ivars().is_open.set(is_open);
-        let ink = if is_open { theme::ACCENT } else { theme::TEXT };
-        self.setContentTintColor(Some(&theme::color(ink)));
+        self.tint();
         NSView::setNeedsDisplay(self, true);
+    }
+
+    pub fn set_rest(&self, ink: theme::Ink) {
+        if self.ivars().rest.replace(Some(ink)) != Some(ink) {
+            self.tint();
+        }
+    }
+
+    fn tint(&self) {
+        let iv = self.ivars();
+        let ink = if iv.is_open.get() {
+            theme::ACCENT
+        } else if self.isEnabled() {
+            iv.rest.get().unwrap_or(theme::TEXT)
+        } else {
+            theme::OFF
+        };
+        self.setContentTintColor(Some(&theme::color(ink)));
     }
 
     /// The symbol of the button has to fit in it.

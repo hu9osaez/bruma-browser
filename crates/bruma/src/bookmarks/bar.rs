@@ -18,7 +18,7 @@ use crate::bookmarks::menu::{ICON, folder_image};
 use crate::bookmarks::{Action, Behind};
 use crate::browser::Browser;
 use crate::history::visits::command_is_down;
-use crate::ui::button::show_hand;
+use crate::ui::button::HandButton;
 use crate::ui::shape;
 use crate::ui::theme;
 
@@ -55,8 +55,8 @@ pub struct Button {
 }
 
 define_class!(
-    // SAFETY: NSButton has no subclassing requirements, and `MarkButton` does not implement `Drop`.
-    #[unsafe(super(NSButton))]
+    // SAFETY: `HandButton` has no subclassing requirements, and `MarkButton` does not implement `Drop`.
+    #[unsafe(super(HandButton))]
     #[thread_kind = MainThreadOnly]
     #[ivars = Button]
     pub struct MarkButton;
@@ -80,23 +80,6 @@ define_class!(
             let hit: Option<Retained<NSView>> = unsafe { msg_send![super(self), hitTest: point] };
             let own: &NSView = self;
             hit.map(|_| own.retain())
-        }
-
-        #[unsafe(method(resetCursorRects))]
-        fn hand(&self) {
-            show_hand(self);
-        }
-
-        #[unsafe(method(becomeFirstResponder))]
-        fn gets_keyboard(&self) -> bool {
-            NSView::setNeedsDisplay(self, true);
-            unsafe { msg_send![super(self), becomeFirstResponder] }
-        }
-
-        #[unsafe(method(resignFirstResponder))]
-        fn loses_keyboard(&self) -> bool {
-            NSView::setNeedsDisplay(self, true);
-            unsafe { msg_send![super(self), resignFirstResponder] }
         }
 
         #[unsafe(method(acceptsFirstMouse:))]

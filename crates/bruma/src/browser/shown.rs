@@ -268,5 +268,8 @@ impl Browser {
 }
 
 fn view(button: Retained<BarButton>) -> Retained<NSView> {
-    Retained::into_super(Retained::into_super(Retained::into_super(button)))
+    Retained::into_super(button)
+        .into_super()
+        .into_super()
+        .into_super()
 }

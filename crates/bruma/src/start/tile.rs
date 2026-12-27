@@ -16,7 +16,7 @@ use super::Action;
 use crate::browser::Browser;
 use crate::browser::command::Command;
 use crate::history::visits::command_is_down;
-use crate::ui::button::{HandButton, show_hand};
+use crate::ui::button::HandButton;
 use crate::ui::shape::{draw_ring, has_keyboard};
 use crate::ui::theme;
 
@@ -38,18 +38,13 @@ pub struct Ivars {
 }
 
 define_class!(
-    // SAFETY: NSButton has no subclassing requirements, and `TileButton` does not implement `Drop`.
-    #[unsafe(super(NSButton))]
+    // SAFETY: `HandButton` has no subclassing requirements, and `TileButton` does not implement `Drop`.
+    #[unsafe(super(HandButton))]
     #[thread_kind = MainThreadOnly]
     #[ivars = Ivars]
     pub struct TileButton;
 
     impl TileButton {
-        #[unsafe(method(resetCursorRects))]
-        fn hand(&self) {
-            show_hand(self);
-        }
-
         #[unsafe(method(mouseEntered:))]
         fn mouse_entered(&self, _event: &NSEvent) {
             self.hover(true);
@@ -64,18 +59,6 @@ define_class!(
             if let Some(more) = self.ivars().more.get() {
                 more.setHidden(true);
             }
-        }
-
-        #[unsafe(method(becomeFirstResponder))]
-        fn gets_keyboard(&self) -> bool {
-            NSView::setNeedsDisplay(self, true);
-            unsafe { msg_send![super(self), becomeFirstResponder] }
-        }
-
-        #[unsafe(method(resignFirstResponder))]
-        fn loses_keyboard(&self) -> bool {
-            NSView::setNeedsDisplay(self, true);
-            unsafe { msg_send![super(self), resignFirstResponder] }
         }
 
         #[unsafe(method(drawRect:))]

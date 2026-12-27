@@ -331,13 +331,22 @@ impl SettingsWindow {
     fn add_places(&self) {
         let mtm = self.mtm();
         let buttons = PLACES.iter().enumerate().map(|(index, title)| {
-            let button = HandButton::radio("", self, sel!(placeTabs:), mtm);
-            button.setAccessibilityLabel(Some(&NSString::from_str(&t!(*title))));
+            let button = HandButton::radio(&t!(*title), self, sel!(placeTabs:), mtm);
+            button.setImagePosition(NSCellImagePosition::ImageTrailing);
             button.setTag(index as NSInteger);
             button
         });
         let buttons: Vec<_> = buttons.collect();
-        let rows = [0, 1].map(|index| named(&t!(PLACES[index]), &[&buttons[index]], mtm));
+        let rows = [0, 1].map(|index| {
+            let row = layout::line(&[&buttons[index]], &[], mtm);
+            // The name presses it too, so it is as wide as the row.
+            row.setDistribution(NSStackViewDistribution::Fill);
+            buttons[index].setContentHuggingPriority_forOrientation(
+                1.0,
+                NSLayoutConstraintOrientation::Horizontal,
+            );
+            row
+        });
         self.ivars().places.replace(buttons);
         self.add_section(
             &t!("settings.tabs"),

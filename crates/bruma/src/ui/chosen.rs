@@ -62,6 +62,56 @@ fn paint(view: &NSView, color: Option<&NSColor>) {
     }
 }
 
+define_class!(
+    /// A text of a row that a person can change. While they write it is over the paper of the field, and not over the row.
+    // SAFETY: NSTextField has no subclassing requirements, and `Editable` does not implement `Drop`.
+    #[unsafe(super(NSTextField))]
+    #[thread_kind = MainThreadOnly]
+    pub struct Editable;
+
+    impl Editable {
+        #[unsafe(method(becomeFirstResponder))]
+        fn starts(&self) -> bool {
+            self.setTextColor(Some(&theme::text()));
+            unsafe { msg_send![super(self), becomeFirstResponder] }
+        }
+
+        #[unsafe(method(textDidEndEditing:))]
+        fn ends(&self, notification: &NSNotification) {
+            let _: () = unsafe { msg_send![super(self), textDidEndEditing: notification] };
+            if self.is_in_chosen_row() {
+                self.setTextColor(Some(&theme::on_accent()));
+            }
+        }
+    }
+);
+
+impl Editable {
+    pub fn new(mtm: MainThreadMarker) -> Retained<Self> {
+        let new = Self::alloc(mtm).set_ivars(());
+        // SAFETY: the signature of NSView's designated initializer.
+        let this: Retained<Self> = unsafe { msg_send![super(new), initWithFrame: NSRect::ZERO] };
+        this.setBezeled(false);
+        this.setDrawsBackground(false);
+        this.setEditable(false);
+        this.setTextColor(Some(&theme::text()));
+        this
+    }
+
+    fn is_in_chosen_row(&self) -> bool {
+        // SAFETY: the views of a window outlive this walk.
+        let mut view = unsafe { self.superview() };
+        while let Some(this) = view {
+            if let Some(row) = this.downcast_ref::<NSTableRowView>() {
+                return row.isSelected();
+            }
+            // SAFETY: as above.
+            view = unsafe { this.superview() };
+        }
+        false
+    }
+}
+
 #[derive(Default)]
 pub struct RowIvars {
     inverted: Inverted,

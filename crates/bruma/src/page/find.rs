@@ -177,14 +177,20 @@ impl Finder {
         );
     }
 
-    /// Whether the page has the text. `None` while there is no text to look for.
+    /// What the last page did not have, this one can.
+    pub fn forget(&self) {
+        self.say(None);
+    }
+
+    /// Whether the page has the text. `None` while nobody knows.
     fn say(&self, found: Option<bool>) {
         let iv = self.ivars();
+        let is_empty = iv.field.stringValue().is_empty();
         let nothing = theme::mistake(&t!("find.nothing"));
         iv.nothing.setStringValue(&nothing);
         iv.nothing.setHidden(found != Some(false));
         for step in &iv.steps {
-            step.setEnabled(found == Some(true));
+            step.setEnabled(found != Some(false) && !is_empty);
         }
     }
 
@@ -238,6 +244,11 @@ impl Finder {
     pub fn write(&self, text: &str) {
         self.ivars().field.setStringValue(&NSString::from_str(text));
         self.search(Step::Here);
+    }
+
+    /// Whether the buttons go anywhere.
+    pub fn can_step(&self) -> bool {
+        self.is_open() && self.ivars().steps.iter().all(|step| step.isEnabled())
     }
 
     /// Whether the bar says that there is no such text.

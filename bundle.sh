@@ -2,7 +2,7 @@
 # Builds build/Bruma.app from scratch. Safe to run again at any time.
 set -eu
 cd "$(dirname "$0")"
-cargo build --release -j 6
+cargo build --release
 app=build/Bruma.app
 rm -rf "$app"
 mkdir -p "$app/Contents/MacOS"

@@ -156,7 +156,7 @@ impl ExtensionsMenu {
         } else {
             theme::TEXT
         };
-        button.setContentTintColor(Some(&theme::color(ink)));
+        button.set_rest(ink);
         if let Some(panel) = self.open_panel() {
             self.fill(panel, &rows, is_private);
         }

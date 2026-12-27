@@ -200,8 +200,11 @@ define_class!(
         #[unsafe(method(sightChanged:))]
         fn sight_changed(&self, _notification: &NSNotification) {
             for window in NSApplication::sharedApplication(self.mtm()).windows() {
-                if let Some(content) = window.contentView() {
-                    theme::draw_again(&content);
+                // The bar and the strip are beside the content, in the view around it.
+                // SAFETY: the window keeps it, and nothing takes it away meanwhile.
+                let all = window.contentView().and_then(|content| unsafe { content.superview() });
+                if let Some(all) = all {
+                    theme::draw_again(&all);
                 }
             }
             self.sync();
@@ -384,7 +387,7 @@ define_class!(
             } else if action == sel!(cancelOperation:) {
                 // Nobody says that the editing ended, and an answer may still be on its way.
                 self.close_suggestions();
-                self.ivars().address.abortEditing();
+                self.ivars().address.stop_editing();
                 self.show_address();
                 self.focus_page();
                 true
@@ -483,6 +486,9 @@ define_class!(
             if *self.page() == *page {
                 self.dismiss_sheet();
                 self.hide_link();
+                if let Some(finder) = self.used_finder() {
+                    finder.forget();
+                }
             }
             // What comes from memory has no answer of a server.
             if url.as_deref().is_some_and(is_web) {
@@ -496,6 +502,8 @@ define_class!(
             if let Some(request) = forgotten.flatten() {
                 self.go(page, unsafe { page.loadRequest(&request) }, Some(request));
             }
+            // Before this the address said who wrote the last page.
+            self.sync();
         }
 
         /// The usual answer to a login sends the browser somewhere else, and then the form is not in the history.

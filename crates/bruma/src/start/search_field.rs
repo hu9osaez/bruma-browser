@@ -10,7 +10,7 @@ use bruma_core::address::Address;
 
 use crate::browser::Browser;
 use crate::browser::command::Command;
-use crate::ui::layout::activate;
+use crate::ui::layout::{activate, box_around};
 use crate::ui::theme;
 
 pub const HEIGHT: f64 = 44.0;
@@ -48,17 +48,6 @@ define_class!(
                 self.ivars().browser.run_from_window(Command::Go(address));
             }
         }
-
-        #[unsafe(method(focusRingMaskBounds))]
-        fn focus_ring_bounds(&self) -> NSRect {
-            self.box_rect()
-        }
-
-        #[unsafe(method(drawFocusRingMask))]
-        fn draw_focus_ring(&self) {
-            let radius = HEIGHT / 2.0;
-            NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(self.box_rect(), radius, radius).fill();
-        }
     }
 );
 
@@ -72,7 +61,8 @@ define_class!(
     impl SearchBox {
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, _event: &NSEvent) {
-            let views = self.subviews().to_vec();
+            let inside = self.contentView().map(|inside| inside.subviews().to_vec());
+            let views = inside.unwrap_or_default();
             let field = views.iter().find_map(|view| view.downcast_ref::<SearchField>());
             if let Some(field) = field {
                 field.edit();
@@ -118,9 +108,7 @@ impl SearchField {
     }
 
     fn show_focus(&self, has_focus: bool) {
-        // SAFETY: the box holds the field while it is in a window.
-        let own = unsafe { self.superview() }.and_then(|view| view.downcast::<NSBox>().ok());
-        if let Some(own) = own {
+        if let Some(own) = box_around(self) {
             own.setBorderWidth(if has_focus { 2.0 } else { 1.0 });
             own.setBorderColor(&theme::color(if has_focus {
                 theme::ACCENT
@@ -184,13 +172,5 @@ impl SearchField {
     pub fn edit(&self) {
         // SAFETY: it takes any sender.
         unsafe { self.selectText(None) };
-    }
-
-    fn box_rect(&self) -> NSRect {
-        // SAFETY: the box holds the field while it is in a window.
-        match unsafe { self.superview() } {
-            Some(own) => self.convertRect_fromView(own.bounds(), Some(&own)),
-            None => self.bounds(),
-        }
     }
 }

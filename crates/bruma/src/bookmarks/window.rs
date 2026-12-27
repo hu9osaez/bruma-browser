@@ -18,7 +18,7 @@ use crate::browser::Browser;
 use crate::browser::command::Command;
 use crate::history::visits::command_is_down;
 use crate::ui::button::HandButton;
-use crate::ui::chosen::Row;
+use crate::ui::chosen::{Editable, Row};
 use crate::ui::layout::activate;
 use crate::ui::theme;
 use crate::ui::window;
@@ -720,7 +720,8 @@ impl BookmarkWindow {
 
     fn new_cell(&self, name: &NSString, has_image: bool) -> Retained<NSTableCellView> {
         let mtm = self.mtm();
-        let field = theme::label(ns_string!(""), mtm);
+        let field = Editable::new(mtm);
+        field.setFont(Some(&NSFont::systemFontOfSize(theme::BASE)));
         field.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
         // SAFETY: `BookmarkWindow` outlives the field.
         unsafe { field.setDelegate(Some(ProtocolObject::from_ref(self))) };

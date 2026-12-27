@@ -6,7 +6,7 @@ use std::cell::Cell as Slot;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{
-    AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel,
+    AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel,
 };
 use objc2_app_kit::*;
 use objc2_foundation::*;
@@ -196,8 +196,10 @@ pub fn chip_color(color: Color) -> Retained<NSColor> {
 
 /// `Strip` paints what a person sees of `view`.
 fn repaint(view: &NSControl) {
-    // SAFETY: the target implements the action.
-    unsafe { view.sendAction_to(Some(sel!(repaint:)), view.target().as_deref()) };
+    if let Some(target) = view.target() {
+        // SAFETY: the target implements the action.
+        unsafe { view.sendAction_to(Some(sel!(repaint:)), Some(&target)) };
+    }
 }
 
 define_class!(
@@ -247,6 +249,8 @@ define_class!(
         /// AppKit only comes back when the button of the mouse is up.
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, event: &NSEvent) {
+            // What it does can take it away.
+            let _this = self.retain();
             self.change(|touch| touch.pressed = true);
             let _: () = unsafe { msg_send![super(self), mouseDown: event] };
             self.change(|touch| touch.pressed = false);

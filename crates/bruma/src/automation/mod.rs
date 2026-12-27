@@ -810,6 +810,8 @@ fn state(browser: &Browser) -> Value {
         "cursor": pointer::cursor(),
         "link": browser.link_preview().get().and_then(|it| it.shown()).map(|(text, is_right)| json!({ "text": text, "right": is_right })),
         "finding": browser.used_finder().is_some_and(|finder| finder.is_open()),
+        "canStep": browser.used_finder().is_some_and(|finder| finder.can_step()),
+        "addressRing": browser.address_field().has_ring(),
         "foundNothing": browser.used_finder().is_some_and(|finder| finder.found_nothing()),
     })
 }

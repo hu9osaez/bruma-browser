@@ -1,5 +1,5 @@
 // What a person can observe in the real app. Needs bench/setup.sh and bundle.sh. Run: node --test 'tests/*.test.mjs'
-import { test, before, after } from 'node:test'; import assert from 'node:assert/strict'; import { execFileSync, spawnSync } from 'node:child_process'; import fs from 'node:fs';
+import { test, before, after } from 'node:test'; import assert from 'node:assert/strict'; import { execFileSync, spawnSync } from 'node:child_process'; import fs from 'node:fs'; import http from 'node:http';
 import { EXE, launch, temporary, until, usage, sleep } from '../bench/app.mjs'; import { listen } from '../bench/server.mjs';
 
 const pages = {
@@ -102,6 +102,19 @@ test('Bruma', { concurrency: 4 }, async t => {
       await app.send(`do new-tab ${at('/b')}`); await app.loaded(at('/b')); assert.equal(await finding(), false); 
       await app.send('do close-tab'); await until('all the room', async () => +await app.js('innerHeight') >= height); await app.send('do new-tab'); await assert.rejects(app.send('do find-next'), /no page/);
       for (const page of ['newtab', 'settings', 'downloads']) { await app.send(`do go bruma://${page}`); await app.send('do find').catch(() => {}); assert.equal(await finding(), false, `no bar over ${page}`); }
+    }),
+    check('the arrows of the find bar work as soon as there is something to look for', '/words', async app => {
+      const can = async () => (await app.state()).canStep; await app.send('do find'); assert.equal(await can(), false, 'nothing written');
+      await app.send('find niebla'); await until('a match', can); await app.send(`do new-tab ${at('/b')}`); await app.loaded(at('/b')); await app.send('do close-tab');
+      await app.send('do find'); assert.equal(await can(), true, 'the text of the last time'); await app.send('find ausente'); await until('nothing', async () => !(await can()));
+      await app.send(`do go ${at('/words')}?again`); await until('another page can have it', can);
+    }),
+    check('the address says which pages Bruma wrote, and where the keys go', '/a', async app => {
+      const label = async () => (await app.state()).addressLabel, ring = async () => (await app.state()).addressRing;
+      await app.send('do edit-address'); assert.equal(await ring(), true); await app.send('key escape'); assert.equal(await ring(), false);
+      const late = http.createServer((q, s) => { s.writeHead(200, { 'content-type': 'text/html' }); s.write(`<p>Hola${' '.repeat(4000)}`); }); await new Promise(r => late.listen(0, 'localhost', r)); const { port } = late.address(); await new Promise(r => late.close(r));
+      await app.send(`do go http://localhost:${port}/`); await until('the error', async () => await label() === 'Dirección, Página de Bruma'); await new Promise(r => late.listen(port, 'localhost', r));
+      try { await app.send('do reload'); await until('the page', async () => (await app.js('document.body?.innerText ?? ""')).trim() === 'Hola'); assert.equal(await label(), 'Dirección'); } finally { late.closeAllConnections(); late.close(); }
     }),
     check('a site that asks for a password gets the one that a person writes', '/a', async app => {
       const asked = detail => until(`a question ${detail}`, async () => { const { dialog } = await app.state(); return dialog && detail.test(dialog.detail) && dialog; });

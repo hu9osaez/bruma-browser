@@ -444,7 +444,7 @@ define_class!(
         #[unsafe(method(drawSelectionInRect:))]
         fn draw_selection(&self, _dirty: NSRect) {}
 
-        /// The color of the selection is light, so the text stays as it is.
+        /// `Inverted` gives the text its color, and not AppKit.
         #[unsafe(method(interiorBackgroundStyle))]
         fn style_of_text(&self) -> NSBackgroundStyle {
             NSBackgroundStyle::Normal

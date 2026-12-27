@@ -56,6 +56,17 @@ impl Ground {
     }
 }
 
+/// The box that `view` was put in, which holds it inside a view of its own.
+pub fn box_around(view: &NSView) -> Option<Retained<NSBox>> {
+    // SAFETY: a view keeps no more than its place in the window, and nobody moves it meanwhile.
+    let holder = unsafe { view.superview() }?;
+    match holder.downcast::<NSBox>() {
+        Ok(own) => Some(own),
+        // SAFETY: as above.
+        Err(inner) => unsafe { inner.superview() }?.downcast().ok(),
+    }
+}
+
 /// The view under everything in a popover. A popover lets through what is behind it, and over a white page nobody could
 /// read white text.
 pub fn popover_background(mtm: MainThreadMarker) -> Retained<NSBox> {
