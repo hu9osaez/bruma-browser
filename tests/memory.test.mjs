@@ -73,7 +73,7 @@ test('Memory', { concurrency: 4 }, async t => {
       await app.send('do toggle-rule opens-windows'); await app.loaded(at('/a'));
       await app.js(`void open(${JSON.stringify(at('/b'))})`); await app.loaded(at('/b')); assert.equal(await app.js('String(opener !== null)'), 'true');
       await open(app, '/c', '/d'); await shows(app, 'A B (C) D'); await sleep(LATER); assert.equal(await strip(app), 'A B (C) D');
-      await app.send('do select-tab 1'); await app.js('void (opener = null)'); await app.send('do select-tab 3'); await shows(app, '(A) (B) (C) D');
+      await app.send('do select-tab 1'); await app.js('void (opener = null)'); await app.wake(3); await shows(app, '(A) (B) (C) D');
     }),
     check('a window that cannot talk to the page that opened it sleeps', EAGER, '/a', async app => {
       await app.send('do toggle-rule opens-windows'); await app.loaded(at('/a'));
@@ -83,7 +83,7 @@ test('Memory', { concurrency: 4 }, async t => {
       await app.send(`do go ${at('/long')}`); await app.loaded(at('/long')); await app.js('scrollTo(0, 3000)'); await app.send('do zoom-in'); await sleep(300);
       const before = await app.js('devicePixelRatio + " " + scrollY');
       await open(app, '/b'); await shows(app, '(Long) B'); assert.equal((await app.state()).tabs[0].url, at('/long'));
-      await app.send('do select-tab 0'); const waking = (await app.state()); assert.equal(waking.tabs[0].title, 'Long'); assert.equal(waking.address, at('/long'));
+      await app.wake(0); const waking = (await app.state()); assert.equal(waking.tabs[0].title, 'Long'); assert.equal(waking.address, at('/long'));
       await app.loaded(at('/long')); await until('same place', async () => await app.js('devicePixelRatio + " " + scrollY') === before);
       assert.equal((await app.state()).canGoBack, true); await app.send('do back'); await app.loaded(at('/a'));
     }),
@@ -107,13 +107,13 @@ test('Memory', { concurrency: 4 }, async t => {
     })),
     check('typed text keeps a tab awake: inside a frame of another site', EAGER, '/frame', async app => {
       await until('typed', async () => await app.js('document.title') === 'typed'); await open(app, '/a', '/b'); await shows(app, 'typed (A) B'); await sleep(LATER); assert.equal(await strip(app), 'typed (A) B');
-      await app.send('do select-tab 0'); await app.js('frames[0].postMessage("clear", "*"); 0'); await sleep(200); await app.send('do select-tab 2'); await shows(app, '(typed) (A) B');
+      await app.send('do select-tab 0'); await app.js('frames[0].postMessage("clear", "*"); 0'); await sleep(200); await app.wake(2); await shows(app, '(typed) (A) B');
     }),
     ...[['of the same site', at], ['of another site', elsewhere]].map(([where, to]) => check(`text on the page before one ${where} keeps the tab awake while the way back has it`, EAGER, '/input', async app => {
       const go = async p => { await app.send(`do go ${to(p)}`); await app.loaded(to(p)); };
       await app.js('type(f, "hola"); 0'); await go('/b'); await open(app, '/a'); await sleep(LATER); assert.equal(await strip(app), 'B A');
       await app.send('do select-tab 0'); await app.send('do back'); await app.loaded(at('/input')); assert.equal(await app.js('f.value'), 'hola');
-      for (const p of ['/b', '/c', '/d', '/e']) await go(p); await app.send('do select-tab 1'); await shows(app, '(E) A');
+      for (const p of ['/b', '/c', '/d', '/e']) await go(p); await app.wake(1); await shows(app, '(E) A');
     })),
     check('a search, a form that was sent and what WebKit empties do not keep the tab awake from an earlier page', EAGER, '/search', async app => {
       const go = async p => { await app.send(`do go ${at(p)}`); await app.loaded(at(p)); };
@@ -123,16 +123,16 @@ test('Memory', { concurrency: 4 }, async t => {
     check('a tab that plays sound stays awake until it stops', EAGER, '/audio', async app => {
       await app.js('f.play(); 0'); await until('sound', async () => await app.js('String(f.currentTime > 0)') === 'true');
       await open(app, '/a', '/b'); await shows(app, 'audio (A) B'); await sleep(LATER); assert.equal(await strip(app), 'audio (A) B');
-      await app.send('do select-tab 0'); await app.js('f.pause(); 0'); await app.send('do select-tab 2'); await shows(app, '(audio) (A) B');
+      await app.send('do select-tab 0'); await app.js('f.pause(); 0'); await app.wake(2); await shows(app, '(audio) (A) B');
     }),
     ...['video', 'audio'].map(kind => check(`a tab that uses the ${kind === 'video' ? 'camera' : 'microphone'} stays awake until it stops`, EAGER, '/a', async app => {
       await app.js(`navigator.mediaDevices.getUserMedia({ ${kind}: true }).then(s => { stream = s; document.title = 'call' }, e => document.title = e.name); 0`);
       await until('call', async () => await app.js('document.title') === 'call'); await open(app, '/b', '/c'); await shows(app, 'call (B) C'); await sleep(LATER); assert.equal(await strip(app), 'call (B) C');
-      await app.send('do select-tab 0'); await app.js('stream.getTracks().forEach(track => track.stop()); 0'); await app.send('do select-tab 2'); await shows(app, '(call) (B) C');
+      await app.send('do select-tab 0'); await app.js('stream.getTracks().forEach(track => track.stop()); 0'); await app.wake(2); await shows(app, '(call) (B) C');
     })),
     check('a tab with sound that nobody started, or without volume, goes to sleep', EAGER, '/audio', async app => {
       await open(app, '/a', '/b'); await shows(app, '(audio) (A) B');
-      await app.send('do select-tab 0'); await app.loaded(at('/audio')); await app.js('f.muted = true; f.play(); 0'); await app.send('do select-tab 2'); await shows(app, '(audio) (A) B');
+      await app.wake(0); await app.loaded(at('/audio')); await app.js('f.muted = true; f.play(); 0'); await app.wake(2); await shows(app, '(audio) (A) B');
     }),
     check('a tab that plays something that is not in the page stays awake', EAGER, '/audio', async app => {
       await app.js('f.play().then(() => { f.pause(); music = new Audio(f.src); music.loop = true; music.play(); }); 0'); await until('sound', async () => await app.js('String(globalThis.music?.currentTime > 0)') === 'true');
@@ -150,16 +150,16 @@ test('Memory', { concurrency: 4 }, async t => {
     }),
     check('a hidden tab whose process dies waits asleep', { idle_ms: 60_000 }, '/c', async app => {
       await open(app, '/d'); execFileSync('kill', ['-9', ...pages(app).map(String)]); await shows(app, '(C) D');
-      await app.send('do select-tab 0'); await until('page alive', () => Promise.race([app.js('document.body.innerText').then(x => x === 'c', () => false), sleep(1000)]));
+      await app.wake(0); await until('page alive', () => Promise.race([app.js('document.body.innerText').then(x => x === 'c', () => false), sleep(1000)]));
     }),
-    check('closing the tab in front wakes its neighbour', EAGER, '/a', async app => {
-      await open(app, '/b'); await shows(app, '(A) B'); await app.send('do close-tab'); await app.loaded(at('/a')); assert.equal(await strip(app), 'A'); assert.equal(await app.js('document.body.innerText'), 'a');
+    check('closing the tab in front leaves its neighbour asleep until somebody wakes it', EAGER, '/a', async app => {
+      await open(app, '/b'); await shows(app, '(A) B'); await app.send('do close-tab'); await sleep(500); assert.equal(await strip(app), '(A)'); await app.wake(0); await app.loaded(at('/a')); assert.equal(await strip(app), 'A'); assert.equal(await app.js('document.body.innerText'), 'a');
     }),
     t.test('blocking still works in a tab that wakes', async () => {
       const store = temporary('test'), app = await launch({ memory: EAGER, blocking: { store, lists: [at('/list.txt')] } });
       try {
         await app.blocking('on'); await app.send(`do go ${at('/ads')}`); await app.loaded(at('/ads')); await open(app, '/a'); await shows(app, '(ads) A');
-        await app.send('do select-tab 0'); await app.loaded(at('/ads')); await sleep(300); assert.ok(!asked.includes('/ad.js')); assert.equal((await app.state()).blocking, 'on');
+        await app.wake(0); await app.loaded(at('/ads')); await sleep(300); assert.ok(!asked.includes('/ad.js')); assert.equal((await app.state()).blocking, 'on');
       } finally { await app.kill(); fs.rmSync(store, { recursive: true, force: true }); }
     }),
   ]);

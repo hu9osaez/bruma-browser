@@ -158,7 +158,7 @@ impl Browser {
 
     /// How a bookmark writes the address of the page in front.
     fn address_in_front(&self) -> Option<String> {
-        let url = self.url_of(&self.page())?;
+        let url = self.front().address()?;
         address_to_keep(&url.absoluteString()?.to_string())
     }
 
@@ -371,7 +371,7 @@ impl Browser {
             Behind::Yes => {
                 let url = NSURL::URLWithString(&NSString::from_str(&address));
                 let request = NSURLRequest::requestWithURL(&*url.ok_or("not a valid address")?);
-                let privacy = self.privacy_of(&self.page());
+                let privacy = self.front().privacy;
                 self.load_in_new_page(&request, Placement::Behind, privacy);
                 Ok(())
             }
@@ -412,7 +412,7 @@ impl Browser {
 
     /// The first one in front, and the others asleep until somebody looks at them.
     fn open_all(&self, pages: &[(String, String)]) {
-        let privacy = self.privacy_of(&self.page());
+        let privacy = self.front().privacy;
         let url = |address: &str| NSURL::URLWithString(&NSString::from_str(address));
         let mut pages = pages.iter();
         let first = pages.find_map(|(_, address)| url(address));

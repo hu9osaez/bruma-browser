@@ -117,7 +117,7 @@ test('Reading mode', { concurrency: 4 }, async t => {
     }),
     check('a tab that slept while reading wakes up in its page', '/long', async app => {
       await read(app); await app.send(`do new-tab ${at('/short')}`); await until('asleep', async () => (await app.state()).tabs[0].asleep);
-      await app.send('do select-tab 0'); await app.loaded(at('/long')); assert.equal((await app.state()).reading, false); assert.equal(await app.js('document.title'), 'Un artículo'); await has(app, 'article'); await read(app);
+      await app.wake(0); await app.loaded(at('/long')); assert.equal((await app.state()).reading, false); assert.equal(await app.js('document.title'), 'Un artículo'); await has(app, 'article'); await read(app);
     }, { memory: { awake: 1, idle_ms: 400 } }),
     check('finds a text in the article', '/long', async (app, inside) => {
       await read(app); await app.send('do find'); await app.send('find la nota del final'); await until('found', async () => (await inside('getSelection().toString()')).toLowerCase() === 'la nota del final');

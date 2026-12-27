@@ -36,7 +36,7 @@ test('Consumption', { concurrency: 3 }, async t => {
       const before = megabytes((await shown(app)).rows); await app.send('do sleep-tab 0'); await says(app, /«heavy» duerme/);
       await until('its memory is free', async () => megabytes((await shown(app)).rows) < before - 90, 10_000);
       const asleep = await row(app, 'heavy'); assert.deepEqual([asleep.detail, asleep.memory, asleep.cpu], ['Dormida', '0 MB', '0 %']); assert.match((await shown(app)).summary, /2 pestañas, 1 dormida/);
-      await app.send('do select-tab 0'); await app.loaded(at('/heavy')); await until('it uses memory again', async () => figure((await row(app, 'heavy')).memory) >= 100, 10_000);
+      await app.wake(0); await app.loaded(at('/heavy')); await until('it uses memory again', async () => figure((await row(app, 'heavy')).memory) >= 100, 10_000);
     }),
     check('a page that keeps a core busy shows it, and an idle one almost nothing', '/a', async app => {
       await open(app, at('/busy', '127.0.0.1')); await app.send('do show-usage'); assert.equal((await row(app, 'busy')).cpu, '–', 'one reading says nothing');

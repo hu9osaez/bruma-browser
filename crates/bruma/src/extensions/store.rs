@@ -341,7 +341,7 @@ impl Browser {
     }
 
     fn extension_to_install(&self) -> Option<(Id, Page)> {
-        let page = self.page();
+        let page = self.front_page()?;
         let id = self.extension_shown_in(&page)?;
         self.extension_info(&id).is_none().then_some((id, page))
     }

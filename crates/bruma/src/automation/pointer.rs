@@ -10,7 +10,7 @@ use objc2::{ClassType, msg_send, sel};
 use objc2_app_kit::*;
 use objc2_foundation::*;
 
-use crate::browser::Browser;
+use crate::browser::{Browser, IS_ASLEEP};
 
 thread_local! {
     /// In the points of the window. `None` until the first time.
@@ -19,11 +19,11 @@ thread_local! {
 }
 
 /// Takes the pointer to `point` of the page in front, or out of it.
-pub fn hover(browser: &Browser, point: Option<NSPoint>) {
+pub fn hover(browser: &Browser, point: Option<NSPoint>) -> Result<(), &'static str> {
+    let page = browser.view_of(&browser.front_page().ok_or(IS_ASLEEP)?);
     if POINTER.get().is_none() {
         pretend_to_have_the_keyboard(browser);
     }
-    let page = browser.view_of(&browser.page());
     let place = page.convertPoint_toView(point.unwrap_or(NSPoint::new(-20.0, -20.0)), None);
     POINTER.set(Some(place));
     let area = page
@@ -49,6 +49,7 @@ pub fn hover(browser: &Browser, point: Option<NSPoint>) {
             let _: () = msg_send![&*owner, mouseExited: &*event.expect("a mouse event")];
         }
     }
+    Ok(())
 }
 
 /// The one that the app wants. The person sees the one of the app in front.

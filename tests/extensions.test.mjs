@@ -315,7 +315,8 @@ test('Extensions', { concurrency: 3 }, async t => {
       const { id } = await install(app, zip('1.0')); await visit(app, 'b.test'); await visit(app, 'c.test'); await until('a.test asleep', async () => (await app.state()).tabs[0].asleep); await press(app, id);
       const tabs = async () => JSON.parse(await popup(app, 'return JSON.stringify((await chrome.tabs.query({})).map(t => [t.id, t.url, t.active, t.title]))'));
       const all = await tabs(); assert.deepEqual(all.map(t => t.slice(1)), [['http://a.test/', false, 'a.test'], ['http://b.test/', false, 'b.test'], ['http://c.test/', true, 'c.test']]);
-      await popup(app, `await chrome.tabs.update(${all[0][0]}, { active: true }); return 1`); await until('a.test in front', async () => { const s = await app.state(); return s.active === 0 && !s.tabs[0].asleep; }); assert.equal((await tabs())[0][0], all[0][0], 'a tab is the same one after waking up');
+      await popup(app, `await chrome.tabs.update(${all[0][0]}, { active: true }); return 1`); await until('a.test in front', async () => (await app.state()).active === 0); assert.ok((await app.state()).tabs[0].asleep, 'an extension wakes nothing by showing it');
+      await app.wake(0); await app.loaded('http://a.test/'); assert.equal((await tabs())[0][0], all[0][0], 'a tab is the same one after waking up');
       await popup(app, `await chrome.tabs.remove(${all[1][0]}); return 1`); await until('b.test closed', async () => (await app.state()).tabs.length === 2);
       await popup(app, 'await chrome.tabs.create({ url: "http://d.test/" }); return 1'); await until('d.test', async () => (await app.state()).tabs.some(t => t.url === 'http://d.test/'));
       const { events } = JSON.parse(await popup(app, 'return JSON.stringify(await chrome.runtime.sendMessage(1))')); for (const name of ['onCreated', 'onActivated', 'onRemoved', 'onUpdated']) assert.ok(events.includes(name), name);
@@ -324,7 +325,7 @@ test('Extensions', { concurrency: 3 }, async t => {
       const { id } = await install(app, zip('1.0')); await press(app, id); await popup(app, 'chrome.tabs.create({ url: chrome.runtime.getURL("page.html") }); return 1'); await app.send('close-popup');
       const front = async () => { const s = await app.state(); return s.tabs[s.active]; }; const shown = () => until('Control page', async () => (await front()).title === 'Control page' && await app.js('document.body.innerText') === 'page symbol'); await shown();
       await app.send('do reload'); await shown(); await visit(app, 'b.test'); await until('asleep', async () => (await app.state()).tabs.some(t => t.asleep && t.title === 'Control page'));
-      const at = (await app.state()).tabs.findIndex(t => t.title === 'Control page'); await app.send(`do select-tab ${at}`); await shown(); assert.equal(await app.js('typeof chrome.runtime.sendMessage'), 'function', 'still a page of the extension');
+      const at = (await app.state()).tabs.findIndex(t => t.title === 'Control page'); await app.wake(at); await shown(); assert.equal(await app.js('typeof chrome.runtime.sendMessage'), 'function', 'still a page of the extension');
       await app.send(`do toggle-extension ${id}`); await until('page closed', async () => !(await app.state()).tabs.some(t => t.title === 'Control page')); assert.ok((await app.state()).tabs.length);
     }, { memory: { idle_ms: 400 } }),
     check('a page of the web only opens what an extension offers', async app => {

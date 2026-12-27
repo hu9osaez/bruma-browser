@@ -60,7 +60,7 @@ async function sleeping() {
   };
   try {
     await app.loaded(url(0, port)); const fifteen = await open(1, 15), thirty = await open(15, 30), wakes = [];
-    for (let n = 0; n < 5; n++) { const t0 = performance.now(); await app.send(`do select-tab ${n}`); await app.loaded(url(n, port)); wakes.push(performance.now() - t0); await sleep(500); }
+    for (let n = 0; n < 5; n++) { const t0 = performance.now(); await app.wake(n); await app.loaded(url(n, port)); wakes.push(performance.now() - t0); await sleep(500); }
     return { fifteen_tabs_mb: [fifteen], thirty_tabs_mb: [thirty], wake_ms: wakes };
   } finally { await app.kill(); }
 }

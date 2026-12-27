@@ -40,12 +40,12 @@ test('Rules of a site', { concurrency: 4 }, async t => {
       await at.go(app, first); await at.said(app); await app.click('#send'); await app.loaded(`${CHAT}/a`); assert.deepEqual(await at.said(app), visit('chat.test', '/a', 'Bruma'));
       await at.go(app, to(`${NEWS}/`, `${CHAT}/file`)); await at.said(app); await app.click('#link'); await until('download', async () => (await app.state()).downloads.length === 1); assert.ok((await at.said(app)).asked.every(line => line === 'chat.test/file Bruma'));
       for (const [selector, keys] of [['#link', 'command'], ['#blank', ''], ['#popup', '']]) {
-        await app.send('do select-tab 0'); await at.go(app, first); await at.said(app); const { length } = (await app.state()).tabs;
+        await app.wake(0); await at.go(app, first); await at.said(app); const { length } = (await app.state()).tabs;
         await app.click(selector, keys); await until('tab', async () => (await app.state()).tabs.length === length + 1); await until('requests', () => at.asked.length === 2);
-        await app.send(`do select-tab ${(await app.state()).tabs.findIndex(t => t.url === `${CHAT}/a`)}`); await app.loaded(`${CHAT}/a`); assert.deepEqual(await at.said(app), visit('chat.test', '/a', 'Bruma'), selector); await app.send('do close-tab');
+        await app.wake((await app.state()).tabs.findIndex(t => t.url === `${CHAT}/a`)); await app.loaded(`${CHAT}/a`); assert.deepEqual(await at.said(app), visit('chat.test', '/a', 'Bruma'), selector); await app.send('do close-tab');
       }
       await app.send(`do new-tab ${CHAT}/again`); await app.loaded(`${CHAT}/again`); await app.send('do select-tab 0'); await until('sleep', async () => (await app.state()).tabs[1].asleep); await at.said(app);
-      await app.send('do select-tab 1'); await app.loaded(`${CHAT}/again`); const { asked, page } = await at.said(app); assert.equal(asked[0], 'chat.test/again Bruma'); assert.equal(page, 'chat.test Bruma');
+      await app.wake(1); await app.loaded(`${CHAT}/again`); const { asked, page } = await at.said(app); assert.equal(asked[0], 'chat.test/again Bruma'); assert.equal(page, 'chat.test Bruma');
     }),
     // Google refuses a browser whose own functions somebody replaced.
     check('a page finds the navigator as WebKit made it', async at => {
@@ -69,7 +69,7 @@ test('Rules of a site', { concurrency: 4 }, async t => {
       const open = async path => { await app.send(`do new-tab ${CHAT}${path}`); await app.loaded(CHAT + path); };
       await open('/typed'); await app.js('text.focus(); document.execCommand("insertText", false, "hola"); 0'); await open('/behind'); await open('/last'); await at.said(app);
       await app.send('do forget-site chat.test'); await until('load again', () => at.asked.length === 2); await app.loaded(); assert.deepEqual((await at.said(app)).asked, visit('chat.test', '/last', 'Bruma').asked); await app.blocking('on');
-      const show = async path => { const { tabs } = await app.state(); await app.send(`do select-tab ${tabs.findIndex(t => t.url === CHAT + path)}`); await app.loaded(CHAT + path); };
+      const show = async path => { const { tabs } = await app.state(); await app.wake(tabs.findIndex(t => t.url === CHAT + path)); await app.loaded(CHAT + path); };
       await show('/behind'); assert.deepEqual((await at.said(app)).asked, visit('chat.test', '/behind', 'Bruma').asked);
       await show('/typed'); assert.equal(await app.js('text.value'), 'hola'); assert.deepEqual((await at.said(app)).asked, []);
     }),

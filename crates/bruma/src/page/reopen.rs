@@ -64,7 +64,7 @@ impl Browser {
             && tabs[front].url().is_empty()
             && !tabs[front].is_private()
         {
-            self.load_in(&self.page(), &NSURLRequest::requestWithURL(first));
+            self.load_in(&self.wake_front(), &NSURLRequest::requestWithURL(first));
             urls = rest;
         }
         if let [first, rest @ ..] = urls {
@@ -132,6 +132,7 @@ impl Browser {
             let has_front = !is_hidden && (!failed || !urls.is_empty());
             if has_front && self.tab(&first).is_some_and(is_empty) {
                 self.change_tabs(|all| all.select(active));
+                self.wake_front();
                 self.close_but_not_the_window(&first);
             }
         }
@@ -149,7 +150,7 @@ impl Browser {
                 self.keep_closed(&tab, None);
             }
         }
-        let is_free = self.url_of(&self.page()).is_none() && self.address_editor().is_none();
+        let is_free = self.front().address().is_none() && self.address_editor().is_none();
         let goal = home.goal();
         if urls.is_empty() && !failed && is_free && goal != Address::Inner(Inner::NewTab) {
             // An address that nobody can load leaves the new tab.
@@ -250,6 +251,7 @@ impl Browser {
         let (tab, group) = closed.ok_or("no closed tab")?;
         let tab = self.new_tab(State::Asleep(tab.into_inner()), Privacy::Normal);
         self.change_tabs(|tabs| tabs.reopen(tab, group));
+        self.wake_front();
         Ok(())
     }
 }

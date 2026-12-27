@@ -104,7 +104,7 @@ impl Notice {
     /// Whether the page in front is still of the site that the menu names.
     fn is_same_site(&self) -> bool {
         let iv = self.ivars();
-        iv.browser.site_of(&iv.browser.page()).ok() == iv.offered.borrow().0
+        iv.browser.front().site().ok() == iv.offered.borrow().0
     }
 
     fn menu(&self) -> Retained<NSMenu> {
@@ -125,7 +125,7 @@ impl Notice {
         };
         let blocked = browser.blocked_windows();
         self.ivars().offered.replace((
-            browser.site_of(&browser.page()).ok(),
+            browser.front().site().ok(),
             blocked.addresses().map(String::from).collect(),
         ));
         for (index, title) in openings(&blocked).iter().enumerate() {
@@ -179,7 +179,7 @@ impl Browser {
     }
 
     fn permission(&self) -> Option<String> {
-        let site = self.site_of(&self.page()).ok()?;
+        let site = self.front().site().ok()?;
         Some(t!("popups.always_allow", site = site).into())
     }
 }

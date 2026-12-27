@@ -16,6 +16,7 @@ use bruma_core::address::inner::Inner;
 
 use crate::browser::Browser;
 use crate::downloads::{Answer, Leaving, State, is_web};
+use crate::page::actions::NOTHING_TO_SAVE;
 use crate::page::dialogs::{Question, site};
 use crate::page::tab::Awake;
 
@@ -340,12 +341,6 @@ impl Browser {
         }
     }
 
-    /// Without waking it up.
-    pub fn front_page(&self) -> Option<Retained<WKWebView>> {
-        let (tabs, front) = self.tabs();
-        tabs[front].page().cloned()
-    }
-
     pub fn person_acted(&self) {
         if let Some(page) = self.front_page() {
             self.awake(&page, |awake| {
@@ -365,16 +360,16 @@ impl Browser {
     }
 
     pub fn can_save_page(&self) -> bool {
-        let page = self.page();
-        let has_document = self.awake(&page, |awake| awake.document.is_some());
-        self.downloads().are_possible() && has_document == Some(true)
+        let front = self.front();
+        let has_document = front.as_awake().is_some_and(|it| it.document.is_some());
+        self.downloads().are_possible() && has_document
     }
 
     /// The file that the tab shows. The answer to a form has no address, so it comes from the page itself.
     pub fn save_page(&self) -> Result<(), &'static str> {
-        let page = self.page();
-        let url = self.url_of(&page).filter(|_| self.can_save_page());
-        let url = url.ok_or("nothing to save")?;
+        let page = self.front_page().filter(|_| self.can_save_page());
+        let page = page.ok_or(NOTHING_TO_SAVE)?;
+        let url = self.url_of(&page).ok_or(NOTHING_TO_SAVE)?;
         let has_address = self.awake(&page, |awake| {
             awake.document.as_ref().is_some_and(|d| d.can_return)
         });
@@ -420,7 +415,9 @@ impl Browser {
     /// With a page that has the cookies of the tab where it started, and no others.
     pub fn resume_download(&self, id: usize) -> Result<(), &'static str> {
         let privacy = self.downloads().find(id)?.privacy;
-        let front = Some(self.page()).filter(|page| self.privacy_of(page) == privacy);
+        let front = self
+            .front_page()
+            .filter(|page| self.privacy_of(page) == privacy);
         let page = front.unwrap_or_else(|| self.make_page(None, privacy).0);
         self.downloads().resume(id, &page)
     }

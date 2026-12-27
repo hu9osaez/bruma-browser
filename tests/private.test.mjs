@@ -105,7 +105,7 @@ test('Private tabs', { concurrency: 4 }, async t => {
     check('it sleeps without writing, and comes back with what it had', async (start, profile) => {
       const app = await start(at('/plain')); await app.loaded(at('/plain')); await openPrivate(app, hidden('/enter?who=private')); await go(app, hidden('/who')); await go(app, hidden(`/other/${address}`));
       await app.send('do select-tab 0'); await app.send('do sleep-tab 1'); await until('asleep', async () => (await app.state()).tabs[1].asleep); await sleep(7500); assert.deepEqual(traces(profile, home), []);
-      await app.send('do select-tab 1'); await app.loaded(hidden(`/other/${address}`)); assert.equal((await front(app)).private, true); await app.send('do back'); await app.loaded(hidden('/who')); assert.equal(await text(app), 'who=private');
+      await app.wake(1); await app.loaded(hidden(`/other/${address}`)); assert.equal((await front(app)).private, true); await app.send('do back'); await app.loaded(hidden('/who')); assert.equal(await text(app), 'who=private');
     }),
     check('a closed one does not open again, and the history does not know what it saw', async start => {
       const app = await start(at('/plain')); await app.loaded(at('/plain')); await openPrivate(app, hidden(`/other/${address}`)); await app.send('do close-tab');

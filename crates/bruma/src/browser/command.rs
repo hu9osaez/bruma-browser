@@ -294,6 +294,7 @@ pub enum Key {
     Return,
     Escape,
     Delete,
+    Space,
 }
 
 impl Request {
@@ -352,7 +353,9 @@ impl Request {
                 size.ok_or("size <width> <height>".into())
             }
             "type" => Ok(Self::Type(rest.into())),
-            "key" => parse_key(rest).ok_or("key <down|up|return|escape|delete> [command]".into()),
+            "key" => {
+                parse_key(rest).ok_or("key <down|up|return|escape|delete|space> [command]".into())
+            }
             _ => Err(format!("unknown request: {verb}")),
         }
     }
@@ -446,6 +449,7 @@ fn parse_key(text: &str) -> Option<Request> {
         "return" => Key::Return,
         "escape" => Key::Escape,
         "delete" => Key::Delete,
+        "space" => Key::Space,
         _ => return None,
     };
     let command = parse_modifier(words.next())?;

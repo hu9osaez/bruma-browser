@@ -33,10 +33,10 @@ test('Looking for an open tab', { concurrency: 3 }, async t => {
       await open(app, 'b', 'c'); await app.send('do group-tab 0'); const id = (await app.state()).groups[0].id; await app.send(`do toggle-group ${id}`);
       await app.send('do search-tabs'); await app.send('type cuna'); assert.equal((await app.state()).groups[0].collapsed, true); await app.send('key return'); const { active, groups } = await app.state(); assert.equal(active, 0); assert.equal(groups[0].collapsed, false);
     }),
-    check('wakes no tab but the one where it goes, and knows when each one was in use', async app => {
+    check('wakes no tab, not even the one where it goes, and knows when each one was in use', async app => {
       const asleep = async () => (await app.state()).tabs.map(t => t.asleep); await open(app, 'b', 'c', 'd'); await until('sleep', async () => (await asleep()).join() === 'true,true,true,false');
       await app.send('do search-tabs'); assert.equal(await list(app), 'Mapa del metro*, Correo, Canción de cuna, Recetas'); await app.send('type co'); await app.send('key down'); await sleep(300); assert.deepEqual(await asleep(), [true, true, true, false]);
-      await app.send('key return'); assert.equal((await app.state()).active, 1); assert.deepEqual((await asleep()).slice(0, 3), [true, false, true]);
+      await app.send('key return'); assert.equal((await app.state()).active, 1); await sleep(300); assert.deepEqual((await asleep()).slice(0, 3), [true, true, true]);
     }, { memory: { awake: 1, idle_ms: 400 } }),
     check('follows a title that changes and a tab that closes, with the same one selected', async app => {
       await open(app, 'b', 'c'); await app.send('do search-tabs'); await app.send('key down'); assert.equal(await list(app), 'Correo, Canción de cuna*, Mapa del metro');

@@ -136,16 +136,15 @@ impl Browser {
         }
     }
 
-    /// Whether what `page` shows comes from a server that the person let in.
-    pub fn is_unsafe(&self, page: &WKWebView) -> bool {
+    /// Whether what a tab of that kind shows, or will show, of `url` comes from a server that the person let in.
+    pub fn is_unsafe(&self, url: Option<&NSURL>, privacy: Privacy) -> bool {
         if self.certificates().0.borrow().is_empty() {
             return false;
         }
-        let url = self.url_of(page);
-        let server = url.and_then(|url| server(&url));
+        let server = url.and_then(server);
         server.is_some_and(|(host, port)| {
             let is_it = |one: &Refused| (one.host.as_str(), one.port) == (host.as_str(), port);
-            self.certificates().has(self.privacy_of(page), is_it)
+            self.certificates().has(privacy, is_it)
         })
     }
 

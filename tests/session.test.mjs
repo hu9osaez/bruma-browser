@@ -48,7 +48,7 @@ test('Tabs that come back', { concurrency: 4 }, async t => {
       let app = await start(at('/a')); await app.loaded(at('/a')); await open(app, '/b'); await go(app, '/long'); await open(app, '/c');
       await app.send('do select-tab 1'); await app.js('scrollTo(0, 3000); 0'); await sleep(500); await app.send('do select-tab 0'); await shows(app, '[A] long C'); await app.quit();
       app = await start(); await shows(app, '[A] (long) (C)'); assert.equal((await app.loaded(at('/a'))).address, at('/a'));
-      await app.send('do select-tab 1'); await app.loaded(at('/long')); await until('scroll', async () => await app.js('scrollY') === '3000');
+      await app.wake(1); await app.loaded(at('/long')); await until('scroll', async () => await app.js('scrollY') === '3000');
       await app.send('do back'); await app.loaded(at('/b')); await shows(app, 'A [B] (C)');
       // One that nobody visited has to last as many times as Bruma opens.
       await app.quit(); app = await start(); await shows(app, '(A) [B] (C)'); assert.equal((await app.loaded(at('/b'))).canGoForward, true);
@@ -60,7 +60,7 @@ test('Tabs that come back', { concurrency: 4 }, async t => {
     check('a page that takes Bruma down every time does not come back in front', async start => {
       let app = await start(at('/a')); await app.loaded(at('/a')); await open(app, '/b'); await app.quit();
       app = await start(); await shows(app, '(A) [B]'); await app.kill();
-      app = await start(); await shows(app, '(A) (B) []'); await app.send('do select-tab 1'); await app.loaded(at('/b')); await app.quit();
+      app = await start(); await shows(app, '(A) (B) []'); await app.wake(1); await app.loaded(at('/b')); await app.quit();
       app = await start(); await shows(app, '(A) [B]');
     }),
     check('what a form sent never reaches the disk, and is never sent again without asking', async (start, profile) => {
@@ -69,12 +69,12 @@ test('Tabs that come back', { concurrency: 4 }, async t => {
       await open(app, '/framed'); await submit(app, 'frames[0].document', '/framed'); await sleep(500);
       await open(app, '/login'); await submit(app, 'document', '/a');
       // The form behind B has to be remembered after B sleeps and wakes.
-      await until('B asleep', async () => (await app.state()).tabs[1].asleep); await app.send('do select-tab 1'); await app.loaded(at('/b')); assert.equal((await app.state()).canGoBack, true); await app.send('do select-tab 3'); await app.loaded(at('/a'));
+      await until('B asleep', async () => (await app.state()).tabs[1].asleep); await app.wake(1); await app.loaded(at('/b')); assert.equal((await app.state()).canGoBack, true); await app.wake(3); await app.loaded(at('/a'));
       await sleep(7500); assert.deepEqual(holding(profile, SECRET), []); assert.equal(holding(profile, '/login').filter(f => f.endsWith('session.json')).length, 1, 'the login is in the history of its tab');
       await app.quit(); assert.deepEqual(holding(profile, SECRET), []);
       const sent = posts; app = await start(); await shows(app, '(bought) (B) (framed) [A]');
       assert.equal((await app.loaded(at('/a'))).canGoBack, true, 'a login that leads somewhere else leaves nothing to hide');
-      for (const [index, p] of ['/bought', '/b', '/framed'].entries()) { await app.send(`do select-tab ${index}`); await app.loaded(at(p)); }
+      for (const [index, p] of ['/bought', '/b', '/framed'].entries()) { await app.wake(index); await app.loaded(at(p)); }
       assert.equal(posts, sent);
       // A closed tab keeps its history in memory, so there the question is needed.
       await open(app, '/buy'); await submit(app, 'document', '/bought'); await app.send('do close-tab'); await app.send('do reopen-tab');
@@ -153,9 +153,9 @@ test('Tabs that come back', { concurrency: 4 }, async t => {
       await app.send(`do press-extension ${(await app.state()).extensions[0].id}`); await until('pop-up', () => app.send('popup return chrome.tabs.create({ url: chrome.runtime.getURL("page.html") }).then(() => 1)').catch(() => {})); await shows(app, 'a.test [Mark page]');
       await app.send('do select-tab 0'); await app.send('do new-tab http://b.test/'); await app.loaded('http://b.test/'); assert.equal(await mark(app), 'yes'); await app.quit();
       app = await start(); await shows(app, '(a.test) (Mark page) [b.test]'); await app.loaded('http://b.test/'); assert.equal(await mark(app), 'yes');
-      await app.send('do select-tab 0'); await app.loaded('http://a.test/'); assert.equal(await mark(app), 'yes');
+      await app.wake(0); await app.loaded('http://a.test/'); assert.equal(await mark(app), 'yes');
       // Its own pages do not even exist before it starts.
-      await app.send('do select-tab 1'); await app.quit(); app = await start(); await shows(app, '(a.test) [Mark page] (b.test)'); await until('page', async () => await app.js('document.body.innerText') === 'Mark');
+      await app.wake(1); await app.quit(); app = await start(); await shows(app, '(a.test) [Mark page] (b.test)'); await until('page', async () => await app.js('document.body.innerText') === 'Mark');
     }, { proxy: web.port, extensions: temporary('store') }),
   ]);
 });

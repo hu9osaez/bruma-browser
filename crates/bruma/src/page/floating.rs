@@ -50,6 +50,9 @@ impl Browser {
         if let Some((_, page)) = self.floating_tab() {
             return unsafe { page.closeAllMediaPresentationsWithCompletionHandler(None) };
         }
+        let Some(page) = self.front_page() else {
+            return NSBeep();
+        };
         let answered = RcBlock::new(|floats: *mut AnyObject, _error: *mut NSError| {
             // SAFETY: WebKit passes a valid object or null.
             let floats = unsafe { floats.as_ref() }.and_then(|it| it.downcast_ref::<NSNumber>());
@@ -58,14 +61,13 @@ impl Browser {
             }
         });
         unsafe {
-            self.page()
-                .callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler(
-                    ns_string!(include_str!("floating.js")),
-                    None,
-                    None,
-                    &world(self.mtm()),
-                    Some(&answered),
-                );
+            page.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler(
+                ns_string!(include_str!("floating.js")),
+                None,
+                None,
+                &world(self.mtm()),
+                Some(&answered),
+            );
         }
     }
 }

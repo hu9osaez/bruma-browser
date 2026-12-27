@@ -134,7 +134,7 @@ impl Browser {
 
     /// The one in front, once it is drawn.
     pub fn front_inner(&self) -> Option<Rc<dyn InnerPage>> {
-        self.awake(&self.page(), |awake| awake.drawn()).flatten()
+        self.front().as_awake()?.drawn()
     }
 
     /// Goes to the tab that has it, or opens it in front. An empty tab becomes it.
@@ -145,14 +145,12 @@ impl Browser {
             self.change_tabs(|tabs| tabs.select(index));
             return;
         }
-        let page = self.page();
-        let is_free = self.inner_of(&page) == Some(Inner::NewTab)
-            && self.privacy_of(&page) == Privacy::Normal
-            && unsafe { page.URL() }.is_none();
-        if !is_free {
+        let front = self.front();
+        if !front.is_new() || front.is_private() {
             self.open_url(None, Placement::Last);
         }
-        self.begin(&self.page(), Beginning::in_front(inner));
+        // It is an empty one now, which loads nothing.
+        self.begin(&self.wake_front(), Beginning::in_front(inner));
     }
 
     pub fn begin(&self, page: &WKWebView, beginning: Beginning) {
@@ -248,42 +246,37 @@ impl Browser {
             drawn: None,
             next: Some(Rc::new(next)),
         };
-        self.start_again(page, Beginning { place, ..beginning });
+        self.start_again(Beginning { place, ..beginning });
         true
     }
 
-    /// In a new page, because the old one would go on below.
-    fn start_again(&self, page: &Page, beginning: Beginning) {
-        let (new, extension) = self.make_page(None, self.privacy_of(page));
+    /// The tab in front, in a new page, because the old one would go on below.
+    fn start_again(&self, beginning: Beginning) {
+        let (new, extension) = self.make_page(None, self.front().privacy);
         self.adopt(&new);
         let mut awake = Awake::new(new, extension);
         awake.beginning = Some(beginning);
-        self.replace(page, State::Awake(Box::new(awake)));
-        self.retire(page);
+        if let State::Awake(old) = self.replace_front(State::Awake(Box::new(awake))) {
+            self.retire(&old.page);
+        }
     }
 
-    /// Goes to the home of the person in the tab of `page`.
-    pub fn go_home(&self, page: &Page) -> Result<(), &'static str> {
+    /// Goes to the home of the person in the tab in front. One that sleeps does not have to wake up for that.
+    pub fn go_home(&self) -> Result<(), &'static str> {
         let home = self.settings().now().home.goal();
         if home != Address::Inner(Inner::NewTab) {
             return self.run(Command::Go(home));
         }
-        let is_there = self.url_of(page).is_none();
-        if is_there {
+        let front = self.front();
+        if front.address().is_none() {
             self.run(Command::EditAddress)
-        } else if self.privacy_of(page) == Privacy::Private {
+        } else if front.is_private() {
             self.run(Command::NewPrivateTab(None))
         } else {
-            let tab = self.tabs();
-            let before = Some(Rc::new(tab.0[tab.1].asleep()));
-            let beginning = Beginning::in_front(Inner::NewTab);
-            self.start_again(
-                page,
-                Beginning {
-                    before,
-                    ..beginning
-                },
-            );
+            self.start_again(Beginning {
+                before: Some(Rc::new(front.asleep())),
+                ..Beginning::in_front(Inner::NewTab)
+            });
             Ok(())
         }
     }
@@ -302,16 +295,19 @@ impl Browser {
             return false;
         }
         let before = self.awake(page, |awake| awake.beginning.as_mut()?.before.take());
-        self.put_back(page, before.flatten())
+        self.put_back(before.flatten())
     }
 
-    /// Wakes `asleep` in the tab of `page`. Returns false without one.
-    fn put_back(&self, page: &Page, asleep: Option<Rc<Asleep>>) -> bool {
+    /// Wakes `asleep` in the tab in front. Returns false without one.
+    fn put_back(&self, asleep: Option<Rc<Asleep>>) -> bool {
         let Some(asleep) = asleep else {
             return false;
         };
-        self.replace(page, State::Asleep(Rc::unwrap_or_clone(asleep)));
-        self.retire(page);
+        let asleep = State::Asleep(Rc::unwrap_or_clone(asleep));
+        if let State::Awake(old) = self.replace_front(asleep) {
+            self.retire(&old.page);
+        }
+        self.wake_front();
         true
     }
 
@@ -328,7 +324,7 @@ impl Browser {
             Place::Front { next, .. } => next.take(),
             Place::Behind => None,
         });
-        self.put_back(page, next.flatten())
+        self.put_back(next.flatten())
     }
 
     /// The pages of Bruma have the texts of another language. Each one is drawn again when somebody sees it.

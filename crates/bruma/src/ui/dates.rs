@@ -1,5 +1,7 @@
 //! How the lists of Bruma say when something was.
 
+use std::time::{Duration, SystemTime};
+
 use objc2::rc::Retained;
 use objc2_foundation::*;
 
@@ -70,6 +72,21 @@ impl Dates {
     }
 }
 
+/// How long ago `time` was, as the end of a sentence.
+pub fn ago(time: SystemTime) -> String {
+    // The clock may have gone back meanwhile.
+    let gone = time.elapsed().unwrap_or_default();
+    if gone < Duration::from_secs(60) {
+        return t!("dates.just_now").into();
+    }
+    let formatter = NSRelativeDateTimeFormatter::new();
+    let code = NSString::from_str(Language::current().code());
+    formatter.setLocale(Some(&NSLocale::localeWithLocaleIdentifier(&code)));
+    formatter.setUnitsStyle(NSRelativeDateTimeFormatterUnitsStyle::Full);
+    let text = formatter.localizedStringFromTimeInterval(-gone.as_secs_f64());
+    text.to_string()
+}
+
 fn date(time: i64) -> Retained<NSDate> {
     NSDate::dateWithTimeIntervalSince1970(time as f64 / 1000.0)
 }
@@ -83,6 +100,17 @@ fn capital(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn says_how_long_ago_in_the_language_of_bruma() {
+        let ago = |seconds| ago(SystemTime::now() - Duration::from_secs(seconds));
+        assert_eq!(ago(59), "hace un momento");
+        assert_eq!(ago(60), "hace 1 minuto");
+        assert_eq!(ago(2 * 60 * 60), "hace 2 horas");
+        assert_eq!(ago(3 * 24 * 60 * 60), "hace 3 días");
+        let later = SystemTime::now() + Duration::from_secs(600);
+        assert_eq!(super::ago(later), "hace un momento");
+    }
 
     #[test]
     fn a_day_starts_with_a_capital() {

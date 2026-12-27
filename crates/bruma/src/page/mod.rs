@@ -19,5 +19,6 @@ pub mod sign_in;
 pub mod site_icon;
 pub mod sleep;
 pub mod tab;
+pub mod veil;
 pub mod view;
 pub mod web_tab;

@@ -19,7 +19,7 @@ use objc2_web_kit::*;
 use bruma_core::article::{Article, Change, Style, time_script};
 use bruma_core::tabs::Placement;
 
-use crate::browser::Browser;
+use crate::browser::{Browser, IS_ASLEEP};
 use crate::page::sleep::{plays_sound, world};
 use crate::page::tab::{Page, State, Tab};
 use crate::page::view;
@@ -224,13 +224,13 @@ impl Browser {
     }
 
     pub fn is_reading(&self) -> bool {
-        self.reader(&self.page()).is_some()
+        self.front().reader().is_some()
     }
 
     /// Whether the page in front has something to read.
     pub fn has_article(&self) -> bool {
-        let probe = self.awake(&self.page(), |awake| awake.probe.found);
-        probe == Some(true)
+        let front = self.front();
+        front.as_awake().is_some_and(|awake| awake.probe.found)
     }
 
     /// What the window shows of `page`: its article, or itself.
@@ -244,7 +244,7 @@ impl Browser {
     }
 
     pub fn toggle_reader(&self) -> Result<(), &'static str> {
-        let page = self.page();
+        let page = self.front_page().ok_or(IS_ASLEEP)?;
         if self.leave_reader(&page) {
             return Ok(());
         }
@@ -258,7 +258,7 @@ impl Browser {
             let answer = answer.filter(|json| json.length() <= LONGEST_ANSWER);
             let article = answer.and_then(|json| Article::read(&json.to_string()));
             // The person may have gone somewhere else, or asked twice.
-            let is_here = *this.page() == *from && this.url_of(&from).as_ref() == Some(&url);
+            let is_here = this.is_front_page(&from) && this.url_of(&from).as_ref() == Some(&url);
             match article {
                 Some(article) if is_here && !this.is_reading() => {
                     let reader = Reader::new(&this, &from, url.clone(), &article);
@@ -332,7 +332,7 @@ impl Browser {
             this.awake(&page, |awake| awake.probe.waits = false);
             let url = this.url_of(&page).filter(|_| unsafe { !page.isLoading() });
             // A person who comes back to it makes it wait again.
-            if let Some(url) = url.filter(|_| this.page() == page && !this.is_reading()) {
+            if let Some(url) = url.filter(|_| this.is_front_page(&page) && !this.is_reading()) {
                 this.ask_for_article(&page, url);
             }
         });
@@ -394,8 +394,8 @@ impl Browser {
 
     /// Goes one step in the article, where its own links lead. Returns false when there is none.
     pub fn step_in_article(&self, back: bool) -> bool {
-        let reader = self.reader(&self.page());
-        reader.is_some_and(|reader| {
+        let front = self.front();
+        front.reader().is_some_and(|reader| {
             let view = reader.view();
             let navigation = unsafe {
                 if back {

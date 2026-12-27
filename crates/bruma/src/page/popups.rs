@@ -96,7 +96,7 @@ impl Browser {
             return Some(open());
         }
         // From behind it would cover what the person is looking at.
-        let is_front = self.front_page().is_some_and(|front| *front == *opener);
+        let is_front = self.is_front_page(opener);
         let pressed =
             |awake: &mut crate::page::tab::Awake| awake.gesture.take(Instant::now(), WAIT);
         if is_front && self.awake(opener, pressed) == Some(true) {
@@ -147,7 +147,8 @@ impl Browser {
     }
 
     fn change_blocked<T>(&self, change: impl FnOnce(&mut Blocked) -> T) -> Option<T> {
-        self.awake(&self.page(), |awake| {
+        let page = self.front_page()?;
+        self.awake(&page, |awake| {
             awake.document.as_mut().map(|d| change(&mut d.blocked))
         })?
     }
@@ -155,17 +156,21 @@ impl Browser {
     pub fn open_blocked(&self, index: usize) -> Result<(), &'static str> {
         let request = self.change_blocked(|blocked| blocked.take(index)).flatten();
         let request = request.ok_or("no such window")?;
-        let privacy = self.privacy_of(&self.page());
+        let privacy = self.front().privacy;
         self.load_in_new_page(&request, Placement::Front, privacy);
         Ok(())
     }
 
     /// For the site in front from now on, and for the last one that it asked for.
     pub fn allow_windows(&self) -> Result<(), &'static str> {
-        let page = self.page();
-        let site = self.site_of(&page)?;
-        if !self.site_has(&page, Rule::OpensWindows) {
-            self.toggle_rule(self.privacy_of(&page), &site, Rule::OpensWindows);
+        let front = self.front();
+        let site = front.site()?;
+        if !self.rule_at(
+            front.address().as_deref(),
+            front.privacy,
+            Rule::OpensWindows,
+        ) {
+            self.toggle_rule(front.privacy, &site, Rule::OpensWindows);
         }
         let last = self.change_blocked(|blocked| {
             std::mem::take(blocked)
@@ -174,7 +179,7 @@ impl Browser {
                 .map(|(_, request)| request)
         });
         if let Some(request) = last.flatten() {
-            self.load_in_new_page(&request, Placement::Front, self.privacy_of(&page));
+            self.load_in_new_page(&request, Placement::Front, front.privacy);
         }
         Ok(())
     }

@@ -38,23 +38,23 @@ test('Sleeping tabs', { concurrency: 4 }, async t => {
     }),
     check('a site that stays awake never sleeps, and sleeps again after taking the rule away', '/a', async app => {
       await app.send('do toggle-rule stays-awake'); await app.send(`do new-tab ${at('/form')}`); await app.loaded(at('/form')); await sleep(LATER); assert.equal(await strip(app), 'A form');
-      await app.send('do select-tab 0'); await app.send('do toggle-rule stays-awake'); await app.send('do select-tab 1'); await until('sleep', async () => await strip(app) === '(A) form');
+      await app.send('do select-tab 0'); await app.send('do toggle-rule stays-awake'); await app.wake(1); await until('sleep', async () => await strip(app) === '(A) form');
     }),
     check('a tab with the inspector open stays, and the inspector takes room from its page only', '/a', async app => {
       const height = async () => +await app.js('innerHeight'), whole = await height(); await app.send('do toggle-inspector'); await until('the inspector', async () => await height() < whole);
       await app.send(`do new-tab ${at('/form')}`); await app.loaded(at('/form')); assert.equal(await height(), whole); await sleep(LATER); assert.equal(await strip(app), 'A form');
       await app.send('do select-tab 0'); await until('the inspector', async () => await height() < whole); await app.send('do toggle-inspector'); await until('all the room', async () => await height() === whole);
-      await app.send('do select-tab 1'); await until('sleep', async () => await strip(app) === '(A) form');
+      await app.wake(1); await until('sleep', async () => await strip(app) === '(A) form');
     }),
     check('the answer to a form that crashed says why it is not there', '/form', async app => {
       await app.js('document.forms[0].submit()'); await app.loaded(at('/buy')); const sent = posts;
       execFileSync('kill', ['-9', ...usage(app.pid).procs.filter(p => p.name.includes('WebContent')).map(p => String(p.pid))]); await sleep(1500);
       // Leaving the tab refuses the question.
-      await openA(app); await app.send('do select-tab 0'); await until('reason', async () => (await app.js('document.body?.innerText ?? ""')).includes('no se volvió a enviar')); assert.equal(posts, sent);
+      await openA(app); await app.wake(0); await until('reason', async () => (await app.js('document.body?.innerText ?? ""')).includes('no se volvió a enviar')); assert.equal(posts, sent);
     }),
     check('a page that failed wakes with its address in the bar', '/a', async app => {
       const url = `http://localhost:${dead.port}/x`; await app.send(`do go ${url}`); await until('error page', async () => await strip(app) === 'No se puede abrir la página');
-      await openA(app); await until('asleep', async () => await strip(app) === '(No se puede abrir la página) A'); await app.send('do select-tab 0'); assert.equal((await app.state()).address, url);
+      await openA(app); await until('asleep', async () => await strip(app) === '(No se puede abrir la página) A'); await app.wake(0); assert.equal((await app.state()).address, url);
     }),
   ]);
 });

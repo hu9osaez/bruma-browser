@@ -15,7 +15,9 @@ pub fn shown(browser: &Browser) -> Value {
     };
     browser.window().layoutIfNeeded();
     let (texts, controls) = look(inner.view());
-    let page = browser.inner_of(&browser.page());
+    let page = browser
+        .front_page()
+        .and_then(|page| browser.inner_of(&page));
     json!({
         "page": page.map(|page| page.address()),
         "texts": texts,

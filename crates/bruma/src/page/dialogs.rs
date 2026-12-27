@@ -242,7 +242,7 @@ impl Browser {
     }
 
     pub fn can_ask(&self, page: &WKWebView) -> bool {
-        &*self.page() == page && self.window().attachedSheet().is_none()
+        self.is_front_page(page) && self.window().attachedSheet().is_none()
     }
 
     /// The question that is on the screen.

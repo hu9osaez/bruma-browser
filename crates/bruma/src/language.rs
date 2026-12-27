@@ -101,6 +101,7 @@ impl Browser {
         self.address_field().speak();
         self.strip().speak();
         self.draw_inner_again();
+        self.drop_veil();
         self.say_reading_times();
         self.place_bookmark_bar();
         self.reload_errors();

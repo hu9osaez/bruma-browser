@@ -71,8 +71,10 @@ impl Browser {
 
     /// The tab of the welcome begins again as an empty one.
     fn leave_welcome(&self) {
-        let page = self.page();
-        if self.inner_of(&page) == Some(Inner::Welcome) {
+        let welcome = self
+            .front_page()
+            .filter(|page| self.inner_of(page) == Some(Inner::Welcome));
+        if let Some(page) = welcome {
             self.begin(&page, Beginning::in_front(Inner::NewTab));
             self.sync();
             self.address_field().edit();

@@ -53,7 +53,9 @@ export async function launch(config, ...urls) {
     /** The pointer goes over the middle of the first element that matches, until its page shows the address of a link: WebKit may not look at the first time. Gives what the state says of it. */
     hover: selector => until(`a link in ${selector}`, async () => { await send(`hover ${await middle(selector)}`); await sleep(100); return (await state()).link; }),
     /** Waits until the active tab has finished loading `url` (or whatever it is loading, without an argument). A page may add a fragment to its own address. */
-    loaded: url => until(`load ${url ?? ''}`, async () => { const s = await state(), t = s.tabs[s.active]; return !t.loading && t.url && (!url || t.url.split('#')[0] === url) && s; }),
+    loaded: url => until(`load ${url ?? ''}`, async () => { const s = await state(), t = s.tabs[s.active]; return !t.asleep && !t.loading && t.url && (!url || t.url.split('#')[0] === url) && s; }),
+    /** Brings a tab to the front and, if it sleeps, wakes it as a person would: with a click on what waits in the place of its page. */
+    wake: async index => { await send(`do select-tab ${index}`); const s = await state(); if (s.tabs[s.active].asleep) await send('click 100 100'); },
     blocking: value => until(`blocking ${value}`, async () => (await state()).blocking === value, 120_000),
     /** Ends it as a person would. */
     quit: async () => { p.stdin.end(); await exited; },

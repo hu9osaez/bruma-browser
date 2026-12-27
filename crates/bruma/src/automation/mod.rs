@@ -38,17 +38,17 @@ use objc2_web_kit::{WKContentWorld, WKWebViewConfiguration};
 use serde_json::{Value, json};
 
 use bruma_core::language::Language;
-use bruma_core::lasting::Privacy;
 use bruma_extensions::store::Hash;
 
-use crate::browser::Browser;
 use crate::browser::command::{Act, Command, Key, Request};
+use crate::browser::{Browser, IS_ASLEEP};
 use crate::downloads::row::describe;
 use crate::downloads::{self, Download, Reason};
 use crate::extensions;
 use crate::extensions::store::Store;
 use crate::page::sleep;
 use crate::page::tab::Page;
+use crate::page::veil::Veil;
 use crate::sites::blocker::{Source, Status};
 use crate::window::bar::BarButton;
 use crate::window::suggestions::Suggested;
@@ -191,7 +191,7 @@ pub fn mock_devices(configuration: &WKWebViewConfiguration) {
 }
 
 fn is_private_and_empty(browser: &Browser) -> bool {
-    browser.front_inner().is_some() && browser.privacy_of(&browser.page()) == Privacy::Private
+    browser.front_inner().is_some() && browser.front().is_private()
 }
 
 /// An element for `proxyConfigurations` of a data store.
@@ -348,25 +348,24 @@ fn answer_line(browser: &Browser, line: &str, reply: mpsc::Sender<Value>) {
             browser.memory_is_low();
             json!({ "ok": true })
         }
-        Ok(Request::Js(code)) => {
-            let done = answer_with_result(reply);
-            let code = NSString::from_str(&code);
-            unsafe {
-                browser
-                    .page()
-                    .evaluateJavaScript_completionHandler(&code, Some(&done))
-            };
-            return;
-        }
-        Ok(Request::Reader(_)) if !browser.is_reading() => json!({ "error": "nobody is reading" }),
-        Ok(Request::Reader(code)) => {
-            let done = answer_with_result(reply);
-            let view = browser.view_of(&browser.page());
-            unsafe {
-                view.evaluateJavaScript_completionHandler(&NSString::from_str(&code), Some(&done))
-            };
-            return;
-        }
+        Ok(Request::Js(code)) => match browser.front_page() {
+            Some(page) => {
+                let done = answer_with_result(reply);
+                let code = NSString::from_str(&code);
+                unsafe { page.evaluateJavaScript_completionHandler(&code, Some(&done)) };
+                return;
+            }
+            None => json!({ "error": IS_ASLEEP }),
+        },
+        Ok(Request::Reader(code)) => match browser.front_page().filter(|_| browser.is_reading()) {
+            Some(page) => {
+                let done = answer_with_result(reply);
+                let (view, code) = (browser.view_of(&page), NSString::from_str(&code));
+                unsafe { view.evaluateJavaScript_completionHandler(&code, Some(&done)) };
+                return;
+            }
+            None => json!({ "error": "nobody is reading" }),
+        },
         Ok(Request::Popup(code)) => match browser.open_popup() {
             Some(page) => {
                 let world = unsafe { WKContentWorld::pageWorld(page.mtm()) };
@@ -374,10 +373,10 @@ fn answer_line(browser: &Browser, line: &str, reply: mpsc::Sender<Value>) {
             }
             None => json!({ "error": "no pop-up is open" }),
         },
-        Ok(Request::OwnWorld(code)) => {
-            let world = sleep::world(browser.mtm());
-            return call(&browser.page(), &world, &code, reply);
-        }
+        Ok(Request::OwnWorld(code)) => match browser.front_page() {
+            Some(page) => return call(&page, &sleep::world(browser.mtm()), &code, reply),
+            None => json!({ "error": IS_ASLEEP }),
+        },
         Ok(Request::Find(text)) => {
             browser.finder().write(&text);
             json!({ "ok": true })
@@ -449,8 +448,10 @@ fn answer_line(browser: &Browser, line: &str, reply: mpsc::Sender<Value>) {
             json!({ "ok": true })
         }
         Ok(Request::Hover(point)) => {
-            pointer::hover(browser, point.map(|(x, y)| NSPoint::new(x, y)));
-            json!({ "ok": true })
+            match pointer::hover(browser, point.map(|(x, y)| NSPoint::new(x, y))) {
+                Ok(()) => json!({ "ok": true }),
+                Err(error) => json!({ "error": error }),
+            }
         }
         Ok(Request::PressAddress { x, y, to }) => {
             press_address(browser, NSPoint::new(x, y), to);
@@ -501,7 +502,9 @@ fn answer_line(browser: &Browser, line: &str, reply: mpsc::Sender<Value>) {
 
 /// WebKit makes the menu later. Such a run keeps its texts and does not open it, because it would wait for a person.
 fn click_right(browser: &Browser, point: NSPoint) {
-    let page = browser.view_of(&browser.page());
+    let Some(page) = browser.front_page().map(|page| browser.view_of(&page)) else {
+        return;
+    };
     let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
         NSEventType::RightMouseDown,
         page.convertPoint_toView(point, None),
@@ -521,7 +524,12 @@ fn click(browser: &Browser, point: NSPoint, command: bool) {
     if let Some(inner) = browser.front_inner() {
         return inner::click(browser, inner.view(), point, flags(command));
     }
-    let page = browser.view_of(&browser.page());
+    if let Some(veil) = browser.front_veil() {
+        return inner::click(browser, &veil, point, flags(command));
+    }
+    let Some(page) = browser.front_page().map(|page| browser.view_of(&page)) else {
+        return;
+    };
     let event = |kind| {
         NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
             kind,
@@ -607,6 +615,7 @@ fn press(browser: &Browser, key: Key, command: bool) {
         Key::Return => (36, ns_string!("\r")),
         Key::Escape => (53, ns_string!("\u{1b}")),
         Key::Delete => (51, ns_string!("\u{7f}")),
+        Key::Space => (49, ns_string!(" ")),
     };
     let usage = browser.usage_window().borrow().clone();
     let usage = usage.map(|usage| usage.window().retain());
@@ -718,7 +727,8 @@ fn flags(command: bool) -> NSEventModifierFlags {
 }
 
 fn state(browser: &Browser) -> Value {
-    let page = browser.page();
+    let front = browser.front();
+    let address = front.address();
     let (tabs, active) = browser.tabs();
     let (groups, own) = browser.groups();
     let tabs: Vec<Value> = tabs
@@ -792,13 +802,13 @@ fn state(browser: &Browser) -> Value {
         "address": browser.address_text(),
         "addressLabel": browser.address_field().accessibilityLabel().map(|label| label.to_string()),
         "privateNotice": is_private_and_empty(browser),
-        "blocking": match browser.blocking(&page) {
+        "blocking": match browser.blocking_at(address.as_deref(), front.privacy) {
             Status::Preparing => "preparing",
             Status::On => "on",
             Status::Off => "off",
         },
         "notice": browser.notice_texts().map(|(title, offers)| json!({ "title": title, "offers": offers })),
-        "unsafe": browser.is_unsafe(&page),
+        "unsafe": browser.is_unsafe(address.as_deref(), front.privacy),
         "extensions": extensions,
         "notices": browser.shown_notices(),
         "downloads": downloads,
@@ -806,7 +816,8 @@ fn state(browser: &Browser) -> Value {
         "dialog": dialog,
         "fullScreen": browser.window().styleMask().contains(NSWindowStyleMask::FullScreen),
         "switcher": switcher(browser),
-        "zoom": unsafe { page.pageZoom() },
+        "zoom": front.page().map(|page| unsafe { page.pageZoom() }),
+        "asleepView": browser.front_veil().map(|veil| asleep_view(&veil)),
         "settings": browser.settings_window().filter(|window| window.window().isVisible()).map(|window| json!({ "dataSites": window.data_sites() })),
         "floating": browser.floating_tab().map(|(index, _)| index),
         "dock": browser.dock().shown().map(|dock| json!({ "running": dock.running, "percent": dock.percent })),
@@ -818,6 +829,11 @@ fn state(browser: &Browser) -> Value {
         "addressRing": browser.address_field().has_ring(),
         "foundNothing": browser.used_finder().is_some_and(|finder| finder.found_nothing()),
     })
+}
+
+fn asleep_view(veil: &Veil) -> Value {
+    let (texts, controls) = inner::look(veil);
+    json!({ "texts": texts, "controls": controls })
 }
 
 /// `panel` is null while it is closed, and `popup` says at which button the pop-up of an extension points.

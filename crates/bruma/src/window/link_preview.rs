@@ -142,7 +142,8 @@ impl Browser {
         // SAFETY: `_WKHitTestResult` has it.
         let link: Option<Retained<NSURL>> = unsafe { msg_send![element, absoluteLinkURL] };
         // It may come late, from a tab that is not in front any more.
-        if *self.view_of(&self.page()) != *view {
+        let front = self.front_page().map(|page| self.view_of(&page));
+        if front.as_deref() != Some(view) {
             return;
         }
         let around = self.column().page_area();

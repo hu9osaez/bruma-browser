@@ -56,10 +56,34 @@ impl Browser {
         self.ivars().tabs.borrow().pages().nth(index).cloned()
     }
 
-    /// The page in front, which wakes up if it was asleep.
-    pub fn page(&self) -> Page {
+    /// What is known of the tab in front, awake or asleep.
+    pub fn front(&self) -> Tab {
+        self.ivars().tabs.borrow().active().clone()
+    }
+
+    /// The page in front. `None` while its tab sleeps.
+    pub fn front_page(&self) -> Option<Page> {
+        self.ivars().tabs.borrow().active().page().cloned()
+    }
+
+    pub fn is_front_page(&self, page: &WKWebView) -> bool {
+        self.front_page().is_some_and(|front| *front == *page)
+    }
+
+    /// The page in front, which wakes up if it was asleep. Only for a person who asks for the page itself, or for what
+    /// goes over it: whoever only looks at the tab does not want it to load.
+    pub fn wake_front(&self) -> Page {
         let front = self.ivars().tabs.borrow().active_index();
         self.wake(front)
+    }
+
+    /// Nobody has to ask for a tab that loads nothing.
+    pub(super) fn wake_empty_front(&self) {
+        if let State::Asleep(asleep) = &self.front().state
+            && asleep.loads_nothing()
+        {
+            self.wake_front();
+        }
     }
 
     /// The page of a tab that exists.
@@ -169,6 +193,11 @@ impl Browser {
             }
         };
         true
+    }
+
+    /// Changes what the tab in front holds, and gives back what it had, because letting a page go calls WebKit.
+    pub fn replace_front(&self, state: State) -> State {
+        self.change_tabs(|tabs| mem::replace(&mut tabs.active_mut().state, state))
     }
 
     pub fn change_icon(&self, page: &WKWebView, icon: Icon) {

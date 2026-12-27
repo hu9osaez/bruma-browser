@@ -190,12 +190,13 @@ impl SitePanel {
     fn show_site(&self) {
         let iv = self.ivars();
         let browser = self.browser();
-        let page = browser.page();
-        let site = browser.site_of(&page);
-        let is_preparing = browser.blocking(&page) == Status::Preparing;
+        let front = browser.front();
+        let site = front.site();
+        let status = browser.blocking_at(front.address().as_deref(), front.privacy);
+        let is_preparing = status == Status::Preparing;
         let name = site.clone().unwrap_or_else(|_| t!("sites.none").into());
         iv.site.setStringValue(&NSString::from_str(&name));
-        let privacy = browser.privacy_of(&page);
+        let privacy = front.privacy;
         let reason = match &site {
             Err(reason) => t!(*reason),
             Ok(_) if privacy == Privacy::Private => t!("sites.private_detail"),

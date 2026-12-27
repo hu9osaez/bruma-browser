@@ -1,7 +1,7 @@
 //! A tab, and what it holds in each of its two states.
 
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use objc2::rc::{Retained, Weak};
 use objc2::runtime::AnyObject;
@@ -176,6 +176,15 @@ pub struct Asleep {
     pub was_visited: bool,
     /// The page of Bruma that goes before `url`, or that is there.
     pub beginning: Option<Beginning>,
+    /// `None` for a tab that did not go to sleep in this run, such as the ones of the last time.
+    pub slept: Option<Slept>,
+}
+
+/// How a tab went to sleep.
+#[derive(Clone)]
+pub struct Slept {
+    /// By the clock of the wall, because the other one stops while the Mac sleeps.
+    pub since: SystemTime,
 }
 
 impl Awake {
@@ -305,7 +314,11 @@ impl Tab {
     pub fn asleep(&self) -> Asleep {
         match &self.state {
             State::Awake(awake) => Asleep::new(awake),
-            State::Asleep(asleep) => asleep.clone(),
+            // Whoever takes it does not leave it waiting.
+            State::Asleep(asleep) => Asleep {
+                slept: None,
+                ..asleep.clone()
+            },
         }
     }
 
@@ -321,11 +334,38 @@ impl Tab {
         }
     }
 
-    /// Empty for a tab where nothing was loaded.
-    pub fn url(&self) -> Retained<NSString> {
+    /// Of what it shows, or of what comes back when it wakes up. `None` for a tab where nothing was loaded.
+    pub fn address(&self) -> Option<Retained<NSURL>> {
         match &self.state {
-            State::Awake(awake) => text(awake.url().as_deref()),
-            State::Asleep(asleep) => text(asleep.url.as_deref()),
+            State::Awake(awake) => awake.url(),
+            State::Asleep(asleep) => asleep.url.clone(),
+        }
+    }
+
+    /// The same as text. Empty for a tab where nothing was loaded.
+    pub fn url(&self) -> Retained<NSString> {
+        text(self.address().as_deref())
+    }
+
+    /// Whether it shows why a page did not load.
+    pub fn is_error(&self) -> bool {
+        let document = self.as_awake().and_then(|awake| awake.document.as_ref());
+        document.is_some_and(|document| document.is_error)
+    }
+
+    /// Whether something of the web is there, or on its way. No page of Bruma counts.
+    pub fn has_web(&self) -> bool {
+        match &self.state {
+            State::Awake(awake) => unsafe { awake.page.URL() }.is_some(),
+            State::Asleep(asleep) => !asleep.loads_nothing(),
+        }
+    }
+
+    /// Whether it is an empty tab, where a page of Bruma can go.
+    pub fn is_new(&self) -> bool {
+        match &self.state {
+            State::Awake(awake) => awake.inner_at_rest() == Some(Inner::NewTab),
+            State::Asleep(asleep) => asleep.url.is_none(),
         }
     }
 
@@ -342,10 +382,7 @@ impl Tab {
 
     /// What goes before its title.
     pub fn mark(&self) -> Mark {
-        let url = match &self.state {
-            State::Awake(awake) => awake.url(),
-            State::Asleep(asleep) => asleep.url.clone(),
-        };
+        let url = self.address();
         if let Some(inner) = inner_at(url.as_deref()) {
             return Mark::Inner(inner);
         }
@@ -387,6 +424,14 @@ pub fn address_to_show(url: &str) -> String {
     without_password(url).chars().take(LONGEST_LABEL).collect()
 }
 
+impl Slept {
+    fn now() -> Self {
+        Self {
+            since: SystemTime::now(),
+        }
+    }
+}
+
 impl Asleep {
     pub fn new(awake: &Awake) -> Self {
         let page = &awake.page;
@@ -395,6 +440,7 @@ impl Asleep {
             return Self {
                 title: title_of(inner),
                 beginning,
+                slept: Some(Slept::now()),
                 ..Self::at(address_of(inner))
             };
         }
@@ -407,6 +453,7 @@ impl Asleep {
                 secret_in_history: awake.secret_in_history || awake.form_on_its_way,
                 was_visited: awake.document.is_some(),
                 beginning,
+                slept: Some(Slept::now()),
             }
         }
     }
@@ -421,6 +468,7 @@ impl Asleep {
             secret_in_history: false,
             was_visited: false,
             beginning: None,
+            slept: None,
         }
     }
 
@@ -458,6 +506,11 @@ impl Asleep {
                 .map(NSData::to_vec),
             group: None,
         })
+    }
+
+    /// An empty tab and a page of Bruma ask nobody for anything, and they have no process.
+    pub fn loads_nothing(&self) -> bool {
+        self.url.is_none() || inner_at(self.url.as_deref()).is_some()
     }
 
     pub fn has_address(&self) -> bool {

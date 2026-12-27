@@ -64,13 +64,14 @@ use crate::page::reopen::Kept;
 use crate::page::site_icon::Taker;
 use crate::page::sleep::Clock;
 use crate::page::tab::{self, Asleep, Awake, Document, MOST_EDITED, Page, State, Tab};
+use crate::page::veil::Veil;
 use crate::page::web_tab::{WebTab, WebWindow};
 use crate::page::{context_menu, inspector, sign_in, sleep};
 use crate::private::Private;
 use crate::reader::Probe;
 use crate::reader::panel::ReaderPanel;
 use crate::settings::SettingsWindow;
-use crate::sites::blocker::{self, Blocker, Source, Status};
+use crate::sites::blocker::{Blocker, Source, Status};
 use crate::sites::panel::SitePanel;
 use crate::start::Start;
 use crate::strip::Strip;
@@ -126,6 +127,7 @@ const CRASH_LOOP: Duration = Duration::from_secs(10);
 const CLICK: Duration = Duration::from_secs(1);
 pub const NO_TAB: &str = "no such tab";
 const NO_GROUP: &str = "no such group";
+pub const IS_ASLEEP: &str = "the tab is asleep";
 
 pub struct Ivars {
     window: Retained<NSWindow>,
@@ -171,6 +173,8 @@ pub struct Ivars {
     suggestions: Suggestions,
     /// `None` while it is closed.
     switcher: RefCell<Option<Retained<Switcher>>>,
+    /// In the place of the page in front, while its tab sleeps.
+    veil: RefCell<Option<Retained<Veil>>>,
     /// Made with the first link under the pointer.
     link_preview: OnceCell<Retained<LinkPreview>>,
     downloads: Retained<Downloads>,
@@ -223,12 +227,14 @@ define_class!(
         #[unsafe(method(validateMenuItem:))]
         fn validate_menu_item(&self, item: &NSMenuItem) -> bool {
             menu::command(item.tag()).is_none_or(|command| {
+                let front = self.front();
+                let url = front.address();
                 let on = match command {
-                    Command::ToggleRule(Rule::ShowsAds) => self.blocking(&self.page()) == Status::On,
-                    Command::ToggleRule(rule) => self.site_has(&self.page(), *rule),
+                    Command::ToggleRule(Rule::ShowsAds) => self.blocking_at(url.as_deref(), front.privacy) == Status::On,
+                    Command::ToggleRule(rule) => self.rule_at(url.as_deref(), front.privacy, *rule),
                     Command::ToggleColumn => self.strip().is_column(),
                     Command::ToggleFloating => self.floating_tab().is_some(),
-                    Command::ToggleInspector => inspector::is_open(&self.page()),
+                    Command::ToggleInspector => front.page().is_some_and(|page| inspector::is_open(page)),
                     Command::Bookmarks(action) => self.is_on_in_bookmarks(action),
                     Command::ToggleReader => self.is_reading(),
                     _ => false,
@@ -483,7 +489,7 @@ define_class!(
                 awake.runs = None;
                 awake.going.as_ref()?.request.clone()
             });
-            if *self.page() == *page {
+            if self.is_front_page(page) {
                 self.dismiss_sheet();
                 self.hide_link();
                 if let Some(finder) = self.used_finder() {
@@ -524,7 +530,7 @@ define_class!(
         /// One that dies again right after is not reloaded, or it could go on forever.
         #[unsafe(method(webViewWebContentProcessDidTerminate:))]
         fn page_crashed(&self, page: &WKWebView) {
-            if *self.page() != *page {
+            if !self.is_front_page(page) {
                 return self.put_to_sleep(page);
             }
             self.awake(page, |awake| awake.document = None);
@@ -836,6 +842,7 @@ impl Browser {
             bookmarks: Bookmarks::open(profile.as_deref()),
             suggestions: Suggestions::default(),
             switcher: RefCell::default(),
+            veil: RefCell::default(),
             link_preview: OnceCell::new(),
             downloads: Downloads::new(downloads, profile.clone(), stays, mtm),
             download_list: Spoken::default(),
@@ -993,15 +1000,6 @@ impl Browser {
         &self.ivars().settings
     }
 
-    /// Whether the site of `page` has `rule`.
-    pub fn site_has(&self, page: &WKWebView, rule: Rule) -> bool {
-        let site = blocker::site(self.url_of(page).as_deref());
-        site.is_some_and(|site| {
-            let applies = |sites: &Sites| sites.has(&site, rule);
-            self.with_sites(self.privacy_of(page), applies)
-        })
-    }
-
     pub fn installed_extensions(&self) -> Option<&Extensions> {
         self.ivars().extensions.as_ref()
     }
@@ -1111,6 +1109,10 @@ impl Browser {
 
     pub fn switcher(&self) -> &RefCell<Option<Retained<Switcher>>> {
         &self.ivars().switcher
+    }
+
+    pub fn veil(&self) -> &RefCell<Option<Retained<Veil>>> {
+        &self.ivars().veil
     }
 
     pub fn link_preview(&self) -> &OnceCell<Retained<LinkPreview>> {

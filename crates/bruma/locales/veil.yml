@@ -1,0 +1,14 @@
+_version: 2
+veil:
+  slept:
+    es: "Dormida %{when} para ahorrar memoria."
+    en: "It went to sleep %{when} to save memory."
+  asleep:
+    es: "Dormida para ahorrar memoria."
+    en: "Asleep to save memory."
+  wake:
+    es: "Despertar"
+    en: "Wake up"
+  or_click:
+    es: "o haz clic en cualquier parte"
+    en: "or click anywhere"

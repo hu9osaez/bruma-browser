@@ -20,6 +20,7 @@ use crate::page::dialogs::Question;
 use crate::page::tab::{self, Page, State};
 use crate::sites::blocker;
 
+pub const NOTHING_TO_SAVE: &str = "nothing to save";
 const NO_PAGE: &str = "no page in this tab";
 
 /// Where a run copies and pastes. An automated one never touches what the person has there, unless it asks to.
@@ -34,7 +35,7 @@ pub fn new_clipboard(own: bool) -> Retained<NSPasteboard> {
 impl Browser {
     /// The address of the page in front, to give to somebody else.
     fn address_to_give(&self) -> Result<Retained<NSString>, &'static str> {
-        let url = tab::text(self.url_of(&self.page()).as_deref());
+        let url = self.front().url();
         if url.is_empty() {
             return Err(NO_PAGE);
         }
@@ -110,17 +111,15 @@ impl Browser {
 
     /// All of it in one long page, next to the other downloads. One that is a PDF already is saved as it is.
     pub fn export_pdf(&self) -> Result<(), &'static str> {
-        if !self.can_save_page() {
-            return Err("nothing to save");
-        }
-        let (this, page) = (self.retain(), self.page());
+        let page = self.front_page().filter(|_| self.can_save_page());
+        let (this, page) = (self.retain(), page.ok_or(NOTHING_TO_SAVE)?);
         let asking = page.clone();
         let answered = RcBlock::new(move |kind: *mut AnyObject, _error: *mut NSError| {
             // SAFETY: WebKit passes a valid object or null.
             let kind = unsafe { kind.as_ref() }.and_then(|kind| kind.downcast_ref::<NSString>());
             if !kind.is_some_and(|kind| kind.to_string() == "application/pdf") {
                 this.make_pdf(&asking);
-            } else if this.page() == asking {
+            } else if this.is_front_page(&asking) {
                 let _ = this.save_page();
             }
         });
@@ -185,6 +184,7 @@ impl Browser {
             tabs.select(index);
             tabs.open(tab, Placement::Front);
         });
+        self.wake_front();
         Ok(())
     }
 

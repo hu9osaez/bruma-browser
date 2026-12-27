@@ -14,26 +14,27 @@ use bruma_core::sites::Rule;
 use bruma_core::sites::zooms::step;
 use bruma_core::tabs::{Placement, Tabs};
 
-use super::{Browser, NO_GROUP, NO_TAB, SHIELD};
+use super::{Browser, IS_ASLEEP, NO_GROUP, NO_TAB, SHIELD};
 use crate::browser::command::Command;
 use crate::page::find::Step;
 use crate::page::inspector;
-use crate::page::tab::{Tab, url_on_screen};
+use crate::page::tab::{Page, Tab, url_on_screen};
 use crate::sites::blocker::Status;
 
 impl Browser {
     pub fn blocking(&self, page: &WKWebView) -> Status {
-        self.blocking_at(page, self.url_of(page).as_deref())
+        self.blocking_at(self.url_of(page).as_deref(), self.privacy_of(page))
     }
 
-    pub(super) fn blocking_at(&self, page: &WKWebView, url: Option<&NSURL>) -> Status {
+    /// What the lists do with `url` in the tabs of that kind.
+    pub fn blocking_at(&self, url: Option<&NSURL>, privacy: Privacy) -> Status {
         let blocker = &self.ivars().blocker;
-        self.with_sites(self.privacy_of(page), |sites| blocker.status(url, sites))
+        self.with_sites(privacy, |sites| blocker.status(url, sites))
     }
 
     /// Makes `page` block what it has to while it shows `url`.
     pub(super) fn block(&self, page: &WKWebView, url: Option<&NSURL>) {
-        let status = self.blocking_at(page, url);
+        let status = self.blocking_at(url, self.privacy_of(page));
         self.awake(page, |awake| awake.blocks = Some(status));
         self.ivars().blocker.apply(page, status);
     }
@@ -42,14 +43,15 @@ impl Browser {
     /// could show its ads with a visit to a site that may.
     pub(super) fn block_on_the_way(&self, page: &WKWebView, url: &NSURL) {
         let has_document = self.awake(page, |awake| awake.document.is_some());
-        if has_document != Some(true) || self.blocking_at(page, Some(url)) != Status::Off {
+        let status = self.blocking_at(Some(url), self.privacy_of(page));
+        if has_document != Some(true) || status != Status::Off {
             self.block(page, Some(url));
         }
     }
 
     /// The same as `block`, without telling WebKit what it knows.
     pub(super) fn block_there(&self, page: &WKWebView, url: Option<&NSURL>) {
-        let status = self.blocking_at(page, url);
+        let status = self.blocking_at(url, self.privacy_of(page));
         if self.awake(page, |awake| awake.blocks) != Some(Some(status)) {
             self.block(page, url);
         }
@@ -95,47 +97,76 @@ impl Browser {
     }
 
     pub fn can_run(&self, command: &Command) -> bool {
-        let page = self.page();
-        unsafe {
-            match command {
-                Command::Back => {
-                    page.canGoBack()
-                        || self.can_step_in_article(&page, true)
-                        || self.can_return_to_inner(&page)
-                        || self.can_go_before_inner(&page)
-                }
-                Command::Forward => {
-                    page.canGoForward()
-                        || self.can_step_in_article(&page, false)
-                        || self.can_go_on_from_inner(&page)
-                }
-                Command::ToggleReader => self.can_read(&page),
-                Command::ShowReaderLook => self.is_reading(),
-                Command::Reload
-                | Command::ReloadWithoutCache
-                | Command::CopyAddress
-                | Command::Share
-                | Command::StopSound(None) => page.URL().is_some(),
-                Command::ToggleFloating => page.URL().is_some() || self.floating_tab().is_some(),
-                Command::PasteAndGo => self.has_copied_text(),
-                Command::DuplicateTab(None) => self.can_duplicate(),
-                Command::Stop => page.isLoading(),
-                Command::Find if self.front_inner().is_some() => true,
-                Command::Find
-                | Command::FindNext
-                | Command::FindPrevious
-                | Command::Print
-                | Command::ToggleInspector => page.URL().is_some(),
-                Command::ReopenTab => self.can_reopen(),
-                Command::SavePage | Command::ExportPdf => self.can_save_page(),
-                Command::Bookmarks(action) => self.can_act_on_bookmarks(action),
-                Command::ToggleRule(rule) => {
-                    let waits =
-                        *rule == Rule::ShowsAds && self.blocking(&page) == Status::Preparing;
-                    !waits && self.site_of(&page).is_ok()
-                }
-                _ => true,
+        let front = self.front();
+        // With a tab that sleeps there is an address, and nothing to do with its page.
+        let page = front.page();
+        match command {
+            Command::Back => page.is_some_and(|page| self.can_go_back(page)),
+            Command::Forward => page.is_some_and(|page| self.can_go_forward(page)),
+            Command::ToggleReader => page.is_some_and(|page| self.can_read(page)),
+            Command::ShowReaderLook => self.is_reading(),
+            Command::Reload
+            | Command::ReloadWithoutCache
+            | Command::CopyAddress
+            | Command::Share => front.has_web(),
+            Command::ToggleFloating => {
+                page.is_some() && front.has_web() || self.floating_tab().is_some()
             }
+            Command::PasteAndGo => self.has_copied_text(),
+            Command::DuplicateTab(None) => self.can_duplicate(),
+            Command::Stop => front.is_loading(),
+            Command::Find if self.front_inner().is_some() => true,
+            Command::Find
+            | Command::FindNext
+            | Command::FindPrevious
+            | Command::Print
+            | Command::StopSound(None)
+            | Command::ToggleInspector => page.is_some() && front.has_web(),
+            Command::ZoomIn | Command::ZoomOut | Command::ActualSize => page.is_some(),
+            Command::ReopenTab => self.can_reopen(),
+            Command::SavePage | Command::ExportPdf => self.can_save_page(),
+            Command::Bookmarks(action) => self.can_act_on_bookmarks(action),
+            Command::ToggleRule(rule) => {
+                let waits = *rule == Rule::ShowsAds
+                    && self.blocking_at(front.address().as_deref(), front.privacy)
+                        == Status::Preparing;
+                !waits && front.site().is_ok()
+            }
+            _ => true,
+        }
+    }
+
+    fn can_go_back(&self, page: &Page) -> bool {
+        (unsafe { page.canGoBack() })
+            || self.can_step_in_article(page, true)
+            || self.can_return_to_inner(page)
+            || self.can_go_before_inner(page)
+    }
+
+    fn can_go_forward(&self, page: &Page) -> bool {
+        (unsafe { page.canGoForward() })
+            || self.can_step_in_article(page, false)
+            || self.can_go_on_from_inner(page)
+    }
+
+    fn go_back(&self, page: &Page) {
+        if !self.step_in_article(true) && !self.return_to_inner(page) && !self.go_before_inner(page)
+        {
+            self.go(page, unsafe { page.goBack() }, None);
+        }
+    }
+
+    fn go_forward(&self, page: &Page) {
+        if !self.step_in_article(false) && !self.go_on_from_inner(page) {
+            self.go(page, unsafe { page.goForward() }, None);
+        }
+    }
+
+    /// A tab that sleeps loads its page when it wakes up, so it only does that.
+    fn reload(&self, load: impl FnOnce(&Page)) {
+        match self.front_page() {
+            Some(page) => load(&page),
+            None => drop(self.wake_front()),
         }
     }
 
@@ -145,8 +176,8 @@ impl Browser {
         if command != Command::SearchTabs {
             self.close_switcher();
         }
-        let page = self.page();
         self.person_acted();
+        let page = || self.front_page().ok_or(IS_ASLEEP);
         let select = |index| {
             let exists = self.change_tabs(|tabs| tabs.select(index));
             exists.then_some(()).ok_or(NO_TAB)
@@ -212,21 +243,19 @@ impl Browser {
             Command::CloseGroup(id) => self.close_group(id)?,
             Command::Go(address) => {
                 let request = self.request(&address)?;
+                // Its history comes back first, and the address goes after it.
+                let page = self.wake_front();
                 let navigation = unsafe { page.loadRequest(&request) };
                 self.go(&page, navigation, Some(request));
                 self.focus_page();
             }
             Command::EditAddress => self.ivars().address.edit(),
-            Command::Back if self.step_in_article(true) => (),
-            Command::Forward if self.step_in_article(false) => (),
-            Command::Back if self.return_to_inner(&page) || self.go_before_inner(&page) => (),
-            Command::Forward if self.go_on_from_inner(&page) => (),
             Command::CopyAddress => self.copy_address()?,
             Command::PasteAndGo => self.paste_and_go()?,
             Command::Share => self.share()?,
-            Command::Back => self.go(&page, unsafe { page.goBack() }, None),
-            Command::Forward => self.go(&page, unsafe { page.goForward() }, None),
-            Command::GoHome => return self.go_home(&page).map(|()| self.sync()),
+            Command::Back => self.go_back(&page()?),
+            Command::Forward => self.go_forward(&page()?),
+            Command::GoHome => return self.go_home().map(|()| self.sync()),
             Command::SetHome(address) => {
                 let is_good = self.change_settings(|now| now.home.go_to(&address));
                 is_good.then_some(()).ok_or("not an address")?
@@ -241,9 +270,12 @@ impl Browser {
             Command::ToggleSuggestions => {
                 self.change_settings(|now| now.search.suggests = !now.search.suggests)
             }
-            Command::Reload => drop(unsafe { page.reload() }),
-            Command::ReloadWithoutCache => drop(unsafe { page.reloadFromOrigin() }),
+            Command::Reload => self.reload(|page| drop(unsafe { page.reload() })),
+            Command::ReloadWithoutCache => {
+                self.reload(|page| drop(unsafe { page.reloadFromOrigin() }))
+            }
             Command::Stop => {
+                let page = page()?;
                 unsafe { page.stopLoading() };
                 // Nothing says that it ended when it had not begun.
                 self.navigation_ended(&page, None);
@@ -252,7 +284,8 @@ impl Browser {
                 if !self.can_run(&command) {
                     return Err("no site, or no lists to block with yet");
                 }
-                self.toggle_rule(self.privacy_of(&page), &self.site_of(&page)?, rule);
+                let front = self.front();
+                self.toggle_rule(front.privacy, &front.site()?, rule);
             }
             Command::ToggleRuleOf(site, rule) => self.toggle_rule(Privacy::Normal, &site, rule),
             Command::ForgetSite(site) => {
@@ -268,12 +301,12 @@ impl Browser {
             Command::ShowSite => self.site_panel().toggle(&self.ivars().buttons[SHIELD]),
             Command::ShowSettings => self.show_settings(),
             Command::ToggleColumn => self.toggle_column(),
-            Command::Print => self.print(&self.view_of(&page)),
+            Command::Print => self.print(&self.view_of(&page()?)),
             Command::ToggleFloating => self.toggle_floating(),
             Command::ToggleReader => self.toggle_reader()?,
             Command::ShowReaderLook => self.ivars().reader_panel.toggle()?,
             Command::ChangeReader(change) => self.change_reader(change),
-            Command::ToggleInspector => inspector::toggle(&page)?,
+            Command::ToggleInspector => inspector::toggle(&*page()?)?,
             Command::Find if self.front_inner().is_some_and(|inner| inner.search()) => (),
             Command::Find => self.open_finder()?,
             Command::FindNext => self.find(Step::Next)?,
@@ -281,9 +314,9 @@ impl Browser {
             Command::ZoomIn if self.is_reading() => self.change_reader(Change::Larger),
             Command::ZoomOut if self.is_reading() => self.change_reader(Change::Smaller),
             Command::ActualSize if self.is_reading() => self.change_reader(Change::UsualSize),
-            Command::ZoomIn => self.set_zoom(&page, step(unsafe { page.pageZoom() }, true)),
-            Command::ZoomOut => self.set_zoom(&page, step(unsafe { page.pageZoom() }, false)),
-            Command::ActualSize => self.set_zoom(&page, 1.0),
+            Command::ZoomIn => self.step_zoom(&page()?, true),
+            Command::ZoomOut => self.step_zoom(&page()?, false),
+            Command::ActualSize => self.set_zoom(&*page()?, 1.0),
             Command::ChooseExtension => self.choose_extension(),
             Command::InstallExtension(file) => self.install_extension(file)?,
             Command::ManageExtensions => self.open_inner(Inner::Extensions),
@@ -333,8 +366,13 @@ impl Browser {
         if self.front_inner().is_some() || !self.can_run(&Command::Find) {
             return Err("no page to look in");
         }
-        self.finder().open(&self.view_of(&self.page()));
+        let page = self.front_page().ok_or(IS_ASLEEP)?;
+        self.finder().open(&self.view_of(&page));
         Ok(())
+    }
+
+    fn step_zoom(&self, page: &Page, larger: bool) {
+        self.set_zoom(page, step(unsafe { page.pageZoom() }, larger));
     }
 
     /// With the bar closed it opens, with the text of the last time.

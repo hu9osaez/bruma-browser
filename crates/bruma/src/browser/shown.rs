@@ -66,12 +66,17 @@ impl Browser {
     pub fn sync(&self) {
         let iv = self.ivars();
         self.end_private();
-        let page = &self.page();
-        self.follow_article(page);
-        self.show(page);
+        self.wake_empty_front();
+        self.show_veil(&self.front());
+        if let Some(page) = self.front_page() {
+            self.follow_article(&page);
+            self.show(&page);
+        }
         self.ask_held();
         self.show_blocked();
-        self.show_inner(page);
+        if let Some(page) = self.front_page() {
+            self.show_inner(&page);
+        }
 
         let (tabs, active) = self.tabs();
         let titles: Vec<_> = tabs
@@ -102,14 +107,16 @@ impl Browser {
         }
         self.show_star();
 
-        let loading = unsafe { page.isLoading() };
+        let front = self.front();
+        let loading = front.is_loading();
         dress(
             &iv.buttons[RELOAD],
             if loading { STOP } else { RELOAD },
             None,
         );
-        let site = blocker::site(self.url_of(page).as_deref());
-        let (shield, site) = match self.blocking(page) {
+        let url = front.address();
+        let site = blocker::site(url.as_deref());
+        let (shield, site) = match self.blocking_at(url.as_deref(), front.privacy) {
             Status::Preparing => (SHIELD_PREPARING, None),
             Status::On => (SHIELD, site),
             Status::Off => (SHIELD_OFF, site),
@@ -119,17 +126,10 @@ impl Browser {
             let (.., command) = &BUTTONS[button.tag() as usize];
             button.setEnabled(self.can_run(command));
         }
-        let mut frame = self.content().bounds();
-        frame.origin.y = frame.size.height - PROGRESS_HEIGHT;
-        frame.size = NSSize::new(
-            frame.size.width * unsafe { page.estimatedProgress() },
-            PROGRESS_HEIGHT,
-        );
-        iv.progress.setFrame(frame);
         iv.line.setHidden(self.front_inner().is_some());
         iv.progress.setHidden(!loading);
-        if loading {
-            self.name_progress(page);
+        if let Some(page) = front.page().filter(|_| loading) {
+            self.show_progress(page);
         }
         if iv.extensions.as_ref().is_some_and(Extensions::has_any) {
             self.tell_extensions();
@@ -142,6 +142,17 @@ impl Browser {
         self.save_soon();
         self.let_rest();
         self.watch_unused();
+    }
+
+    fn show_progress(&self, page: &Page) {
+        let mut frame = self.content().bounds();
+        frame.origin.y = frame.size.height - PROGRESS_HEIGHT;
+        frame.size = NSSize::new(
+            frame.size.width * unsafe { page.estimatedProgress() },
+            PROGRESS_HEIGHT,
+        );
+        self.ivars().progress.setFrame(frame);
+        self.name_progress(page);
     }
 
     /// What VoiceOver says of the bar.
@@ -167,21 +178,8 @@ impl Browser {
         {
             return;
         }
-        self.dismiss_sheet();
-        self.hide_link();
-        if let Some(finder) = self.used_finder() {
-            finder.close();
-        }
-        let tabs = self.tabs().0;
-        for other in tabs.iter().flat_map(Tab::views).filter(|p| is_here(p)) {
-            other.removeFromSuperview();
-        }
-        view.setFrame(content.bounds());
-        content.addSubview_positioned_relativeTo(
-            view,
-            NSWindowOrderingMode::Below,
-            Some(&self.ivars().line),
-        );
+        self.clear_page_area();
+        self.put_in_page_area(view);
         let inner = self.inner_of(page).filter(|inner| *inner != Inner::NewTab);
         if unsafe { page.URL() }.is_some() || inner.is_some() {
             self.focus_page();
@@ -191,16 +189,50 @@ impl Browser {
         }
     }
 
+    /// Takes away the page of another tab, and what was over it.
+    pub fn clear_page_area(&self) {
+        self.dismiss_sheet();
+        self.hide_link();
+        if let Some(finder) = self.used_finder() {
+            finder.close();
+        }
+        let content = self.content();
+        let is_here =
+            |page: &&Page| unsafe { page.superview() }.is_some_and(|parent| *parent == *content);
+        for other in self.tabs().0.iter().flat_map(Tab::views).filter(is_here) {
+            other.removeFromSuperview();
+        }
+    }
+
+    /// As big as it, below the line and the progress.
+    pub fn put_in_page_area(&self, view: &NSView) {
+        view.setFrame(self.content().bounds());
+        self.content().addSubview_positioned_relativeTo(
+            view,
+            NSWindowOrderingMode::Below,
+            Some(&self.ivars().line),
+        );
+    }
+
     pub(super) fn show_address(&self) {
-        let (page, address) = (self.page(), &self.ivars().address);
-        address.show(&tab::text(self.url_of(&page).as_deref()).to_string());
-        let is_error = self.awake(&page, |awake| awake.refused.is_some());
-        address.set_own(self.awake(&page, |awake| awake.is_own) == Some(true));
-        address.warn(is_error != Some(true) && self.is_unsafe(&page));
+        let (front, address) = (self.front(), &self.ivars().address);
+        let url = front.address();
+        address.show(&tab::text(url.as_deref()).to_string());
+        let awake = front.as_awake();
+        let is_refused = awake.is_some_and(|awake| awake.refused.is_some());
+        address.set_own(awake.is_some_and(|awake| awake.is_own));
+        address.warn(!is_refused && self.is_unsafe(url.as_deref(), front.privacy));
     }
 
     pub fn focus_page(&self) {
-        let view = self.view_of(&self.page());
+        if let Some(veil) = self.front_veil() {
+            self.window().makeFirstResponder(Some(&veil));
+            return;
+        }
+        let Some(page) = self.front_page() else {
+            return;
+        };
+        let view = self.view_of(&page);
         let inner = self.front_inner();
         let first = inner.as_ref().and_then(|inner| inner.first());
         self.window().makeFirstResponder(first.or(Some(&view)));
@@ -225,7 +257,9 @@ impl Browser {
         let window = NSApplication::sharedApplication(self.mtm()).keyWindow()?;
         let can_close = window.styleMask().contains(NSWindowStyleMask::Closable);
         // In full screen WebKit takes the page to a window that can close too.
-        let has_page = self.page().window().is_some_and(|own| own == window);
+        let page = self.front_page();
+        let page_window = page.and_then(|page| page.window());
+        let has_page = page_window.is_some_and(|own| own == window);
         (can_close && !has_page && *window != *self.window()).then_some(window)
     }
 

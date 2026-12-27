@@ -4,6 +4,7 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 use objc2::Message;
+use objc2_foundation::NSURL;
 use objc2_web_kit::WKWebView;
 
 use bruma_core::lasting::Privacy;
@@ -29,23 +30,44 @@ pub fn is_on(sites: &Sites, site: &str, rule: Rule) -> bool {
     sites.has(site, rule) != (rule == Rule::ShowsAds)
 }
 
+fn site_at(url: Option<&NSURL>, is_error: bool) -> Result<String, &'static str> {
+    if url.is_none() {
+        Err("sites.no_page")
+    } else if is_error {
+        Err("sites.is_error")
+    } else if extension_of(url).is_some() {
+        Err("sites.is_extension")
+    } else {
+        blocker::site(url).ok_or("sites.is_none")
+    }
+}
+
+impl Tab {
+    /// Its site, or the name of the text that says why it has none. The same while it sleeps.
+    pub fn site(&self) -> Result<String, &'static str> {
+        site_at(self.address().as_deref(), self.is_error())
+    }
+}
+
 impl Browser {
     /// The site of `page`, or the name of the text that says why it has none.
     pub fn site_of(&self, page: &WKWebView) -> Result<String, &'static str> {
-        let url = self.url_of(page);
         let is_error = self.awake(page, |awake| {
             let document = awake.document.as_ref();
             document.is_some_and(|document| document.is_error)
         });
-        if url.is_none() {
-            Err("sites.no_page")
-        } else if is_error == Some(true) {
-            Err("sites.is_error")
-        } else if extension_of(url.as_deref()).is_some() {
-            Err("sites.is_extension")
-        } else {
-            blocker::site(url.as_deref()).ok_or("sites.is_none")
-        }
+        site_at(self.url_of(page).as_deref(), is_error == Some(true))
+    }
+
+    /// Whether the site of `page` has `rule`.
+    pub fn site_has(&self, page: &WKWebView, rule: Rule) -> bool {
+        self.rule_at(self.url_of(page).as_deref(), self.privacy_of(page), rule)
+    }
+
+    /// Whether the site of `url` has `rule` in the tabs of that kind.
+    pub fn rule_at(&self, url: Option<&NSURL>, privacy: Privacy, rule: Rule) -> bool {
+        let site = blocker::site(url);
+        site.is_some_and(|site| self.with_sites(privacy, |sites| sites.has(&site, rule)))
     }
 
     /// For the tabs like the one where the person decides it.

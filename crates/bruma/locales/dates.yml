@@ -6,6 +6,9 @@ dates:
   day_of_a_year:
     es: "EEEE d 'de' MMMM 'de' yyyy"
     en: "EEEE, MMMM d, yyyy"
+  just_now:
+    es: "hace un momento"
+    en: "a moment ago"
   today:
     es: "Hoy"
     en: "Today"

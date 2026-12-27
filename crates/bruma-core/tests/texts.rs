@@ -80,7 +80,7 @@ const CODE: [(&str, &str); 9] = [
 ];
 
 /// Why a request of a test, or of the terminal, could not be done. The person hears a beep.
-const REFUSED: [&str; 14] = [
+const REFUSED: [&str; 16] = [
     "the server has no good answer",
     "the answer is too long",
     "no such bookmark",
@@ -88,6 +88,8 @@ const REFUSED: [&str; 14] = [
     "no such group",
     "no such download",
     "no page in this tab",
+    "the tab is asleep",
+    "nothing to save",
     "the tab does not go there",
     "the group does not go there",
     "that extension is not installed",

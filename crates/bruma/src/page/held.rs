@@ -90,10 +90,9 @@ impl Browser {
         if self.held().0.borrow().is_empty() {
             return;
         }
-        let page = self.page();
-        if !self.can_ask(&page) {
+        let Some(page) = self.front_page().filter(|page| self.can_ask(page)) else {
             return;
-        }
+        };
         let next = {
             let mut held = self.held().0.borrow_mut();
             let index = held.iter().position(|(own, _)| *own == page);

@@ -21,7 +21,6 @@ use bruma_core::tabs::memory::CHOICES;
 use self::start::Controls;
 use crate::browser::Browser;
 use crate::browser::command::Command;
-use crate::page::tab::text;
 use crate::sites::panel::state;
 use crate::sites::rules::{is_on, title};
 use crate::ui::button::{HandButton, HandPopUp};
@@ -120,8 +119,8 @@ define_class!(
             // What was being written there would win when the field loses the keyboard.
             self.window().makeFirstResponder(None);
             let browser = &self.ivars().browser;
-            let url = browser.url_of(&browser.page());
-            self.run(Command::SetHome(without_password(&text(url.as_deref()).to_string())));
+            let url = browser.front().url().to_string();
+            self.run(Command::SetHome(without_password(&url)));
         }
 
         #[unsafe(method(toggleHomeButton:))]
