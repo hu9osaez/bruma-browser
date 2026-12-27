@@ -114,6 +114,7 @@ impl Browser {
                 self.sleep_if_safe(page.clone(), awake.used, Rc::new(|_| ()));
             }
         }
+        self.let_rest();
         self.settings_changed();
     }
 

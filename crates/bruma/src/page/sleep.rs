@@ -1,5 +1,6 @@
 //! Puts tabs to sleep: the page and its process go away, and `Browser::page` brings them back.
 //! Losing something is much worse than keeping a tab awake, so any doubt keeps it.
+//! Before that WebKit suspends the tabs behind: their pages stay as they are, and nothing in them runs until they are back.
 
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -13,7 +14,7 @@ use dispatch2::{
     _dispatch_source_type_memorypressure, DispatchObject, DispatchQueue, DispatchSource,
     dispatch_source_memorypressure_flags_t as Pressure,
 };
-use objc2::rc::Retained;
+use objc2::rc::{Retained, Weak};
 use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
 use objc2::{MainThreadMarker, MainThreadOnly, Message, msg_send, sel};
 use objc2_foundation::*;
@@ -29,6 +30,21 @@ use crate::page::tab::{Asleep, Awake, MOST_EDITED, Page, State, Tab};
 
 /// Name of the handler that `unsent.js` calls.
 const EDITED: &str = "edited";
+
+/// How long a page runs after it is hidden, if it may be suspended.
+const SUSPENDS_AFTER: Duration = Duration::from_secs(20);
+
+/// WebKit waits minutes, longer than an unused tab stays awake. Not public, and WebKit reads it once, with its first page.
+/// It is never written to the disk.
+pub fn suspend_early(after: Option<Duration>) {
+    let seconds = after.unwrap_or(SUSPENDS_AFTER).as_secs();
+    let early = NSDictionary::from_slices(
+        &[ns_string!("DebugWebProcessSuspensionDelay")],
+        &[&*NSNumber::new_u64(seconds) as &AnyObject],
+    );
+    // SAFETY: the value is of the type that WebKit reads.
+    unsafe { NSUserDefaults::standardUserDefaults().registerDefaults(&early) };
+}
 
 /// Why a tab does not go to sleep now.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -123,7 +139,60 @@ impl Browser {
         if let Some(timer) = self.clock().next.take() {
             timer.invalidate();
         }
+        self.let_rest();
         self.watch_unused();
+    }
+
+    /// WebKit may suspend the pages that time may put to sleep. The one in front runs also while another app covers it.
+    /// By itself WebKit keeps running what loads, uploads, sounds or records, and what changes its title.
+    pub fn let_rest(&self) {
+        let behind = self.idle().map_or_else(Vec::new, |_| self.behind());
+        for awake in self.tabs().0.iter().filter_map(Tab::as_awake) {
+            let page = &awake.page;
+            let rests = behind.iter().any(|(other, _)| other == page)
+                && !floating::has_video(page)
+                && !inspector::is_open(page);
+            if rests && awake.runs.is_some() {
+                self.let_go(page);
+            } else if !rests && awake.runs.is_none() && awake.document.is_some() {
+                self.keep_running(page);
+            }
+        }
+    }
+
+    fn keep_running(&self, page: &Page) {
+        let runs = Rc::new(());
+        self.awake(page, |awake| awake.runs = Some(runs.clone()));
+        // The page has the block until it answers, so the block must not have the page.
+        let (this, asked) = (self.retain(), Weak::from_retained(page));
+        let ended = RcBlock::new(move |_: *mut AnyObject, _: *mut NSError| {
+            if let Some(page) = asked.load() {
+                this.awake(&page, |awake| {
+                    awake.runs.take_if(|now| Rc::ptr_eq(now, &runs));
+                });
+            }
+        });
+        unsafe {
+            page.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler(
+                ns_string!(include_str!("keep_running.js")),
+                None,
+                None,
+                &world(self.mtm()),
+                Some(&ended),
+            );
+        }
+    }
+
+    fn let_go(&self, page: &Page) {
+        self.awake(page, |awake| awake.runs = None);
+        unsafe {
+            page.evaluateJavaScript_inFrame_inContentWorld_completionHandler(
+                ns_string!("globalThis.brumaLetGo?.(); 0"),
+                None,
+                &world(self.mtm()),
+                None,
+            );
+        }
     }
 
     /// Waits for the first of the tabs behind, or of the pages that somebody left, to be due. Without any it leaves nothing running.

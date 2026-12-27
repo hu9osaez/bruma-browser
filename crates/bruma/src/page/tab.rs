@@ -1,5 +1,6 @@
 //! A tab, and what it holds in each of its two states.
 
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use objc2::rc::{Retained, Weak};
@@ -107,6 +108,8 @@ pub struct Awake {
     /// The page that opened this one with a script or a link, if it is still there.
     pub opener: Weak<WKWebView>,
     pub probe: Probe,
+    /// While WebKit must not suspend the document, though nobody sees it.
+    pub runs: Option<Rc<()>>,
     /// While somebody reads the article of the page.
     pub reader: Option<Retained<Reader>>,
     /// `None` for a tab that began with the web.
@@ -197,6 +200,7 @@ impl Awake {
             is_written_by_opener: false,
             opener: Weak::default(),
             probe: Probe::default(),
+            runs: None,
             reader: None,
             beginning: None,
         }

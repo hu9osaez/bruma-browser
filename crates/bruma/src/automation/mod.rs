@@ -60,6 +60,8 @@ pub struct Config {
     pub blocking: Option<Source>,
     /// How long an unused tab stays awake, whatever the settings say.
     pub idle: Option<Duration>,
+    /// How long a hidden page runs before WebKit suspends it. In whole seconds.
+    pub suspends: Option<Duration>,
     /// How long the button of the downloads stays after the last one ends.
     pub stays: Option<Duration>,
     /// Folder of the installed extensions. Without one there are none.
@@ -108,6 +110,10 @@ impl Config {
             },
             idle: match config.get("memory") {
                 Some(memory) => Some(Duration::from_millis(memory["idle_ms"].as_u64()?)),
+                None => None,
+            },
+            suspends: match config.get("suspends_s") {
+                Some(seconds) => Some(Duration::from_secs(seconds.as_u64()?)),
                 None => None,
             },
             stays: match config.get("downloads") {
@@ -330,6 +336,10 @@ fn answer_line(browser: &Browser, line: &str, reply: mpsc::Sender<Value>) {
             json!({ "text": browser.copied_text().map(|text| text.to_string()) })
         }
         Ok(Request::AddressMenu(title)) => address_menu(browser, title.as_deref()),
+        Ok(Request::HideApp) => {
+            NSApplication::sharedApplication(browser.mtm()).hide(None);
+            json!({ "ok": true })
+        }
         Ok(Request::Pressure) => {
             browser.memory_is_low();
             json!({ "ok": true })

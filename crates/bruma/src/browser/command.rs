@@ -188,6 +188,8 @@ pub enum Request {
     AddressMenu(Option<String>),
     /// The same as the signal of the system, which cannot be provoked without root.
     Pressure,
+    /// Hides the whole app, as ⌘H does, so that WebKit takes no page for visible.
+    HideApp,
     Js(String),
     Reader(String),
     /// The body of an async function for the open pop-up of an extension.
@@ -319,6 +321,7 @@ impl Request {
             "clipboard" => Ok(Self::Clipboard(rest.into())),
             "address-menu" => Ok(Self::AddressMenu((!rest.is_empty()).then(|| rest.into()))),
             "pressure" => Ok(Self::Pressure),
+            "hide-app" => Ok(Self::HideApp),
             "js" => Ok(Self::Js(rest.into())),
             "reader" => Ok(Self::Reader(rest.into())),
             "popup" => Ok(Self::Popup(rest.into())),
@@ -629,6 +632,7 @@ mod tests {
         for (line, request) in [
             ("state", Request::State),
             ("pressure", Request::Pressure),
+            ("hide-app", Request::HideApp),
             ("js 1 + 1", Request::Js("1 + 1".into())),
             ("do new-tab", Request::Do(Command::NewTab(None))),
             (

@@ -63,7 +63,7 @@ use crate::page::site_icon::Taker;
 use crate::page::sleep::Clock;
 use crate::page::tab::{self, Asleep, Awake, Document, MOST_EDITED, Page, State, Tab};
 use crate::page::web_tab::{WebTab, WebWindow};
-use crate::page::{context_menu, inspector, sign_in};
+use crate::page::{context_menu, inspector, sign_in, sleep};
 use crate::private::Private;
 use crate::reader::Probe;
 use crate::reader::panel::ReaderPanel;
@@ -461,6 +461,7 @@ define_class!(
                 }
                 awake.document = Some(Document { can_return, is_error, since: Instant::now(), edited: Vec::new(), blocked: Blocked::default(), icon: 0 });
                 awake.probe = Probe::default();
+                awake.runs = None;
                 awake.going.as_ref()?.request.clone()
             });
             if *self.page() == *page {
@@ -699,6 +700,7 @@ impl Browser {
         // Before the first text, and before WebKit starts.
         let system_language = config.as_ref().map(|config| config.language);
         language::start(settings.now().language, system_language);
+        sleep::suspend_early(config.as_ref().and_then(|config| config.suspends));
         let configuration = new_configuration(mtm);
         let proxy = config.as_ref().and_then(|config| config.proxy);
         if let Some(config) = &config {
