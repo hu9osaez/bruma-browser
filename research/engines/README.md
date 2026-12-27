@@ -7,7 +7,7 @@ Código desechable para decidir, no es producto. Las conclusiones están en [`do
 | Motor | Versión | De dónde |
 |---|---|---|
 | WebKit | 26.6, el de macOS | `research/shells/webkit-tabs.swift` |
-| Bruma | `f96af3c`, con `bruma-at.patch` | compilada aquí |
+| Bruma | `f96af3c`, y `527a244` en `web-shipped.jsonl`, con `bruma-at.patch` | compilada aquí |
 | Chromium | 159.0.8154.112 | [Chrome for Testing](https://googlechromelabs.github.io/chrome-for-testing/), estable |
 | Ardia | 0.2.53, con Chromium 159.0.8154.112 | [release](https://github.com/ardia-browser/ardia/releases/tag/v0.2.53) |
 | Servo | 0.9.0 | [release](https://github.com/servo/servo/releases/tag/v0.9.0) |
@@ -50,7 +50,7 @@ LISTS=<carpeta con las tres listas> node site.mjs <speedometer a9ba16a> <JetStre
 
 ## Resultados
 
-`results/summary.md` sale de los otros archivos con `summary.py`. `results/bcd.md` es la tabla de API web. `web-blocking-first.jsonl` es una primera tanda que el informe no usa.
+`results/summary.md` sale de los otros archivos con `summary.py`. `results/bcd.md` es la tabla de API web. `web-blocking-first.jsonl` es una primera tanda que el informe no usa. `web-shipped.jsonl` es la versión que quedó en Bruma, con 480 y con 20 segundos de espera.
 
 `notes/` tiene la lectura del código de cada motor, hecha por agentes antes de medir. Donde una nota y el informe no coinciden, vale el informe:
 

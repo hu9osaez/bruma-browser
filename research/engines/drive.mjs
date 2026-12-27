@@ -132,12 +132,13 @@ async function hemoglobin() {
     { stdio: 'ignore', env: { ...process.env, XDG_CONFIG_HOME: dir, XDG_DATA_HOME: dir, XDG_CACHE_HOME: dir, HOME: dir } });
   return { pid: child.pid, version: 'Hemoglobin 61199f0', hidden: true, stop: stopper(child.pid, dir), ...await webdriver(port) };
 }
-/** The build of bundle.sh, without extensions. `lists` turns on the blocking, as people have it. `suspends` is how many seconds
+/** Bruma without extensions, built with bruma-at.patch so that its window goes where nothing covers it. `lists` turns on the blocking, as people have it. `suspends` is how many seconds
  *  a hidden page runs before WebKit suspends it: the 480 of WebKit were also the ones of Bruma when docs/motores.md compared them. */
 async function bruma({ lists = [], suspends = 480 } = {}) {
-  const config = { front: true, place: [left, mainHeight - top - size.height], suspends_s: suspends, ...(lists.length && { blocking: { store: profile(), lists } }) };
-  const app = process.env.BRUMA ?? new URL('../../build/Bruma.app/Contents/MacOS/bruma', import.meta.url).pathname;
-  const child = spawn(path.join(bin, 'disclaim'), ['--orphan', app, '--automation', JSON.stringify(config), 'about:blank'], { stdio: ['pipe', 'pipe', 'ignore'] });
+  const config = { front: true, suspends_s: suspends, ...(lists.length && { blocking: { store: profile(), lists } }) };
+  const app = process.env.BRUMA ?? path.join(root, 'bruma/Bruma.app/Contents/MacOS/bruma');
+  const child = spawn(path.join(bin, 'disclaim'), ['--orphan', app, '--automation', JSON.stringify(config), 'about:blank'],
+    { stdio: ['pipe', 'pipe', 'ignore'], env: { ...process.env, BENCH_AT: `${left},${mainHeight - top - size.height}` } });
   const answers = [];
   const answer = () => new Promise(done => answers.push(done));
   createInterface({ input: child.stdout }).on('line', line => answers.shift()?.(JSON.parse(line)));

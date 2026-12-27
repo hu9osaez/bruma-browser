@@ -20,6 +20,9 @@ Cada afirmación lleva su origen: **[M]** medido aquí, **[L]** leído en códig
 | Ardia | 1169 MB (1103-1173) | 7,9% (6,2-9,4) | 3 |
 | **Bruma, con la espera en 20 s** | **993 MB (877-1122)** | **0,4% (0,3-0,5)** | 6 |
 
+
+«Bruma hoy» es la versión anterior a este cambio. **La espera de 20 segundos ya está en Bruma**, con las protecciones de la sección 8.1.
+
 - **Contra Bruma hoy, la mejora es clara:** 26% menos memoria. Los rangos no se tocan y el resultado se repitió en dos tandas [M].
 - **Contra Ardia, tómalo como indicio.** Los rangos se tocan, hay solo 3 rondas válidas y cada uno usa sus propias listas.
 
@@ -223,7 +226,10 @@ En Chromium, Ardia y Ladybird comprobé el efecto de un bloqueador y de Dark Rea
 - **Funciona dentro de Bruma.** Con 6 pestañas ocupadas, la CPU bajó de 5,7% (5,0-5,9) a 0,01%. Ahí la memoria no bajó: 155 MB (146-156) y 166 (149-170).
 - **Cómo:** la preferencia `DebugWebProcessSuspensionDelay`, antes de crear la primera página. Es de depuración y Apple puede quitarla.
 - **Sirve sobre todo antes de los 5 minutos** y en las pestañas que Bruma no puede dormir, como las que tienen texto sin enviar.
-- **Falta probar antes de publicarlo:** audio, llamadas, descargas, un chat que avisa por su título y las extensiones que le hablan a una pestaña oculta.
+- **Ya está en Bruma, y la versión final ahorra lo mismo o casi.** Con las seis portadas y el bloqueo: 1217 MB (1177-1268) y 2,3% de CPU antes, en 3 rondas; 959 MB (932-986) y 0,4% ahora, en 2. Una tercera no cuenta porque algo tapó la ventana. Los datos están en `web-shipped.jsonl`.
+- **No se suspende** la pestaña al frente, la que suena o graba, la que cambia su título, la que recibió un archivo, la que inició sesión en otra ventana ni un sitio con «Mantener despierto». Tampoco nada si la persona eligió que ninguna pestaña duerma.
+- **Lo que sí se detiene:** una página oculta que trabaja sin ninguna de esas señales, como un chat que solo avisa dentro de la página. Se pone al día al volver.
+- **Sin probar:** una videollamada real y las cuentas de verdad.
 
 **2. Espaciar los timers de las pestañas ocultas.** Con `_setHiddenPageDOMTimerThrottlingAutoIncreases:` la CPU de 10 páginas ocupadas bajó de 9,7% a 0,54%, en 3 rondas. Es una línea y sirve de respaldo a la anterior.
 
