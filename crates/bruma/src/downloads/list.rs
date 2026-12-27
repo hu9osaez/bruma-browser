@@ -27,6 +27,7 @@ use crate::window::bar::{BarButton, Ring, closes_with, open_under};
 const WIDTH: f64 = 380.0;
 const ROW: f64 = 56.0;
 const FOOTER: f64 = 44.0;
+const MARGIN: f64 = 16.0;
 /// What the table leaves above the first row and under the last.
 const EDGES: f64 = 20.0;
 /// With more, the list scrolls.
@@ -206,7 +207,11 @@ impl DownloadList {
 
         let all = HandButton::new(&t!("downloads.show_all"), self, sel!(showAll:), mtm);
         all.sizeToFit();
-        center(&all, FOOTER / 2.0);
+        let own = all.frame().size;
+        all.setFrameOrigin(NSPoint::new(
+            WIDTH - own.width - MARGIN,
+            (FOOTER - own.height) / 2.0,
+        ));
         content.addSubview(&scroll);
         content.addSubview(&all);
 
@@ -406,12 +411,4 @@ impl DownloadList {
     fn run(&self, command: Command) {
         self.browser().run_from_window(command);
     }
-}
-
-fn center(view: &NSView, y: f64) {
-    let size = view.frame().size;
-    view.setFrameOrigin(NSPoint::new(
-        (WIDTH - size.width) / 2.0,
-        y - size.height / 2.0,
-    ));
 }

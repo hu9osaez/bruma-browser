@@ -69,6 +69,7 @@ test('What it does', { concurrency: 4 }, async t => {
       // An automated run asks nothing of the system.
       await press(app, 'Hacer predeterminado');
     }),
+    check('Escape leaves it, but not while there is something to leave in the address', async app => { await app.send('do edit-address'); await app.send('key escape'); assert.equal(await shown(app), WELCOME); await app.send('key escape'); assert.equal(await shown(app), NEW); }),
     check('the menu opens it again', async app => { await press(app, 'Omitir'); await app.send(`do go ${WELCOME}`); assert.equal(await shown(app), WELCOME); assert.equal(await step(app), 1); }),
   ]);
 });

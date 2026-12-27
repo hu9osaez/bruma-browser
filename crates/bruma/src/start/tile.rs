@@ -1,6 +1,6 @@
 //! A site in the new tab: its icon or its letter, and its name.
 
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 
 use block2::RcBlock;
 use objc2::rc::Retained;
@@ -17,6 +17,7 @@ use crate::browser::Browser;
 use crate::browser::command::Command;
 use crate::history::visits::command_is_down;
 use crate::ui::button::{HandButton, show_hand};
+use crate::ui::shape::{draw_ring, has_keyboard};
 use crate::ui::theme;
 
 pub const WIDTH: f64 = 104.0;
@@ -33,6 +34,7 @@ pub struct Ivars {
     offered: RefCell<Vec<Command>>,
     /// The button that opens the menu, for whoever does not think of the right click. It starts with the mouse.
     more: OnceCell<Retained<HandButton>>,
+    hovered: Cell<bool>,
 }
 
 define_class!(
@@ -50,6 +52,7 @@ define_class!(
 
         #[unsafe(method(mouseEntered:))]
         fn mouse_entered(&self, _event: &NSEvent) {
+            self.hover(true);
             if self.ivars().tile.is_some() {
                 self.more().setHidden(false);
             }
@@ -57,8 +60,46 @@ define_class!(
 
         #[unsafe(method(mouseExited:))]
         fn mouse_exited(&self, _event: &NSEvent) {
+            self.hover(false);
             if let Some(more) = self.ivars().more.get() {
                 more.setHidden(true);
+            }
+        }
+
+        #[unsafe(method(becomeFirstResponder))]
+        fn gets_keyboard(&self) -> bool {
+            NSView::setNeedsDisplay(self, true);
+            unsafe { msg_send![super(self), becomeFirstResponder] }
+        }
+
+        #[unsafe(method(resignFirstResponder))]
+        fn loses_keyboard(&self) -> bool {
+            NSView::setNeedsDisplay(self, true);
+            unsafe { msg_send![super(self), resignFirstResponder] }
+        }
+
+        #[unsafe(method(drawRect:))]
+        fn draw(&self, dirty: NSRect) {
+            let left = (self.bounds().size.width - PLATE) / 2.0;
+            let plate = NSRect::new(NSPoint::new(left, 0.0), NSSize::new(PLATE, PLATE));
+            let shape = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(plate, RADIUS, RADIUS);
+            let veil = if self.isHighlighted() {
+                Some(theme::PRESSED)
+            } else {
+                self.ivars().hovered.get().then_some(theme::VEIL)
+            };
+            for ink in [Some(theme::CARD), veil].into_iter().flatten() {
+                theme::color(ink).setFill();
+                shape.fill();
+            }
+            if theme::sight().more_contrast {
+                let edge = NSInsetRect(plate, 0.5, 0.5);
+                theme::color(theme::EDGE).setStroke();
+                NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(edge, RADIUS, RADIUS).stroke();
+            }
+            let _: () = unsafe { msg_send![super(self), drawRect: dirty] };
+            if has_keyboard(self) {
+                draw_ring(plate, RADIUS);
             }
         }
 
@@ -103,13 +144,15 @@ impl TileButton {
             tile: tile.cloned(),
             offered: RefCell::default(),
             more: OnceCell::new(),
+            hovered: Cell::default(),
         });
         // SAFETY: the signature of NSView's designated initializer.
         let this: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] };
         let name = tile.map_or_else(|| t!("start.add"), |tile| tile.name.as_str().into());
         this.setBordered(false);
+        this.setFocusRingType(NSFocusRingType::None);
         this.setTitle(&NSString::from_str(&name));
-        this.setImage(Some(&plate(tile, icon)));
+        this.setImage(Some(&picture(tile, icon)));
         this.setImagePosition(NSCellImagePosition::ImageAbove);
         this.setFont(Some(&NSFont::systemFontOfSize(theme::BASE)));
         this.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
@@ -117,26 +160,31 @@ impl TileButton {
         this.setAccessibilityLabel(Some(&NSString::from_str(&label)));
         if let Some(tile) = tile {
             this.setToolTip(Some(&NSString::from_str(&tile.address)));
-            // SAFETY: the owner is the view that has the area, and it takes the events of the mouse.
-            let area = unsafe {
-                NSTrackingArea::initWithRect_options_owner_userInfo(
-                    NSTrackingArea::alloc(),
-                    NSRect::ZERO,
-                    NSTrackingAreaOptions::MouseEnteredAndExited
-                        | NSTrackingAreaOptions::ActiveInKeyWindow
-                        | NSTrackingAreaOptions::InVisibleRect,
-                    Some(&this),
-                    None,
-                )
-            };
-            this.addTrackingArea(&area);
         }
+        // SAFETY: the owner is the view that has the area, and it takes the events of the mouse.
+        let area = unsafe {
+            NSTrackingArea::initWithRect_options_owner_userInfo(
+                NSTrackingArea::alloc(),
+                NSRect::ZERO,
+                NSTrackingAreaOptions::MouseEnteredAndExited
+                    | NSTrackingAreaOptions::ActiveInKeyWindow
+                    | NSTrackingAreaOptions::InVisibleRect,
+                Some(&this),
+                None,
+            )
+        };
+        this.addTrackingArea(&area);
         // SAFETY: `TileButton` implements the action.
         unsafe {
             this.setTarget(Some(&this));
             this.setAction(Some(sel!(open:)));
         }
         this
+    }
+
+    fn hover(&self, is_over: bool) {
+        self.ivars().hovered.set(is_over);
+        NSView::setNeedsDisplay(self, true);
     }
 
     fn run(&self, command: Command) {
@@ -228,16 +276,14 @@ pub fn drawing(size: NSSize, draw: impl Fn(NSRect) + 'static) -> Retained<NSImag
     NSImage::imageWithSize_flipped_drawingHandler(size, false, &draw)
 }
 
-/// The square with the icon, or with a letter, and the room that goes below it.
-fn plate(tile: Option<&Tile>, icon: Option<&[u8]>) -> Retained<NSImage> {
+/// The icon, or a letter, as big as the plate under it and the room that goes below.
+fn picture(tile: Option<&Tile>, icon: Option<&[u8]>) -> Retained<NSImage> {
     let icon =
         icon.and_then(|icon| NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(icon)));
     let letter = tile.map_or_else(|| "+".into(), |tile| letter(&tile.name));
     drawing(NSSize::new(PLATE, PLATE + GAP), move |rect| {
         let square = NSRect::new(NSPoint::new(0.0, GAP), NSSize::new(PLATE, PLATE));
         debug_assert_eq!(rect.size.width, PLATE);
-        theme::color(theme::CARD).setFill();
-        NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(square, RADIUS, RADIUS).fill();
         if let Some(icon) = &icon {
             let corner = NSPoint::new((PLATE - ICON) / 2.0, GAP + (PLATE - ICON) / 2.0);
             icon.drawInRect(NSRect::new(corner, NSSize::new(ICON, ICON)));

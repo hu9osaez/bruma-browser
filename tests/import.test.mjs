@@ -59,8 +59,8 @@ test('The bookmarks of the other browsers', { concurrency: 4 }, async t => {
     check('what macOS closes asks for its folder, and an open one is read', home => { safari(home, [page('a')]); fs.chmodSync(path.join(home, SAFARI, 'Bookmarks.plist'), 0); }, async (app, { home }) => {
       const window = await list(app); assert.deepEqual(names(window), ['Dar permiso para Safari']); assert.ok(window.texts.includes('macOS protege sus marcadores.')); assert.equal(button(window, bring), undefined);
       const allow = async folder => (await app.send(`bookmarks import allow Safari ${folder}`)).window, own = path.join(home, SAFARI);
-      assert.equal((await allow(home)).texts.at(-1), 'En esa carpeta no hay marcadores de Safari.');
-      assert.match((await allow(own)).texts.at(-1), /^macOS sigue sin dejar leerlos\. Exporta/); assert.equal(await tree(app), ' | ');
+      assert.ok((await allow(home)).texts.includes('En esa carpeta no hay marcadores de Safari.'));
+      const refused = (await allow(own)).texts; assert.ok(refused.some(text => /^macOS sigue sin dejar leerlos\. Exporta/.test(text))); assert.ok(!refused.includes('En esa carpeta no hay marcadores de Safari.')); assert.equal(await tree(app), ' | ');
       fs.chmodSync(path.join(own, 'Bookmarks.plist'), 0o600); const open = await allow(own); assert.equal(button(open, 'Safari').on, true);
       await press(app, bring); assert.equal(await tree(app), 'a | ');
     }),

@@ -6,10 +6,11 @@ use std::cell::{Cell, RefCell};
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
-use objc2_app_kit::{NSApplication, NSBezierPath, NSColor, NSView};
+use objc2_app_kit::{NSApplication, NSBezierPath, NSView};
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString, NSTimer};
 
 use crate::browser::Browser;
+use crate::ui::theme;
 
 /// Seconds between two looks at the downloads, which do not say when they grow.
 const REFRESH_EVERY: f64 = 1.0;
@@ -67,20 +68,16 @@ define_class!(
             if let Some(icon) = app.applicationIconImage() {
                 icon.drawInRect(self.bounds());
             }
-            let bar = |x: f64, y: f64, width: f64, height: f64, color: &NSColor| {
-                let rect = NSRect::new(NSPoint::new(x, y), NSSize::new(width, height));
-                color.setFill();
-                let radius = height / 2.0;
+            let (x, y, wide, tall) = (width * 0.12, height * 0.12, width * 0.76, height * 0.08);
+            let bar = |width: f64, ink| {
+                let rect = NSRect::new(NSPoint::new(x, y), NSSize::new(width, tall));
+                theme::color(ink).setFill();
+                let radius = tall / 2.0;
                 NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect, radius, radius).fill();
             };
-            let (x, y, wide, tall) = (width * 0.12, height * 0.12, width * 0.76, height * 0.1);
-            let edge = height * 0.02;
-            bar(x, y, wide, tall, &NSColor::colorWithWhite_alpha(0.0, 0.65));
-            bar(x + edge, y + edge, wide - 2.0 * edge, tall - 2.0 * edge, &NSColor::colorWithWhite_alpha(1.0, 0.35));
+            bar(wide, theme::LINE);
             // Never thinner than its round ends.
-            let done = (wide - 2.0 * edge) * f64::from(*self.ivars()) / 100.0;
-            let done = done.max(tall - 2.0 * edge);
-            bar(x + edge, y + edge, done, tall - 2.0 * edge, &NSColor::whiteColor());
+            bar((wide * f64::from(*self.ivars()) / 100.0).max(tall), theme::ACCENT);
         }
     }
 );

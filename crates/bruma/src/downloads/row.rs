@@ -103,7 +103,12 @@ impl Hands {
             NSFontWeightRegular
         });
         let line = label("", &digits, mtm);
-        line.setTextColor(Some(&theme::second()));
+        let color = if has_failed(one) {
+            theme::danger()
+        } else {
+            theme::second()
+        };
+        line.setTextColor(Some(&color));
         let text = column(3.0, mtm);
         text.addArrangedSubview(&name);
         let has_bar = is_whole && has_bar(one);
@@ -175,6 +180,10 @@ impl Hands {
     }
 }
 
+fn has_failed(one: &Download) -> bool {
+    matches!(one.state, State::Stopped(Reason::Failed(_), _))
+}
+
 /// Without a total nobody knows how far it is, and the line says what arrived.
 pub fn has_bar(one: &Download) -> bool {
     one.is_running() && one.total().is_some()
@@ -183,7 +192,12 @@ pub fn has_bar(one: &Download) -> bool {
 /// Puts in a cell what changes while the download runs.
 pub fn update(parts: &Parts, one: &Download) {
     if let [_, line] = &parts.texts[..] {
-        let text = NSString::from_str(&describe(one));
+        let text = describe(one);
+        let text = if has_failed(one) {
+            theme::mistake(&text)
+        } else {
+            NSString::from_str(&text)
+        };
         line.setStringValue(&text);
         // The end of a site says whose it is.
         let is_done = matches!(one.state, State::Done);

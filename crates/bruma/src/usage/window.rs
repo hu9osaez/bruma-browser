@@ -229,8 +229,9 @@ impl UsageWindow {
     fn new(browser: &Browser) -> Retained<Self> {
         let mtm = browser.mtm();
         let window = window::resizable(SIZE, mtm);
+        window.setContentView(Some(&theme::filled(theme::PAPER, 0.0, mtm)));
         window.setTitle(&say!("usage.title"));
-        window.setContentMinSize(NSSize::new(440.0, 280.0));
+        window.setContentMinSize(NSSize::new(500.0, 280.0));
 
         // SAFETY: the signature of NSView's designated initializer.
         let table: Retained<UsageTable> =
@@ -340,6 +341,9 @@ impl UsageWindow {
         let scroll = NSScrollView::new(mtm);
         scroll.setHasVerticalScroller(true);
         scroll.setDocumentView(Some(&iv.table));
+        // Over the bar that scrolls it would show the color of the window.
+        iv.table.setCornerView(None);
+        scroll.setBackgroundColor(&theme::paper());
         let line = theme::tall_line(mtm);
 
         let content = iv

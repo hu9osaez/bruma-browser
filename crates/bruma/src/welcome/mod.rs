@@ -80,9 +80,43 @@ impl Browser {
     }
 }
 
+define_class!(
+    /// What is under the welcome. It takes the keys, or the page of the web behind it would.
+    // SAFETY: `Ground` has no subclassing requirements, and `Stage` does not implement `Drop`.
+    #[unsafe(super(Ground))]
+    #[thread_kind = MainThreadOnly]
+    struct Stage;
+
+    impl Stage {
+        #[unsafe(method(acceptsFirstResponder))]
+        fn takes_keys(&self) -> bool {
+            true
+        }
+
+        /// Return and Escape are for its buttons.
+        #[unsafe(method(keyDown:))]
+        fn key_down(&self, event: &NSEvent) {
+            if !self.performKeyEquivalent(event) {
+                // SAFETY: the signature of the same method of NSResponder.
+                let _: () = unsafe { msg_send![super(self), keyDown: event] };
+            }
+        }
+    }
+);
+
+impl Stage {
+    fn new(mtm: MainThreadMarker) -> Retained<Self> {
+        // SAFETY: the signature of NSView's designated initializer.
+        let this: Retained<Self> =
+            unsafe { msg_send![Self::alloc(mtm), initWithFrame: NSRect::ZERO] };
+        this.fill();
+        this
+    }
+}
+
 pub struct Ivars {
     browser: Retained<Browser>,
-    ground: Retained<Ground>,
+    stage: Retained<Stage>,
     sky: Retained<Gradient>,
     /// What the step has.
     column: Retained<NSStackView>,
@@ -184,7 +218,7 @@ impl Page {
         let mtm = browser.mtm();
         let this = Welcome::alloc(mtm).set_ivars(Ivars {
             browser: browser.retain(),
-            ground: Ground::new(mtm),
+            stage: Stage::new(mtm),
             sky: Gradient::sky(mtm),
             column: column(12.0, mtm),
             skip: RefCell::default(),
@@ -203,7 +237,11 @@ impl Page {
 
 impl InnerPage for Page {
     fn view(&self) -> &NSView {
-        &self.0.ivars().ground
+        &self.0.ivars().stage
+    }
+
+    fn first(&self) -> Option<&NSResponder> {
+        Some(&self.0.ivars().stage)
     }
 
     fn refresh(&self) {
@@ -232,7 +270,7 @@ impl Welcome {
     /// What stays from one step to the next: the buttons around, and a middle that scrolls when the window is small.
     fn arrange(&self) {
         let (iv, mtm) = (self.ivars(), self.mtm());
-        let ground = &iv.ground;
+        let ground = &iv.stage;
         iv.sky.setFrame(ground.bounds());
         ground.addSubview(&iv.sky);
         // SAFETY: the signature of NSView's designated initializer.
@@ -247,6 +285,7 @@ impl Welcome {
         scroll.setDocumentView(Some(&inside));
         let skip = HandButton::link(&t!("welcome.skip"), self, sel!(skip:), mtm);
         skip.setContentTintColor(Some(&theme::second()));
+        skip.setKeyEquivalent(ns_string!("\u{1b}"));
         for view in [&*scroll as &NSView, &iv.footer, &skip] {
             view.setTranslatesAutoresizingMaskIntoConstraints(false);
             ground.addSubview(view);
@@ -330,7 +369,7 @@ impl Welcome {
             _ => self.offer_bookmarks(),
         }
         self.fill_footer(step);
-        if let Some(window) = iv.ground.window() {
+        if let Some(window) = iv.stage.window() {
             window.recalculateKeyViewLoop();
         }
     }

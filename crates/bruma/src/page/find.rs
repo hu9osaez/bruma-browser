@@ -18,7 +18,12 @@ use crate::ui::button::HandButton;
 use crate::ui::layout::activate;
 use crate::ui::theme;
 
-const HEIGHT: f64 = 36.0;
+const HEIGHT: f64 = 40.0;
+/// Of the field, and how narrow it gets before something else has to leave.
+const FIELD: f64 = 240.0;
+const NARROW: f64 = 160.0;
+const MARGIN: f64 = 12.0;
+const BUTTON: f64 = 28.0;
 const SCRIPT: &str = include_str!("find.js");
 
 #[derive(Clone, Copy, PartialEq)]
@@ -35,6 +40,8 @@ pub struct Ivars {
     bar: Retained<NSView>,
     field: Retained<NSSearchField>,
     nothing: Retained<NSTextField>,
+    /// To the match before and to the next one. Without any there is nowhere to go.
+    steps: [Retained<HandButton>; 2],
     /// The one that the bar is open for.
     page: RefCell<Option<Page>>,
     /// Only the answer to the last search counts.
@@ -97,13 +104,14 @@ define_class!(
 impl Finder {
     pub fn new(content: &NSView) -> Retained<Self> {
         let mtm = content.mtm();
-        let nothing = theme::label(&say!("find.nothing"), mtm);
-        nothing.setTextColor(Some(&theme::second()));
+        let nothing = theme::label(ns_string!(""), mtm);
+        nothing.setTextColor(Some(&theme::danger()));
         let this = Self::alloc(mtm).set_ivars(Ivars {
             content: content.retain(),
             bar: Retained::into_super(theme::filled(theme::FRAME, 0.0, mtm)),
             field: NSSearchField::new(mtm),
             nothing,
+            steps: [HandButton::empty(mtm), HandButton::empty(mtm)],
             page: RefCell::default(),
             searches: Cell::default(),
         });
@@ -120,44 +128,64 @@ impl Finder {
         unsafe {
             iv.field.setDelegate(Some(ProtocolObject::from_ref(self)));
         }
-        let button = |symbol: &str, label: &str, action| {
-            let label = NSString::from_str(label);
-            let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
-                &NSString::from_str(symbol),
-                Some(&label),
-            );
-            let image = image.expect("a symbol of the system");
-            let button = HandButton::new("", self, action, self.mtm());
-            button.setImage(Some(&image));
-            button.setImagePosition(NSCellImagePosition::ImageOnly);
-            button.setToolTip(Some(&label));
-            button
-        };
         let done = HandButton::new(&t!("common.done"), self, sel!(done:), self.mtm());
+        let [previous, next] = &iv.steps;
+        previous.become_symbol("chevron.left", &t!("find.previous"), self, sel!(previous:));
+        next.become_symbol("chevron.right", &t!("find.next"), self, sel!(next:));
+        for step in &iv.steps {
+            activate(&[
+                step.widthAnchor().constraintEqualToConstant(BUTTON),
+                step.heightAnchor().constraintEqualToConstant(BUTTON),
+            ]);
+        }
         let row = NSStackView::new(self.mtm());
         row.setSpacing(8.0);
-        let views: [&NSView; 5] = [
-            &iv.nothing,
-            &iv.field,
-            &button("chevron.left", &t!("find.previous"), sel!(previous:)),
-            &button("chevron.right", &t!("find.next"), sel!(next:)),
-            &done,
-        ];
+        let views: [&NSView; 5] = [&iv.nothing, &iv.field, previous, next, &done];
         for view in views {
             row.addArrangedSubview(view);
         }
         row.setTranslatesAutoresizingMaskIntoConstraints(false);
         iv.bar.addSubview(&row);
+        let line = theme::thin_line(self.mtm());
+        line.setTranslatesAutoresizingMaskIntoConstraints(false);
+        iv.bar.addSubview(&line);
+        let field = iv.field.widthAnchor();
+        let wide = field.constraintEqualToConstant(FIELD);
+        wide.setPriority(NSLayoutPriorityDefaultLow);
+        let start = row
+            .leadingAnchor()
+            .constraintGreaterThanOrEqualToAnchor_constant(&iv.bar.leadingAnchor(), MARGIN);
+        start.setPriority(NSLayoutPriorityDefaultHigh);
         activate(&[
-            iv.field.widthAnchor().constraintEqualToConstant(260.0),
+            wide,
+            start,
+            field.constraintGreaterThanOrEqualToConstant(NARROW),
+            line.leadingAnchor()
+                .constraintEqualToAnchor(&iv.bar.leadingAnchor()),
+            line.trailingAnchor()
+                .constraintEqualToAnchor(&iv.bar.trailingAnchor()),
+            line.bottomAnchor()
+                .constraintEqualToAnchor(&iv.bar.bottomAnchor()),
+            line.heightAnchor().constraintEqualToConstant(1.0),
             row.centerYAnchor()
                 .constraintEqualToAnchor(&iv.bar.centerYAnchor()),
             row.trailingAnchor()
-                .constraintEqualToAnchor_constant(&iv.bar.trailingAnchor(), -12.0),
+                .constraintEqualToAnchor_constant(&iv.bar.trailingAnchor(), -MARGIN),
         ]);
         iv.bar.setAutoresizingMask(
             NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewMinYMargin,
         );
+    }
+
+    /// Whether the page has the text. `None` while there is no text to look for.
+    fn say(&self, found: Option<bool>) {
+        let iv = self.ivars();
+        let nothing = theme::mistake(&t!("find.nothing"));
+        iv.nothing.setStringValue(&nothing);
+        iv.nothing.setHidden(found != Some(false));
+        for step in &iv.steps {
+            step.setEnabled(found == Some(true));
+        }
     }
 
     /// The text of the last time stays, selected, ready to be used or replaced.
@@ -165,12 +193,14 @@ impl Finder {
         let iv = self.ivars();
         if !self.is_open() {
             iv.page.replace(Some(page.clone()));
-            iv.nothing.setHidden(true);
+            self.say(None);
             let mut bar = iv.content.bounds();
             bar.origin.y = bar.size.height - HEIGHT;
             bar.size.height = HEIGHT;
             iv.bar.setFrame(bar);
-            iv.content.addSubview(&iv.bar);
+            // The line and what loads stay over it.
+            iv.content
+                .addSubview_positioned_relativeTo(&iv.bar, NSWindowOrderingMode::Below, None);
             page.setFrame(self.page_area());
         }
         // SAFETY: the action takes any sender.
@@ -231,7 +261,7 @@ impl Finder {
             // SAFETY: WebKit passes a valid object.
             let found = unsafe { result.as_ref().matchFound() };
             let is_empty = this.ivars().field.stringValue().is_empty();
-            this.ivars().nothing.setHidden(found || is_empty);
+            this.say((!is_empty).then_some(found));
             paint(&found_in, found);
         });
         // SAFETY: WebKit calls the block once.

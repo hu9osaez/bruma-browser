@@ -24,7 +24,7 @@ use crate::bookmarks::Action;
 use crate::browser::Browser;
 use crate::browser::command::Command;
 use crate::ui::button::HandButton;
-use crate::ui::layout::{activate, card, column, line, note, row};
+use crate::ui::layout::{activate, card, column, line, note, row, small};
 use crate::ui::theme;
 use crate::ui::window;
 
@@ -143,6 +143,8 @@ pub struct ChooserIvars {
     /// The browsers in the list. The tag of a control is a position here.
     sources: RefCell<Vec<Source>>,
     wanted: RefCell<BTreeSet<String>>,
+    /// Why the last folder that the person chose was of no use, and for which browser.
+    refused: RefCell<Option<(&'static Other, String)>>,
     import: RefCell<Option<Retained<HandButton>>>,
     /// Whether Return imports.
     is_main: Cell<bool>,
@@ -208,6 +210,7 @@ impl Chooser {
             said: note("", mtm),
             sources: RefCell::default(),
             wanted: RefCell::default(),
+            refused: RefCell::default(),
             import: RefCell::default(),
             is_main: Cell::new(is_main),
         });
@@ -251,8 +254,17 @@ impl Chooser {
                 let label = t!("import.allow_for", name = source.label);
                 button.setAccessibilityLabel(Some(&NSString::from_str(&label)));
                 let icon = NSImageView::imageViewWithImage(&icon(source.browser), mtm);
-                let detail = &t!("import.protected");
-                rows.push(row(Some(&icon), &source.label, detail, &[&button], mtm));
+                let refused = iv.refused.borrow();
+                let own = refused
+                    .as_ref()
+                    .filter(|(other, _)| *other == source.browser);
+                rows.push(match own {
+                    Some((_, why)) => refused_row(&icon, &source.label, why, &button, mtm),
+                    None => {
+                        let detail = &t!("import.protected");
+                        row(Some(&icon), &source.label, detail, &[&button], mtm)
+                    }
+                });
                 button
             } else {
                 let button = HandButton::checkbox(&source.label, self, sel!(want:), mtm);
@@ -341,21 +353,44 @@ impl Chooser {
         let iv = self.ivars();
         let found = files::look_in(other, folder);
         let name = other.name;
-        if found.is_empty() {
-            self.say(&t!("import.none_there", browser = name));
+        let why = if found.is_empty() {
+            Some(t!("import.none_there", browser = name))
         } else if found.iter().any(Source::is_closed) {
-            self.say(&t!("import.still_closed", browser = name));
+            Some(t!("import.still_closed", browser = name))
         } else {
+            None
+        };
+        iv.refused.replace(why.map(|why| (other, why.into())));
+        self.say("");
+        if iv.refused.borrow().is_none() {
             let mut allowed = iv.browser.bookmarks().import.allowed.borrow_mut();
             allowed.retain(|(one, _)| *one != other);
             allowed.push((other, folder.to_path_buf()));
             drop(allowed);
             let labels = found.into_iter().map(|source| source.label);
             iv.wanted.borrow_mut().extend(labels);
-            self.say("");
         }
         self.refresh();
     }
+}
+
+/// As `row`, with all of `why` in as many lines as it needs.
+fn refused_row(
+    icon: &NSImageView,
+    name: &str,
+    why: &str,
+    button: &HandButton,
+    mtm: MainThreadMarker,
+) -> Retained<NSStackView> {
+    let texts = column(1.0, mtm);
+    let name = theme::label(&NSString::from_str(name), mtm);
+    let why = note(&theme::mistake(why).to_string(), mtm);
+    small(&why);
+    why.setTextColor(Some(&theme::danger()));
+    for view in [&*name as &NSView, &why] {
+        texts.addArrangedSubview(view);
+    }
+    line(&[icon, &texts], &[button], mtm)
 }
 
 fn icon(other: &Other) -> Retained<NSImage> {
@@ -446,7 +481,7 @@ impl ImportWindow {
         let chooser = Chooser::new(browser, true);
         let all = column(16.0, mtm);
         let first = note(&t!("import.from_where"), mtm);
-        let content = NSView::new(mtm);
+        let content = theme::filled(theme::PAPER, 0.0, mtm);
         content.addSubview(&all);
         window.setContentView(Some(&content));
         // The window is as tall as what it has.
