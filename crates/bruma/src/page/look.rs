@@ -24,8 +24,9 @@ use crate::page::tab::Page;
 
 /// Enough to recognize a page under the fog.
 const QUALITY: f64 = 0.6;
-/// In seconds. A page that does not answer sleeps without its look.
-const PATIENCE: f64 = 2.0;
+/// In seconds. A page that does not answer sleeps without its look. On a busy Mac one that WebKit suspended took 3 seconds to
+/// run again, and nobody waits for it.
+const PATIENCE: f64 = 5.0;
 
 /// The bytes of a JPEG.
 pub struct Look(Retained<NSData>);
