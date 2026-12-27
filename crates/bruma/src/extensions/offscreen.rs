@@ -239,6 +239,22 @@ impl Browser {
         else {
             return reply(Err(NOT_OWN.into()));
         };
+        // The extension's other pages share the original controller. Only this document needs the copy fix.
+        let mtm = self.mtm();
+        unsafe {
+            let controller = WKUserContentController::new(mtm);
+            super::add_what_chrome_has(&controller);
+            controller.addUserScript(
+                &WKUserScript::initWithSource_injectionTime_forMainFrameOnly_inContentWorld(
+                    WKUserScript::alloc(mtm),
+                    &NSString::from_str(include_str!("offscreen_copy.js")),
+                    WKUserScriptInjectionTime::AtDocumentStart,
+                    true,
+                    &crate::page::sleep::world(mtm),
+                ),
+            );
+            configuration.setUserContentController(&controller);
+        }
         let watcher = Watcher::new(self, id, &configuration, &url, move |_, how| reply(how));
         hidden.documents.borrow_mut().push(Document {
             extension: id.clone(),

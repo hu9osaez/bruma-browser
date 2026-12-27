@@ -84,6 +84,78 @@ const pick = (app, name) => app.send(`inner press ${name}`), choose = (app, name
 const add = async (app, name, more = {}) => { const { length } = (await app.state()).extensions; await app.send(`do install-extension ${make(name, ['tabs'], '', more)}`); await dialog(app); await app.send('answer Instalar'); await until(name, async () => (await app.state()).extensions.length > length); return (await app.state()).extensions.at(-1).id; };
 const notices = async app => (await app.state()).notices;
 
+// A worker hands the copy to its hidden document, after the action's user gesture is gone.
+const copyWorker = `
+  chrome.runtime.onMessage.addListener((message, sender, reply) => {
+    if (message !== 'start') return;
+    chrome.offscreen.createDocument({ url: 'hidden.html', reasons: ['CLIPBOARD'], justification: 'Copy HTML' })
+      .then(() => chrome.runtime.sendMessage('copy'))
+      .then(reply, e => reply({ error: e.message }));
+    return true;
+  });`;
+
+function copyInHiddenPage(html) {
+  chrome.runtime.onMessage.addListener((message, sender, reply) => {
+    if (message !== 'copy') return;
+    const results = [];
+    for (const text of [' ', '  ', '', 'x']) {
+      const box = document.createElement('div');
+      box.contentEditable = 'true';
+      box.textContent = text;
+      if (text === '  ') box.style.color = 'red';
+      document.body.append(box);
+      const selection = getSelection(), range = document.createRange();
+      range.selectNodeContents(box);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      const row = { text, active: navigator.userActivation.isActive, events: 0 };
+      const copy = event => {
+        // The normal suite never supplies a payload to the system clipboard.
+        event.preventDefault();
+        if (html && text === ' ') event.clipboardData.setData('text/html', html);
+        if (text === '  ') box.style.color = 'blue';
+        if (event.isTrusted && event.clipboardData) row.events++;
+      };
+      document.addEventListener('copy', copy);
+      row.ok = document.execCommand('copy');
+      document.removeEventListener('copy', copy);
+      selection.removeAllRanges();
+      box.remove();
+      queueMicrotask(() => { row.style = box.getAttribute('style'); });
+      results.push(row);
+    }
+    queueMicrotask(() => reply(results));
+    return true;
+  });
+}
+
+for (const write of [false, true]) {
+  test('offscreen copy ' + (write ? 'preserves selected spaces' : 'still needs clipboardWrite'), async () => {
+    const isolated = process.env.BRUMA_TEST_OFFSCREEN_HTML === '1';
+    const token = crypto.randomUUID().toUpperCase();
+    const board = (...args) => execFileSync(process.env.BOARD, ['isolated-html', token, ...args], { encoding: 'utf8' }).trim();
+    if (isolated) assert.equal(process.env.DISPOSABLE_GUI, 'no-clipboard-sharing');
+    const before = isolated ? board() : null;
+    const html = isolated
+      ? '<design-fragment><div style="padding: 14px;"><b>after-' + token + '</b></div></design-fragment>'
+      : null;
+    const d = make('Copy', write ? ['offscreen', 'clipboardWrite'] : ['offscreen'], copyWorker);
+    fs.writeFileSync(path.join(d, 'hidden.js'), '(' + copyInHiddenPage + ')(' + JSON.stringify(html) + ')');
+    const app = await launch({ extensions: temporary('copy') }, 'about:blank');
+    try {
+      const { id } = await install(app, d);
+      await press(app, id);
+      const rows = JSON.parse(await popup(app, 'return JSON.stringify(await chrome.runtime.sendMessage("start"))'));
+      if (isolated) assert.equal(board(before), write ? 'written' : 'unchanged');
+      assert.deepEqual(rows, [' ', '  ', '', 'x'].map(text => {
+        const ok = write && text !== '';
+        const style = text === '  ' ? (write ? 'color: blue;' : 'color: red;') : null;
+        return { text, active: false, ok, events: Number(ok), style };
+      }));
+    } finally { await app.kill(); }
+  });
+}
+
 test('Extensions', { concurrency: 3 }, async t => {
   const check = (name, body, config = {}) => t.test(name, async () => {
     const store = temporary('store'), own = { ...config }; let app; const open = async (...urls) => app = await launch({ proxy: web.port, extensions: store, ...own }, ...(urls.length ? urls : ['http://a.test/']));
