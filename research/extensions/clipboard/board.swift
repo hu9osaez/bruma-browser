@@ -18,7 +18,8 @@ if args.count == 3 {
 } else {
     guard let before = Int(args[3]) else { exit(2) }
     let marker = "after-" + id.uuidString
-    let fragment = "<design-fragment><div style=\"padding: 14px;\"><b>" + marker + "</b></div></design-fragment>"
+    let spacer = "<div style=\"height: 20px;\"></div>"
+    let fragment = "<design-fragment>" + spacer + "<div style=\"padding: 14px;\"><b>" + marker + "</b></div></design-fragment>"
     let matches = checkHTML ? html?.contains(fragment) == true : text == marker
     if matches && count != before { print("written") }
     else if text == sentinel && count == before { print("unchanged") }

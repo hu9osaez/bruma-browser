@@ -118,7 +118,9 @@ node --test research/extensions/clipboard/*.test.mjs
 The isolated offscreen script handles a trusted, canceled copy as it bubbles
 to the window. It reads only the outgoing event data, not the system clipboard.
 For an unadorned lowercase hyphenated tag with a matching final close, it gives
-WebKit an outer div to style. WebKit still sanitizes the whole fragment. No
+WebKit an outer div to style. The div uses `display: table` so a leading
+empty line does not split the marker from its contents in the cases below.
+WebKit still sanitizes the whole fragment. No
 permission, native write, or extension-specific rule is involved.
 
 Manual check (2026-12-27): use a synthetic offscreen document with a selected
@@ -142,3 +144,23 @@ CSS. Consumers that require a marker at byte zero may still reject the outer
 div. A handler stopping propagation or writing later on window is not covered.
 Ordinary HTML, attributed roots, and the asynchronous Clipboard API are not
 targeted.
+
+### Leading empty block
+
+The native offscreen fixture starts the marked fragment with an empty div
+of height 20px, followed by a padded block with the unique token. On the
+previous build (6d1ba54), the outgoing data contained the marker, but the
+public HTML started with an Apple interchange newline and lost the marker.
+Adding a second ordinary div did not help. A table formatting context kept
+both the spacer and the marker without adding text. Avoid setting a wrapper
+width: WebKit resolved 100% to 784px in the test.
+
+With the same synthetic input and Snapshot 0.4.13 offscreen handler,
+Paper Desktop imported a single Text layer before the change. Afterward it
+imported a 260px column frame with a 20px spacer and editable 19px bold text.
+The 16px padding, 12px gap, 14px radius and both colors matched the source.
+An independent `design-fragment` probe retained its original marker with
+and without the spacer. This does not establish which element triggered the
+reported site failure. A subtree using `content-visibility: auto` still lost
+its synthetic text in both builds. Consumers rendering the wrapper itself
+may lay out the table differently from a normal block.
