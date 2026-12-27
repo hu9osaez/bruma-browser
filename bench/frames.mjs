@@ -41,9 +41,9 @@ export async function frames() {
       const app = await open(exe), times = [];
       try {
         for (let i = 0; i < count; i++) {
-          const n = i % TABS; await app.send(`do sleep-tab ${n === 0 ? TABS - 1 : n - 1}`).catch(() => {}); await app.send(`do select-tab ${(n + 1) % TABS}`); await app.loaded(url((n + 1) % TABS, port));
+          const n = i % TABS; await app.send(`do sleep-tab ${n === 0 ? TABS - 1 : n - 1}`).catch(() => {}); await app.wake((n + 1) % TABS); await app.loaded(url((n + 1) % TABS, port));
           await app.send(`do sleep-tab ${n}`); await until('asleep', async () => (await app.state()).tabs[n].asleep); await sleep(100);
-          const t0 = now(); await app.send(`do select-tab ${n}`); await app.loaded(url(n, port)); times.push((await painted(app)) - t0);
+          const t0 = now(); await app.wake(n); await app.loaded(url(n, port)); times.push((await painted(app)) - t0);
         }
       } finally { await app.kill(); }
       return times;
