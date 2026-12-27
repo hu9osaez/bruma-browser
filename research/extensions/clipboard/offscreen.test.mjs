@@ -5,40 +5,35 @@ import { runInNewContext } from 'node:vm';
 
 const script = readFileSync(new URL('../../../crates/bruma/src/extensions/offscreen_copy.js', import.meta.url), 'utf8');
 
-// Model only the outgoing event store, never the system pasteboard.
+// Model only the outgoing event store and the message to Bruma, never a pasteboard.
 function copy(html, overrides = {}) {
-  const listeners = new Map();
+  const listeners = new Map(), sent = [];
   const window = { addEventListener: (name, fn) => listeners.set(name, fn) };
-  runInNewContext(script, { window });
+  const webkit = { messageHandlers: { copied: { postMessage: message => sent.push(message) } } };
+  runInNewContext(script, { window, webkit });
   const data = new Map([['text/plain', 'Sample']]);
   if (html) data.set('text/html', html);
-  const clipboardData = {
-    getData: type => data.get(type) ?? '',
-    setData: (type, value) => data.set(type, value),
-  };
+  const clipboardData = { getData: type => data.get(type) ?? '', clearData: () => data.clear() };
   listeners.get('copy')?.({ isTrusted: true, defaultPrevented: true, clipboardData, ...overrides });
-  assert.equal(data.get('text/plain'), 'Sample');
-  return data.get('text/html');
+  // The message is an object of the other context.
+  return { sent: JSON.parse(JSON.stringify(sent)), left: Object.fromEntries(data) };
 }
 
-const fragment = '<design-fragment><div style="padding: 14px"><b>Sample</b></div></design-fragment>';
+const fragment = '<design-fragment><div style="height: 20px"></div><div style="width: 100%"><b>Sample</b></div></design-fragment>';
 
-test('offscreen copy protects the marker with and without an empty first block', () => {
-  const spacer = '<div style="height: 20px"></div>';
-  for (const html of [fragment, fragment.replace('<design-fragment>', '<design-fragment>' + spacer)]) {
-    assert.equal(copy(html), '<div style="display:table">' + html + '</div>');
+test('copied HTML goes to Bruma as it is, and WebKit is left with nothing to write', () => {
+  for (const html of [fragment, '<b>Sample</b>', '<design-fragment id="card">Sample</design-fragment>']) {
+    assert.deepEqual(copy(html), { sent: [{ html, text: 'Sample' }], left: {} });
   }
 });
 
-test('other clipboard formats, ordinary markup and authored root attributes are left alone', () => {
-  for (const html of [undefined, '<b>Sample</b>', '<div>Sample</div>', fragment + fragment,
-    '<design-fragment id="card">Sample</design-fragment>', '<x-item>Sample</x-other>']) {
-    assert.equal(copy(html), html);
-  }
+test('half of a pair of UTF-16 becomes U+FFFD', () => {
+  assert.deepEqual(copy('<b>\ud83d</b>').sent, [{ html: '<b>\ufffd</b>', text: 'Sample' }]);
 });
 
-test('only a trusted copy with replacement data is handled', () => {
-  assert.equal(copy(fragment, { isTrusted: false }), fragment);
-  assert.equal(copy(fragment, { defaultPrevented: false }), fragment);
-  assert.equal(copy(fragment, { clipboardData: null }), fragment);
+test('a copy with no HTML, one that is not trusted and one that is not replaced stay with WebKit', () => {
+  assert.deepEqual(copy(undefined), { sent: [], left: { 'text/plain': 'Sample' } });
+  for (const overrides of [{ isTrusted: false }, { defaultPrevented: false }, { clipboardData: null }]) {
+    assert.deepEqual(copy(fragment, overrides), { sent: [], left: { 'text/plain': 'Sample', 'text/html': fragment } });
+  }
 });

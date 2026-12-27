@@ -108,17 +108,20 @@ function copyInHiddenPage(html) {
       range.selectNodeContents(box);
       selection.removeAllRanges();
       selection.addRange(range);
-      const row = { text, active: navigator.userActivation.isActive, events: 0 };
+      const row = { text, active: navigator.userActivation.isActive, events: 0, left: null };
       const copy = event => {
-        // The normal suite never supplies a payload to the system clipboard.
         event.preventDefault();
-        if (html && text === ' ') event.clipboardData.setData('text/html', html);
+        if (text === ' ') { event.clipboardData.setData('text/html', html); event.clipboardData.setData('text/plain', 'plain'); }
         if (text === '  ') box.style.color = 'blue';
         if (event.isTrusted && event.clipboardData) row.events++;
       };
+      // After everybody else: what is left for WebKit to write.
+      const last = event => { row.left = [...event.clipboardData.types].join(); };
       document.addEventListener('copy', copy);
+      window.addEventListener('copy', last);
       row.ok = document.execCommand('copy');
       document.removeEventListener('copy', copy);
+      window.removeEventListener('copy', last);
       selection.removeAllRanges();
       box.remove();
       queueMicrotask(() => { row.style = box.getAttribute('style'); });
@@ -129,29 +132,30 @@ function copyInHiddenPage(html) {
   });
 }
 
+// What WebKit changes when it writes the HTML itself: a custom tag at the start, an empty first block, a percentage, a comment, a handler and a letter outside ASCII.
+// The end is half of a pair of UTF-16, which no clipboard can hold.
+const COPIED = '<design-fragment><div style="height: 20px;"></div><div style="width: 100%; padding: 14px;" onclick="0"><!-- kept --><b>Administración</b></div></design-fragment>', HALF = '\ud83d';
 for (const write of [false, true]) {
-  test('offscreen copy ' + (write ? 'preserves selected spaces' : 'still needs clipboardWrite'), async () => {
-    const isolated = process.env.BRUMA_TEST_OFFSCREEN_HTML === '1';
-    const token = crypto.randomUUID().toUpperCase();
-    const board = (...args) => execFileSync(process.env.BOARD, ['isolated-html', token, ...args], { encoding: 'utf8' }).trim();
-    if (isolated) assert.equal(process.env.DISPOSABLE_GUI, 'no-clipboard-sharing');
-    const before = isolated ? board() : null;
-    const html = isolated
-      ? '<design-fragment><div style="height: 20px;"></div><div style="padding: 14px;"><b>after-' + token + '</b></div></design-fragment>'
-      : null;
+  test('offscreen copy ' + (write ? 'gives other apps the HTML as the extension wrote it' : 'still needs clipboardWrite'), async () => {
     const d = make('Copy', write ? ['offscreen', 'clipboardWrite'] : ['offscreen'], copyWorker);
-    fs.writeFileSync(path.join(d, 'hidden.js'), '(' + copyInHiddenPage + ')(' + JSON.stringify(html) + ')');
+    // The page of the fixture names no charset, so its script is ASCII.
+    const ascii = JSON.stringify(COPIED + HALF).replace(/[^\x20-\x7e]/g, letter => '\\u' + letter.charCodeAt().toString(16).padStart(4, '0'));
+    fs.writeFileSync(path.join(d, 'hidden.js'), '(' + copyInHiddenPage + ')(' + ascii + ')');
+    // The run has a clipboard of its own, so this never touches the one of the Mac.
     const app = await launch({ extensions: temporary('copy') }, 'about:blank');
     try {
       const { id } = await install(app, d);
       await press(app, id);
+      await app.send('clipboard before');
       const rows = JSON.parse(await popup(app, 'return JSON.stringify(await chrome.runtime.sendMessage("start"))'));
-      if (isolated) assert.equal(board(before), write ? 'written' : 'unchanged');
       assert.deepEqual(rows, [' ', '  ', '', 'x'].map(text => {
         const ok = write && text !== '';
         const style = text === '  ' ? (write ? 'color: blue;' : 'color: red;') : null;
-        return { text, active: false, ok, events: Number(ok), style };
+        return { text, active: false, ok, events: Number(ok), left: ok ? '' : null, style };
       }));
+      const copied = async () => { const { text, html } = await app.send('clipboard'); return { text, html }; };
+      if (write) await until('the copy', async () => (await copied()).html);
+      assert.deepEqual(await copied(), write ? { text: 'plain', html: "<meta charset='utf-8'>" + COPIED + '\ufffd' } : { text: 'before', html: null });
     } finally { await app.kill(); }
   });
 }
