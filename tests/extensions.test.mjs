@@ -1,7 +1,7 @@
 // Chrome extensions as a person uses them, with a small extension made here. Nothing reaches the network.
 // Needs bench/setup.sh and bundle.sh. Run: node --test 'tests/*.test.mjs'
 import { test, before, after } from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs'; import path from 'node:path'; import { execFileSync } from 'node:child_process'; import { createHash, generateKeyPairSync, sign } from 'node:crypto';
-import { launch, sleep, temporary, until } from '../bench/app.mjs'; import { listen, proxy } from '../bench/server.mjs';
+import { launch, sleep, temporary, until, usage } from '../bench/app.mjs'; import { listen, proxy } from '../bench/server.mjs';
 
 const manifest = version => ({
   manifest_version: 3, name: '__MSG_name__', description: 'Test extension', version, default_locale: 'en',
@@ -295,6 +295,13 @@ test('Extensions', { concurrency: 3 }, async t => {
         await app.send('do clear-data'); await sleep(4000); await until('nothing left', async () => !await sites()); await sleep(1000); assert.equal(await sites(), 0);
       }
     }, { keeps_data: true }),
+    check('the rules of an extension leave no memory behind when Bruma starts', async (app, { again }) => {
+      const rules = Array.from({ length: 30_000 }, (_, i) => ({ id: i + 1, priority: 1, action: { type: 'block' }, condition: { urlFilter: `||ads${i}.test^`, initiatorDomains: [`a${i}.test`, `b${i}.test`], resourceTypes: ['script', 'image', 'xmlhttprequest'] } }));
+      const own = () => usage(app.pid).procs.find(p => p.pid === app.pid).mb;
+      const folder = make('Many', ['declarativeNetRequest'], '', { declarative_net_request: { rule_resources: [{ id: 'many', enabled: true, path: 'many.json' }] } }); fs.writeFileSync(path.join(folder, 'many.json'), JSON.stringify(rules));
+      await sleep(3000); const before = own(); await install(app, folder); app = await again(); await app.loaded('http://a.test/'); await sleep(12_000); assert.equal((await only(app)).on, true);
+      const after = own(); assert.ok(after - before < 15, `${Math.round(after - before)} MB more`);
+    }),
     check('hears only once that it was installed', async app => {
       // WebKit takes what loads in its first seconds for something that was there before.
       await sleep(6000); const { id } = await install(app, zip('1.0')); const installs = async () => { await until('pop-up', async () => { await app.send('close-popup'); await press(app, id); return await popup(app, 'return 1').catch(() => ''); }); await sleep(500); return popup(app, 'return (await chrome.storage.local.get("installs")).installs'); };

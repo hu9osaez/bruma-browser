@@ -6,8 +6,14 @@ export const EXE = process.env.BRUMA ?? `${build}Bruma.app/Contents/MacOS/bruma`
 export const LISTS = ['easylist', 'easyprivacy'].map(n => `${build}adblock-rust/data/easylist.to/easylist/${n}.txt`);
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-/** Kernel footprint and CPU of the app and every WebKit helper macOS attributes to it. */
+/** Kernel footprint, CPU, wakeups and energy of the app and every WebKit helper macOS attributes to it. */
 export const usage = pid => JSON.parse(execFileSync(`${build}memtree`, [String(pid)]));
+
+/** What every process spent between two `usage`, by second. One that came or went in between has no two numbers to compare, and counts from its start or not at all. */
+export function spent(was, is, seconds) {
+  const old = new Map(was.procs.map(p => [p.pid, p])), rate = what => is.procs.reduce((sum, p) => sum + p[what] - (old.get(p.pid)?.[what] ?? 0), 0) / seconds;
+  return { cpu_pct: 100 * rate('cpu_s'), wakeups_s: rate('interrupts'), idle_wakeups_s: rate('wakeups'), mw: 1000 * rate('energy_j') };
+}
 
 const folders = [];
 process.on('exit', () => folders.forEach(folder => fs.rmSync(folder, { recursive: true, force: true, maxRetries: 3 })));
@@ -17,9 +23,15 @@ export function temporary(name) {
   return folders.at(-1);
 }
 
+// Terminals made with Electron have it, and no app that a person opens does. It changes how the memory is kept.
+delete process.env.MallocNanoZone;
+
+/** What macOS gives an app that a person opens, and not a process that starts on its own. Nothing for a binary without a bundle. */
+const environments = {}, environment = exe => environments[exe] ??= (() => { try { return JSON.parse(execFileSync('plutil', ['-extract', 'LSEnvironment', 'json', '-o', '-', path.join(exe, '../../Info.plist')], { stdio: ['ignore', 'pipe', 'ignore'] })); } catch { return {}; } })();
+
 /** `disclaim` makes Bruma responsible for its own helpers; without it macOS charges them to the terminal. Without `front` the process that this gives is not Bruma, but it ends with it. */
 export function start({ exe = EXE, ...config }, urls, stdio) {
-  const env = { ...process.env };
+  const env = { ...environment(exe), ...process.env };
   if (config.extensions) fs.mkdirSync(env.CFFIXED_USER_HOME = path.join(config.extensions, 'home'), { recursive: true });
   return spawn(`${build}disclaim`, [...config.front ? [] : ['--orphan'], exe, '--automation', JSON.stringify(config), ...urls], { stdio, env });
 }

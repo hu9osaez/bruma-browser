@@ -39,6 +39,12 @@
 			</array>
 		</dict>
 	</array>
+	<!-- WebKit reads every rule of the extensions again in each start, and macOS would leave the memory of that to Bruma. -->
+	<key>LSEnvironment</key>
+	<dict>
+		<key>MallocSpaceEfficient</key>
+		<string>1</string>
+	</dict>
 	<key>LSMinimumSystemVersion</key>
 	<string>26.0</string>
 	<key>NSAccentColorName</key>
