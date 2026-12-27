@@ -22,7 +22,9 @@ var lists: [WKContentRuleList] = []
 var page: Tab?
 var tabs: [Tab] = []
 let app = NSApplication.shared
-app.setActivationPolicy(.regular)
+// AT="x,y" puts the window there and leaves the keyboard with whoever has it.
+let at = env["AT"]?.split(separator: ",").compactMap { Double($0) }
+app.setActivationPolicy(at == nil ? .regular : .accessory)
 let win = NSWindow(contentRect: NSRect(x: 40, y: 60, width: 1280, height: 800),
                    styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
 win.title = "Bruma bench"; win.contentView = NSView()
@@ -33,6 +35,10 @@ func make() -> WKWebView {
   case "none": c.preferences.inactiveSchedulingPolicy = .none
   case "throttle": c.preferences.inactiveSchedulingPolicy = .throttle
   default: break }
+  if env["SLOW_TIMERS"] != nil {
+    let set = NSSelectorFromString("_setHiddenPageDOMTimerThrottlingAutoIncreases:")
+    typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
+    unsafeBitCast(c.preferences.method(for: set), to: Setter.self)(c.preferences, set, true) }
   return WKWebView(frame: win.contentView!.bounds, configuration: c)
 }
 func show(_ t: Tab) {
@@ -64,5 +70,5 @@ func run(_ line: String) {
   default: print("error unknown") }
 }
 Thread.detachNewThread { while let l = readLine() { DispatchQueue.main.async { run(l) } }; exit(0) }
-win.makeKeyAndOrderFront(nil); app.activate(ignoringOtherApps: true)
+if let at { win.setFrameOrigin(NSPoint(x: at[0], y: at[1])); win.orderFrontRegardless() } else { win.makeKeyAndOrderFront(nil); app.activate(ignoringOtherApps: true) }
 print("ready"); app.run()

@@ -1,0 +1,18 @@
+diff --git a/views/tests.ejs b/views/tests.ejs
+index 46f1d8d..d43bdc7 100644
+--- a/views/tests.ejs
++++ b/views/tests.ejs
+@@ -80,3 +80,13 @@
+     )
+   };
+ </script>
++<script>
++  // research/engines: starts by itself and hands the results to site.mjs.
++  if (location.search.indexOf('auto') >= 0) addEventListener('load', function () {
++    bcd.go(function (results) {
++      var small = {};
++      results.forEach(function (r) { var t = small[r.name] = small[r.name] || {}; t[(r.info && r.info.exposure) || r.exposure] = r.result; });
++      fetch('http://localhost:8765/__report', { method: 'POST', mode: 'no-cors', body: JSON.stringify({ kind: 'bcd', url: location.href, ua: navigator.userAgent, results: small }) });
++    }, <%- resourcesToLoad.size %>, true);
++  });
++</script>

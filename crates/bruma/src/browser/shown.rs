@@ -132,6 +132,7 @@ impl Browser {
         end.extend(iv.reader_panel.show(self.has_article(), self.is_reading()));
         iv.address.show_at_end(&end);
         self.save_soon();
+        self.let_rest();
         self.watch_unused();
     }
 

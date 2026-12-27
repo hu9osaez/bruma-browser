@@ -1,0 +1,29 @@
+ubol crx 2026.1223.54 MV3 ['service_worker', 'type'] 9422984
+ublock crx 1.78.2 MV2 ['page'] 4523647
+ublock xpi 1.78.2 MV2 ['page'] 4650809
+darkreader crx 4.9.138 MV3 ['service_worker'] 866763
+darkreader xpi 4.9.138 MV2 ['page'] 918436
+bitwarden crx 2026.11.2 MV3 ['service_worker'] 34949722
+bitwarden xpi 2026.11.2 MV2 ['page', 'persistent'] 28736225
+sponsorblock crx 6.1.6 MV3 ['service_worker'] 1848477
+sponsorblock xpi 6.1.7 MV2 ['persistent', 'scripts'] 1871121
+violentmonkey crx 2.50.0 MV3 ['service_worker'] 723325
+violentmonkey xpi 2.50.0 MV2 ['scripts'] 733408
+tampermonkey crx 5.5.1 MV3 ['service_worker'] 1718930
+tampermonkey xpi 5.5.1 MV2 ['page', 'persistent'] 1780892
+stylus crx 2.4.18 MV3 ['service_worker'] 1244188
+stylus xpi 2.4.20 MV2 ['page'] 1309021
+vimium crx 2.4.2 MV3 ['service_worker', 'type'] 209213
+vimium xpi 2.4.2 MV3 ['scripts', 'type'] 200356
+refined-github crx 26.12.12 MV3 ['scripts', 'service_worker', 'type'] 675524
+refined-github xpi 26.12.12 MV3 ['scripts', 'service_worker', 'type'] 742606
+onetab crx 2.24 MV3 ['service_worker'] 3005772
+onetab xpi 2.25 MV3 ['scripts', 'type'] 3040395
+jsonvue crx 0.2.3 MV3 ['service_worker'] 185029
+cookies crx 1.1.9 MV3 ['service_worker', 'type'] 563141
+cookies xpi 1.1.9 MV2 ['page'] 567285
+translate crx 2.0.18 MV3 ['service_worker'] 1156366
+protonpass crx 1.46.0 MV3 ['service_worker'] 13604756
+protonpass xpi 1.46.0 MV3 ['scripts'] 13924812
+dislike crx 4.1.7 MV3 ['service_worker'] 2303261
+dislike xpi 4.1.7 MV2 ['scripts'] 2423637

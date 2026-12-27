@@ -1,5 +1,6 @@
 //! A tab, and what it holds in each of its two states.
 
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use objc2::rc::{Retained, Weak};
@@ -107,6 +108,8 @@ pub struct Awake {
     /// The page that opened this one with a script or a link, if it is still there.
     pub opener: Weak<WKWebView>,
     pub probe: Probe,
+    /// While WebKit must not suspend the document, though nobody sees it.
+    pub runs: Option<Rc<()>>,
     /// While somebody reads the article of the page.
     pub reader: Option<Retained<Reader>>,
     /// `None` for a tab that began with the web.
@@ -151,6 +154,8 @@ pub struct Document {
     pub since: Instant,
     /// The frames where something was edited, up to `MOST_EDITED`.
     pub edited: Vec<Retained<WKFrameInfo>>,
+    /// Whether somebody gave it a file, which it may send piece by piece.
+    pub has_files: bool,
     pub blocked: Blocked,
     /// How wide its icon is, in pixels. Zero until it arrives.
     pub icon: usize,
@@ -197,6 +202,7 @@ impl Awake {
             is_written_by_opener: false,
             opener: Weak::default(),
             probe: Probe::default(),
+            runs: None,
             reader: None,
             beginning: None,
         }
@@ -216,6 +222,11 @@ impl Awake {
             return address_of(inner);
         }
         url_on_screen(&self.page).or_else(|| next().filter(|_| !self.is_written_by_opener))
+    }
+
+    /// Whether somebody gave its document a file.
+    pub fn has_files(&self) -> bool {
+        self.document.as_ref().is_some_and(|d| d.has_files)
     }
 
     /// Whether `navigation` brings the page of an error.
