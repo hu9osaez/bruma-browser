@@ -3,7 +3,7 @@
 import { execFileSync } from 'node:child_process'; import fs from 'node:fs';
 import { LISTS, launch, sleep, temporary, usage } from '../../bench/app.mjs'; import { listen } from '../../bench/server.mjs';
 const out = process.argv[2], texts = LISTS.map(f => fs.readFileSync(f)), lists = await listen((q, s) => s.end(texts[+q.url.slice(1)]));
-const NEWS = ['https://www.theguardian.com/international', 'https://edition.cnn.com/', 'https://www.emol.com/', 'https://www.latercera.com/', 'https://www.theverge.com/', 'https://en.wikipedia.org/wiki/WebKit'];
+const NEWS = ['https://www.theguardian.com/international', 'https://edition.cnn.com/', 'https://www.emol.com/', 'https://www.latercera.com/', 'https://en.wikipedia.org/wiki/WebKit'];
 const app = await launch({ blocking: { store: temporary('rules'), lists: texts.map((_, i) => `http://localhost:${lists.port}/${i}`) } }, 'about:blank');
 const now = () => { const { procs, mb } = usage(app.pid), of = n => procs.filter(p => p.name.includes(n)); return { all: Math.round(mb), gpu: Math.round(of('GPU')[0]?.mb ?? 0), web: of('WebContent').map(p => Math.round(p.mb)).sort((a, b) => b - a), pid: of('GPU')[0]?.pid }; };
 try {

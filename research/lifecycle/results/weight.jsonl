@@ -1,0 +1,10 @@
+{"run":0,"site":"www.theguardian.com","slept":true,"own":81,"freed":89,"ms":111}
+{"run":1,"site":"www.theguardian.com","slept":true,"own":84,"freed":92,"ms":113}
+{"run":0,"site":"edition.cnn.com","slept":true,"own":161,"freed":369,"ms":122}
+{"run":1,"site":"edition.cnn.com","slept":true,"own":148,"freed":328,"ms":119}
+{"run":0,"site":"www.emol.com","slept":true,"own":61,"freed":87,"ms":172}
+{"run":1,"site":"www.emol.com","slept":true,"own":62,"freed":106,"ms":165}
+{"run":0,"site":"www.latercera.com","slept":true,"own":49,"freed":52,"ms":57}
+{"run":1,"site":"www.latercera.com","slept":true,"own":49,"freed":53,"ms":114}
+{"run":0,"site":"en.wikipedia.org","slept":true,"own":47,"freed":50,"ms":58}
+{"run":1,"site":"en.wikipedia.org","slept":true,"own":47,"freed":51,"ms":57}

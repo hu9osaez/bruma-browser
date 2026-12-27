@@ -14,7 +14,7 @@ const texts = LISTS.map(f => fs.readFileSync(f)), lists = await listen((q, s) =>
 const blocking = store => ({ store, lists: texts.map((_, i) => `http://localhost:${lists.port}/${i}`) }), ready = temporary('rules');
 { const app = await launch({ blocking: blocking(ready) }); await app.blocking('on'); await app.kill(); }
 
-const NEWS = ['https://www.theguardian.com/international', 'https://edition.cnn.com/', 'https://www.emol.com/', 'https://www.latercera.com/', 'https://www.theverge.com/', 'https://en.wikipedia.org/wiki/WebKit'].sort((a, b) => a.includes(LAST) - b.includes(LAST));
+const NEWS = ['https://www.theguardian.com/international', 'https://edition.cnn.com/', 'https://www.emol.com/', 'https://www.latercera.com/', 'https://en.wikipedia.org/wiki/WebKit'].sort((a, b) => a.includes(LAST) - b.includes(LAST));
 const first = { ten: url(0, port), news: NEWS[0], packages: 'about:blank' }[scene];
 /** A front page with a request that never ends is as whole as it gets. */
 const calm = (app, url) => Promise.race([app.loaded(url).catch(() => {}), sleep(15_000)]);
