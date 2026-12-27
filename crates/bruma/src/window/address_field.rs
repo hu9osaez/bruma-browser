@@ -30,9 +30,9 @@ const NOTICE_HEIGHT: f64 = 24.0;
 /// The border is always there, because the text moves with its width.
 const BORDER: f64 = theme::RING;
 const MARK_SPACE: f64 = 8.0;
-/// What the notice leaves to the address, down to the width where only the symbol of the notice is left.
+/// What the notice leaves to the address, down to the width where only the symbol and the arrow of the notice fit.
 const LEAST_TEXT: f64 = 120.0;
-const LEAST_NOTICE: f64 = 24.0;
+const LEAST_NOTICE: f64 = 40.0;
 /// How much of an address is drawn. A page can write megabytes in its own.
 const LONGEST: usize = 2000;
 

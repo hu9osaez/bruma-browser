@@ -179,7 +179,14 @@ impl Finder {
 
     /// What the last page did not have, this one can.
     pub fn forget(&self) {
+        self.drop_answers();
         self.say(None);
+    }
+
+    /// An answer that is still on its way does not count.
+    fn drop_answers(&self) {
+        let searches = &self.ivars().searches;
+        searches.set(searches.get() + 1);
     }
 
     /// Whether the page has the text. `None` while nobody knows.
@@ -217,7 +224,7 @@ impl Finder {
         let Some(page) = self.ivars().page.take() else {
             return;
         };
-        self.ivars().searches.set(self.ivars().searches.get() + 1);
+        self.drop_answers();
         self.ivars().bar.removeFromSuperview();
         page.setFrame(self.page_area());
         paint(&page, false);

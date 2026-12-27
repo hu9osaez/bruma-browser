@@ -457,8 +457,8 @@ impl Strip {
             cells.push((key, cell));
         }
         for (_, cell) in old {
-            // One with the keyboard would paint the strip in the middle of the change.
-            // SAFETY: without a target it asks nobody.
+            // One that goes asks the strip for nothing more.
+            // SAFETY: without a target there is nobody to ask.
             unsafe { cell.setTarget(None) };
             cell.removeFromSuperview();
         }

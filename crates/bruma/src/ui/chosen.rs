@@ -79,9 +79,17 @@ define_class!(
         #[unsafe(method(textDidEndEditing:))]
         fn ends(&self, notification: &NSNotification) {
             let _: () = unsafe { msg_send![super(self), textDidEndEditing: notification] };
-            if self.is_in_chosen_row() {
-                self.setTextColor(Some(&theme::on_accent()));
+            self.leave_paper();
+        }
+
+        /// Escape, which does not say that the editing ended.
+        #[unsafe(method(abortEditing))]
+        fn aborts(&self) -> bool {
+            let was_editing = unsafe { msg_send![super(self), abortEditing] };
+            if was_editing {
+                self.leave_paper();
             }
+            was_editing
         }
     }
 );
@@ -96,6 +104,12 @@ impl Editable {
         this.setEditable(false);
         this.setTextColor(Some(&theme::text()));
         this
+    }
+
+    fn leave_paper(&self) {
+        if self.is_in_chosen_row() {
+            self.setTextColor(Some(&theme::on_accent()));
+        }
     }
 
     fn is_in_chosen_row(&self) -> bool {
