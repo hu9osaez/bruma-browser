@@ -102,3 +102,43 @@ marker in the native HTML type. Neither check depends on the return value of the
 printf clipboard-fixture-only | pbcopy
 BRUMA_TEST_OFFSCREEN_HTML=1 node --test --test-name-pattern='^offscreen copy' tests/extensions.test.mjs
 ```
+
+### HTML format markers
+
+Some applications look for a literal, attribute-free custom tag inside HTML.
+On this Mac, WebKit put inherited styles on that tag when it was the outer
+element. The extension reported success in both cases. The opt-in HTML test
+above now checks the bare opening tag, the inner styled element and the marker.
+Run the event-store controls without touching a pasteboard:
+
+```sh
+node --test research/extensions/clipboard/*.test.mjs
+```
+
+The isolated offscreen script handles a trusted, canceled copy as it bubbles
+to the window. It reads only the outgoing event data, not the system clipboard.
+For an unadorned lowercase hyphenated tag with a matching final close, it gives
+WebKit an outer div to style. WebKit still sanitizes the whole fragment. No
+permission, native write, or extension-specific rule is involved.
+
+Manual check (2026-12-27): use a synthetic offscreen document with a selected
+editable space and a document copy handler setting only text/html. Paste into
+a blank Paper Desktop canvas using Edit → Paste. Compare the tree and computed
+styles, not just the text or promise. The test contained a flex div (width 180,
+gap 11, padding 14, radius 9, background rgb(12,34,56)) and a span (19px, weight
+700, color rgb(210,35,65)) inside a bare x-paper-html tag.
+
+| Input | Native marker | Paper result |
+| --- | --- | --- |
+| Unmodified reference HTML | Bare | Frame + Text, 9/9 properties |
+| Baseline WebKit HTML | Styled | Text only, 1/9 (weight) |
+| Outer div prototype | Bare inside div | Frame + Text, 9/9 |
+| Fixed Bruma, synthetic extension | Bare inside div | Frame + Text, 9/9 |
+| Fixed Bruma, unchanged Snapshot 0.4.13 offscreen script in fixture | Bare inside div | Frame + Text, 9/9 |
+
+The reference and baseline were replays of public HTML. The last two pastes
+used the actual WebKit clipboard. This does not test page capture or arbitrary
+CSS. Consumers that require a marker at byte zero may still reject the outer
+div. A handler stopping propagation or writing later on window is not covered.
+Ordinary HTML, attributed roots, and the asynchronous Clipboard API are not
+targeted.

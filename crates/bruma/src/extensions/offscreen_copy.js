@@ -23,3 +23,18 @@ window.addEventListener('beforecopy', event => {
   selection.removeAllRanges();
   selection.addRange(range);
 }, true);
+
+// WebKit adds inherited styles to top-level elements when sanitizing clipboard
+// HTML. Some importers use a bare custom tag as a format marker. Give WebKit
+// a parent to style, after the extension's document copy handler has run.
+window.addEventListener('copy', event => {
+  if (!event.isTrusted || !event.defaultPrevented || !event.clipboardData) return;
+
+  const html = event.clipboardData.getData('text/html');
+  const tag = /^<([a-z][a-z0-9._]*-[a-z0-9._-]+)>/.exec(html)?.[1];
+  if (!tag) return;
+  const close = '</' + tag + '>';
+  if (!html.endsWith(close) || html.indexOf(close) !== html.length - close.length) return;
+
+  event.clipboardData.setData('text/html', '<div>' + html + '</div>');
+});

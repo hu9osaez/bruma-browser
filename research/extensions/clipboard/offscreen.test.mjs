@@ -37,4 +37,5 @@ test('other clipboard formats, ordinary markup and authored root attributes are 
 test('only a trusted copy with replacement data is handled', () => {
   assert.equal(copy(fragment, { isTrusted: false }), fragment);
   assert.equal(copy(fragment, { defaultPrevented: false }), fragment);
+  assert.equal(copy(fragment, { clipboardData: null }), fragment);
 });
