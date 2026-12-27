@@ -7,8 +7,8 @@ settings:
     es: "A un costado de la página"
     en: "On the side of the page"
   sleep_detail:
-    es: "Una pestaña dormida no usa memoria y se vuelve a cargar al mostrarla. La que estás usando no se duerme, ni las que suenan o tienen texto sin enviar."
-    en: "A sleeping tab uses no memory and loads again when you show it. The one that you are using does not sleep, nor do the ones that play sound or have unsent text."
+    es: "Una pestaña dormida no usa memoria y se vuelve a cargar cuando la despiertas. La que estás usando no se duerme, ni las que suenan o tienen texto sin enviar."
+    en: "A sleeping tab uses no memory and loads again when you wake it. The one that you are using does not sleep, nor do the ones that play sound or have unsent text."
   no_sites:
     es: "Ningún sitio tiene ajustes propios. Para agregar uno, ábrelo y presiona el escudo que está junto a la dirección."
     en: "No site has its own settings. To add one, open it and press the shield next to the address."

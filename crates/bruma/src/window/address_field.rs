@@ -48,6 +48,8 @@ pub struct Ivars {
     whole: RefCell<Option<String>>,
     /// Before the text, only while a private tab is in front.
     mark: RefCell<Option<View>>,
+    /// Before the text, while the tab in front sleeps.
+    asleep: RefCell<Option<View>>,
     /// Before the text, while what the page shows can be from somebody else.
     warning: RefCell<Option<View>>,
     /// Before the text, while Bruma writes the page.
@@ -269,7 +271,8 @@ impl AddressField {
     /// Writes its texts in the language of now. What is before the address comes back with the next look at the tab.
     pub fn speak(&self) {
         self.setPlaceholderString(Some(&say!("address.hint")));
-        for place in [&self.ivars().mark, &self.ivars().warning, &self.ivars().own] {
+        let iv = self.ivars();
+        for place in [&iv.mark, &iv.asleep, &iv.warning, &iv.own] {
             self.swap(place, None);
         }
     }
@@ -282,7 +285,12 @@ impl AddressField {
         } else {
             t!("address.title").to_string()
         };
-        for (mark, note) in [(&iv.warning, "address.not_safe"), (&iv.own, "address.own")] {
+        let notes = [
+            (&iv.asleep, "address.asleep"),
+            (&iv.warning, "address.not_safe"),
+            (&iv.own, "address.own"),
+        ];
+        for (mark, note) in notes {
             if mark.borrow().is_some() {
                 name += ", ";
                 name += &t!(note);
@@ -304,6 +312,14 @@ impl AddressField {
         let warning = &self.ivars().warning;
         if warning.borrow().is_some() != is_unsafe {
             self.swap(warning, is_unsafe.then(|| unsafe_mark(self.mtm())));
+        }
+    }
+
+    /// Says before the address that the page is not there, also when its last look is.
+    pub fn set_asleep(&self, sleeps: bool) {
+        let asleep = &self.ivars().asleep;
+        if asleep.borrow().is_some() != sleeps {
+            self.swap(asleep, sleeps.then(|| asleep_mark(self.mtm())));
         }
     }
 
@@ -363,6 +379,7 @@ impl AddressField {
         let iv = self.ivars();
         let marks = [
             iv.mark.borrow().clone(),
+            iv.asleep.borrow().clone(),
             iv.warning.borrow().clone(),
             iv.own.borrow().clone(),
         ];
@@ -453,6 +470,10 @@ impl AddressField {
 
 fn private_mark(mtm: MainThreadMarker) -> View {
     mark(symbol(14.0), &say!("address.private"), theme::PRIVATE, mtm)
+}
+
+fn asleep_mark(mtm: MainThreadMarker) -> View {
+    mark(None, &say!("address.asleep"), theme::ACCENT, mtm)
 }
 
 fn own_mark(mtm: MainThreadMarker) -> View {

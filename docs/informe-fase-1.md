@@ -498,7 +498,7 @@ Emblem es un browser hecho con GPUI sobre `WKWebView`, con licencia MIT. Leí su
 | Crear los paneles al usarlos | Tomada. Ahorra 3 MB |
 | Toda la ventana en GPUI con Metal | Descartada. Cuesta 24 MB más con una página abierta, sección 2.13 |
 | Sus 137 reglas de bloqueo | Descartadas. Bruma usa EasyList, que bloquea mucho más y cuesta 0,8 MB |
-| Una foto de cada pestaña dormida | Descartada. Gasta memoria por pestaña |
+| Una foto de cada pestaña dormida | Descartada al principio porque gasta memoria por pestaña. Tomada después de otra forma: comprimida, a 1x y solo en la memoria |
 | Rechazar descargas desde marcos | Descartada. Hay sitios que bajan archivos así [I] |
 | Espacios con sesiones separadas, dos páginas a la vez, fijar pestañas | Pendientes. Son funciones nuevas y ninguna ahorra memoria |
 

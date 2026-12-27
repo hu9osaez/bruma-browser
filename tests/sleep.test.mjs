@@ -84,8 +84,8 @@ test('The front of a tab that sleeps', { concurrency: 4 }, async t => {
     check('showing it loads nothing, and says what is there', async ({ asked, at, long }) => {
       const app = await long(); await until('only the process of B', () => processes(app) === 1); await app.send('do select-tab 0'); await sleep(1500);
       assert.deepEqual(asked, []); assert.equal(processes(app), 1); const s = await app.state(); assert.equal(s.tabs[0].asleep, true); assert.equal(s.active, 0);
-      assert.deepEqual(s.asleepView, { texts: ['Así estaba hace un momento', 'Haz clic en cualquier parte'], controls: [button], look: true, fog: 72, waking: false });
-      assert.equal(s.address, at('/long')); assert.equal(s.tabs[0].title, 'Long'); assert.equal(s.zoom, null);
+      assert.deepEqual(s.asleepView, { name: 'Long. Dormida hace un momento para ahorrar memoria.', texts: ['Así estaba hace un momento', 'Haz clic en cualquier parte'], controls: [button], look: true, fog: 72, waking: false });
+      assert.equal(s.address, at('/long')); assert.equal(s.tabs[0].title, 'Long'); assert.equal(s.zoom, null); assert.equal(s.addressLabel, 'Dirección, Dormida');
     }),
     check('what needs its page is off, and what needs its address is not', async ({ asked, at, long }) => {
       const app = await long(); await app.send('do select-tab 0'); assert.equal((await app.state()).canGoBack, false);
@@ -105,8 +105,8 @@ test('The front of a tab that sleeps', { concurrency: 4 }, async t => {
     }),
     check('a private one, and one that sleeps because there is no memory, leave no look', async ({ at, start, open }) => {
       const app = await start({}, '/a'); await app.send(`do new-private-tab ${at('/b')}`); await app.loaded(at('/b')); await app.send('do select-tab 0'); await rest(app, 1); await app.send('do select-tab 1');
-      const note = (title, path) => ({ texts: [title, 'Dormida hace un momento para ahorrar memoria.', at(path), 'o haz clic en cualquier parte'], controls: [button], look: false, fog: null, waking: false });
-      assert.deepEqual(await view(app), note('B', '/b')); assert.equal((await app.state()).tabs[1].private, true);
+      const note = (title, path) => ({ name: `${title}. Dormida hace un momento para ahorrar memoria.`, texts: [title, 'Dormida hace un momento para ahorrar memoria.', at(path), 'o haz clic en cualquier parte'], controls: [button], look: false, fog: null, waking: false });
+      assert.deepEqual(await view(app), note('B', '/b')); assert.equal((await app.state()).tabs[1].private, true); assert.equal((await app.state()).addressLabel, 'Dirección, pestaña privada, Dormida');
       await open(app, '/c'); await app.send('pressure'); await until('asleep', async () => (await app.state()).tabs[0].asleep); await app.send('do select-tab 0'); assert.deepEqual(await view(app), note('A', '/a'));
     }),
     check('a page that WebKit suspended leaves its look', async ({ asked, start, open }) => {
@@ -115,9 +115,9 @@ test('The front of a tab that sleeps', { concurrency: 4 }, async t => {
     }, { suspends_s: 1 }),
     check('it covers the page until there is something to see, and a second click does nothing', async ({ asked, held, slow, at, long }) => {
       const app = await long(); slow.add('/long'); await app.send('do select-tab 0'); await app.send('click 200 200'); await until('request', () => held.length);
-      const waking = { texts: ['Despertando…'], controls: [], look: true, fog: 72, waking: true }; assert.deepEqual(await view(app), waking); await app.send('click 200 200'); await app.send('key return'); await sleep(1000);
+      const waking = { name: 'Long. Despertando…', texts: ['Despertando…'], controls: [], look: true, fog: 72, waking: true }; assert.deepEqual(await view(app), waking); await app.send('click 200 200'); await app.send('key return'); await sleep(1000);
       assert.deepEqual(await view(app), waking); assert.deepEqual(asked, ['/long']); const s = await app.state(); assert.deepEqual([s.tabs[0].asleep, s.tabs[0].loading], [false, true]);
-      held.splice(0).forEach(go => go()); await gone(app); await app.loaded(at('/long')); await app.send('key down'); await until('the keys go to the page', async () => await app.js('document.title') === 'ArrowDown');
+      held.splice(0).forEach(go => go()); await gone(app); await app.loaded(at('/long')); assert.equal((await app.state()).addressLabel, 'Dirección'); await app.send('key down'); await until('the keys go to the page', async () => await app.js('document.title') === 'ArrowDown');
     }),
     check('it goes away with the first thing to see, before the end of the load', async ({ held, slow, start, open }) => {
       const app = await start({}, '/picture'); await open(app, '/b'); await rest(app); slow.add('/late.png'); await app.send('do select-tab 0'); await app.send('click 200 200'); await until('the picture', () => held.length);
@@ -133,14 +133,14 @@ test('The front of a tab that sleeps', { concurrency: 4 }, async t => {
     check('only the front tab of the last session loads, and the others wait without a look', async ({ asked, at, start, open }) => {
       const profile = temporary('profile'), first = await start({ profile }, '/a'); await open(first, '/b'); await first.quit(); asked.length = 0;
       const app = await start({ profile }); await app.loaded(at('/b')); assert.equal(await view(app), null); await app.send('do select-tab 0'); await sleep(500);
-      assert.deepEqual(await view(app), { texts: ['A', 'Dormida para ahorrar memoria.', at('/a'), 'o haz clic en cualquier parte'], controls: [button], look: false, fog: null, waking: false }); assert.ok(!asked.includes('/a'));
+      assert.deepEqual(await view(app), { name: 'A. Dormida para ahorrar memoria.', texts: ['A', 'Dormida para ahorrar memoria.', at('/a'), 'o haz clic en cualquier parte'], controls: [button], look: false, fog: null, waking: false }); assert.ok(!asked.includes('/a'));
     }),
     check('a copy of it and a tab that comes back load at once', async ({ at, long }) => {
       const app = await long(); await app.send('do duplicate-tab 0'); await app.loaded(at('/long')); assert.deepEqual((await app.state()).tabs.map(tab => tab.asleep), [true, false, false]);
       await app.send('do select-tab 0'); await app.send('do close-tab'); await app.send('do reopen-tab'); await app.loaded(at('/long'));
     }),
     check('an address over it goes after its history', async ({ at, long }) => {
-      const app = await long(); await app.send('do select-tab 0'); await app.send('type localhost'); assert.equal((await app.state()).tabs[0].asleep, true); await app.send('key escape');
+      const app = await long(); await app.send('do select-tab 0'); await app.send('type local'); await app.send('do toggle-rule stays-awake'); assert.equal((await app.send('type host')).address, 'localhost', 'nothing takes the keys away from who writes'); assert.equal((await app.state()).tabs[0].asleep, true); await app.send('key escape');
       await app.send(`do go ${at('/c')}`); await app.loaded(at('/c')); await gone(app); await app.send('do back'); await app.loaded(at('/long')); await app.send('do back'); await app.loaded(at('/a'));
     }),
     check('closing the tab in front leaves its neighbour as it was', async ({ asked, long }) => {

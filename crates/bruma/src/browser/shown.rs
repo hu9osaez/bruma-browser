@@ -225,6 +225,7 @@ impl Browser {
         address.show(&tab::text(url.as_deref()).to_string());
         let awake = front.as_awake();
         let is_refused = awake.is_some_and(|awake| awake.refused.is_some());
+        address.set_asleep(awake.is_none());
         address.set_own(awake.is_some_and(|awake| awake.is_own));
         address.warn(!is_refused && self.is_unsafe(url.as_deref(), front.privacy));
     }

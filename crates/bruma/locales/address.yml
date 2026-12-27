@@ -12,6 +12,9 @@ address:
   private:
     es: "Privada"
     en: "Private"
+  asleep:
+    es: "Dormida"
+    en: "Asleep"
   own:
     es: "Página de Bruma"
     en: "Bruma page"

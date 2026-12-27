@@ -52,6 +52,8 @@ pub struct Ivars {
     browser: Retained<Browser>,
     tab: Retained<WebTab>,
     slept: Option<Slept>,
+    /// Of the page. VoiceOver says it before the rest.
+    title: Retained<NSString>,
     /// Has all the pixels of the look, so it only lives as long as this view.
     picture: Option<Retained<NSView>>,
     /// Says since when it sleeps, and then that it wakes up.
@@ -149,6 +151,13 @@ define_class!(
             }
         }
 
+        /// VoiceOver presses where it is, without looking for the button.
+        #[unsafe(method(accessibilityPerformPress))]
+        fn pressed_by_voice(&self) -> bool {
+            self.wake();
+            true
+        }
+
         #[unsafe(method(acceptsFirstResponder))]
         fn takes_keys(&self) -> bool {
             true
@@ -192,6 +201,7 @@ impl Veil {
             browser: browser.retain(),
             tab: tab.web.clone(),
             slept,
+            title: tab.label(),
             picture: look.as_ref().map(|_| NSView::new(mtm)),
             says: label("", &normal, mtm),
             hint: second("", &normal, mtm),
@@ -203,6 +213,9 @@ impl Veil {
         });
         // SAFETY: the signature of NSView's designated initializer.
         let this: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] };
+        this.setAccessibilityElement(true);
+        // SAFETY: a constant of AppKit.
+        this.setAccessibilityRole(Some(unsafe { NSAccessibilityGroupRole }));
         this.setWantsLayer(true);
         this.setClipsToBounds(true);
         this.setAutoresizingMask(
@@ -325,7 +338,7 @@ impl Veil {
     fn write_note(&self, tab: &Tab) {
         let (iv, mtm) = (self.ivars(), self.mtm());
         let note = column(12.0, mtm);
-        let title = label(&tab.label().to_string(), &theme::bold(theme::TITLE), mtm);
+        let title = label(&iv.title.to_string(), &theme::bold(theme::TITLE), mtm);
         let small = NSFont::systemFontOfSize(theme::NOTE);
         let address = second(&address_to_show(&tab.url().to_string()), &small, mtm);
         iv.hint.setStringValue(&say!("veil.or_click"));
@@ -363,13 +376,22 @@ impl Veil {
     /// What it says gets old while somebody looks at it.
     fn say_when(&self) {
         let iv = self.ivars();
-        let when = || iv.slept.as_ref().map(|slept| dates::ago(slept.since));
-        let text = match when() {
-            Some(when) if self.has_look() => t!("veil.was_like_this", when = when),
+        let when = iv.slept.as_ref().map(|slept| dates::ago(slept.since));
+        let sleeps = match &when {
             Some(when) => t!("veil.slept", when = when),
             None => t!("veil.asleep"),
         };
-        iv.says.setStringValue(&NSString::from_str(&text));
+        // Who does not see the fog has to hear that the page is not there.
+        self.name(&sleeps);
+        let seen = when.filter(|_| self.has_look());
+        let seen = seen.map(|when| t!("veil.was_like_this", when = when));
+        let says = NSString::from_str(&seen.unwrap_or(sleeps));
+        iv.says.setStringValue(&says);
+    }
+
+    fn name(&self, state: &str) {
+        let name = format!("{}. {state}", self.ivars().title);
+        self.setAccessibilityLabel(Some(&NSString::from_str(&name)));
     }
 
     pub fn has_look(&self) -> bool {
@@ -443,6 +465,7 @@ impl Veil {
             return;
         }
         iv.says.setStringValue(&say!("veil.waking"));
+        self.name(&t!("veil.waking"));
         iv.hint.setHidden(true);
         iv.button.setHidden(true);
         if let Some(window) = self.window() {

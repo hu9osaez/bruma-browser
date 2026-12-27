@@ -42,7 +42,7 @@ La primera vez, Bruma saluda en una pestaña con tres pasos: dónde van las pest
 | ⌃⌘U | Muestra cuánta memoria y procesador usa cada pestaña |
 | ⌥⌘I | Abre el inspector web de la página |
 
-**Al abrir Bruma vuelven las pestañas de la última vez**, dormidas menos la que estaba al frente. Cada una conserva sus páginas anteriores y el lugar donde ibas. Bruma guarda los cambios cada 5 segundos, así que un cierre forzado pierde como mucho eso.
+**Al abrir Bruma vuelven las pestañas de la última vez**, dormidas menos la que estaba al frente, que es la única que se carga sola. Cada una conserva sus páginas anteriores y el lugar donde ibas. Bruma guarda los cambios cada 5 segundos, así que un cierre forzado pierde como mucho eso.
 
 **El historial guarda un año, con una fila por dirección.** Un clic abre una página, y con ⌘ la abre en otra pestaña. Para quitar varias, márcalas con la casilla de su fila. Borrar la última hora quita entera una página que viste hoy y también ayer. No borra las cookies.
 
@@ -105,7 +105,7 @@ Lo que eliges y la cuenta de anuncios bloqueados quedan en `newtab.json`. La ciu
 
 **⇧⌘R, o el libro que aparece en la dirección cuando la página tiene un artículo**, muestra solo el texto con sus imágenes, tablas y código. Puede ser claro, sepia, oscuro o como el sistema, con serifa o sin ella. ⌘+ y ⌘- cambian el tamaño. Al salir, la página sigue donde estaba.
 
-El artículo se muestra sin JavaScript y sin nada que la página pueda ejecutar. Lo que la página esconde, como el texto para suscriptores, no se muestra. Los videos incrustados quedan como un enlace. Si la pestaña se duerme mientras lees, despierta en su página.
+El artículo se muestra sin JavaScript y sin nada que la página pueda ejecutar. Lo que la página esconde, como el texto para suscriptores, no se muestra. Los videos incrustados quedan como un enlace. Si la pestaña se duerme mientras lees, al despertarla vuelve a su página.
 
 ## Páginas que molestan
 
@@ -123,7 +123,7 @@ El artículo se muestra sin JavaScript y sin nada que la página pueda ejecutar.
 
 **Arrastrar cambia el orden.** Una pestaña entra en el grupo donde la sueltas, y un grupo se arrastra entero desde su nombre. Escape cancela.
 
-**Cada pestaña muestra el icono de su sitio**, o un globo si no tiene. Las pestañas que Bruma recupera al abrirse muestran el globo hasta que despiertan.
+**Cada pestaña muestra el icono de su sitio**, o un globo si no tiene. Las pestañas que Bruma recupera al abrirse muestran el globo hasta que las despiertas.
 
 ## Bloqueo de anuncios
 
@@ -135,7 +135,9 @@ La conversión de las listas ocurre en un proceso aparte (`bruma --update-lists`
 
 ## Pestañas dormidas
 
-Solo la pestaña que estás viendo queda siempre despierta. Las demás se duermen tras 5 minutos sin uso: su página y su proceso desaparecen, y vuelven al mostrarla. Con 15 pestañas sin uso, 14 duermen. En Configuración puedes elegir otro tiempo. Si el sistema se queda sin memoria, se duermen todas las que pueden sin esperar.
+Solo la pestaña que estás viendo queda siempre despierta. Las demás se duermen tras 5 minutos sin uso: su página y su proceso desaparecen, y vuelven cuando las despiertas. Con 15 pestañas sin uso, 14 duermen. En Configuración puedes elegir otro tiempo. Si el sistema se queda sin memoria, se duermen todas las que pueden sin esperar.
+
+**Seleccionar una pestaña dormida no la carga.** En su lugar ves cómo estaba la página la última vez, bajo una niebla que se abre al pasar el puntero, y hace cuánto se durmió. La dirección dice «Dormida». Un clic en cualquier parte, Retorno, Espacio o Recargar la despiertan donde ibas. También se carga si escribes otra dirección en ella, la duplicas o la reabres. La imagen está solo en la memoria, nunca en el disco. Las pestañas privadas, las que vuelven al abrir Bruma y las que se duermen por falta de memoria muestran el título y la dirección en su lugar.
 
 No se duerme una pestaña con texto escrito sin enviar, tampoco si quedó en una de las dos páginas anteriores, con sonido, cámara o micrófono, en pantalla completa, con el inspector abierto, cargando, o que muestra la respuesta a un formulario enviado. Tampoco una ventana que abrió otra página mientras las dos puedan hablarse, porque así funcionan muchos inicios de sesión. Bruma tampoco reenvía un formulario sin preguntarte.
 
