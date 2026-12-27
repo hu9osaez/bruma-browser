@@ -82,3 +82,23 @@ Reseed before each successful write. Repeat with `webkit`. Only one context call
 An allowed write must resolve and leave the unique marker. A denial must reject with NotAllowedError
 and preserve both the sentinel and its change count. The observer prints no clipboard content.
 These real-write cases were not run. No disposable login with verified clipboard isolation was available.
+
+## Offscreen HTML copy
+
+The offscreen regression uses `execCommand('copy')`, not the Async Clipboard API above.
+The ordinary test cancels the default action without setting any clipboard data.
+It verifies the trusted event, command result, permission boundary and style cleanup.
+
+```sh
+node --test --test-name-pattern='^offscreen copy' tests/extensions.test.mjs
+```
+
+Only in the disposable GUI session described above, build and export `BOARD` and
+set `DISPOSABLE_GUI` as shown there. The following command **replaces the system clipboard**.
+The denied case must leave the sentinel unchanged. The granted case must leave the unique
+marker in the native HTML type. Neither check depends on the return value of the command.
+
+```sh
+printf clipboard-fixture-only | pbcopy
+BRUMA_TEST_OFFSCREEN_HTML=1 node --test --test-name-pattern='^offscreen copy' tests/extensions.test.mjs
+```

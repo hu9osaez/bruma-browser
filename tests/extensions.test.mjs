@@ -94,7 +94,7 @@ const copyWorker = `
     return true;
   });`;
 
-function copyInHiddenPage() {
+function copyInHiddenPage(html) {
   chrome.runtime.onMessage.addListener((message, sender, reply) => {
     if (message !== 'copy') return;
     const results = [];
@@ -102,6 +102,7 @@ function copyInHiddenPage() {
       const box = document.createElement('div');
       box.contentEditable = 'true';
       box.textContent = text;
+      if (text === '  ') box.style.color = 'red';
       document.body.append(box);
       const selection = getSelection(), range = document.createRange();
       range.selectNodeContents(box);
@@ -109,8 +110,10 @@ function copyInHiddenPage() {
       selection.addRange(range);
       const row = { text, active: navigator.userActivation.isActive, events: 0 };
       const copy = event => {
-        // Cancel without a payload. The system clipboard belongs to the person running the suite.
+        // The normal suite never supplies a payload to the system clipboard.
         event.preventDefault();
+        if (html && text === ' ') event.clipboardData.setData('text/html', html);
+        if (text === '  ') box.style.color = 'blue';
         if (event.isTrusted && event.clipboardData) row.events++;
       };
       document.addEventListener('copy', copy);
@@ -126,18 +129,26 @@ function copyInHiddenPage() {
   });
 }
 
-for (const write of [true, false]) {
+for (const write of [false, true]) {
   test('offscreen copy ' + (write ? 'preserves selected spaces' : 'still needs clipboardWrite'), async () => {
+    const isolated = process.env.BRUMA_TEST_OFFSCREEN_HTML === '1';
+    const token = crypto.randomUUID().toUpperCase();
+    const board = (...args) => execFileSync(process.env.BOARD, ['isolated-html', token, ...args], { encoding: 'utf8' }).trim();
+    if (isolated) assert.equal(process.env.DISPOSABLE_GUI, 'no-clipboard-sharing');
+    const before = isolated ? board() : null;
+    const html = isolated ? '<b>after-' + token + '</b>' : null;
     const d = make('Copy', write ? ['offscreen', 'clipboardWrite'] : ['offscreen'], copyWorker);
-    fs.writeFileSync(path.join(d, 'hidden.js'), '(' + copyInHiddenPage + ')()');
+    fs.writeFileSync(path.join(d, 'hidden.js'), '(' + copyInHiddenPage + ')(' + JSON.stringify(html) + ')');
     const app = await launch({ extensions: temporary('copy') }, 'about:blank');
     try {
       const { id } = await install(app, d);
       await press(app, id);
       const rows = JSON.parse(await popup(app, 'return JSON.stringify(await chrome.runtime.sendMessage("start"))'));
+      if (isolated) assert.equal(board(before), write ? 'written' : 'unchanged');
       assert.deepEqual(rows, [' ', '  ', '', 'x'].map(text => {
         const ok = write && text !== '';
-        return { text, active: false, ok, events: Number(ok), style: null };
+        const style = text === '  ' ? (write ? 'color: blue;' : 'color: red;') : null;
+        return { text, active: false, ok, events: Number(ok), style };
       }));
     } finally { await app.kill(); }
   });
