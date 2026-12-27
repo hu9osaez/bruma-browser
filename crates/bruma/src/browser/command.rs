@@ -14,6 +14,7 @@ use bruma_extensions::package::Id;
 
 use crate::bookmarks::{self, Action};
 use crate::extensions::notices::Press;
+use crate::page::relief::Shortage;
 use crate::start;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -186,8 +187,8 @@ pub enum Request {
     Clipboard(String),
     /// The menu of the address while somebody edits it, or what one of its items does.
     AddressMenu(Option<String>),
-    /// The same as the signal of the system, which cannot be provoked without root.
-    Pressure,
+    /// Takes the place of what the system says about its memory, which cannot be provoked without root.
+    Pressure(Shortage),
     /// Hides the whole app, as ⌘H does, so that WebKit takes no page for visible.
     HideApp,
     Js(String),
@@ -321,7 +322,12 @@ impl Request {
             "site-data" => Ok(Self::SiteData),
             "clipboard" => Ok(Self::Clipboard(rest.into())),
             "address-menu" => Ok(Self::AddressMenu((!rest.is_empty()).then(|| rest.into()))),
-            "pressure" => Ok(Self::Pressure),
+            "pressure" => match rest {
+                "none" => Ok(Self::Pressure(Shortage::None)),
+                "warning" => Ok(Self::Pressure(Shortage::Warning)),
+                "critical" => Ok(Self::Pressure(Shortage::Critical)),
+                _ => Err("pressure <none|warning|critical>".into()),
+            },
             "hide-app" => Ok(Self::HideApp),
             "js" => Ok(Self::Js(rest.into())),
             "reader" => Ok(Self::Reader(rest.into())),
@@ -635,7 +641,7 @@ mod tests {
         let extension = || Id::parse(id).unwrap();
         for (line, request) in [
             ("state", Request::State),
-            ("pressure", Request::Pressure),
+            ("pressure warning", Request::Pressure(Shortage::Warning)),
             ("hide-app", Request::HideApp),
             ("js 1 + 1", Request::Js("1 + 1".into())),
             ("do new-tab", Request::Do(Command::NewTab(None))),

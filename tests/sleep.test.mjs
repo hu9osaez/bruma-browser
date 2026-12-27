@@ -108,7 +108,7 @@ test('The front of a tab that sleeps', { concurrency: 4 }, async t => {
       const app = await start({}, '/a'); await app.send(`do new-private-tab ${at('/b')}`); await app.loaded(at('/b')); await app.send('do select-tab 0'); await rest(app, 1); await app.send('do select-tab 1');
       const note = (title, path) => ({ name: `${title}. Dormida hace un momento para ahorrar memoria.`, texts: [title, 'Dormida hace un momento para ahorrar memoria.', at(path), 'o haz clic en cualquier parte'], controls: [button], look: false, fog: null, waking: false });
       assert.deepEqual(await view(app), note('B', '/b')); assert.equal((await app.state()).tabs[1].private, true); assert.equal((await app.state()).addressLabel, 'Dirección, pestaña privada, Dormida');
-      await open(app, '/c'); await app.send('pressure'); await until('asleep', async () => (await app.state()).tabs[0].asleep); await app.send('do select-tab 0'); assert.deepEqual(await view(app), note('A', '/a'));
+      await open(app, '/c'); await app.send('pressure warning'); await until('asleep', async () => (await app.state()).tabs[0].asleep); await app.send('do select-tab 0'); assert.deepEqual(await view(app), note('A', '/a'));
     }),
     check('a page that WebKit suspended leaves its look', async ({ asked, at, start, open }) => {
       const app = await start({}, '/beats'); await open(app, '/b');

@@ -17,6 +17,8 @@ const html = {
   '/login': `<title>login</title><form action=/in><input id=user name=user><input id=key name=key type=password><button id=send>x</button></form><script>${typing}</script>`, '/in?user=ana&key=secreto': '<title>in</title>',
   '/typed-frame': `<input id=f><script>f.value = 'hola'; f.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true })); onmessage = () => f.value = ''; parent.postMessage('typed', '*')</script>`,
   '/audio': '<title>audio</title><audio id=f loop src=/silence.wav></audio>',
+  ...Object.fromEntries([20, 90, 160].map(mb => [`/${mb}`, `<title>${mb}</title><script>kept = new Uint8Array(${mb} << 20).fill(1)</script>`])),
+  '/90-written': `<title>90 written</title><input id=f><script>${typing}; kept = new Uint8Array(90 << 20).fill(1)</script>`,
   '/form': '<title>form</title><form method=post action=/buy></form>',
   '/ads': '<title>ads</title><script src=/ad.js></script>',
 };
@@ -45,6 +47,8 @@ const open = async (app, ...paths) => { for (const p of paths) { await app.send(
 const EAGER = { idle_ms: 400 };
 /** Longer than the policy above needs, checks included. */
 const LATER = 2000;
+/** The system runs short, and one thing is enough for it. */
+const warn = app => Promise.all([app.send('pressure warning'), app.send('pressure none')]);
 
 test('Memory', { concurrency: 4 }, async t => {
   const check = (name, memory, first, body, more = {}) => t.test(name, async () => { const app = await launch({ memory, ...more }, at(first)); try { await app.loaded(at(first)); await body(app); } finally { await app.kill(); } });
@@ -63,7 +67,23 @@ test('Memory', { concurrency: 4 }, async t => {
     }),
     check('nothing sleeps before its time, unless the system runs out of memory', { idle_ms: 60_000 }, '/a', async app => {
       await open(app, '/b', '/c', '/d', '/e'); await sleep(LATER); assert.equal(await strip(app), 'A B C D E');
-      await app.send('pressure'); await shows(app, '(A) (B) (C) (D) E');
+      await app.send('pressure critical'); assert.equal(await strip(app), '(A) (B) (C) (D) E');
+    }),
+    check('with little memory the heaviest sleeps first, and the others only while the system still asks', { idle_ms: 60_000 }, '/20', async app => {
+      await open(app, '/160', '/90', '/b'); await warn(app); await sleep(LATER); assert.equal(await strip(app), '20 (160) 90 B');
+      await warn(app); await sleep(LATER); assert.equal(await strip(app), '20 (160) (90) B');
+      await app.send('pressure warning'); await shows(app, '(20) (160) (90) B');
+    }),
+    check('with little memory all of them sleep at once when it gets worse', { idle_ms: 60_000 }, '/a', async app => {
+      await open(app, '/b', '/c', '/d'); await app.send('pressure warning'); await app.send('pressure critical'); assert.equal(await strip(app), '(A) (B) (C) D');
+    }),
+    check('with little memory the pages that somebody left go before any tab', { idle_ms: 60_000 }, '/a', async app => {
+      const [first] = pages(app); await app.send(`do go ${elsewhere('/b')}`); await app.loaded(elsewhere('/b')); await app.send(`do new-tab ${elsewhere('/b')}`); await app.loaded(elsewhere('/b')); assert.ok(pages(app).includes(first), 'it waits for the way back');
+      await warn(app); await until('process gone', () => !pages(app).includes(first)); await sleep(LATER); assert.equal(await strip(app), 'B B');
+    }),
+    check('with little memory a heavy tab with something to lose stays, and the next one sleeps', { idle_ms: 60_000 }, '/20', async app => {
+      await open(app, '/90-written'); await app.js(`type(f, 'hola')`); await open(app, '/b'); await app.send('pressure warning');
+      await shows(app, '(20) 90 written B'); await app.send('do select-tab 1'); assert.equal(await app.js('f.value'), 'hola');
     }),
     check('the person chooses the time, or that it never comes', undefined, '/a', async app => {
       await app.send('do sleep-after never'); await open(app, '/b'); await sleep(LATER); assert.equal(await strip(app), 'A B');

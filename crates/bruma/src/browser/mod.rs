@@ -60,6 +60,7 @@ use crate::page::held::Held;
 use crate::page::popup_notice::Notice;
 use crate::page::popups::{Blocked, Popups, is_assisted};
 use crate::page::print::Printing;
+use crate::page::relief::Relief;
 use crate::page::reopen::Kept;
 use crate::page::site_icon::Taker;
 use crate::page::sleep::Clock;
@@ -159,6 +160,7 @@ pub struct Ivars {
     /// The texts of the last menu of a page, which an automated run does not open.
     last_page_menu: RefCell<Vec<String>>,
     clock: Clock,
+    relief: Relief,
     held: Held,
     popups: Popups,
     notice: RefCell<Option<Retained<Notice>>>,
@@ -838,6 +840,7 @@ impl Browser {
             page_sheet: RefCell::default(),
             last_page_menu: RefCell::default(),
             clock: Clock::new(idle),
+            relief: Relief::default(),
             held: Held::default(),
             popups: Popups::default(),
             notice: RefCell::default(),
@@ -1018,6 +1021,10 @@ impl Browser {
 
     pub fn clock(&self) -> &Clock {
         &self.ivars().clock
+    }
+
+    pub fn relief(&self) -> &Relief {
+        &self.ivars().relief
     }
 
     pub fn page_sheet(&self) -> &RefCell<Weak<NSWindow>> {

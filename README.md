@@ -135,7 +135,7 @@ La conversión de las listas ocurre en un proceso aparte (`bruma --update-lists`
 
 ## Pestañas dormidas
 
-Solo la pestaña que estás viendo queda siempre despierta. Las demás se duermen tras 5 minutos sin uso: su página y su proceso desaparecen, y vuelven cuando las despiertas. Con 15 pestañas sin uso, 14 duermen. En Configuración puedes elegir otro tiempo. Si el sistema se queda sin memoria, se duermen todas las que pueden sin esperar.
+Solo la pestaña que estás viendo queda siempre despierta. Las demás se duermen tras 5 minutos sin uso: su página y su proceso desaparecen, y vuelven cuando las despiertas. Con 15 pestañas sin uso, 14 duermen. En Configuración puedes elegir otro tiempo. Si a macOS le empieza a faltar memoria, se duermen de a una por segundo, primero la que más pesa, hasta que deje de faltar. Si la situación es crítica, se duermen todas las que pueden a la vez.
 
 **Seleccionar una pestaña dormida no la carga.** En su lugar ves cómo estaba la página la última vez, bajo una niebla que se abre al pasar el puntero, y hace cuánto se durmió. La dirección dice «Dormida». Un clic en cualquier parte, Retorno, Espacio o Recargar la despiertan donde ibas. También se carga si escribes otra dirección en ella, la duplicas o la reabres. La imagen está solo en la memoria, nunca en el disco. Las pestañas privadas, las que vuelven al abrir Bruma y las que se duermen por falta de memoria muestran el título y la dirección en su lugar.
 

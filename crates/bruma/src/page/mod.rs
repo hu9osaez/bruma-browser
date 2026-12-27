@@ -15,6 +15,7 @@ pub mod passkeys;
 pub mod popup_notice;
 pub mod popups;
 pub mod print;
+pub mod relief;
 pub mod reopen;
 pub mod sign_in;
 pub mod site_icon;

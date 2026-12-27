@@ -4,16 +4,11 @@
 
 use std::borrow::Cow;
 use std::cell::RefCell;
-use std::mem;
 use std::ptr;
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
 
 use block2::RcBlock;
-use dispatch2::{
-    _dispatch_source_type_memorypressure, DispatchObject, DispatchQueue, DispatchSource,
-    dispatch_source_memorypressure_flags_t as Pressure,
-};
 use objc2::rc::{Retained, Weak};
 use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
 use objc2::{MainThreadMarker, MainThreadOnly, Message, msg_send, sel};
@@ -111,35 +106,6 @@ pub enum Leaves {
 type Done = Rc<dyn Fn(Result<(), Stays>)>;
 
 impl Browser {
-    /// Listens to the system. What time does is in `watch_unused`.
-    pub fn watch_memory(&self) {
-        let this = self.retain();
-        let handler = RcBlock::new(move || this.memory_is_low());
-        let levels =
-            Pressure::DISPATCH_MEMORYPRESSURE_WARN.0 | Pressure::DISPATCH_MEMORYPRESSURE_CRITICAL.0;
-        // SAFETY: the type and its flags go together. The queue is the main one, where the browser lives.
-        let source = unsafe {
-            let source = DispatchSource::new(
-                (&raw const _dispatch_source_type_memorypressure).cast_mut(),
-                0,
-                levels as usize,
-                Some(DispatchQueue::main()),
-            );
-            source.set_event_handler_with_block(RcBlock::as_ptr(&handler));
-            source
-        };
-        source.activate();
-        // It ends when nobody has it, and it has to last as long as the app.
-        mem::forget(source);
-    }
-
-    /// Every tab that can sleep does it now.
-    pub fn memory_is_low(&self) {
-        // A look needs memory, and it is what nobody has now.
-        self.sleep_unused(Duration::ZERO, Leaves::Nothing);
-        self.forget_left(Duration::ZERO);
-    }
-
     /// `None` when only the lack of memory puts tabs to sleep.
     fn idle(&self) -> Option<Duration> {
         self.clock().idle.or(self.settings().now().sleep_after)
@@ -259,7 +225,7 @@ impl Browser {
     }
 
     /// The awake tabs that are not in front, unless their site stays awake, and when each was last used.
-    fn behind(&self) -> Vec<(Page, Instant)> {
+    pub fn behind(&self) -> Vec<(Page, Instant)> {
         let (tabs, active) = self.tabs();
         let stays_awake = |page: &WKWebView| self.site_has(page, Rule::StaysAwake);
         let behind = tabs
@@ -275,7 +241,7 @@ impl Browser {
     }
 
     /// The awake tabs with pages that WebKit may keep for the way back, and since when.
-    fn left(&self) -> Vec<(Page, Instant)> {
+    pub fn left(&self) -> Vec<(Page, Instant)> {
         let tabs = self.tabs().0;
         let awake = tabs.iter().filter_map(Tab::as_awake);
         awake
@@ -284,7 +250,7 @@ impl Browser {
     }
 
     /// Ends the processes of the pages that somebody left in a tab. Going back loads them again, as in a tab that slept.
-    fn forget_left(&self, idle: Duration) {
+    pub fn forget_left(&self, idle: Duration) {
         for (page, _) in memory::unused(self.left(), idle, Instant::now()) {
             // It may be on its way to one of them.
             if unsafe { page.isLoading() } {
@@ -298,7 +264,7 @@ impl Browser {
         }
     }
 
-    fn sleep_unused(&self, idle: Duration, leaves: Leaves) {
+    pub fn sleep_unused(&self, idle: Duration, leaves: Leaves) {
         for (page, used) in memory::unused(self.behind(), idle, Instant::now()) {
             if busy(&page).is_some() {
                 self.keep(&page);
@@ -374,7 +340,7 @@ impl Browser {
     }
 
     /// `None` when nobody used the page after `used` and it can come back the same.
-    fn stays(&self, page: &WKWebView, used: Instant) -> Option<Stays> {
+    pub fn stays(&self, page: &WKWebView, used: Instant) -> Option<Stays> {
         let (tabs, active) = self.tabs();
         let mut awake = tabs
             .iter()

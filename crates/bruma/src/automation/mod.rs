@@ -344,8 +344,8 @@ fn answer_line(browser: &Browser, line: &str, reply: mpsc::Sender<Value>) {
             NSApplication::sharedApplication(browser.mtm()).hide(None);
             json!({ "ok": true })
         }
-        Ok(Request::Pressure) => {
-            browser.memory_is_low();
+        Ok(Request::Pressure(shortage)) => {
+            browser.pretend_memory(shortage);
             json!({ "ok": true })
         }
         Ok(Request::Js(code)) => match browser.front_page() {
