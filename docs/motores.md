@@ -249,8 +249,7 @@ Ninguna se probó. `userScripts` no garantiza que esas dos extensiones arranquen
 | Idea | De quién | Qué daría [I] |
 |---|---|---|
 | Dormir antes una pestaña oculta que gasta más de 5% de CPU | Chromium | CPU. La idea 1 cubre casi todos los casos |
-| Con aviso leve de poca memoria, dormir de a una y no todas | Chromium, Ladybird | Menos recargas |
-| Medir despertares por segundo en `bench/gate.mjs` | Ardia | Atrapar un gasto de batería que hoy no se ve |
+| Con aviso leve de poca memoria, dormir de a una y no todas, primero la que más pesa | Chromium, Ladybird | Menos recargas. Con seis portadas, la de CNN sola libera más de 400 MB (`research/lifecycle`) |
 | Esperar menos con batería baja | Chromium, Ardia | Batería |
 | Soltar antes las páginas anteriores que pesan mucho | Servo, Hemoglobin | 429 MB por unos minutos, en la única sesión que medí |
 | No dejar que un video parta solo | Ladybird | CPU y datos |

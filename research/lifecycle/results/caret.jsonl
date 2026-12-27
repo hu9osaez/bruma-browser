@@ -1,0 +1,9 @@
+{"kind":"caret, no keyboard","round":0,"focus":"js false f","cpu_pct":0.04,"wakeups_s":3.1,"idle_wakeups_s":0,"mw":0.93}
+{"kind":"none","round":0,"focus":"js true ","cpu_pct":0.04,"wakeups_s":2.4,"idle_wakeups_s":0,"mw":0.43}
+{"kind":"caret","round":0,"focus":"js true f","cpu_pct":1.98,"wakeups_s":183.8,"idle_wakeups_s":1.4,"mw":14.96}
+{"kind":"caret","round":1,"focus":"js true f","cpu_pct":2.52,"wakeups_s":183.3,"idle_wakeups_s":2.9,"mw":9.99}
+{"kind":"none","round":1,"focus":"js true ","cpu_pct":0.02,"wakeups_s":1.7,"idle_wakeups_s":0,"mw":0.27}
+{"kind":"caret, no keyboard","round":1,"focus":"js false f","cpu_pct":0.01,"wakeups_s":1.7,"idle_wakeups_s":0,"mw":0.31}
+{"kind":"none","round":2,"focus":"js true ","cpu_pct":0,"wakeups_s":2.4,"idle_wakeups_s":0,"mw":0.09}
+{"kind":"caret, no keyboard","round":2,"focus":"js false f","cpu_pct":0.01,"wakeups_s":2.4,"idle_wakeups_s":0,"mw":0.08}
+{"kind":"caret","round":2,"focus":"js true f","cpu_pct":1.38,"wakeups_s":183.5,"idle_wakeups_s":1.9,"mw":15.66}

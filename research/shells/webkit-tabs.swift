@@ -25,7 +25,9 @@ let app = NSApplication.shared
 // AT="x,y" puts the window there and leaves the keyboard with whoever has it.
 let at = env["AT"]?.split(separator: ",").compactMap { Double($0) }
 app.setActivationPolicy(at == nil ? .regular : .accessory)
-let win = NSWindow(contentRect: NSRect(x: 40, y: 60, width: 1280, height: 800),
+// With KEY=1 its page thinks that it has the keyboard, and nobody loses it.
+final class Window: NSWindow { override var isKeyWindow: Bool { env["KEY"] != nil || super.isKeyWindow } }
+let win = Window(contentRect: NSRect(x: 40, y: 60, width: 1280, height: 800),
                    styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
 win.title = "Bruma bench"; win.contentView = NSView()
 
@@ -39,11 +41,17 @@ func make() -> WKWebView {
     let set = NSSelectorFromString("_setHiddenPageDOMTimerThrottlingAutoIncreases:")
     typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
     unsafeBitCast(c.preferences.method(for: set), to: Setter.self)(c.preferences, set, true) }
-  return WKWebView(frame: win.contentView!.bounds, configuration: c)
+  let view = WKWebView(frame: win.contentView!.bounds, configuration: c)
+  // As a hidden Bruma does: its pages count as seen, also out of the screen.
+  if at != nil {
+    let seen = NSSelectorFromString("_setWindowOcclusionDetectionEnabled:")
+    typealias Setter = @convention(c) (AnyObject, Selector, Bool) -> Void
+    unsafeBitCast(view.method(for: seen), to: Setter.self)(view, seen, false) }
+  return view
 }
 func show(_ t: Tab) {
   win.contentView!.subviews.forEach { $0.removeFromSuperview() }
-  if let v = t.view { v.frame = win.contentView!.bounds; v.autoresizingMask = [.width, .height]; win.contentView!.addSubview(v) }
+  if let v = t.view { v.frame = win.contentView!.bounds; v.autoresizingMask = [.width, .height]; win.contentView!.addSubview(v); win.makeFirstResponder(v) }
 }
 func run(_ line: String) {
   let p = line.split(separator: " ", maxSplits: 2).map(String.init)
