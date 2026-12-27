@@ -200,7 +200,8 @@ Las extensiones corren sobre el soporte de WebKit. `compat.js`, `bridge.js` y `w
 cargo test                       # lo que no depende de la interfaz de macOS, de todos los paquetes
 ./bench/setup.sh                 # una vez: compila los medidores y baja las páginas de prueba
 node --test --test-concurrency=3 'tests/*.test.mjs'   # maneja la app real, un minuto o dos
-node bench/gate.mjs              # presupuesto de rendimiento, unos 5 minutos
+node bench/gate.mjs              # presupuesto de rendimiento, unos 12 minutos
+node bench/frames.mjs <binario> <binario>  # cuánto tarda en verse una página al volver a ella, por turnos
 node bench/pairs.mjs <binario> <binario>   # la memoria de dos versiones por turnos, unos 2 minutos
 
 cargo build --release --example verdicts
@@ -210,7 +211,7 @@ node bench/extensions-memory.mjs <paquetes>          # su memoria en uso y en re
 cargo run --release --example history -- <carpeta nueva> 100000   # el historial con 100.000 páginas
 ```
 
-`gate.mjs` termina con error si la mediana pasa un límite. Los límites están en ese archivo. Abre ventanas mientras mide y no debes taparlas, porque una página oculta trabaja menos.
+`gate.mjs` termina con error si la mediana pasa un límite, o si lo pasa el p95 al volver a una pestaña. Los límites están en ese archivo. Abre ventanas mientras mide y no debes taparlas, porque una página oculta trabaja menos. Con `HIDDEN=1` no muestra nada.
 
 ## Dónde está cada cosa
 
