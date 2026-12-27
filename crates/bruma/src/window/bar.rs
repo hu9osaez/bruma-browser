@@ -11,13 +11,13 @@ use objc2::runtime::{AnyObject, Sel};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::*;
 use objc2_foundation::{
-    NSEdgeInsets, NSNotification, NSNotificationCenter, NSObjectProtocol, NSPoint, NSRect,
-    NSRectEdge, NSSize, NSString,
+    NSAttributedString, NSDictionary, NSEdgeInsets, NSNotification, NSNotificationCenter,
+    NSObjectProtocol, NSPoint, NSRect, NSRectEdge, NSSize, NSString, ns_string,
 };
 
 use crate::browser::Browser;
 use crate::ui::button::show_hand;
-use crate::ui::shape;
+use crate::ui::shape::VeilCell;
 use crate::ui::theme;
 
 pub const HEIGHT: f64 = 40.0;
@@ -27,6 +27,11 @@ const GAP: f64 = 4.0;
 const INTO_BAR: f64 = 8.0;
 const BUTTON: NSSize = NSSize::new(28.0, 28.0);
 const BADGE_HEIGHT: f64 = 16.0;
+/// An extension can write anything in its badge.
+const LONGEST_BADGE: f64 = 44.0;
+const AROUND_BADGE: f64 = 4.0;
+/// The symbol of a button leaves room around it, and the badge takes some.
+const BADGE_OVER: f64 = 6.0;
 /// Around the symbol of a button.
 const RING_RADIUS: f64 = 8.5;
 const RING_LINE: f64 = 2.0;
@@ -87,6 +92,22 @@ pub struct Ivars {
 }
 
 define_class!(
+    /// The symbol stays in its place when the button is wider for its badge.
+    // SAFETY: NSButtonCell has no subclassing requirements, and `BarCell` does not implement `Drop`.
+    #[unsafe(super(VeilCell))]
+    #[thread_kind = MainThreadOnly]
+    struct BarCell;
+
+    impl BarCell {
+        #[unsafe(method(drawImage:withFrame:inView:))]
+        fn draw_image(&self, image: &NSImage, mut frame: NSRect, view: &NSView) {
+            frame.origin.x = (BUTTON.width - frame.size.width) / 2.0;
+            unsafe { msg_send![super(self), drawImage: image, withFrame: frame, inView: view] }
+        }
+    }
+);
+
+define_class!(
     // SAFETY: NSButton has no subclassing requirements, and `BarButton` does not implement `Drop`.
     #[unsafe(super(NSButton))]
     #[thread_kind = MainThreadOnly]
@@ -109,7 +130,23 @@ define_class!(
 
         #[unsafe(method(intrinsicContentSize))]
         fn size(&self) -> NSSize {
-            BUTTON
+            let badge = match self.badge_width() {
+                0.0 => 0.0,
+                width => width + 2.0 * AROUND_BADGE - BADGE_OVER,
+            };
+            NSSize::new(BUTTON.width + badge, BUTTON.height)
+        }
+
+        #[unsafe(method(becomeFirstResponder))]
+        fn gets_keyboard(&self) -> bool {
+            NSView::setNeedsDisplay(self, true);
+            unsafe { msg_send![super(self), becomeFirstResponder] }
+        }
+
+        #[unsafe(method(resignFirstResponder))]
+        fn loses_keyboard(&self) -> bool {
+            NSView::setNeedsDisplay(self, true);
+            unsafe { msg_send![super(self), resignFirstResponder] }
         }
 
         #[unsafe(method(resetCursorRects))]
@@ -140,11 +177,14 @@ impl BarButton {
         // SAFETY: the signature of NSView's initializer. The target implements the action.
         let this: Retained<Self> = unsafe {
             let this: Retained<Self> = msg_send![super(this), init];
-            shape::veil(&this);
+            let cell: Retained<BarCell> =
+                msg_send![BarCell::alloc(mtm), initTextCell: ns_string!("")];
+            this.setCell(Some(&cell));
             this.setTarget(target);
             this.setAction(Some(action));
             this
         };
+        this.setFocusRingType(NSFocusRingType::None);
         this.setBezelStyle(NSBezelStyle::Toolbar);
         this.setShowsBorderOnlyWhileMouseInside(true);
         this.setImagePosition(NSCellImagePosition::ImageOnly);
@@ -162,6 +202,10 @@ impl BarButton {
     /// Nothing for an empty text.
     pub fn set_badge(&self, text: &str) {
         if self.ivars().badge.replace(text.into()) != text {
+            let value = (!text.is_empty()).then(|| NSString::from_str(text));
+            // SAFETY: the value of an element can be a string.
+            unsafe { self.setAccessibilityValue(value.as_deref().map(AsRef::as_ref)) };
+            self.invalidateIntrinsicContentSize();
             NSView::setNeedsDisplay(self, true);
         }
     }
@@ -189,7 +233,7 @@ impl BarButton {
             return;
         };
         let bounds = self.bounds().size;
-        let center = NSPoint::new(bounds.width / 2.0, bounds.height / 2.0);
+        let center = NSPoint::new(BUTTON.width / 2.0, bounds.height / 2.0);
         let arc = |part: f64, color: &NSColor| {
             let path = NSBezierPath::bezierPath();
             // The button counts from the top, so this starts there and goes as a clock.
@@ -210,25 +254,44 @@ impl BarButton {
         }
     }
 
-    fn draw_badge(&self) {
+    /// Its text, or nothing without one.
+    fn written_badge(&self) -> Option<Retained<NSAttributedString>> {
         let text = self.ivars().badge.borrow();
-        if text.is_empty() {
-            return;
-        }
         let font = theme::bold(theme::NOTE);
-        let text = NSString::from_str(&text);
         // SAFETY: the values have the types that these keys ask for.
         let attributes = unsafe {
-            objc2_foundation::NSDictionary::from_slices(
+            NSDictionary::from_slices(
                 &[NSFontAttributeName, NSForegroundColorAttributeName],
                 &[font.as_ref(), theme::on_accent().as_ref() as &AnyObject],
             )
         };
-        let bounds = self.bounds().size;
-        let written = unsafe { text.sizeWithAttributes(Some(&attributes)) };
-        // The button can be narrower than any badge.
-        let width = (written.width + 6.0).max(BADGE_HEIGHT).min(bounds.width);
-        let place = NSPoint::new(bounds.width - width, 0.0);
+        let new = || {
+            // SAFETY: as above.
+            unsafe {
+                NSAttributedString::new_with_attributes(&NSString::from_str(&text), &attributes)
+            }
+        };
+        (!text.is_empty()).then(new)
+    }
+
+    fn badge_width(&self) -> f64 {
+        self.written_badge().map_or(0.0, |text| {
+            (text.size().width + 8.0)
+                .ceil()
+                .clamp(BADGE_HEIGHT, LONGEST_BADGE)
+        })
+    }
+
+    fn draw_badge(&self) {
+        let Some(text) = self.written_badge() else {
+            return;
+        };
+        let (bounds, written) = (self.bounds().size, text.size());
+        let width = self.badge_width();
+        let place = NSPoint::new(
+            bounds.width - AROUND_BADGE - width,
+            (bounds.height - BADGE_HEIGHT) / 2.0,
+        );
         let rect = NSRect::new(place, NSSize::new(width, BADGE_HEIGHT));
         let radius = BADGE_HEIGHT / 2.0;
         theme::color(theme::ACCENT).setFill();
@@ -236,7 +299,7 @@ impl BarButton {
         let left = (width - written.width) / 2.0;
         let top = (BADGE_HEIGHT - written.height) / 2.0;
         let place = NSPoint::new(place.x + left, place.y + top);
-        unsafe { text.drawAtPoint_withAttributes(place, Some(&attributes)) };
+        text.drawAtPoint(place);
     }
 }
 
@@ -295,5 +358,7 @@ pub fn open_at(popover: &NSPopover, place: NSRect, view: &NSView) {
     } else {
         NSRectEdge::MinY
     };
+    let screen = NSWorkspace::sharedWorkspace();
+    popover.setAnimates(!screen.accessibilityDisplayShouldReduceMotion());
     popover.showRelativeToRect_ofView_preferredEdge(place, view, edge);
 }

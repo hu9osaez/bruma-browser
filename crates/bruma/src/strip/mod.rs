@@ -28,7 +28,7 @@ use crate::browser::command::Command;
 use crate::strip::cell::{Cell, Quiet, chip_size};
 use crate::strip::drag::Press;
 use crate::strip::group_editor::GroupEditor;
-use crate::strip::picture::{Colors, Face, Line, Look, Mark, Picture, Plus, Symbols, Thing};
+use crate::strip::picture::{Colors, Face, Line, Look, Mark, Picture, Plus, Symbols, Thing, Touch};
 use crate::ui::spoken::Spoken;
 use crate::ui::theme;
 
@@ -77,6 +77,7 @@ pub struct Title {
     pub key: usize,
     pub text: String,
     pub asleep: bool,
+    pub loading: bool,
     /// Its page waits for an answer.
     pub asks: bool,
     pub private: bool,
@@ -271,9 +272,19 @@ define_class!(
             }
         }
 
-        #[unsafe(method(hoverButton:))]
-        fn hover_button(&self, _button: &Quiet) {
+        #[unsafe(method(repaint:))]
+        fn repaint(&self, _button: &NSButton) {
             self.place(false);
+        }
+
+        #[unsafe(method(focusBefore:))]
+        fn focus_before(&self, cell: &Cell) {
+            self.focus_next_to(cell, false);
+        }
+
+        #[unsafe(method(focusAfter:))]
+        fn focus_after(&self, cell: &Cell) {
+            self.focus_next_to(cell, true);
         }
 
         /// AppKit does not say the look that the window opens with.
@@ -493,6 +504,26 @@ impl Strip {
         self.cell(key)
     }
 
+    /// Past each end is nothing more.
+    fn focus_next_to(&self, cell: &Cell, is_after: bool) {
+        let item = self.item_of(cell);
+        let shown = self.shown();
+        let order = shown.order();
+        let place = item.and_then(|item| {
+            let key = shown.key(item)?;
+            order.iter().position(|own| *own == key)
+        });
+        let next = place.and_then(|place| match is_after {
+            true => order.get(place + 1),
+            false => place.checked_sub(1).map(|before| &order[before]),
+        });
+        let next = next.and_then(|key| Some((shown.item(*key)?, self.cell(*key)?)));
+        if let (Some((item, cell)), Some(window)) = (next, self.window()) {
+            self.scroll_to(item);
+            window.makeFirstResponder(Some(&cell));
+        }
+    }
+
     fn item_of(&self, cell: &Cell) -> Option<Item> {
         let cells = self.ivars().cells.borrow();
         let (key, _) = cells.iter().find(|(_, own)| ptr::eq(&**own, cell))?;
@@ -656,6 +687,11 @@ impl Strip {
     fn face(&self, shown: &Shown, item: Item) -> Face {
         let hovered = self.ivars().hovered.get();
         let (lifted, pressed) = (self.lifted(), self.pressed());
+        let touch = Touch {
+            hovered: hovered == Some(item) && lifted.is_none(),
+            pressed: pressed == Some(item),
+            focused: self.cell_of(item).is_some_and(|cell| cell.has_keyboard()),
+        };
         let is_lifted = match (item, lifted) {
             (Item::Tab(index), Some(Item::Chip(id))) => shown.own[index] == Some(id),
             _ => lifted == Some(item),
@@ -669,16 +705,15 @@ impl Strip {
                 asks: shown.tabs[index].asks,
                 private: shown.tabs[index].private,
                 mark: shown.tabs[index].mark.clone(),
-                hovered: hovered == Some(item) && lifted.is_none(),
-                pressed: pressed == Some(item),
+                loading: shown.tabs[index].loading,
+                touch,
                 lifted: is_lifted,
                 close: None,
             },
             Item::Chip(id) => Face {
                 text: shown.chip_text(id).into(),
                 color: shown.group(id).map(|group| group.look.color),
-                hovered: hovered == Some(item),
-                pressed: pressed == Some(item),
+                touch,
                 lifted: is_lifted,
                 asks: shown.hides_question(id),
                 ..Face::default()
@@ -801,10 +836,10 @@ impl Strip {
             cell.setFrame(frame);
             cell.setHidden(false);
             let mut face = self.face(&shown, one.item);
-            cell.set_state(face.active, face.active || face.hovered);
+            cell.set_state(face.active, face.active || face.touch.hovered);
             face.close = cell
                 .close_button()
-                .map(|(frame, hovered)| (frame.into(), hovered));
+                .map(|(frame, touch)| (frame.into(), touch));
             things.push(Thing {
                 key,
                 place: frame.into(),
@@ -830,7 +865,7 @@ impl Strip {
                     is_held: away.is_some(),
                 })
             });
-        let button = iv.plus.get().is_some_and(|plus| plus.is_hovered());
+        let touch = iv.plus.get().map(|plus| plus.touch());
         let text = self.is_column().then(|| t!("common.new_tab").into());
         let look = Look {
             lane: lane.into(),
@@ -839,7 +874,7 @@ impl Strip {
             lines: lines.collect(),
             plus: Plus {
                 place: plus.into(),
-                hovered: button,
+                touch: touch.unwrap_or_default(),
                 text,
             },
             colors: iv.colors.get(),

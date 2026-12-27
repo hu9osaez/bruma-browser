@@ -39,6 +39,7 @@ const ROW_HEIGHT: f64 = 32.0;
 /// Between the capsule and the panel.
 const GAP: f64 = 0.0;
 const MARGIN: f64 = 4.0;
+pub const BORDER: f64 = 1.0;
 
 /// What `Browser` keeps for the address bar.
 #[derive(Default)]
@@ -530,7 +531,7 @@ impl Panel {
             column.setWidth(width);
         }
         table.setFrame(NSRect::new(
-            NSPoint::new(MARGIN, MARGIN),
+            NSPoint::new(MARGIN - BORDER, MARGIN - BORDER),
             NSSize::new(width, rows * ROW_HEIGHT),
         ));
         table.reloadData();
@@ -576,68 +577,74 @@ impl Panel {
         }
     }
 
-    /// What it is, its title, and after it the address, which is what gives way.
     fn cell(&self, row: &Suggested) -> Retained<NSView> {
-        let mtm = self.mtm();
-        let (symbol, kind, title, address) = match row {
+        let (symbol, kind, title, detail) = match row {
             Suggested::Page(page) => {
                 let (symbol, kind) = match page.is_kept {
                     true => ("star.fill", t!("suggestions.bookmark")),
                     false => ("clock", t!("common.history")),
                 };
-                let has_title = !page.title.is_empty();
-                let address = has_title.then(|| short(&page.address));
-                let name = match has_title {
-                    true => page.title.clone(),
-                    false => short(&page.address),
+                let (name, address) = match page.title.is_empty() {
+                    true => (short(&page.address), String::new()),
+                    false => (page.title.clone(), short(&page.address)),
                 };
                 (symbol, kind, name, address)
             }
-            Suggested::Search(text) => (
-                "magnifyingglass",
-                t!("suggestions.search"),
-                text.clone(),
-                None,
-            ),
+            Suggested::Search(text) => {
+                let kind = t!("suggestions.search");
+                ("magnifyingglass", kind.clone(), text.clone(), kind.into())
+            }
         };
-        let label = |text: &str| {
-            let label = theme::label(&NSString::from_str(text), mtm);
-            label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-            label.setTranslatesAutoresizingMaskIntoConstraints(false);
-            label
-        };
-        let (title, address) = (label(&title), label(&address.unwrap_or_default()));
-        address.setTextColor(Some(&theme::second()));
-        let across = NSLayoutConstraintOrientation::Horizontal;
-        title.setContentCompressionResistancePriority_forOrientation(400.0, across);
-        address.setContentCompressionResistancePriority_forOrientation(300.0, across);
-        title.setContentHuggingPriority_forOrientation(400.0, across);
-        let cell = NSTableCellView::new(mtm);
+        let cell = cell(&title, &detail, 34.0, self.mtm());
         add_symbol(&cell, symbol, &kind);
-        cell.addSubview(&title);
-        cell.addSubview(&address);
-        activate(&[
-            title
-                .leadingAnchor()
-                .constraintEqualToAnchor_constant(&cell.leadingAnchor(), 34.0),
-            title
-                .centerYAnchor()
-                .constraintEqualToAnchor(&cell.centerYAnchor()),
-            title
-                .widthAnchor()
-                .constraintLessThanOrEqualToAnchor_multiplier(&cell.widthAnchor(), 0.65),
-            address
-                .leadingAnchor()
-                .constraintEqualToAnchor_constant(&title.trailingAnchor(), 10.0),
-            address
-                .firstBaselineAnchor()
-                .constraintEqualToAnchor(&title.firstBaselineAnchor()),
-            address
-                .trailingAnchor()
-                .constraintLessThanOrEqualToAnchor_constant(&cell.trailingAnchor(), -10.0),
-        ]);
         Retained::into_super(cell)
     }
+}
+
+/// A row with a title, which starts at `start`, and at the end a detail, which is what gives way.
+pub fn cell(
+    title: &str,
+    detail: &str,
+    start: f64,
+    mtm: MainThreadMarker,
+) -> Retained<NSTableCellView> {
+    let label = |text: &str| {
+        let label = theme::label(&NSString::from_str(text), mtm);
+        label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+        label.setTranslatesAutoresizingMaskIntoConstraints(false);
+        label
+    };
+    let (title, detail) = (label(title), label(detail));
+    detail.setTextColor(Some(&theme::second()));
+    detail.setFont(Some(&NSFont::systemFontOfSize(theme::NOTE)));
+    let across = NSLayoutConstraintOrientation::Horizontal;
+    title.setContentCompressionResistancePriority_forOrientation(400.0, across);
+    detail.setContentCompressionResistancePriority_forOrientation(300.0, across);
+    detail.setContentHuggingPriority_forOrientation(400.0, across);
+    let cell = NSTableCellView::new(mtm);
+    cell.addSubview(&title);
+    cell.addSubview(&detail);
+    activate(&[
+        title
+            .leadingAnchor()
+            .constraintEqualToAnchor_constant(&cell.leadingAnchor(), start),
+        title
+            .centerYAnchor()
+            .constraintEqualToAnchor(&cell.centerYAnchor()),
+        title
+            .widthAnchor()
+            .constraintLessThanOrEqualToAnchor_multiplier(&cell.widthAnchor(), 0.65),
+        detail
+            .leadingAnchor()
+            .constraintGreaterThanOrEqualToAnchor_constant(&title.trailingAnchor(), 10.0),
+        detail
+            .firstBaselineAnchor()
+            .constraintEqualToAnchor(&title.firstBaselineAnchor()),
+        detail
+            .trailingAnchor()
+            .constraintEqualToAnchor_constant(&cell.trailingAnchor(), -12.0),
+    ]);
+    cell
 }
 
 /// At the start of a row, in the middle of its own column.
@@ -686,9 +693,12 @@ pub fn say(text: &str, window: &NSWindow) {
     }
 }
 
-/// What is under the rows of a panel that floats.
+/// What is under the rows of a panel that floats. What it holds starts inside its border.
 pub fn back(mtm: MainThreadMarker) -> Retained<NSView> {
-    Retained::into_super(theme::filled(theme::PAPER, theme::CARD_RADIUS, mtm))
+    let back = theme::filled(theme::PAPER, theme::CARD_RADIUS, mtm);
+    back.setBorderWidth(BORDER);
+    back.setBorderColor(&theme::line());
+    Retained::into_super(back)
 }
 
 #[cfg(test)]

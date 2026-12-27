@@ -7,6 +7,7 @@ use objc2_foundation::{NSPoint, NSRect, NSSize, ns_string};
 
 use crate::bookmarks::menu::Menus;
 use crate::ui::button::HandButton;
+use crate::ui::shape;
 use crate::ui::theme;
 use crate::window::address_field::{AddressField, END};
 
@@ -18,7 +19,9 @@ impl Star {
     /// Puts it in the capsule of the address.
     pub fn new(address: &AddressField, menus: &Menus) -> Self {
         let button = HandButton::empty(address.mtm());
-        button.setBordered(false);
+        shape::veil(&button);
+        button.setBezelStyle(NSBezelStyle::SmallSquare);
+        button.setShowsBorderOnlyWhileMouseInside(true);
         button.setImagePosition(NSCellImagePosition::ImageOnly);
         // SAFETY: `Menus` implements the action, and lives as long as the app.
         unsafe {
@@ -67,7 +70,7 @@ impl Star {
             (
                 ns_string!("star"),
                 &say!("bookmarks.save"),
-                theme::second(),
+                theme::text(),
                 NSControlStateValueOff,
             )
         };

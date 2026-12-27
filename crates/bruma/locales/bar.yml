@@ -18,6 +18,9 @@ bar:
   stop:
     es: "Detener"
     en: "Stop"
+  loading:
+    es: "Cargando %{title}"
+    en: "Loading %{title}"
   blocking_off:
     es: "Bloqueo de anuncios desactivado"
     en: "Ads allowed"

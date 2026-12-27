@@ -25,19 +25,26 @@ pub fn sight() -> Sight {
     Sight {
         more_contrast: screen.accessibilityDisplayShouldIncreaseContrast(),
         less_transparency: screen.accessibilityDisplayShouldReduceTransparency(),
+        without_color: screen.accessibilityDisplayShouldDifferentiateWithoutColor(),
     }
 }
 
 /// A color that follows the look of whatever draws it.
 pub fn color(ink: Ink) -> Retained<NSColor> {
     thread_local!(static MADE: RefCell<HashMap<Ink, Retained<NSColor>>> = RefCell::default());
-    MADE.with_borrow_mut(|made| made.entry(ink).or_insert_with(|| new_color(ink)).clone())
+    let new = || new_color(move |sight| ink.seen(sight));
+    MADE.with_borrow_mut(|made| made.entry(ink).or_insert_with(new).clone())
 }
 
-fn new_color(ink: Ink) -> Retained<NSColor> {
+/// For the border of a shape filled with `ink`. Only who asks for more contrast sees it.
+pub fn rim(ink: Ink) -> Retained<NSColor> {
+    new_color(move |sight| if sight.more_contrast { EDGE } else { ink })
+}
+
+fn new_color(ink: impl Fn(Sight) -> Ink + 'static) -> Retained<NSColor> {
     let choose = RcBlock::new(move |look: NonNull<NSAppearance>| {
         // SAFETY: AppKit passes a valid appearance.
-        let rgba = ink.seen(sight()).of(is_dark(unsafe { look.as_ref() }));
+        let rgba = ink(sight()).of(is_dark(unsafe { look.as_ref() }));
         let part = |shift: u32| f64::from(rgba >> shift & 0xff) / 255.0;
         let color =
             NSColor::colorWithSRGBRed_green_blue_alpha(part(24), part(16), part(8), part(0));
@@ -63,6 +70,10 @@ pub fn line() -> Retained<NSColor> {
     color(LINE)
 }
 
+pub fn danger() -> Retained<NSColor> {
+    color(DANGER)
+}
+
 pub fn accent() -> Retained<NSColor> {
     color(ACCENT)
 }
@@ -80,10 +91,34 @@ pub fn bold(size: f64) -> Retained<NSFont> {
     NSFont::systemFontOfSize_weight(size, unsafe { NSFontWeightSemibold })
 }
 
+pub fn medium(size: f64) -> Retained<NSFont> {
+    // SAFETY: a constant of AppKit.
+    NSFont::systemFontOfSize_weight(size, unsafe { NSFontWeightMedium })
+}
+
 pub fn label(text: &NSString, mtm: MainThreadMarker) -> Retained<NSTextField> {
     let label = NSTextField::labelWithString(text, mtm);
     label.setTextColor(Some(&self::text()));
     label
+}
+
+/// What went wrong, for who cannot tell it by its color.
+pub fn mistake(text: &str) -> Retained<NSString> {
+    let sign = if sight().without_color {
+        "\u{26a0}\u{fe0e} "
+    } else {
+        ""
+    };
+    NSString::from_str(&format!("{sign}{text}"))
+}
+
+/// Everything in `view`, for a change that AppKit does not tell the views.
+pub fn draw_again(view: &NSView) {
+    view.viewDidChangeEffectiveAppearance();
+    view.setNeedsDisplay(true);
+    for inside in view.subviews() {
+        draw_again(&inside);
+    }
 }
 
 /// A box with one color and nothing else.

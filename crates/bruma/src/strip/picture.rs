@@ -19,6 +19,8 @@ use crate::strip::Key;
 use crate::ui::theme::{self, Ink, Sight};
 
 const RADIUS: f32 = theme::RADIUS as f32;
+const SMALL_RADIUS: f32 = theme::SMALL_RADIUS as f32;
+const RING: f32 = theme::RING as f32;
 /// From the edge of a tab to what is in it.
 const PADDING: f32 = 8.0;
 pub const CHIP_PADDING: f32 = 8.0;
@@ -34,6 +36,7 @@ const GLOBE: &str = "globe";
 const CLOCK: &str = "clock";
 const ARROW: &str = "arrow";
 const PIECE: &str = "piece";
+const LOADING: &str = "loading";
 const ICON: f32 = 16.0;
 const ICON_GAP: f32 = 6.0;
 
@@ -90,6 +93,15 @@ pub enum Mark {
     Inner(Inner),
 }
 
+/// What a person does with something that can be pressed.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Touch {
+    pub hovered: bool,
+    pub pressed: bool,
+    /// It has the keyboard.
+    pub focused: bool,
+}
+
 /// How a tab or a chip looks.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Face {
@@ -103,12 +115,12 @@ pub struct Face {
     /// With a pair of glasses.
     pub private: bool,
     pub mark: Mark,
-    pub hovered: bool,
-    pub pressed: bool,
+    pub loading: bool,
+    pub touch: Touch,
     /// It follows the pointer over the others.
     pub lifted: bool,
-    /// Where its close button is, and if the pointer is there.
-    pub close: Option<(Place, bool)>,
+    /// Where its close button is.
+    pub close: Option<(Place, Touch)>,
 }
 
 #[derive(Clone, Debug)]
@@ -131,7 +143,7 @@ pub struct Line {
 #[derive(Clone, Debug, Default)]
 pub struct Plus {
     pub place: Place,
-    pub hovered: bool,
+    pub touch: Touch,
     pub text: Option<SharedString>,
 }
 
@@ -148,9 +160,13 @@ impl Colors {
     }
 
     /// What goes over something that can be pressed.
-    fn veil(self, hovered: bool, pressed: bool) -> Option<Hsla> {
-        let ink = if pressed { theme::PRESSED } else { theme::VEIL };
-        (hovered || pressed).then(|| self.of(ink))
+    fn veil(self, touch: Touch) -> Option<Hsla> {
+        let ink = if touch.pressed {
+            theme::PRESSED
+        } else {
+            theme::VEIL
+        };
+        (touch.hovered || touch.pressed).then(|| self.of(ink))
     }
 }
 
@@ -345,7 +361,8 @@ impl Render for Picture {
 }
 
 fn paint_tab(face: &Face, place: Place, colors: &Colors) -> Div {
-    let ink = colors.of(match (face.active, face.asleep) {
+    let is_touched = face.touch.hovered || face.touch.pressed;
+    let ink = colors.of(match (face.active || is_touched, face.asleep) {
         (true, _) => theme::TEXT,
         (_, true) => theme::THIRD,
         _ => theme::SECOND,
@@ -356,7 +373,7 @@ fn paint_tab(face: &Face, place: Place, colors: &Colors) -> Div {
         // What it goes over does not show through it.
         Some(colors.of(theme::FRAME).blend(colors.of(theme::VEIL)))
     } else {
-        colors.veil(face.hovered, face.pressed)
+        colors.veil(face.touch)
     };
     let end = face
         .close
@@ -379,17 +396,11 @@ fn paint_tab(face: &Face, place: Place, colors: &Colors) -> Div {
         .text_color(ink)
         .when(face.active, |tab| tab.font_weight(FontWeight::MEDIUM))
         .when_some(back, |tab, back| tab.bg(back))
-        .when(face.active && colors.sight.more_contrast, |tab| {
-            tab.border_1().border_color(colors.of(theme::EDGE))
-        })
-        .when(face.asks, |tab| {
-            let mark = div().size(px(MARK)).mr(px(ICON_GAP)).flex_none();
-            tab.child(mark.rounded_full().bg(colors.of(theme::NOTICE)))
-        })
         .when(face.private, |tab| {
             tab.child(icon(GLASSES).text_color(colors.of(theme::PRIVATE)))
         })
         .map(|tab| match &face.mark {
+            _ if face.loading => tab.child(icon(LOADING).text_color(colors.of(theme::ACCENT))),
             Mark::Nothing => tab,
             Mark::Globe => tab.child(icon(GLOBE)),
             Mark::Inner(inner) => tab.children(drawing_of(*inner).map(icon)),
@@ -402,18 +413,57 @@ fn paint_tab(face: &Face, place: Place, colors: &Colors) -> Div {
             ),
         })
         .child(title(face))
-        .when_some(face.close, |tab, (close, hovered)| {
+        .when(face.asks, |tab| {
+            let ink = colors.of(theme::NOTICE);
+            let mark = div().flex_none().mx(px(ICON_GAP));
+            tab.child(if colors.sight.without_color {
+                mark.font_weight(FontWeight::BOLD)
+                    .text_color(ink)
+                    .child("?")
+            } else {
+                mark.size(px(MARK)).rounded_full().bg(ink)
+            })
+        })
+        .when_some(face.close, |tab, (close, touch)| {
             tab.child(
-                paint_button(close, hovered, colors)
+                paint_button(close, touch, SMALL_RADIUS, colors)
                     .justify_center()
                     .child(symbol(CROSS, 7.5, ink)),
             )
         })
+        .when(face.active && colors.sight.more_contrast, |tab| {
+            tab.child(
+                around(0.0, RADIUS)
+                    .border_1()
+                    .border_color(colors.of(theme::EDGE)),
+            )
+        })
+        .when(face.touch.focused, |tab| {
+            tab.child(ring(0.0, RADIUS, colors))
+        })
+}
+
+/// Over all of what has it, and `out` points more at each side.
+fn around(out: f32, radius: f32) -> Div {
+    div()
+        .absolute()
+        .top(px(-out))
+        .bottom(px(-out))
+        .left(px(-out))
+        .right(px(-out))
+        .rounded(px(radius + out))
+}
+
+/// Says where the keyboard is.
+fn ring(out: f32, radius: f32, colors: &Colors) -> Div {
+    around(out, radius)
+        .border(px(RING))
+        .border_color(colors.of(theme::ACCENT))
 }
 
 fn paint_chip(face: &Face, place: Place, color: tabs::Color, colors: &Colors) -> Div {
     let ink = colors.of(theme::ON_ACCENT);
-    let veil = colors.veil(face.hovered, face.pressed);
+    let veil = colors.veil(face.touch);
     place
         .holds(div())
         .rounded(px(RADIUS))
@@ -441,6 +491,10 @@ fn paint_chip(face: &Face, place: Place, color: tabs::Color, colors: &Colors) ->
             let mark = corner.holds(div()).rounded_full();
             chip.child(mark.bg(colors.of(theme::NOTICE)))
         })
+        // Its own color can be near the accent, so the ring does not touch it.
+        .when(face.touch.focused, |chip| {
+            chip.child(ring(RING + 1.0, RADIUS, colors))
+        })
 }
 
 fn title(face: &Face) -> Div {
@@ -448,7 +502,7 @@ fn title(face: &Face) -> Div {
 }
 
 fn paint_plus(plus: &Plus, place: Place, colors: &Colors) -> Div {
-    let button = paint_button(place, plus.hovered, colors);
+    let button = paint_button(place, plus.touch, RADIUS, colors);
     let ink = colors.of(theme::TEXT);
     let symbol = symbol(PLUS, 10.0, ink);
     match &plus.text {
@@ -464,9 +518,13 @@ fn paint_plus(plus: &Plus, place: Place, colors: &Colors) -> Div {
 }
 
 /// It only has a shape under the pointer.
-fn paint_button(place: Place, hovered: bool, colors: &Colors) -> Div {
-    let button = place.holds(div()).rounded(px(RADIUS)).flex().items_center();
-    button.when_some(colors.veil(hovered, false), |button, veil| button.bg(veil))
+fn paint_button(place: Place, touch: Touch, radius: f32, colors: &Colors) -> Div {
+    let button = place.holds(div()).rounded(px(radius)).flex().items_center();
+    button
+        .when_some(colors.veil(touch), |button, veil| button.bg(veil))
+        .when(touch.focused, |button| {
+            button.child(ring(0.0, radius, colors))
+        })
 }
 
 fn symbol(name: &'static str, size: f32, color: Hsla) -> Svg {
@@ -513,6 +571,9 @@ impl AssetSource for Symbols {
             PIECE => Some(
                 br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M6.1 4V3.5A1.6 1.6 0 0 1 9.3 3.5V4H12V6.7H12.5A1.6 1.6 0 0 1 12.5 9.9H12V13H3V9.9H3.4A1.6 1.6 0 0 0 3.4 6.7H3V4Z" fill="none" stroke="black" stroke-width="1.2" stroke-linejoin="round"/></svg>"#,
             ),
+            LOADING => Some(
+                br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M12.9 8A5 5 0 1 1 11.4 4.4L13 6M13 2.9V6H9.9" fill="none" stroke="black" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>"#,
+            ),
             _ => None,
         };
         Ok(drawing.map(Cow::Borrowed))
@@ -527,6 +588,7 @@ impl AssetSource for Symbols {
             CLOCK.into(),
             ARROW.into(),
             PIECE.into(),
+            LOADING.into(),
         ])
     }
 }

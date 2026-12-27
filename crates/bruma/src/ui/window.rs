@@ -31,7 +31,8 @@ fn new(size: NSSize, more: NSWindowStyleMask, mtm: MainThreadMarker) -> Retained
         window
     };
     window.setRestorable(false);
-    window.setBackgroundColor(Some(&theme::paper()));
+    // The bar of the title. What is in the window covers the rest.
+    window.setBackgroundColor(Some(&theme::color(theme::FRAME)));
     window.setTitlebarAppearsTransparent(true);
     window
 }

@@ -77,6 +77,8 @@ pub const RING: f64 = 2.0;
 pub struct Sight {
     pub more_contrast: bool,
     pub less_transparency: bool,
+    /// What a color says has to be said without it too.
+    pub without_color: bool,
 }
 
 impl Ink {
@@ -144,6 +146,7 @@ fn declarations(colors: &[(&str, Ink)], dark: bool, sight: Sight) -> String {
 const MORE_CONTRAST: Sight = Sight {
     more_contrast: true,
     less_transparency: false,
+    without_color: false,
 };
 
 /// Variables for a page that follows the look of the system.
@@ -243,6 +246,7 @@ mod tests {
             [false, true].map(|less_transparency| Sight {
                 more_contrast,
                 less_transparency,
+                without_color: false,
             })
         });
         for sight in sights {

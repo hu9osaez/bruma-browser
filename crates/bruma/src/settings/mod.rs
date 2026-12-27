@@ -200,7 +200,7 @@ impl SettingsWindow {
         });
         iv.list.setTranslatesAutoresizingMaskIntoConstraints(false);
         let scroll = NSScrollView::new(self.mtm());
-        scroll.setDrawsBackground(false);
+        scroll.setBackgroundColor(&theme::paper());
         scroll.setHasVerticalScroller(true);
         scroll.setDocumentView(Some(&iv.list));
         iv.window.setContentView(Some(&scroll));

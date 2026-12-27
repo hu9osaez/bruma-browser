@@ -87,6 +87,18 @@ define_class!(
             show_hand(self);
         }
 
+        #[unsafe(method(becomeFirstResponder))]
+        fn gets_keyboard(&self) -> bool {
+            NSView::setNeedsDisplay(self, true);
+            unsafe { msg_send![super(self), becomeFirstResponder] }
+        }
+
+        #[unsafe(method(resignFirstResponder))]
+        fn loses_keyboard(&self) -> bool {
+            NSView::setNeedsDisplay(self, true);
+            unsafe { msg_send![super(self), resignFirstResponder] }
+        }
+
         #[unsafe(method(acceptsFirstMouse:))]
         fn accepts_first_mouse(&self, _event: Option<&NSEvent>) -> bool {
             true

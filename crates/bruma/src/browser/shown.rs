@@ -81,6 +81,7 @@ impl Browser {
                 key: Retained::as_ptr(&tab.web) as usize,
                 text: tab.label().to_string(),
                 asleep: tab.page().is_none(),
+                loading: tab.is_loading(),
                 asks: index != active && tab.page().is_some_and(|page| self.is_asking(page)),
                 private: tab.is_private(),
                 mark: tab.mark(),
@@ -127,6 +128,9 @@ impl Browser {
         iv.progress.setFrame(frame);
         iv.line.setHidden(self.front_inner().is_some());
         iv.progress.setHidden(!loading);
+        if loading {
+            self.name_progress(page);
+        }
         if iv.extensions.as_ref().is_some_and(Extensions::has_any) {
             self.tell_extensions();
         }
@@ -138,6 +142,18 @@ impl Browser {
         self.save_soon();
         self.let_rest();
         self.watch_unused();
+    }
+
+    /// What VoiceOver says of the bar.
+    fn name_progress(&self, page: &Page) {
+        let bar = &self.ivars().progress;
+        let (tabs, active) = self.tabs();
+        let label = say!("bar.loading", title = tabs[active].title());
+        bar.setAccessibilityLabel(Some(&label));
+        let done = unsafe { page.estimatedProgress() } * 100.0;
+        let done = NSString::from_str(&format!("{done:.0} %"));
+        // SAFETY: the value of a progress indicator can be a text.
+        unsafe { bar.setAccessibilityValue(Some(&done)) };
     }
 
     /// Only the page in front is in the window: the others would keep their graphics memory.

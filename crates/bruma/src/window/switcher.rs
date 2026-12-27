@@ -18,18 +18,20 @@ use crate::page::tab::address_to_show;
 use crate::page::web_tab::WebTab;
 use crate::ui::chosen::Row as RowView;
 use crate::ui::theme;
-use crate::window::suggestions::{List, back, say, short};
+use crate::window::suggestions::{self, BORDER, List, back, say, short};
 
 const WIDTH: f64 = 600.0;
 /// Between the panel and the sides of the page, in a narrow window.
 const SIDE: f64 = 20.0;
 /// Between the panel and the top of the page. Below zero it goes into the bar, where no page can draw.
 const TOP: f64 = -8.0;
-const FIELD: f64 = 48.0;
+const FIELD: f64 = 44.0;
 const ROW: f64 = 32.0;
 /// With more, the list scrolls.
 const MOST_ROWS: usize = 8;
-const MARGIN: f64 = 4.0;
+const MARGIN: f64 = 8.0;
+/// Between the field and the list.
+const GAP: f64 = 4.0;
 const ICON: f64 = 18.0;
 
 /// A tab in the list.
@@ -45,7 +47,8 @@ pub struct Ivars {
     browser: Retained<Browser>,
     window: Retained<KeyPanel>,
     field: Retained<NSTextField>,
-    line: Retained<NSBox>,
+    /// Around the icon and the field.
+    around: Retained<NSBox>,
     icon: Retained<NSImageView>,
     nothing: Retained<NSTextField>,
     scroll: Retained<NSScrollView>,
@@ -211,7 +214,7 @@ impl Switcher {
             browser: browser.retain(),
             window,
             field: NSTextField::new(mtm),
-            line: theme::thin_line(mtm),
+            around: theme::filled(theme::PAPER, theme::CARD_RADIUS, mtm),
             icon: NSImageView::new(mtm),
             nothing: theme::label(&say!("switcher.none_found"), mtm),
             scroll: NSScrollView::new(mtm),
@@ -236,6 +239,8 @@ impl Switcher {
         let back = back(mtm);
         iv.window.setContentView(Some(&back));
 
+        iv.around.setBorderWidth(1.0);
+        iv.around.setBorderColor(&theme::color(theme::EDGE));
         iv.icon.setImage(symbol("magnifyingglass").as_deref());
         iv.icon.setContentTintColor(Some(&theme::second()));
         iv.field.setBezeled(false);
@@ -249,7 +254,6 @@ impl Switcher {
         iv.field
             .setAccessibilityLabel(Some(&say!("switcher.title")));
         iv.nothing.setTextColor(Some(&theme::second()));
-        iv.nothing.setAlignment(NSTextAlignment::Center);
 
         let column =
             NSTableColumn::initWithIdentifier(NSTableColumn::alloc(mtm), ns_string!("tab"));
@@ -266,7 +270,7 @@ impl Switcher {
         iv.scroll.setHasVerticalScroller(true);
         iv.scroll.setAutohidesScrollers(true);
         iv.scroll.setDocumentView(Some(&iv.table));
-        let parts: [&NSView; 5] = [&iv.icon, &iv.field, &iv.line, &iv.nothing, &iv.scroll];
+        let parts: [&NSView; 5] = [&iv.around, &iv.icon, &iv.field, &iv.nothing, &iv.scroll];
         for part in parts {
             back.addSubview(part);
         }
@@ -353,29 +357,31 @@ impl Switcher {
         let page = iv.browser.page_on_screen();
         let width = WIDTH.min(page.size.width - 2.0 * SIDE);
         let list = count.clamp(1, MOST_ROWS) as f64 * ROW;
-        let size = NSSize::new(width, FIELD + list + 2.0 * MARGIN);
+        let size = NSSize::new(width, FIELD + GAP + list + 2.0 * MARGIN);
         let corner = NSPoint::new(
             (page.origin.x + (page.size.width - width) / 2.0).round(),
             page.origin.y + page.size.height - TOP - size.height,
         );
         iv.window.setFrame_display(NSRect::new(corner, size), false);
-        let rect =
-            |x, y, width, height| NSRect::new(NSPoint::new(x, y), NSSize::new(width, height));
-        let field = list + 2.0 * MARGIN;
+        let rect = |x, y, width, height| {
+            let corner = NSPoint::new(MARGIN + x - BORDER, MARGIN + y - BORDER);
+            NSRect::new(corner, NSSize::new(width, height))
+        };
+        let inside = width - 2.0 * MARGIN;
+        let field = list + GAP;
+        iv.around.setFrame(rect(0.0, field, inside, FIELD));
         iv.icon
-            .setFrame(rect(16.0, field + (FIELD - ICON) / 2.0, ICON, ICON));
+            .setFrame(rect(14.0, field + (FIELD - ICON) / 2.0, ICON, ICON));
         let text = iv.field.cell().map_or(22.0, |cell| cell.cellSize().height);
         iv.field.setFrame(rect(
-            42.0,
+            38.0,
             field + ((FIELD - text) / 2.0).round(),
-            width - 42.0 - 16.0,
+            inside - 38.0 - 14.0,
             text,
         ));
-        iv.line.setFrame(rect(0.0, field - 1.0, width, 1.0));
-        let inside = width - 2.0 * MARGIN;
-        iv.scroll.setFrame(rect(MARGIN, MARGIN, inside, list));
+        iv.scroll.setFrame(rect(0.0, 0.0, inside, list));
         iv.nothing
-            .setFrame(rect(MARGIN, MARGIN + (ROW - 17.0) / 2.0, inside, 17.0));
+            .setFrame(rect(12.0, (ROW - 17.0) / 2.0, inside - 24.0, 17.0));
         iv.nothing.setHidden(count > 0);
         iv.scroll.setHidden(count == 0);
         for column in iv.table.tableColumns() {
@@ -434,45 +440,20 @@ impl Switcher {
     }
 }
 
-/// The title, after it the address, which is what gives way, and at the end whether it sleeps.
+/// The title, and at the end whether it sleeps and its address.
 fn cell(row: &Row, mtm: MainThreadMarker) -> Retained<NSView> {
-    let label = |text: &str| {
-        let label = theme::label(&NSString::from_str(text), mtm);
-        label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-        label
-    };
-    let has_title = row.title != row.address;
     let address = short(&row.address);
-    let title = label(if has_title { &row.title } else { &address });
-    let address = label(&address);
-    address.setTextColor(Some(&theme::second()));
     // The label of a page without a title is its address.
-    address.setHidden(!has_title);
-    let across = NSLayoutConstraintOrientation::Horizontal;
-    title.setContentCompressionResistancePriority_forOrientation(400.0, across);
-    address.setContentCompressionResistancePriority_forOrientation(300.0, across);
-    title.setContentHuggingPriority_forOrientation(400.0, across);
-    let cell = NSStackView::new(mtm);
-    cell.setSpacing(10.0);
-    cell.setEdgeInsets(NSEdgeInsets {
-        top: 0.0,
-        left: 10.0,
-        bottom: 0.0,
-        right: 10.0,
-    });
-    cell.addView_inGravity(&title, NSStackViewGravity::Leading);
-    cell.addView_inGravity(&address, NSStackViewGravity::Leading);
-    title
-        .widthAnchor()
-        .constraintLessThanOrEqualToAnchor_multiplier(&cell.widthAnchor(), 0.7)
-        .setActive(true);
+    let (title, address) = match row.title == row.address {
+        true => (address, None),
+        false => (row.title.clone(), Some(address)),
+    };
+    let asleep = row.is_asleep.then(|| t!("switcher.asleep").to_string());
+    let details = [asleep, address.filter(|address| !address.is_empty())];
+    let details: Vec<_> = details.into_iter().flatten().collect();
+    let cell = suggestions::cell(&title, &details.join(" · "), 12.0, mtm);
     if row.is_asleep {
-        let moon = NSImageView::new(mtm);
-        moon.setImage(symbol("moon.fill").as_deref());
-        moon.setContentTintColor(Some(&theme::third()));
-        moon.setToolTip(Some(&say!("switcher.asleep_help")));
-        moon.setAccessibilityLabel(Some(&say!("switcher.asleep")));
-        cell.addView_inGravity(&moon, NSStackViewGravity::Trailing);
+        cell.setToolTip(Some(&say!("switcher.asleep_help")));
     }
     Retained::into_super(cell)
 }

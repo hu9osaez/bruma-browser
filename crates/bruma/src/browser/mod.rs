@@ -75,6 +75,7 @@ use crate::sites::panel::SitePanel;
 use crate::start::Start;
 use crate::strip::Strip;
 use crate::ui::spoken::Spoken;
+use crate::ui::theme;
 use crate::usage::window::UsageWindow;
 use crate::welcome::is_for_somebody_new;
 use crate::window::address_field::AddressField;
@@ -195,6 +196,17 @@ define_class!(
     unsafe impl NSObjectProtocol for Browser {}
 
     impl Browser {
+        /// What the person asks of macOS for the eyes does not always change the look of the windows.
+        #[unsafe(method(sightChanged:))]
+        fn sight_changed(&self, _notification: &NSNotification) {
+            for window in NSApplication::sharedApplication(self.mtm()).windows() {
+                if let Some(content) = window.contentView() {
+                    theme::draw_again(&content);
+                }
+            }
+            self.sync();
+        }
+
         #[unsafe(method(runMenuItem:))]
         fn run_menu_item(&self, item: &NSMenuItem) {
             let Some(command) = menu::command(item.tag()) else { return };
@@ -870,6 +882,17 @@ impl Browser {
         // SAFETY: the browser outlives its window, which does not retain it.
         unsafe { iv.address.setDelegate(Some(ProtocolObject::from_ref(self))) };
         iv.window.setDelegate(Some(ProtocolObject::from_ref(self)));
+        // SAFETY: `Browser` implements the method, and the center forgets it when it goes away.
+        unsafe {
+            NSWorkspace::sharedWorkspace()
+                .notificationCenter()
+                .addObserver_selector_name_object(
+                    self,
+                    sel!(sightChanged:),
+                    Some(NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification),
+                    None,
+                );
+        }
     }
 
     pub fn fill_menu_bar(&self, app: &NSApplication) {

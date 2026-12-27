@@ -26,6 +26,18 @@ macro_rules! with_hand {
                     }
                 }
 
+                #[unsafe(method(becomeFirstResponder))]
+                fn gets_keyboard(&self) -> bool {
+                    NSView::setNeedsDisplay(self, true);
+                    unsafe { msg_send![super(self), becomeFirstResponder] }
+                }
+
+                #[unsafe(method(resignFirstResponder))]
+                fn loses_keyboard(&self) -> bool {
+                    NSView::setNeedsDisplay(self, true);
+                    unsafe { msg_send![super(self), resignFirstResponder] }
+                }
+
                 #[unsafe(method(setEnabled:))]
                 fn enable(&self, enabled: bool) {
                     let changes = self.isEnabled() != enabled;
@@ -136,7 +148,14 @@ impl HandButton {
         mtm: MainThreadMarker,
     ) -> Retained<Self> {
         let button = Self::empty(mtm);
-        shape::veil(&button);
+        button.become_symbol(symbol, label, target, action);
+        button
+    }
+
+    /// For one that existed before its target.
+    pub fn become_symbol(&self, symbol: &str, label: &str, target: &AnyObject, action: Sel) {
+        let button = self;
+        shape::veil(button);
         button.setContentTintColor(Some(&theme::text()));
         let label = NSString::from_str(label);
         let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
@@ -151,7 +170,6 @@ impl HandButton {
         button.setToolTip(Some(&label));
         button.setAccessibilityLabel(Some(&label));
         button.aim(target, action);
-        button
     }
 
     pub fn checkbox(

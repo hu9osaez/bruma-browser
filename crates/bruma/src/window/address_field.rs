@@ -7,7 +7,7 @@ use objc2::runtime::AnyObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::*;
 use objc2_foundation::{
-    NSDictionary, NSNotification, NSPoint, NSRange, NSRect, NSSize, NSString, NSUInteger,
+    NSDictionary, NSNotification, NSPoint, NSRange, NSRect, NSSize, NSString, NSUInteger, ns_string,
 };
 
 use bruma_core::address::{with_end_of_host, without_password};
@@ -15,6 +15,7 @@ use bruma_core::address::{with_end_of_host, without_password};
 use crate::browser::command::Command;
 use crate::browser::menu;
 use crate::private::notice::symbol;
+use crate::ui::shape::ARROW;
 use crate::ui::theme;
 
 const HEIGHT: f64 = 32.0;
@@ -167,12 +168,12 @@ impl AddressField {
             Err(inner) => unsafe { inner.superview() }?.downcast().ok(),
         });
         if let Some(capsule) = capsule {
-            let ink = if has_focus {
-                theme::ACCENT
+            let color = if has_focus {
+                theme::accent()
             } else {
-                theme::PAPER
+                theme::rim(theme::PAPER)
             };
-            capsule.setBorderColor(&theme::color(ink));
+            capsule.setBorderColor(&color);
         }
     }
 
@@ -252,23 +253,34 @@ impl AddressField {
     /// Writes its texts in the language of now. What is before the address comes back with the next look at the tab.
     pub fn speak(&self) {
         self.setPlaceholderString(Some(&say!("address.hint")));
-        self.setAccessibilityLabel(Some(&say!("address.title")));
-        self.swap(&self.ivars().mark, None);
-        self.swap(&self.ivars().warning, None);
+        for place in [&self.ivars().mark, &self.ivars().warning, &self.ivars().own] {
+            self.swap(place, None);
+        }
+    }
+
+    /// VoiceOver says what is before the address with its name, and then the address.
+    fn name(&self) {
+        let iv = self.ivars();
+        let mut name = if iv.mark.borrow().is_some() {
+            t!("address.private_title").to_string()
+        } else {
+            t!("address.title").to_string()
+        };
+        for (mark, note) in [(&iv.warning, "address.not_safe"), (&iv.own, "address.own")] {
+            if mark.borrow().is_some() {
+                name += ", ";
+                name += &t!(note);
+            }
+        }
+        self.setAccessibilityLabel(Some(&NSString::from_str(&name)));
     }
 
     /// Says before the address that the tab in front is private.
     pub fn set_private(&self, private: bool) {
         let mark = &self.ivars().mark;
-        if mark.borrow().is_some() == private {
-            return;
+        if mark.borrow().is_some() != private {
+            self.swap(mark, private.then(|| private_mark(self.mtm())));
         }
-        self.swap(mark, private.then(|| private_mark(self.mtm())));
-        self.setAccessibilityLabel(Some(&*if private {
-            say!("address.private_title")
-        } else {
-            say!("address.title")
-        }));
     }
 
     /// Says before the address that what the page shows can be from somebody else.
@@ -292,6 +304,7 @@ impl AddressField {
             old.removeFromSuperview();
         }
         self.arrange();
+        self.name();
     }
 
     /// Puts these after the text, in the place of the ones that were there.
@@ -346,7 +359,7 @@ impl AddressField {
         if let Some(notice) = &*iv.notice.borrow() {
             // In a narrow window the address goes first.
             let most = capsule.bounds().size.width / 2.0;
-            let width = notice.intrinsicContentSize().width.min(most);
+            let width = (notice.intrinsicContentSize().width + ARROW).min(most);
             put_at_end(notice, NSSize::new(width, NOTICE_HEIGHT));
         }
         put(self, start, NSSize::new(end - start, TEXT_HEIGHT));
@@ -379,9 +392,8 @@ impl AddressField {
         capsule.setBoxType(NSBoxType::Custom);
         capsule.setBorderWidth(BORDER);
         capsule.setCornerRadius(theme::RADIUS);
-        let fill = theme::color(theme::PAPER);
-        capsule.setFillColor(&fill);
-        capsule.setBorderColor(&fill);
+        capsule.setFillColor(&theme::paper());
+        capsule.setBorderColor(&theme::rim(theme::PAPER));
         capsule.setContentViewMargins(NSSize::ZERO);
         capsule.setFrameSize(NSSize::new(400.0, HEIGHT));
         self.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
@@ -414,37 +426,42 @@ impl AddressField {
 }
 
 fn private_mark(mtm: MainThreadMarker) -> View {
-    let text = theme::label(&say!("address.private"), mtm);
-    text.setFont(Some(&theme::bold(theme::NOTE)));
-    text.setTextColor(Some(&theme::color(theme::PRIVATE)));
-    // The label of the field already says it.
-    text.setAccessibilityElement(false);
-    let mark = NSStackView::new(mtm);
-    mark.setSpacing(4.0);
-    if let Some(image) = symbol(12.0) {
-        let image = NSImageView::imageViewWithImage(&image, mtm);
-        image.setAccessibilityElement(false);
-        mark.addArrangedSubview(&image);
-    }
-    mark.addArrangedSubview(&text);
-    mark.setFrameSize(mark.fittingSize());
-    Retained::into_super(mark)
+    mark(symbol(14.0), &say!("address.private"), theme::PRIVATE, mtm)
 }
 
 fn own_mark(mtm: MainThreadMarker) -> View {
-    let mark = theme::label(&say!("address.own"), mtm);
-    mark.setTextColor(Some(&theme::accent()));
-    mark.sizeToFit();
-    mark.setFrameSize(NSSize::new(mark.frame().size.width, TEXT_HEIGHT));
-    Retained::into_super(Retained::into_super(mark))
+    mark(None, &say!("address.own"), theme::ACCENT, mtm)
 }
 
 fn unsafe_mark(mtm: MainThreadMarker) -> View {
-    let mark = theme::label(&say!("address.not_safe"), mtm);
-    mark.setTextColor(Some(&theme::color(theme::DANGER)));
+    let sign = ns_string!("exclamationmark.triangle");
+    let sign = NSImage::imageWithSystemSymbolName_accessibilityDescription(sign, None);
+    let mark = mark(sign, &say!("address.not_safe"), theme::DANGER, mtm);
     mark.setToolTip(Some(&say!("address.not_safe_help")));
-    mark.sizeToFit();
+    mark
+}
+
+/// The name of the field already says it.
+fn mark(
+    sign: Option<Retained<NSImage>>,
+    text: &NSString,
+    ink: theme::Ink,
+    mtm: MainThreadMarker,
+) -> View {
+    let text = theme::label(text, mtm);
+    text.setFont(Some(&theme::medium(theme::BASE)));
+    text.setTextColor(Some(&theme::color(ink)));
+    text.setAccessibilityElement(false);
+    let mark = NSStackView::new(mtm);
+    mark.setSpacing(4.0);
+    if let Some(sign) = sign {
+        let sign = NSImageView::imageViewWithImage(&sign, mtm);
+        sign.setContentTintColor(Some(&theme::color(ink)));
+        sign.setAccessibilityElement(false);
+        mark.addArrangedSubview(&sign);
+    }
+    mark.addArrangedSubview(&text);
     // As tall as the field, so that both texts sit on one line.
-    mark.setFrameSize(NSSize::new(mark.frame().size.width, TEXT_HEIGHT));
-    Retained::into_super(Retained::into_super(mark))
+    mark.setFrameSize(NSSize::new(mark.fittingSize().width, TEXT_HEIGHT));
+    Retained::into_super(mark)
 }

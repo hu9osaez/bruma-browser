@@ -314,6 +314,7 @@ impl BookmarkWindow {
     pub fn new(browser: &Browser) -> Retained<Self> {
         let mtm = browser.mtm();
         let window = window::resizable(SIZE, mtm);
+        window.setContentView(Some(&theme::filled(theme::PAPER, 0.0, mtm)));
         window.setTitle(&say!("common.bookmarks"));
         window.setContentMinSize(NSSize::new(460.0, 260.0));
 

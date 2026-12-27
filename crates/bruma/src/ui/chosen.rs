@@ -1,9 +1,11 @@
 //! The rows of the lists, whose texts change their color while they are chosen.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 
 use objc2::rc::Retained;
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
+use objc2::{
+    AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send,
+};
 use objc2_app_kit::*;
 use objc2_foundation::*;
 
@@ -60,25 +62,31 @@ fn paint(view: &NSView, color: Option<&NSColor>) {
     }
 }
 
+#[derive(Default)]
+pub struct RowIvars {
+    inverted: Inverted,
+    hovered: Cell<bool>,
+}
+
 define_class!(
     /// AppKit would draw the selection square, and in gray because the field is what has the keyboard.
     // SAFETY: NSTableRowView has no subclassing requirements, and `Row` does not implement `Drop`.
     #[unsafe(super(NSTableRowView))]
     #[thread_kind = MainThreadOnly]
-    #[ivars = Inverted]
+    #[ivars = RowIvars]
     pub struct Row;
 
     impl Row {
         #[unsafe(method(setSelected:))]
         fn select(&self, selected: bool) {
             let _: () = unsafe { msg_send![super(self), setSelected: selected] };
-            self.ivars().set(self, selected);
+            self.ivars().inverted.set(self, selected);
         }
 
         #[unsafe(method(didAddSubview:))]
         fn added(&self, view: &NSView) {
             let _: () = unsafe { msg_send![super(self), didAddSubview: view] };
-            self.ivars().set(self, self.isSelected());
+            self.ivars().inverted.set(self, self.isSelected());
         }
 
         /// A cell that goes to another row takes its own colors.
@@ -86,7 +94,7 @@ define_class!(
         fn leaves(&self, view: &NSView) {
             // AppKit also calls this from `dealloc`, when the ivars are gone. A row with a superview is alive.
             if unsafe { self.superview() }.is_some() {
-                self.ivars().set(self, false);
+                self.ivars().inverted.set(self, false);
             }
             let _: () = unsafe { msg_send![super(self), willRemoveSubview: view] };
         }
@@ -94,9 +102,26 @@ define_class!(
         #[unsafe(method(viewWillMoveToSuperview:))]
         fn moves(&self, to: Option<&NSView>) {
             if to.is_none() {
-                self.ivars().set(self, false);
+                self.ivars().inverted.set(self, false);
             }
             let _: () = unsafe { msg_send![super(self), viewWillMoveToSuperview: to] };
+        }
+
+        #[unsafe(method(mouseEntered:))]
+        fn entered(&self, _event: &NSEvent) {
+            self.hover(true);
+        }
+
+        #[unsafe(method(mouseExited:))]
+        fn exited(&self, _event: &NSEvent) {
+            self.hover(false);
+        }
+
+        #[unsafe(method(drawBackgroundInRect:))]
+        fn draw_background(&self, _dirty: NSRect) {
+            if self.ivars().hovered.get() && !self.isSelected() {
+                self.fill(theme::VEIL);
+            }
         }
 
         #[unsafe(method(interiorBackgroundStyle))]
@@ -111,17 +136,42 @@ define_class!(
 
         #[unsafe(method(drawSelectionInRect:))]
         fn draw_selection(&self, _dirty: NSRect) {
-            theme::color(theme::ACCENT).set();
-            let round = theme::RADIUS;
-            NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(self.bounds(), round, round).fill();
+            self.fill(theme::ACCENT);
         }
     }
 );
 
 impl Row {
     pub fn new(mtm: MainThreadMarker) -> Retained<Self> {
-        let new = Self::alloc(mtm).set_ivars(Inverted::default());
+        let new = Self::alloc(mtm).set_ivars(RowIvars::default());
         // SAFETY: the signature of NSView's designated initializer.
-        unsafe { msg_send![super(new), initWithFrame: NSRect::ZERO] }
+        let this: Retained<Self> = unsafe { msg_send![super(new), initWithFrame: NSRect::ZERO] };
+        // The window of the suggestions never has the keyboard.
+        let options = NSTrackingAreaOptions::MouseEnteredAndExited
+            | NSTrackingAreaOptions::ActiveAlways
+            | NSTrackingAreaOptions::InVisibleRect;
+        // SAFETY: the row has the area, which does not own it, and there is no other information.
+        let area = unsafe {
+            NSTrackingArea::initWithRect_options_owner_userInfo(
+                NSTrackingArea::alloc(),
+                NSRect::ZERO,
+                options,
+                Some(&this),
+                None,
+            )
+        };
+        this.addTrackingArea(&area);
+        this
+    }
+
+    fn hover(&self, is_over: bool) {
+        self.ivars().hovered.set(is_over);
+        NSView::setNeedsDisplay(self, true);
+    }
+
+    fn fill(&self, ink: theme::Ink) {
+        theme::color(ink).set();
+        let round = theme::RADIUS;
+        NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(self.bounds(), round, round).fill();
     }
 }

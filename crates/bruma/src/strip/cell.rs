@@ -13,7 +13,7 @@ use objc2_foundation::*;
 
 use bruma_core::tabs::Color;
 
-use crate::strip::picture::CHIP_PADDING;
+use crate::strip::picture::{CHIP_PADDING, Touch};
 use crate::ui::button::show_hand;
 use crate::ui::theme;
 
@@ -22,9 +22,15 @@ const CLOSE_INSET: f64 = 5.0;
 /// A chip is never longer, whatever the name.
 const LONGEST_CHIP: f64 = 160.0;
 const ROUND_CHIP: f64 = 16.0;
+// The keys with an arrow.
+const LEFT: u16 = 123;
+const RIGHT: u16 = 124;
+const DOWN: u16 = 125;
+const UP: u16 = 126;
 
 pub struct Ivars {
     close: Option<Retained<Quiet>>,
+    focused: Slot<bool>,
 }
 
 define_class!(
@@ -52,15 +58,29 @@ define_class!(
         #[unsafe(method(updateLayer))]
         fn update_layer(&self) {}
 
-        #[unsafe(method(drawFocusRingMask))]
-        fn draw_focus(&self) {
-            let (bounds, radius) = (self.bounds(), theme::RADIUS);
-            NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(bounds, radius, radius).fill();
+        #[unsafe(method(becomeFirstResponder))]
+        fn gets_keyboard(&self) -> bool {
+            self.ivars().focused.set(true);
+            repaint(self);
+            unsafe { msg_send![super(self), becomeFirstResponder] }
         }
 
-        #[unsafe(method(focusRingMaskBounds))]
-        fn focus_bounds(&self) -> NSRect {
-            self.bounds()
+        #[unsafe(method(resignFirstResponder))]
+        fn loses_keyboard(&self) -> bool {
+            self.ivars().focused.set(false);
+            repaint(self);
+            unsafe { msg_send![super(self), resignFirstResponder] }
+        }
+
+        #[unsafe(method(keyDown:))]
+        fn key_down(&self, event: &NSEvent) {
+            let step = match event.keyCode() {
+                LEFT | UP => sel!(focusBefore:),
+                RIGHT | DOWN => sel!(focusAfter:),
+                _ => return unsafe { msg_send![super(self), keyDown: event] },
+            };
+            // SAFETY: the target implements both actions.
+            unsafe { self.sendAction_to(Some(step), self.target().as_deref()) };
         }
 
         #[unsafe(method(mouseDownCanMoveWindow))]
@@ -91,7 +111,10 @@ impl Cell {
         mtm: MainThreadMarker,
     ) -> Retained<Self> {
         let is_tab = close.is_some();
-        let this = Self::alloc(mtm).set_ivars(Ivars { close });
+        let this = Self::alloc(mtm).set_ivars(Ivars {
+            close,
+            focused: Slot::default(),
+        });
         // SAFETY: the signature of NSView's initializer. The target implements the action.
         let this: Retained<Self> = unsafe {
             let this: Retained<Self> = msg_send![super(this), init];
@@ -101,6 +124,7 @@ impl Cell {
         };
         this.setTitle(ns_string!(""));
         this.setBordered(false);
+        this.setFocusRingType(NSFocusRingType::None);
         if let Some(close) = &this.ivars().close {
             this.addSubview(close);
         }
@@ -112,10 +136,14 @@ impl Cell {
         this
     }
 
-    /// Where the close button is in a tab that shows it, and if the pointer is there.
-    pub fn close_button(&self) -> Option<(NSRect, bool)> {
+    pub fn has_keyboard(&self) -> bool {
+        self.ivars().focused.get()
+    }
+
+    /// Where the close button is in a tab that shows it.
+    pub fn close_button(&self) -> Option<(NSRect, Touch)> {
         let close = self.ivars().close.as_ref()?;
-        (!close.isHidden()).then(|| (close.frame(), close.is_hovered()))
+        (!close.isHidden()).then(|| (close.frame(), close.touch()))
     }
 
     /// Its close button is there for the front tab and for the one under the pointer.
@@ -166,15 +194,17 @@ pub fn chip_color(color: Color) -> Retained<NSColor> {
     theme::color(theme::group(color))
 }
 
-pub struct QuietIvars {
-    hovered: Slot<bool>,
+/// `Strip` paints what a person sees of `view`.
+fn repaint(view: &NSControl) {
+    // SAFETY: the target implements the action.
+    unsafe { view.sendAction_to(Some(sel!(repaint:)), view.target().as_deref()) };
 }
 
 define_class!(
     // SAFETY: NSButton has no subclassing requirements, and `Quiet` does not implement `Drop`.
     #[unsafe(super(NSButton))]
     #[thread_kind = MainThreadOnly]
-    #[ivars = QuietIvars]
+    #[ivars = Slot<Touch>]
     pub struct Quiet;
 
     unsafe impl NSObjectProtocol for Quiet {}
@@ -206,18 +236,38 @@ define_class!(
 
         #[unsafe(method(mouseEntered:))]
         fn entered(&self, _event: &NSEvent) {
-            self.hover(true);
+            self.change(|touch| touch.hovered = true);
         }
 
         #[unsafe(method(mouseExited:))]
         fn exited(&self, _event: &NSEvent) {
-            self.hover(false);
+            self.change(|touch| touch.hovered = false);
+        }
+
+        /// AppKit only comes back when the button of the mouse is up.
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, event: &NSEvent) {
+            self.change(|touch| touch.pressed = true);
+            let _: () = unsafe { msg_send![super(self), mouseDown: event] };
+            self.change(|touch| touch.pressed = false);
+        }
+
+        #[unsafe(method(becomeFirstResponder))]
+        fn gets_keyboard(&self) -> bool {
+            self.change(|touch| touch.focused = true);
+            unsafe { msg_send![super(self), becomeFirstResponder] }
+        }
+
+        #[unsafe(method(resignFirstResponder))]
+        fn loses_keyboard(&self) -> bool {
+            self.change(|touch| touch.focused = false);
+            unsafe { msg_send![super(self), resignFirstResponder] }
         }
 
         /// The one that hides it paints again by itself.
         #[unsafe(method(viewDidHide))]
         fn hidden(&self) {
-            self.ivars().hovered.set(false);
+            self.ivars().take();
         }
     }
 );
@@ -229,16 +279,13 @@ impl Quiet {
         self.setAccessibilityLabel(Some(&label));
     }
 
-    /// Tells `target` with `hoverButton:` when the pointer comes and goes.
     pub fn new(
         label: &str,
         target: &AnyObject,
         action: Sel,
         mtm: MainThreadMarker,
     ) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(QuietIvars {
-            hovered: Slot::new(false),
-        });
+        let this = Self::alloc(mtm).set_ivars(Slot::default());
         // SAFETY: the signature of NSView's initializer. The target implements the action.
         let this: Retained<Self> = unsafe {
             let this: Retained<Self> = msg_send![super(this), init];
@@ -248,6 +295,7 @@ impl Quiet {
         };
         this.setTitle(ns_string!(""));
         this.setBordered(false);
+        this.setFocusRingType(NSFocusRingType::None);
         this.name(label);
         let options = NSTrackingAreaOptions::MouseEnteredAndExited
             | NSTrackingAreaOptions::ActiveInActiveApp
@@ -266,13 +314,14 @@ impl Quiet {
         this
     }
 
-    pub fn is_hovered(&self) -> bool {
-        self.ivars().hovered.get()
+    pub fn touch(&self) -> Touch {
+        self.ivars().get()
     }
 
-    fn hover(&self, hovered: bool) {
-        self.ivars().hovered.set(hovered);
-        // SAFETY: the target implements the action.
-        unsafe { self.sendAction_to(Some(sel!(hoverButton:)), self.target().as_deref()) };
+    fn change(&self, change: impl FnOnce(&mut Touch)) {
+        let mut touch = self.ivars().get();
+        change(&mut touch);
+        self.ivars().set(touch);
+        repaint(self);
     }
 }

@@ -15,6 +15,7 @@ use crate::page::popups::Blocked;
 use crate::ui::button::HandButton;
 use crate::ui::shape;
 use crate::ui::theme;
+use crate::window::suggestions::say;
 
 /// How much of an address the menu shows.
 const LONGEST: usize = 60;
@@ -90,9 +91,13 @@ impl Notice {
             .as_deref(),
         );
         button.setImagePosition(NSCellImagePosition::ImageLeading);
+        button.setImageHugsTitle(true);
+        button.setAlignment(NSTextAlignment::Left);
+        button.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+        button.setShowsBorderOnlyWhileMouseInside(true);
         button.setToolTip(Some(&say!("popups.help")));
         button.setContentTintColor(Some(&theme::text()));
-        button.setFont(Some(&NSFont::systemFontOfSize(theme::NOTE)));
+        button.setFont(Some(&theme::medium(theme::BASE)));
         this
     }
 
@@ -148,8 +153,12 @@ impl Browser {
             self.notice().take();
         } else {
             let notice = self.notice().borrow().clone();
+            let is_new = notice.is_none();
             let notice = notice.unwrap_or_else(|| Notice::new(self));
             write(&notice.ivars().button, count);
+            if is_new {
+                say(&many!("popups.blocked", count), self.window());
+            }
             self.notice().replace(Some(notice));
         }
         self.place_in_address();

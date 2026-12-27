@@ -508,11 +508,11 @@ impl ListRow {
         // What the other rows draw goes out of this one, and is cut.
         let above = if starts { 0.0 } else { 2.0 * RADIUS };
         let below = if ends { 0.0 } else { 2.0 * RADIUS };
-        let shape = NSRect::new(
+        let all = NSRect::new(
             NSPoint::new(card.origin.x, card.origin.y - above),
             NSSize::new(card.size.width, card.size.height + above + below),
         );
-        let shape = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(shape, RADIUS, RADIUS);
+        let shape = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(all, RADIUS, RADIUS);
         NSGraphicsContext::saveGraphicsState_class();
         NSBezierPath::clipRect(row);
         theme::color(theme::CARD).setFill();
@@ -525,6 +525,12 @@ impl ListRow {
         if let Some(over) = over {
             theme::color(over).setFill();
             shape.fill();
+        }
+        if theme::sight().more_contrast {
+            let half = NSInsetRect(all, 0.5, 0.5);
+            let rim = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(half, RADIUS, RADIUS);
+            theme::color(theme::EDGE).setStroke();
+            rim.stroke();
         }
         if !ends {
             theme::line().setFill();

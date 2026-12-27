@@ -42,12 +42,17 @@ impl Ground {
         // SAFETY: the signature of NSView's designated initializer.
         let this: Retained<Self> =
             unsafe { msg_send![Self::alloc(mtm), initWithFrame: NSRect::ZERO] };
-        theme::fill(&this, theme::PAPER);
-        this.setAutoresizingMask(
+        this.fill();
+        this
+    }
+
+    /// As big as the page, with its color.
+    pub fn fill(&self) {
+        theme::fill(self, theme::PAPER);
+        self.setAutoresizingMask(
             NSAutoresizingMaskOptions::ViewWidthSizable
                 | NSAutoresizingMaskOptions::ViewHeightSizable,
         );
-        this
     }
 }
 
@@ -350,6 +355,8 @@ pub fn line(first: &[&NSView], tools: &[&NSView], mtm: MainThreadMarker) -> Reta
 /// A box with round corners around `rows`, and a line between them.
 pub fn card(rows: &[&NSView], mtm: MainThreadMarker) -> Retained<NSBox> {
     let card = theme::filled(theme::CARD, theme::CARD_RADIUS, mtm);
+    card.setBorderWidth(1.0);
+    card.setBorderColor(&theme::rim(theme::CARD));
     let inside = column(0.0, mtm);
     card.addSubview(&inside);
     activate(&[

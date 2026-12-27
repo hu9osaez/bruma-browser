@@ -25,14 +25,15 @@ pub(super) fn new_window(mtm: MainThreadMarker) -> Retained<NSWindow> {
     let window = window::resizable(NSSize::new(1280.0, 800.0), mtm);
     window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
     window.setContentMinSize(NSSize::new(480.0, 240.0));
-    window.setBackgroundColor(Some(&theme::color(theme::FRAME)));
-    window.setTitlebarAppearsTransparent(true);
     window.setTitlebarSeparatorStyle(NSTitlebarSeparatorStyle::None);
     window
 }
 
 pub(super) fn new_progress(content: &NSView, mtm: MainThreadMarker) -> Retained<NSBox> {
     let bar = theme::filled(theme::ACCENT, 0.0, mtm);
+    bar.setAccessibilityElement(true);
+    // SAFETY: a constant of AppKit.
+    bar.setAccessibilityRole(Some(unsafe { NSAccessibilityProgressIndicatorRole }));
     content.addSubview(&bar);
     bar
 }
