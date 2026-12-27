@@ -591,8 +591,8 @@ define_class!(
         }
 
         #[unsafe(method(webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:))]
-        fn open_panel(&self, page: &WKWebView, parameters: &WKOpenPanelParameters, _frame: &WKFrameInfo, done: &DynBlock<dyn Fn(*mut NSArray<NSURL>)>) {
-            self.choose_files(page, parameters, done);
+        fn open_panel(&self, page: &WKWebView, parameters: &WKOpenPanelParameters, frame: &WKFrameInfo, done: &DynBlock<dyn Fn(*mut NSArray<NSURL>)>) {
+            self.choose_files(page, parameters, frame, done);
         }
     }
 

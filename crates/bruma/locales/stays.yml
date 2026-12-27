@@ -27,6 +27,9 @@ stays:
   linked:
     es: "ella y otra pestaña se necesitan, como al iniciar sesión"
     en: "it and another tab need each other, as when signing in"
+  files:
+    es: "le diste un archivo y puede estar enviándolo"
+    en: "you gave it a file, and it may be sending it"
   unsent:
     es: "tiene texto que se perdería"
     en: "it has text that would be lost"

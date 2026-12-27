@@ -213,6 +213,7 @@ impl Browser {
         &self,
         page: &WKWebView,
         parameters: &WKOpenPanelParameters,
+        frame: &WKFrameInfo,
         answer: &DynBlock<dyn Fn(*mut NSArray<NSURL>)>,
     ) {
         if !self.can_ask(page) {
@@ -224,13 +225,13 @@ impl Browser {
             panel.setCanChooseDirectories(parameters.allowsDirectories());
         }
         let (chosen, answer, start) = (panel.clone(), answer.copy(), Instant::now());
-        let (this, asked) = (self.retain(), page.retain());
+        let (this, asked, frame) = (self.retain(), page.retain(), frame.retain());
         let done = RcBlock::new(move |response| {
             // The panel begins with a folder, and a key that was for the page would give it.
             let was_seen = start.elapsed().as_secs_f64() >= UNSEEN;
             let urls = (response == NSModalResponseOK && was_seen).then(|| chosen.URLs());
             if urls.is_some() {
-                this.got_files(&asked);
+                this.gave_files(&asked, &frame);
             }
             answer.call((urls.as_deref().map_or(std::ptr::null_mut(), |urls| {
                 std::ptr::from_ref(urls).cast_mut()

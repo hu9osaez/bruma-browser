@@ -75,6 +75,12 @@ test('Suspended tabs', { concurrency: 4 }, async t => {
       await open(app, `http://over-${kind}.test/b`); await until('all of it', () => sent.has(`${kind}.test`));
       await app.send('do select-tab 0'); await app.send('do reload'); await sleep(1500); await app.send('do select-tab 1'); await stops(`${kind}.test`);
     })),
+    check('a tab with a file does not sleep, also when somebody goes back to it, until it goes somewhere else', 'http://keeps.test/a', async app => {
+      await app.js(`const files = new DataTransfer(); files.items.add(new File(['x'], 'x.txt')); document.body.dispatchEvent(new DragEvent('drop', { bubbles: true, dataTransfer: files })); kept = 1; 0`);
+      await app.send('do go http://next-keeps.test/c'); await app.loaded('http://next-keeps.test/c'); await app.send('do back'); await app.loaded('http://keeps.test/a'); await sleep(500); assert.equal(await app.js('String(kept)'), '1');
+      await open(app, 'http://over-keeps.test/b'); await sleep(LATER); assert.ok(runs('keeps.test')); assert.equal((await app.state()).tabs[0].asleep, false);
+      await app.send('do select-tab 0'); await app.send('do reload'); await sleep(1500); await app.send('do select-tab 1'); await until('it sleeps', async () => (await app.state()).tabs[0].asleep);
+    }, { memory: { idle_ms: 4000 } }),
     check('an answer that comes in pieces is whole when the person is back', 'http://pieces.test/a', async app => {
       await app.js(`got = ''; fetch('/stream').then(async r => { const parts = r.body.getReader(); for (let p; !(p = await parts.read()).done;) got += new TextDecoder().decode(p.value); }); 0`);
       await open(app, 'http://over-pieces.test/b'); await stops('pieces.test'); await sleep(5000); await app.send('do select-tab 0'); await until('all of it', async () => await app.js('got.length + ""') === '12');

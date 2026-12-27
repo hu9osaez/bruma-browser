@@ -59,6 +59,7 @@ pub enum Stays {
     Inspected,
     Linked,
     Unsent,
+    Files,
     Asking,
 }
 
@@ -76,6 +77,7 @@ impl Stays {
             Self::Inspected => t!("stays.inspected"),
             Self::Linked => t!("stays.linked"),
             Self::Unsent => t!("stays.unsent"),
+            Self::Files => t!("stays.files"),
             Self::Asking => t!("stays.asking"),
         }
     }
@@ -150,9 +152,8 @@ impl Browser {
         let behind = self.idle().map_or_else(Vec::new, |_| self.behind());
         for awake in self.tabs().0.iter().filter_map(Tab::as_awake) {
             let page = &awake.page;
-            let has_files = awake.document.as_ref().is_some_and(|d| d.has_files);
             let rests = behind.iter().any(|(other, _)| other == page)
-                && !has_files
+                && !awake.has_files()
                 && !floating::has_video(page)
                 && !inspector::is_open(page);
             if rests && awake.runs.is_some() {
@@ -161,6 +162,19 @@ impl Browser {
                 self.keep_running(page);
             }
         }
+    }
+
+    /// The document also remembers it, in `frame`, because going back can bring the whole of it from memory.
+    pub fn gave_files(&self, page: &WKWebView, frame: &WKFrameInfo) {
+        unsafe {
+            page.evaluateJavaScript_inFrame_inContentWorld_completionHandler(
+                ns_string!("globalThis.brumaGotFiles?.(); 0"),
+                Some(frame),
+                &world(self.mtm()),
+                None,
+            );
+        }
+        self.got_files(page);
     }
 
     pub fn got_files(&self, page: &WKWebView) {
@@ -223,6 +237,8 @@ impl Browser {
             this.clock().next.take();
             this.sleep_unused(idle);
             this.forget_left(idle);
+            // A video that floats can end in its own window, and nothing says so.
+            this.let_rest();
             this.watch_unused();
         });
         let wait = wait.as_secs_f64();
@@ -358,6 +374,8 @@ impl Browser {
             Some(Stays::Loading)
         } else if !awake.document.as_ref().is_some_and(|d| d.can_return) {
             Some(Stays::CannotReturn)
+        } else if awake.has_files() {
+            Some(Stays::Files)
         } else if awake.left.has_text() {
             Some(Stays::Unsent)
         } else {

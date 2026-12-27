@@ -32,11 +32,17 @@
     if (!edited.has(element)) edited.set(element, first(element));
   }, true);
   // Going back can bring a whole document from memory. By then the app has forgotten it.
-  addEventListener('pageshow', event => { if (event.persisted && edited.size) tell(false); });
+  addEventListener('pageshow', event => {
+    if (event.persisted && edited.size) tell(false);
+    if (event.persisted && hasFiles) gotFiles();
+  });
 
-  // The ones that somebody chooses in a dialog come from the app.
-  addEventListener('drop', event => { if (event.dataTransfer?.files.length) webkit.messageHandlers.edited.postMessage('files'); }, true);
-  addEventListener('paste', event => { if (event.clipboardData?.files.length) webkit.messageHandlers.edited.postMessage('files'); }, true);
+  let hasFiles = false;
+  const gotFiles = () => { hasFiles = true; webkit.messageHandlers.edited.postMessage('files'); };
+  // The app calls it for the files that somebody chooses in a dialog.
+  globalThis.brumaGotFiles = gotFiles;
+  addEventListener('drop', event => { if (event.dataTransfer?.files.length) gotFiles(); }, true);
+  addEventListener('paste', event => { if (event.clipboardData?.files.length) gotFiles(); }, true);
 
   const unsent = () => [...edited].filter(([e, before]) => e.isConnected && !e.closest(SEARCH) && now(e) !== before).map(([e]) => e);
   globalThis.brumaUnsent = () => unsent().length > 0;

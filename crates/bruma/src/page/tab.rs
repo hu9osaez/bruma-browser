@@ -224,6 +224,11 @@ impl Awake {
         url_on_screen(&self.page).or_else(|| next().filter(|_| !self.is_written_by_opener))
     }
 
+    /// Whether somebody gave its document a file.
+    pub fn has_files(&self) -> bool {
+        self.document.as_ref().is_some_and(|d| d.has_files)
+    }
+
     /// Whether `navigation` brings the page of an error.
     pub fn is_failure(&self, navigation: &WKNavigation) -> bool {
         let failure = self.failure.as_deref();
