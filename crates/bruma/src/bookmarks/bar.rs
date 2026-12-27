@@ -19,6 +19,8 @@ use crate::bookmarks::{Action, Behind};
 use crate::browser::Browser;
 use crate::history::visits::command_is_down;
 use crate::ui::button::show_hand;
+use crate::ui::shape;
+use crate::ui::theme;
 
 const HEIGHT: f64 = 28.0;
 const BUTTON: f64 = 22.0;
@@ -225,11 +227,9 @@ impl Browser {
 impl BookmarkBar {
     fn new(browser: &Browser) -> Retained<Self> {
         let mtm = browser.mtm();
-        let nothing = NSTextField::labelWithString(&say!("bookmarks.bar_empty"), mtm);
-        nothing.setTextColor(Some(&NSColor::secondaryLabelColor()));
-        nothing.setFont(Some(&NSFont::systemFontOfSize(
-            NSFont::smallSystemFontSize(),
-        )));
+        let nothing = theme::label(&say!("bookmarks.bar_empty"), mtm);
+        nothing.setTextColor(Some(&theme::second()));
+        nothing.setFont(Some(&NSFont::systemFontOfSize(theme::NOTE)));
         let this = Self::alloc(mtm).set_ivars(Ivars {
             browser: browser.retain(),
             holder: NSTitlebarAccessoryViewController::new(mtm),
@@ -429,15 +429,17 @@ fn new_button(what: What, name: &str, hint: &str, mtm: MainThreadMarker) -> Reta
     // SAFETY: the signature of NSView's initializer. Whoever gets the button gives it a target with this action.
     let button: Retained<MarkButton> = unsafe {
         let button: Retained<MarkButton> = msg_send![super(this), init];
+        shape::veil(&button);
         button.setAction(Some(sel!(press:)));
         button
     };
     button.setBezelStyle(NSBezelStyle::Toolbar);
     button.setShowsBorderOnlyWhileMouseInside(true);
     button.setControlSize(NSControlSize::Small);
-    button.setFont(Some(&NSFont::systemFontOfSize(12.0)));
+    button.setFont(Some(&NSFont::systemFontOfSize(theme::BASE)));
     button.setTitle(&NSString::from_str(name));
     button.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+    button.setContentTintColor(Some(&theme::text()));
     button.setToolTip(Some(&NSString::from_str(hint)));
     if !matches!(what, What::Page(_)) {
         button.sendActionOn(NSEventMask::LeftMouseDown);

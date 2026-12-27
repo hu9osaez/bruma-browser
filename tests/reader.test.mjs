@@ -134,12 +134,12 @@ test('Reading mode', { concurrency: 4 }, async t => {
     const profile = temporary('reader'); const looks = `(() => { const s = getComputedStyle(document.documentElement); return [s.backgroundColor, s.fontSize, s.fontFamily.includes('serif') && !s.fontFamily.includes('sans')].join(' ') })()`;
     const run = async body => { const app = await launch({ profile }, at('/long')); try { await app.loaded(at('/long')); await read(app); await body(app, async () => (await app.send(`reader ${looks}`)).js); await app.quit(); } finally { await app.kill().catch(() => {}); } };
     await run(async (app, look) => {
-      await app.send('look dark'); await until('dark', async () => (await look()).startsWith('rgb(28, 28, 30) 19px')); await app.send('look light'); await until('light', async () => (await look()) === 'rgb(255, 255, 255) 19px true');
+      await app.send('look dark'); await until('dark', async () => (await look()).startsWith('rgb(42, 45, 48) 19px')); await app.send('look light'); await until('light', async () => (await look()) === 'rgb(247, 248, 248) 19px true');
       for (const line of ['do change-reader sepia', 'do change-reader sans', 'do zoom-in', 'do zoom-in', 'do zoom-out', 'do zoom-in']) await app.send(line);
-      await until('sepia', async () => await look() === 'rgb(247, 240, 226) 23px false'); assert.equal(await app.js('visualViewport.scale'), '1');
+      await until('sepia', async () => await look() === 'rgb(243, 237, 225) 23px false'); assert.equal(await app.js('visualViewport.scale'), '1');
       await app.send('do show-reader-look');
     });
     assert.deepEqual(JSON.parse(fs.readFileSync(path.join(profile, 'settings.json'))).reader, { look: 'sepia', size: 23, serif: false });
-    await run(async (app, look) => assert.equal(await look(), 'rgb(247, 240, 226) 23px false'));
+    await run(async (app, look) => assert.equal(await look(), 'rgb(243, 237, 225) 23px false'));
   });
 });

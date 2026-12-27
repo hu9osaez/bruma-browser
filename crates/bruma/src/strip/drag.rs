@@ -52,6 +52,13 @@ impl Strip {
         press.drag.as_ref().map(|_| press.item)
     }
 
+    /// What has the button of the mouse down on it, while it can still be a click.
+    pub fn pressed(&self) -> Option<Item> {
+        let press = self.ivars().press.borrow();
+        let press = press.as_ref()?;
+        press.drag.is_none().then_some(press.item)
+    }
+
     /// A tab goes to the front with the press, and a chip waits to know what the press is. Returns false when there is none.
     pub fn press(&self, point: f64) -> bool {
         self.forget_press();
@@ -72,6 +79,8 @@ impl Strip {
             && index != self.shown().active
         {
             self.run(Command::SelectTab(index));
+        } else {
+            self.place(false);
         }
         true
     }

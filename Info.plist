@@ -41,6 +41,8 @@
 	</array>
 	<key>LSMinimumSystemVersion</key>
 	<string>26.0</string>
+	<key>NSAccentColorName</key>
+	<string>AccentColor</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
 	<key>NSHighResolutionCapable</key>

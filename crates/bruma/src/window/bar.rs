@@ -1,23 +1,33 @@
 //! The row with the address and its buttons.
 
 use std::cell::{Cell, RefCell};
+use std::ptr::NonNull;
+use std::rc::Rc;
 
+use block2::RcBlock;
+use objc2::Message;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::*;
 use objc2_foundation::{
-    NSEdgeInsets, NSObjectProtocol, NSPoint, NSRect, NSRectEdge, NSSize, NSString,
+    NSEdgeInsets, NSNotification, NSNotificationCenter, NSObjectProtocol, NSPoint, NSRect,
+    NSRectEdge, NSSize, NSString,
 };
 
 use crate::browser::Browser;
 use crate::ui::button::show_hand;
+use crate::ui::shape;
+use crate::ui::theme;
 
-pub const HEIGHT: f64 = 36.0;
+pub const HEIGHT: f64 = 40.0;
 const MARGIN: f64 = 8.0;
 const GAP: f64 = 4.0;
-const BUTTON: NSSize = NSSize::new(30.0, 28.0);
-const BADGE_HEIGHT: f64 = 13.0;
+/// How much of a popover is over the bar.
+const INTO_BAR: f64 = 8.0;
+const BUTTON: NSSize = NSSize::new(28.0, 28.0);
+const BADGE_HEIGHT: f64 = 16.0;
+/// Around the symbol of a button.
 const RING_RADIUS: f64 = 8.5;
 const RING_LINE: f64 = 2.0;
 
@@ -72,6 +82,8 @@ pub enum Ring {
 pub struct Ivars {
     badge: RefCell<String>,
     ring: Cell<Option<Ring>>,
+    /// While its popover is open.
+    is_open: Cell<bool>,
 }
 
 define_class!(
@@ -86,6 +98,10 @@ define_class!(
     impl BarButton {
         #[unsafe(method(drawRect:))]
         fn draw(&self, dirty: NSRect) {
+            if self.ivars().is_open.get() {
+                theme::color(theme::PRESSED).setFill();
+                NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(self.bounds(), theme::RADIUS, theme::RADIUS).fill();
+            }
             let _: () = unsafe { msg_send![super(self), drawRect: dirty] };
             self.draw_ring();
             self.draw_badge();
@@ -107,6 +123,10 @@ define_class!(
         fn enable(&self, enabled: bool) {
             let changes = self.isEnabled() != enabled;
             let _: () = unsafe { msg_send![super(self), setEnabled: enabled] };
+            if changes {
+                let ink = if enabled { theme::TEXT } else { theme::OFF };
+                self.setContentTintColor(Some(&theme::color(ink)));
+            }
             if changes && let Some(window) = self.window() {
                 window.invalidateCursorRectsForView(self);
             }
@@ -120,6 +140,7 @@ impl BarButton {
         // SAFETY: the signature of NSView's initializer. The target implements the action.
         let this: Retained<Self> = unsafe {
             let this: Retained<Self> = msg_send![super(this), init];
+            shape::veil(&this);
             this.setTarget(target);
             this.setAction(Some(action));
             this
@@ -128,6 +149,7 @@ impl BarButton {
         this.setShowsBorderOnlyWhileMouseInside(true);
         this.setImagePosition(NSCellImagePosition::ImageOnly);
         this.setImageScaling(NSImageScaling::ScaleProportionallyDown);
+        this.setContentTintColor(Some(&theme::color(theme::TEXT)));
         this
     }
 
@@ -146,6 +168,13 @@ impl BarButton {
 
     pub fn badge(&self) -> String {
         self.ivars().badge.borrow().clone()
+    }
+
+    fn set_open(&self, is_open: bool) {
+        self.ivars().is_open.set(is_open);
+        let ink = if is_open { theme::ACCENT } else { theme::TEXT };
+        self.setContentTintColor(Some(&theme::color(ink)));
+        NSView::setNeedsDisplay(self, true);
     }
 
     /// The symbol of the button has to fit in it.
@@ -175,9 +204,9 @@ impl BarButton {
             color.setStroke();
             path.stroke();
         };
-        arc(1.0, &NSColor::tertiaryLabelColor());
+        arc(1.0, &theme::color(theme::LINE));
         if let Ring::Part(part) = ring {
-            arc(part.clamp(0.02, 1.0), &NSColor::controlAccentColor());
+            arc(part.clamp(0.02, 1.0), &theme::accent());
         }
     }
 
@@ -186,13 +215,13 @@ impl BarButton {
         if text.is_empty() {
             return;
         }
-        let font = NSFont::systemFontOfSize_weight(9.0, unsafe { NSFontWeightSemibold });
+        let font = theme::bold(theme::NOTE);
         let text = NSString::from_str(&text);
         // SAFETY: the values have the types that these keys ask for.
         let attributes = unsafe {
             objc2_foundation::NSDictionary::from_slices(
                 &[NSFontAttributeName, NSForegroundColorAttributeName],
-                &[font.as_ref(), NSColor::whiteColor().as_ref() as &AnyObject],
+                &[font.as_ref(), theme::on_accent().as_ref() as &AnyObject],
             )
         };
         let bounds = self.bounds().size;
@@ -202,7 +231,7 @@ impl BarButton {
         let place = NSPoint::new(bounds.width - width, 0.0);
         let rect = NSRect::new(place, NSSize::new(width, BADGE_HEIGHT));
         let radius = BADGE_HEIGHT / 2.0;
-        NSColor::systemRedColor().setFill();
+        theme::color(theme::ACCENT).setFill();
         NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect, radius, radius).fill();
         let left = (width - written.width) / 2.0;
         let top = (BADGE_HEIGHT - written.height) / 2.0;
@@ -226,7 +255,37 @@ pub fn open_under(popover: &NSPopover, button: &NSView) {
     if let Some(window) = button.window() {
         window.layoutIfNeeded();
     }
-    open_at(popover, button.bounds(), button);
+    let mut place = button.bounds();
+    if let Some(button) = button.downcast_ref::<BarButton>() {
+        // The tip goes into the bar, where no page can draw.
+        place.size.height -= INTO_BAR;
+        if !button.isFlipped() {
+            place.origin.y += INTO_BAR;
+        }
+        button.set_open(true);
+        let button = button.retain();
+        let token = Rc::new(RefCell::new(None::<Retained<AnyObject>>));
+        let own = token.clone();
+        let closed = RcBlock::new(move |_: NonNull<NSNotification>| {
+            button.set_open(false);
+            if let Some(token) = own.take() {
+                // SAFETY: the center gave it.
+                unsafe { NSNotificationCenter::defaultCenter().removeObserver(&token) };
+            }
+        });
+        // SAFETY: AppKit says it in the main thread.
+        let watch = unsafe {
+            NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+                Some(NSPopoverDidCloseNotification),
+                Some(popover),
+                None,
+                &closed,
+            )
+        };
+        // SAFETY: every observer is an object.
+        token.replace(Some(unsafe { Retained::cast_unchecked(watch) }));
+    }
+    open_at(popover, place, button);
 }
 
 /// Opens `popover` under a place of `view`.

@@ -1,0 +1,13 @@
+:root { background: var(--paper); color: var(--text); font: 13px/20px system-ui }
+body { max-width: 440px; margin: 20vh auto 0; padding: 0 32px; overflow-wrap: anywhere }
+h1 { font: 590 22px/28px system-ui; margin: 0 }
+p { margin: 12px 0 }
+small { font: 11px/16px system-ui; color: var(--second) }
+button { font: 510 13px system-ui; height: 32px; margin: 16px 4px 0 0; padding: 0 16px; border: 0; border-radius: 8px; background: var(--card); color: var(--text) }
+button:hover { background: linear-gradient(var(--veil), var(--veil)) var(--card) }
+button:active { background: linear-gradient(var(--pressed), var(--pressed)) var(--card) }
+br + button { background: var(--accent); color: var(--on-accent) }
+br + button:hover { background: var(--accent-hover) }
+br + button:active { background: var(--accent-pressed) }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+@media (prefers-contrast: more) { button { box-shadow: inset 0 0 0 1px var(--line) } }

@@ -64,7 +64,7 @@ const SAME_IN_EVERY_LANGUAGE: [(&str, &str); 15] = [
 ];
 
 /// How the literals start that are code for a page, with places for its texts.
-const CODE: [(&str, &str); 8] = [
+const CODE: [(&str, &str); 9] = [
     ("Mozilla/5.0 ", "what the sites hear"),
     ("window.opener", "a question to a page"),
     (
@@ -74,10 +74,8 @@ const CODE: [(&str, &str); 8] = [
     ("(() => {{ const root", "it moves the text of the reader"),
     ("\n    const each = [", "it deletes what an extension left"),
     ("<!DOCTYPE html><html lang", "the page of the reader"),
-    (
-        "<!DOCTYPE html>\n<html lang={language}>",
-        "the page of an error",
-    ),
+    (":root {{ color-scheme", "the colors of a page of Bruma"),
+    ("{start}:root:is(", "the colors of the reader"),
     ("bruma [--automation <json>]", "the help in the terminal"),
 ];
 

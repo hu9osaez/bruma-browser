@@ -87,6 +87,8 @@ pub struct Awake {
     pub left: Left,
     /// The load of an error page that did not arrive yet.
     pub failure: Option<Retained<WKNavigation>>,
+    /// What is on the screen is the page of an error, which any site can copy.
+    pub is_own: bool,
     pub visit: Visit,
     pub downloads: Allowance,
     /// What the main frame asked for last. `None` for a form, which nobody sends twice.
@@ -188,6 +190,7 @@ impl Awake {
             document: None,
             left: Left::default(),
             failure: None,
+            is_own: false,
             visit: Visit::None,
             downloads: Allowance::default(),
             request: None,

@@ -13,10 +13,12 @@ use objc2_app_kit::*;
 use objc2_foundation::*;
 
 use super::button::HandButton;
+use super::chosen::Inverted;
 use super::layout::{self, MARGIN, WIDTH, activate, center};
+use super::theme;
 
 pub const TITLE_HEIGHT: f64 = 44.0;
-const RADIUS: f64 = 10.0;
+const RADIUS: f64 = 12.0;
 const TITLE: &str = "title";
 const ROW: &str = "row";
 
@@ -507,32 +509,25 @@ impl ListRow {
         let above = if starts { 0.0 } else { 2.0 * RADIUS };
         let below = if ends { 0.0 } else { 2.0 * RADIUS };
         let shape = NSRect::new(
-            NSPoint::new(card.origin.x + 0.5, card.origin.y + 0.5 - above),
-            NSSize::new(
-                card.size.width - 1.0,
-                card.size.height - 1.0 + above + below,
-            ),
+            NSPoint::new(card.origin.x, card.origin.y - above),
+            NSSize::new(card.size.width, card.size.height + above + below),
         );
         let shape = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(shape, RADIUS, RADIUS);
         NSGraphicsContext::saveGraphicsState_class();
         NSBezierPath::clipRect(row);
-        NSColor::controlBackgroundColor().setFill();
+        theme::color(theme::CARD).setFill();
         shape.fill();
         let over = if self.isSelected() {
-            Some(NSColor::controlAccentColor().colorWithAlphaComponent(0.16))
+            Some(theme::ACCENT)
         } else {
-            let hover = || NSColor::labelColor().colorWithAlphaComponent(0.05);
-            self.ivars().hovered.get().then(hover)
+            self.ivars().hovered.get().then_some(theme::VEIL)
         };
         if let Some(over) = over {
-            over.setFill();
+            theme::color(over).setFill();
             shape.fill();
         }
-        let line = NSColor::separatorColor();
-        line.setStroke();
-        shape.stroke();
         if !ends {
-            line.setFill();
+            theme::line().setFill();
             let y = row.origin.y + row.size.height - 1.0;
             NSBezierPath::fillRect(NSRect::new(
                 NSPoint::new(card.origin.x + 1.0, y),
@@ -546,6 +541,8 @@ impl ListRow {
 /// What a row changes after it is made.
 #[derive(Default)]
 pub struct Parts {
+    /// While the row is chosen.
+    pub inverted: Inverted,
     pub texts: Vec<Retained<NSTextField>>,
     pub icon: Option<Retained<NSImageView>>,
     pub bar: Option<Retained<NSProgressIndicator>>,
@@ -593,6 +590,7 @@ impl ListCell {
     fn show(&self, is_over: bool, is_selected: bool) {
         let opacity = |shown: bool| if shown { 1.0 } else { 0.0 };
         let parts = self.parts();
+        parts.inverted.set(self, is_selected);
         for button in &parts.quiet {
             button.setAlphaValue(opacity(is_over));
         }

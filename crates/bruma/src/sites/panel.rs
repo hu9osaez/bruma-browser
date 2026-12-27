@@ -15,6 +15,7 @@ use crate::sites::blocker::Status;
 use crate::sites::rules::{is_on, title};
 use crate::ui::button::{HandButton, HandSwitch};
 use crate::ui::layout::{activate, popover_background};
+use crate::ui::theme;
 use crate::window::bar::{closes_with, open_under};
 
 const WIDTH: f64 = 320.0;
@@ -71,7 +72,7 @@ impl SitePanel {
             browser: browser.retain(),
             popover: NSPopover::new(mtm),
             content: NSStackView::new(mtm),
-            site: NSTextField::labelWithString(ns_string!(""), mtm),
+            site: theme::label(ns_string!(""), mtm),
             reason: small_text(WIDTH - 2.0 * MARGIN, mtm),
             lines: Rule::SWITCHES.iter().map(line).collect(),
         });
@@ -94,9 +95,8 @@ impl SitePanel {
             bottom: MARGIN,
             right: MARGIN,
         });
-        iv.site.setFont(Some(
-            &NSFont::boldSystemFontOfSize(NSFont::systemFontSize()),
-        ));
+        iv.site
+            .setFont(Some(&theme::bold(NSFont::systemFontSize())));
         iv.site
             .setLineBreakMode(NSLineBreakMode::ByTruncatingMiddle);
         self.add(&iv.site);
@@ -107,7 +107,7 @@ impl SitePanel {
             text.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
             text.setAlignment(NSLayoutAttribute::Leading);
             text.setSpacing(2.0);
-            text.addArrangedSubview(&NSTextField::labelWithString(&name, mtm));
+            text.addArrangedSubview(&theme::label(&name, mtm));
             text.addArrangedSubview(&line.detail);
 
             line.switch.setControlSize(NSControlSize::Small);
@@ -123,8 +123,7 @@ impl SitePanel {
             row.addView_inGravity(&line.switch, NSStackViewGravity::Trailing);
             self.add(&row);
         }
-        let separator = NSBox::new(mtm);
-        separator.setBoxType(NSBoxType::Separator);
+        let separator = theme::tall_line(mtm);
         self.add(&separator);
         let all = HandButton::link(&t!("sites.all"), self, sel!(showAll:), mtm);
         iv.content.addArrangedSubview(&all);
@@ -236,10 +235,8 @@ pub fn state(on: bool) -> NSControlStateValue {
 /// A text of any number of lines that explains something else.
 pub fn small_text(width: f64, mtm: MainThreadMarker) -> Retained<NSTextField> {
     let label = NSTextField::wrappingLabelWithString(ns_string!(""), mtm);
-    label.setFont(Some(&NSFont::systemFontOfSize(
-        NSFont::smallSystemFontSize(),
-    )));
-    label.setTextColor(Some(&NSColor::secondaryLabelColor()));
+    label.setFont(Some(&NSFont::systemFontOfSize(theme::NOTE)));
+    label.setTextColor(Some(&theme::second()));
     label.setSelectable(false);
     label.setPreferredMaxLayoutWidth(width);
     label

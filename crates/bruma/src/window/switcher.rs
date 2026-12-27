@@ -16,18 +16,20 @@ use crate::browser::Browser;
 use crate::browser::command::Command;
 use crate::page::tab::address_to_show;
 use crate::page::web_tab::WebTab;
-use crate::window::suggestions::{List, Row as RowView, rounded_mask, say, short};
+use crate::ui::chosen::Row as RowView;
+use crate::ui::theme;
+use crate::window::suggestions::{List, back, say, short};
 
 const WIDTH: f64 = 600.0;
 /// Between the panel and the sides of the page, in a narrow window.
 const SIDE: f64 = 20.0;
-/// Between the panel and the top of the page.
-const TOP: f64 = 72.0;
+/// Between the panel and the top of the page. Below zero it goes into the bar, where no page can draw.
+const TOP: f64 = -8.0;
 const FIELD: f64 = 48.0;
 const ROW: f64 = 32.0;
 /// With more, the list scrolls.
 const MOST_ROWS: usize = 8;
-const MARGIN: f64 = 6.0;
+const MARGIN: f64 = 4.0;
 const ICON: f64 = 18.0;
 
 /// A tab in the list.
@@ -174,8 +176,7 @@ define_class!(
 
         #[unsafe(method_id(tableView:rowViewForRow:))]
         fn row_view(&self, _table: &NSTableView, _row: NSInteger) -> Option<Retained<NSTableRowView>> {
-            // SAFETY: the signature of NSView's designated initializer.
-            let row: Retained<RowView> = unsafe { msg_send![RowView::alloc(self.mtm()), initWithFrame: NSRect::ZERO] };
+            let row = RowView::new(self.mtm());
             Some(Retained::into_super(row))
         }
     }
@@ -210,9 +211,9 @@ impl Switcher {
             browser: browser.retain(),
             window,
             field: NSTextField::new(mtm),
-            line: NSBox::new(mtm),
+            line: theme::thin_line(mtm),
             icon: NSImageView::new(mtm),
-            nothing: NSTextField::labelWithString(&say!("switcher.none_found"), mtm),
+            nothing: theme::label(&say!("switcher.none_found"), mtm),
             scroll: NSScrollView::new(mtm),
             table,
             rows: RefCell::default(),
@@ -232,26 +233,22 @@ impl Switcher {
         iv.window.setHidesOnDeactivate(false);
         iv.window
             .setAccessibilityLabel(Some(&say!("switcher.title")));
-        let back = NSVisualEffectView::new(mtm);
-        back.setMaterial(NSVisualEffectMaterial::Menu);
-        back.setState(NSVisualEffectState::Active);
-        back.setMaskImage(Some(&rounded_mask()));
+        let back = back(mtm);
         iv.window.setContentView(Some(&back));
 
         iv.icon.setImage(symbol("magnifyingglass").as_deref());
-        iv.icon
-            .setContentTintColor(Some(&NSColor::secondaryLabelColor()));
+        iv.icon.setContentTintColor(Some(&theme::second()));
         iv.field.setBezeled(false);
         iv.field.setDrawsBackground(false);
         iv.field.setFocusRingType(NSFocusRingType::None);
         iv.field.setUsesSingleLineMode(true);
-        iv.field.setFont(Some(&NSFont::systemFontOfSize(17.0)));
+        iv.field.setTextColor(Some(&theme::text()));
+        iv.field
+            .setFont(Some(&NSFont::systemFontOfSize(theme::SECTION)));
         iv.field.setPlaceholderString(Some(&say!("switcher.hint")));
         iv.field
             .setAccessibilityLabel(Some(&say!("switcher.title")));
-        iv.line.setBoxType(NSBoxType::Separator);
-        iv.nothing
-            .setTextColor(Some(&NSColor::secondaryLabelColor()));
+        iv.nothing.setTextColor(Some(&theme::second()));
         iv.nothing.setAlignment(NSTextAlignment::Center);
 
         let column =
@@ -440,7 +437,7 @@ impl Switcher {
 /// The title, after it the address, which is what gives way, and at the end whether it sleeps.
 fn cell(row: &Row, mtm: MainThreadMarker) -> Retained<NSView> {
     let label = |text: &str| {
-        let label = NSTextField::labelWithString(&NSString::from_str(text), mtm);
+        let label = theme::label(&NSString::from_str(text), mtm);
         label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
         label
     };
@@ -448,7 +445,7 @@ fn cell(row: &Row, mtm: MainThreadMarker) -> Retained<NSView> {
     let address = short(&row.address);
     let title = label(if has_title { &row.title } else { &address });
     let address = label(&address);
-    address.setTextColor(Some(&NSColor::secondaryLabelColor()));
+    address.setTextColor(Some(&theme::second()));
     // The label of a page without a title is its address.
     address.setHidden(!has_title);
     let across = NSLayoutConstraintOrientation::Horizontal;
@@ -472,7 +469,7 @@ fn cell(row: &Row, mtm: MainThreadMarker) -> Retained<NSView> {
     if row.is_asleep {
         let moon = NSImageView::new(mtm);
         moon.setImage(symbol("moon.fill").as_deref());
-        moon.setContentTintColor(Some(&NSColor::tertiaryLabelColor()));
+        moon.setContentTintColor(Some(&theme::third()));
         moon.setToolTip(Some(&say!("switcher.asleep_help")));
         moon.setAccessibilityLabel(Some(&say!("switcher.asleep")));
         cell.addView_inGravity(&moon, NSStackViewGravity::Trailing);

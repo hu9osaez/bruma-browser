@@ -10,21 +10,21 @@ use objc2_app_kit::*;
 use objc2_foundation::*;
 
 use bruma_core::address::Address;
-use bruma_core::newtab::tiles::{Tile, color, letter};
+use bruma_core::newtab::tiles::{Tile, letter};
 
 use super::Action;
 use crate::browser::Browser;
 use crate::browser::command::Command;
 use crate::history::visits::command_is_down;
 use crate::ui::button::{HandButton, show_hand};
+use crate::ui::theme;
 
 pub const WIDTH: f64 = 104.0;
 const PLATE: f64 = 56.0;
-const RADIUS: f64 = 14.0;
+const RADIUS: f64 = theme::CARD_RADIUS;
 const ICON: f64 = 28.0;
 /// Between the plate and the name.
 const GAP: f64 = 6.0;
-const COLORS: usize = 7;
 
 pub struct Ivars {
     browser: Retained<Browser>,
@@ -111,7 +111,7 @@ impl TileButton {
         this.setTitle(&NSString::from_str(&name));
         this.setImage(Some(&plate(tile, icon)));
         this.setImagePosition(NSCellImagePosition::ImageAbove);
-        this.setFont(Some(&NSFont::systemFontOfSize(12.0)));
+        this.setFont(Some(&NSFont::systemFontOfSize(theme::BASE)));
         this.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
         let label = tile.map_or_else(|| t!("start.add_site"), |tile| tile.name.as_str().into());
         this.setAccessibilityLabel(Some(&NSString::from_str(&label)));
@@ -232,48 +232,19 @@ pub fn drawing(size: NSSize, draw: impl Fn(NSRect) + 'static) -> Retained<NSImag
 fn plate(tile: Option<&Tile>, icon: Option<&[u8]>) -> Retained<NSImage> {
     let icon =
         icon.and_then(|icon| NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(icon)));
-    let own = tile.map(|tile| (color(&tile.address, COLORS), letter(&tile.name)));
+    let letter = tile.map_or_else(|| "+".into(), |tile| letter(&tile.name));
     drawing(NSSize::new(PLATE, PLATE + GAP), move |rect| {
         let square = NSRect::new(NSPoint::new(0.0, GAP), NSSize::new(PLATE, PLATE));
         debug_assert_eq!(rect.size.width, PLATE);
-        let shape = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(square, RADIUS, RADIUS);
-        match (&icon, &own) {
-            (Some(icon), _) => {
-                // Many icons are dark and made for a white page.
-                NSColor::colorWithSRGBRed_green_blue_alpha(1.0, 1.0, 1.0, 0.92).setFill();
-                shape.fill();
-                NSColor::separatorColor().setStroke();
-                shape.stroke();
-                let corner = NSPoint::new((PLATE - ICON) / 2.0, GAP + (PLATE - ICON) / 2.0);
-                icon.drawInRect(NSRect::new(corner, NSSize::new(ICON, ICON)));
-            }
-            (None, Some((index, letter))) => {
-                let color = soft_color(*index);
-                color.colorWithAlphaComponent(0.2).setFill();
-                shape.fill();
-                let text = NSColor::labelColor();
-                let color = color.blendedColorWithFraction_ofColor(0.4, &text);
-                write_in(letter, 24.0, &color.unwrap_or(text), square);
-            }
-            (None, None) => {
-                NSColor::quaternarySystemFillColor().setFill();
-                shape.fill();
-                write_in("+", 26.0, &NSColor::secondaryLabelColor(), square);
-            }
+        theme::color(theme::CARD).setFill();
+        NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(square, RADIUS, RADIUS).fill();
+        if let Some(icon) = &icon {
+            let corner = NSPoint::new((PLATE - ICON) / 2.0, GAP + (PLATE - ICON) / 2.0);
+            icon.drawInRect(NSRect::new(corner, NSSize::new(ICON, ICON)));
+        } else {
+            write_in(&letter, theme::TITLE, &theme::second(), square);
         }
     })
-}
-
-fn soft_color(index: usize) -> Retained<NSColor> {
-    match index % COLORS {
-        0 => NSColor::systemBlueColor(),
-        1 => NSColor::systemIndigoColor(),
-        2 => NSColor::systemPurpleColor(),
-        3 => NSColor::systemPinkColor(),
-        4 => NSColor::systemOrangeColor(),
-        5 => NSColor::systemGreenColor(),
-        _ => NSColor::systemTealColor(),
-    }
 }
 
 /// In the middle of `square`.

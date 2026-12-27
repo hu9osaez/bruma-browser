@@ -18,12 +18,14 @@ use crate::browser::Browser;
 use crate::browser::command::Command;
 use crate::history::visits::command_is_down;
 use crate::ui::button::HandButton;
+use crate::ui::chosen::Row;
 use crate::ui::layout::activate;
+use crate::ui::theme;
 use crate::ui::window;
 
 const SIZE: NSSize = NSSize::new(720.0, 520.0);
 const MARGIN: f64 = 16.0;
-const ROW_HEIGHT: f64 = 26.0;
+const ROW_HEIGHT: f64 = 28.0;
 /// Somebody may select everything and open it.
 const MOST_TABS: usize = 20;
 
@@ -213,6 +215,11 @@ define_class!(
     }
 
     unsafe impl NSOutlineViewDelegate for BookmarkWindow {
+        #[unsafe(method_id(outlineView:rowViewForItem:))]
+        fn row_view(&self, _outline: &NSOutlineView, _item: &AnyObject) -> Option<Retained<NSTableRowView>> {
+            Some(Retained::into_super(Row::new(self.mtm())))
+        }
+
         #[unsafe(method_id(outlineView:viewForTableColumn:item:))]
         fn view(&self, outline: &NSOutlineView, column: Option<&NSTableColumn>, item: &AnyObject) -> Option<Retained<NSView>> {
             column.and_then(|column| self.cell(outline, column, mark(item))).map(Retained::into_super)
@@ -313,8 +320,8 @@ impl BookmarkWindow {
         // SAFETY: the signature of NSView's designated initializer.
         let outline: Retained<Outline> =
             unsafe { msg_send![Outline::alloc(mtm), initWithFrame: NSRect::ZERO] };
-        let nothing = NSTextField::labelWithString(&say!("bookmarks.none_found"), mtm);
-        nothing.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        let nothing = theme::label(&say!("bookmarks.none_found"), mtm);
+        nothing.setTextColor(Some(&theme::second()));
         let this = Self::alloc(mtm).set_ivars(Ivars {
             browser: browser.retain(),
             window,
@@ -365,6 +372,7 @@ impl BookmarkWindow {
             NSTableViewColumnAutoresizingStyle::UniformColumnAutoresizingStyle,
         );
         outline.setRowHeight(ROW_HEIGHT);
+        outline.setBackgroundColor(&theme::paper());
         outline.setAllowsMultipleSelection(true);
         outline.setAutoresizesOutlineColumn(false);
         outline.setAccessibilityLabel(Some(&say!("common.bookmarks")));
@@ -401,8 +409,7 @@ impl BookmarkWindow {
         iv.remove.setBezelStyle(NSBezelStyle::Push);
         iv.remove.aim(self, sel!(removeSelected:));
         iv.remove.setEnabled(false);
-        let line = NSBox::new(self.mtm());
-        line.setBoxType(NSBoxType::Separator);
+        let line = theme::tall_line(self.mtm());
 
         let content = iv
             .window
@@ -712,7 +719,7 @@ impl BookmarkWindow {
 
     fn new_cell(&self, name: &NSString, has_image: bool) -> Retained<NSTableCellView> {
         let mtm = self.mtm();
-        let field = NSTextField::labelWithString(ns_string!(""), mtm);
+        let field = theme::label(ns_string!(""), mtm);
         field.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
         // SAFETY: `BookmarkWindow` outlives the field.
         unsafe { field.setDelegate(Some(ProtocolObject::from_ref(self))) };
@@ -725,7 +732,7 @@ impl BookmarkWindow {
         let mut start = 0.0;
         if has_image {
             let image = NSImageView::new(mtm);
-            image.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
+            image.setContentTintColor(Some(&theme::second()));
             image.setTranslatesAutoresizingMaskIntoConstraints(false);
             cell.addSubview(&image);
             // SAFETY: as above.
@@ -741,7 +748,7 @@ impl BookmarkWindow {
             ]);
             start = 24.0;
         } else {
-            field.setTextColor(Some(&NSColor::secondaryLabelColor()));
+            field.setTextColor(Some(&theme::second()));
         }
         activate(&[
             field

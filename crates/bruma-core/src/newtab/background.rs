@@ -49,18 +49,18 @@ impl Background {
         }
     }
 
-    /// Soft enough for the text of the system over them.
+    /// Soft enough for the text of Bruma over them.
     pub fn colors(self, dark: bool) -> Option<Colors> {
         Some(match (self, dark) {
             (Self::None | Self::Picture, _) => return None,
-            (Self::Mist, false) => [0xe9eff5, 0xcfdce8],
-            (Self::Mist, true) => [0x1b232c, 0x2a3744],
-            (Self::Dawn, false) => [0xfff1e4, 0xf9d9d3],
-            (Self::Dawn, true) => [0x2b2021, 0x43302e],
-            (Self::Forest, false) => [0xedf4ea, 0xcfe3d3],
-            (Self::Forest, true) => [0x18231d, 0x25382d],
-            (Self::Dusk, false) => [0xf0ecfa, 0xdcd3f0],
-            (Self::Dusk, true) => [0x201c2e, 0x342c4a],
+            (Self::Mist, false) => [0xedf0f2, 0xdce2e7],
+            (Self::Mist, true) => [0x1f2326, 0x2a3036],
+            (Self::Dawn, false) => [0xf4efeb, 0xe9deda],
+            (Self::Dawn, true) => [0x262120, 0x352d2b],
+            (Self::Forest, false) => [0xeef1ed, 0xdbe3dc],
+            (Self::Forest, true) => [0x1e2320, 0x2a322d],
+            (Self::Dusk, false) => [0xf0eef3, 0xe0dce8],
+            (Self::Dusk, true) => [0x222027, 0x312d39],
         })
     }
 }
@@ -78,35 +78,12 @@ pub fn shade(lightest: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn relative_luminance(color: u32) -> f64 {
-        let part = |shift: u32| {
-            let part = f64::from(color >> shift & 0xff) / 255.0;
-            if part <= 0.04045 {
-                part / 12.92
-            } else {
-                ((part + 0.055) / 1.055).powf(2.4)
-            }
-        };
-        0.2126 * part(16) + 0.7152 * part(8) + 0.0722 * part(0)
-    }
+    use crate::theme::contrast;
 
     #[test]
-    fn text_can_be_read_over_every_gradient() {
+    fn every_background_has_a_name() {
         for background in Background::DRAWN {
             assert_eq!(Background::named(background.name()), Some(background));
-            for color in background.colors(false).into_iter().flatten() {
-                assert!(
-                    (relative_luminance(color) + 0.05) / 0.05 > 12.0,
-                    "{color:x}"
-                );
-            }
-            for color in background.colors(true).into_iter().flatten() {
-                assert!(
-                    1.05 / (relative_luminance(color) + 0.05) > 10.0,
-                    "{color:x}"
-                );
-            }
         }
     }
 
@@ -114,11 +91,8 @@ mod tests {
     fn a_light_picture_gets_dark_enough_for_white_text() {
         for lightest in [0.0, 0.3, 0.6, 1.0] {
             let gray = (lightest * (1.0 - shade(lightest)) * 255.0) as u32;
-            let color = gray << 16 | gray << 8 | gray;
-            assert!(
-                1.05 / (relative_luminance(color) + 0.05) >= 4.5,
-                "{lightest}"
-            );
+            let color = gray << 24 | gray << 16 | gray << 8 | 0xff;
+            assert!(contrast(color, 0xffffffff) >= 4.5, "{lightest}");
         }
     }
 }

@@ -3,6 +3,7 @@
 use bruma_core::language::Language;
 
 use crate::page::certificate::ENTER;
+use crate::ui::theme;
 
 /// `can_enter` is for a certificate that the person can let in.
 pub fn html(url: &str, reason: &str, can_enter: bool) -> String {
@@ -23,17 +24,14 @@ pub fn html(url: &str, reason: &str, can_enter: bool) -> String {
         t!("error.title"),
         t!("error.retry"),
     );
+    let style = theme::css() + include_str!("error_page.css");
     format!(
         "<!DOCTYPE html>
 <html lang={language}>
 <meta charset=utf-8>
 <title>{title}</title>
 <style>
-:root {{ color-scheme: light dark; font: 15px/1.5 system-ui }}
-body {{ max-width: 30em; margin: 20vh auto 0; padding: 0 2em; overflow-wrap: anywhere }}
-h1 {{ font-size: 1.5em; margin: 0 }}
-small {{ opacity: .6 }}
-button {{ font: inherit; margin-top: 1em }}
+{style}
 </style>
 <h1>{title}</h1>
 <p>{reason}</p>

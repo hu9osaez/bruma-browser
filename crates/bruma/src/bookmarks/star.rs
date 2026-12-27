@@ -7,6 +7,7 @@ use objc2_foundation::{NSPoint, NSRect, NSSize, ns_string};
 
 use crate::bookmarks::menu::Menus;
 use crate::ui::button::HandButton;
+use crate::ui::theme;
 use crate::window::address_field::{AddressField, END};
 
 const SIDE: f64 = 24.0;
@@ -26,7 +27,7 @@ impl Star {
             if let Some(capsule) = address.superview() {
                 let size = capsule.bounds().size;
                 button.setFrame(NSRect::new(
-                    NSPoint::new(size.width - END - 6.0, (size.height - SIDE) / 2.0),
+                    NSPoint::new(size.width - END - 6.0, (28.0 - SIDE) / 2.0),
                     NSSize::new(SIDE, SIDE),
                 ));
                 button.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
@@ -59,14 +60,14 @@ impl Star {
             (
                 ns_string!("star.fill"),
                 &say!("bookmarks.edit"),
-                NSColor::controlAccentColor(),
+                theme::accent(),
                 NSControlStateValueOn,
             )
         } else {
             (
                 ns_string!("star"),
                 &say!("bookmarks.save"),
-                NSColor::secondaryLabelColor(),
+                theme::second(),
                 NSControlStateValueOff,
             )
         };

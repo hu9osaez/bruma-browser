@@ -19,12 +19,13 @@ use crate::browser::dock::Shown;
 use crate::downloads::Download;
 use crate::downloads::row::{self, Hands, can_open, is_same_row};
 use crate::ui::button::HandButton;
+use crate::ui::chosen::Row;
 use crate::ui::layout::{activate, popover_background};
 use crate::ui::list::Parts;
 use crate::window::bar::{BarButton, Ring, closes_with, open_under};
 
 const WIDTH: f64 = 380.0;
-const ROW: f64 = 54.0;
+const ROW: f64 = 56.0;
 const FOOTER: f64 = 44.0;
 /// What the table leaves above the first row and under the last.
 const EDGES: f64 = 20.0;
@@ -97,6 +98,11 @@ define_class!(
     }
 
     unsafe impl NSTableViewDelegate for DownloadList {
+        #[unsafe(method_id(tableView:rowViewForRow:))]
+        fn row_view(&self, _table: &NSTableView, _row: NSInteger) -> Option<Retained<NSTableRowView>> {
+            Some(Retained::into_super(Row::new(self.mtm())))
+        }
+
         #[unsafe(method_id(tableView:viewForTableColumn:row:))]
         fn view(&self, _table: &NSTableView, _column: Option<&NSTableColumn>, row: NSInteger) -> Option<Retained<NSView>> {
             self.cell(row as usize)

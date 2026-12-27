@@ -20,13 +20,15 @@ use crate::page::sleep::Stays;
 use crate::page::tab::Tab;
 use crate::page::web_tab::WebTab;
 use crate::ui::button::HandButton;
+use crate::ui::chosen::Row;
 use crate::ui::layout::activate;
+use crate::ui::theme;
 use crate::ui::window;
 use crate::usage::{self, Column, Engine, Line, Meter, Order, Pid, Share, Use};
 
 const SIZE: NSSize = NSSize::new(620.0, 460.0);
-const MARGIN: f64 = 20.0;
-const ROW_HEIGHT: f64 = 26.0;
+const MARGIN: f64 = 16.0;
+const ROW_HEIGHT: f64 = 28.0;
 const TOTAL_SIZE: f64 = 34.0;
 /// In seconds.
 const READ_EVERY: f64 = 2.0;
@@ -176,6 +178,11 @@ define_class!(
     unsafe impl NSControlTextEditingDelegate for UsageWindow {}
 
     unsafe impl NSTableViewDelegate for UsageWindow {
+        #[unsafe(method_id(tableView:rowViewForRow:))]
+        fn row_view(&self, _table: &NSTableView, _row: NSInteger) -> Option<Retained<NSTableRowView>> {
+            Some(Retained::into_super(Row::new(self.mtm())))
+        }
+
         #[unsafe(method_id(tableView:viewForTableColumn:row:))]
         fn view(&self, table: &NSTableView, column: Option<&NSTableColumn>, row: NSInteger) -> Option<Retained<NSView>> {
             self.cell(table, column, row as usize).map(Retained::into_super)
@@ -228,7 +235,7 @@ impl UsageWindow {
         // SAFETY: the signature of NSView's designated initializer.
         let table: Retained<UsageTable> =
             unsafe { msg_send![UsageTable::alloc(mtm), initWithFrame: NSRect::ZERO] };
-        let label = || NSTextField::labelWithString(ns_string!(""), mtm);
+        let label = || theme::label(ns_string!(""), mtm);
         let this = Self::alloc(mtm).set_ivars(Ivars {
             browser: browser.retain(),
             window,
@@ -282,6 +289,7 @@ impl UsageWindow {
         );
         table.setAllowsColumnReordering(false);
         table.setRowHeight(ROW_HEIGHT);
+        table.setBackgroundColor(&theme::paper());
         table.setAccessibilityLabel(Some(&say!("usage.table")));
         // SAFETY: `UsageWindow` implements the actions, and lives as long as the table.
         unsafe {
@@ -304,7 +312,7 @@ impl UsageWindow {
         iv.missing.setStringValue(&say!("usage.missing"));
         iv.missing.setHidden(true);
         for label in [&iv.summary, &iv.missing, &iv.message] {
-            label.setTextColor(Some(&NSColor::secondaryLabelColor()));
+            label.setTextColor(Some(&theme::second()));
             label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
             // The window can be narrower than the text.
             label.setContentCompressionResistancePriority_forOrientation(
@@ -332,8 +340,7 @@ impl UsageWindow {
         let scroll = NSScrollView::new(mtm);
         scroll.setHasVerticalScroller(true);
         scroll.setDocumentView(Some(&iv.table));
-        let line = NSBox::new(mtm);
-        line.setBoxType(NSBoxType::Separator);
+        let line = theme::tall_line(mtm);
 
         let content = iv
             .window
@@ -770,7 +777,7 @@ fn new_cell(name: &NSString, mtm: MainThreadMarker) -> Retained<NSTableCellView>
     let cell = NSTableCellView::new(mtm);
     cell.setIdentifier(Some(name));
     let label = || {
-        let label = NSTextField::labelWithString(ns_string!(""), mtm);
+        let label = theme::label(ns_string!(""), mtm);
         label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
         label.setTranslatesAutoresizingMaskIntoConstraints(false);
         cell.addSubview(&label);
@@ -804,8 +811,8 @@ fn new_cell(name: &NSString, mtm: MainThreadMarker) -> Retained<NSTableCellView>
         return cell;
     }
     let detail = label();
-    detail.setTextColor(Some(&NSColor::secondaryLabelColor()));
-    let small = NSFont::systemFontOfSize(NSFont::smallSystemFontSize());
+    detail.setTextColor(Some(&theme::second()));
+    let small = NSFont::systemFontOfSize(theme::NOTE);
     detail.setFont(Some(&small));
     // A long title gives way first, but keeps almost half of the cell.
     for (label, resistance) in [(&text, 250.0), (&detail, 500.0)] {

@@ -16,6 +16,7 @@ use crate::browser::command::Command;
 use crate::ui::button::HandSegments;
 use crate::ui::layout::{activate, popover_background};
 use crate::ui::spoken::Spoken;
+use crate::ui::theme;
 use crate::window::bar::{BarButton, closes_with, open_under};
 
 const MARGIN: f64 = 16.0;
@@ -136,9 +137,8 @@ impl ReaderPanel {
         } else {
             dress(&buttons.read, "book", &t!("reader.enter"));
         }
-        buttons
-            .read
-            .setContentTintColor(reading.then(NSColor::controlAccentColor).as_deref());
+        let ink = if reading { theme::ACCENT } else { theme::TEXT };
+        buttons.read.setContentTintColor(Some(&theme::color(ink)));
         self.refresh();
         match (has_article, reading) {
             (_, true) => vec![buttons.look, buttons.read],
@@ -223,14 +223,14 @@ impl ReaderPanel {
         {
             steps.setToolTip_forSegment(Some(&NSString::from_str(&label)), segment as NSInteger);
         }
-        let size = NSTextField::labelWithString(ns_string!(""), mtm);
-        size.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        let size = theme::label(ns_string!(""), mtm);
+        size.setTextColor(Some(&theme::second()));
         let sizes = NSStackView::new(mtm);
         sizes.addArrangedSubview(&steps);
         sizes.addArrangedSubview(&size);
 
         let label = |text: &str| {
-            let label = NSTextField::labelWithString(&NSString::from_str(text), mtm);
+            let label = theme::label(&NSString::from_str(text), mtm);
             label.setAlignment(NSTextAlignment::Right);
             Retained::into_super(Retained::into_super(label))
         };

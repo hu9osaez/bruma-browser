@@ -149,14 +149,6 @@ pub fn letter(name: &str) -> String {
     first.map_or_else(|| "·".into(), |first| first.to_uppercase().collect())
 }
 
-/// An index under `colors`, always the same for each site.
-pub fn color(address: &str, colors: usize) -> usize {
-    let sum = site(address).bytes().fold(7_usize, |sum, byte| {
-        sum.wrapping_mul(31) + usize::from(byte)
-    });
-    sum % colors.max(1)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -267,6 +259,5 @@ mod tests {
             assert_eq!(name_of(site, title), name);
         }
         assert_eq!((letter("éxito"), letter("…")), ("É".into(), "·".into()));
-        assert_eq!(color("https://a.test/x", 6), color("http://www.a.test/", 6));
     }
 }

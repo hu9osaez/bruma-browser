@@ -19,6 +19,7 @@ use crate::ask::Asked;
 use crate::browser::command::Command;
 use crate::ui::button::HandButton;
 use crate::ui::layout::{WISH, activate, card, column, heading, label, note};
+use crate::ui::theme;
 
 const WIDTH: f64 = 320.0;
 const INSET: f64 = 16.0;
@@ -122,7 +123,8 @@ impl NewTabView {
         self.close_panel();
         let mtm = self.mtm();
         let card = card(&[], mtm);
-        card.setCornerRadius(14.0);
+        card.setCornerRadius(theme::CARD_RADIUS);
+        card.setFillColor(&theme::paper());
         card.setTranslatesAutoresizingMaskIntoConstraints(false);
         card.addSubview(content);
         let chip = &self.parts().chip;
@@ -155,9 +157,9 @@ impl NewTabView {
                 .constraintEqualToAnchor_constant(&card.trailingAnchor(), -INSET),
         ]);
         let shadow = NSShadow::new();
-        shadow.setShadowColor(Some(&NSColor::blackColor().colorWithAlphaComponent(0.18)));
-        shadow.setShadowBlurRadius(18.0);
-        shadow.setShadowOffset(NSSize::new(0.0, -6.0));
+        shadow.setShadowColor(Some(&theme::color(theme::SHADOW)));
+        shadow.setShadowBlurRadius(24.0);
+        shadow.setShadowOffset(NSSize::new(0.0, -8.0));
         card.setWantsLayer(true);
         card.setShadow(Some(&shadow));
         self.ivars().panel.replace(Some(Panel { card, choice }));
@@ -185,13 +187,21 @@ impl NewTabView {
                 });
             let image = image.and_then(|image| image.imageWithSymbolConfiguration(&look));
             let image = NSImageView::imageViewWithImage(&image.unwrap_or_default(), mtm);
-            image.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
+            image.setContentTintColor(Some(&theme::second()));
             image.setAccessibilityElement(false);
             now.addArrangedSubview(&image);
             let degrees = format!("{}°", weather.now);
-            now.addArrangedSubview(&label(&degrees, &NSFont::systemFontOfSize(32.0), mtm));
-            let words = label(&weather.words(), &NSFont::systemFontOfSize(15.0), mtm);
-            words.setTextColor(Some(&NSColor::secondaryLabelColor()));
+            now.addArrangedSubview(&label(
+                &degrees,
+                &NSFont::systemFontOfSize(theme::LARGE),
+                mtm,
+            ));
+            let words = label(
+                &weather.words(),
+                &NSFont::systemFontOfSize(theme::BASE),
+                mtm,
+            );
+            words.setTextColor(Some(&theme::second()));
             now.addArrangedSubview(&words);
             content.addArrangedSubview(&now);
             let day = t!("weather.day", most = weather.most, least = weather.least);
@@ -210,9 +220,7 @@ impl NewTabView {
         content.setCustomSpacing_afterView(14.0, &content.arrangedSubviews().lastObject().unwrap());
         content.addArrangedSubview(&tools);
         let source = HandButton::link(&t!("weather.source"), self, sel!(openSource:), mtm);
-        source.setFont(Some(&NSFont::systemFontOfSize(
-            NSFont::smallSystemFontSize(),
-        )));
+        source.setFont(Some(&NSFont::systemFontOfSize(theme::NOTE)));
         content.addArrangedSubview(&source);
         self.open_panel(&content, None);
     }
@@ -246,9 +254,7 @@ impl NewTabView {
         // Without it, who does not see hears the name of the symbol.
         here.setAccessibilityLabel(Some(&here.title()));
         let privacy = note(&t!("weather.privacy"), mtm);
-        privacy.setFont(Some(&NSFont::systemFontOfSize(
-            NSFont::smallSystemFontSize(),
-        )));
+        privacy.setFont(Some(&NSFont::systemFontOfSize(theme::NOTE)));
         for view in [&*field as &NSView, &results, &here, &privacy] {
             content.addArrangedSubview(view);
         }

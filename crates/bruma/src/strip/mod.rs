@@ -11,7 +11,6 @@ use std::borrow::Cow;
 use std::cell::{Cell as Slot, OnceCell, RefCell};
 use std::ptr;
 
-use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{
@@ -26,16 +25,17 @@ use bruma_paint::gpui_port::Painted;
 
 use crate::browser::Browser;
 use crate::browser::command::Command;
-use crate::strip::cell::{Cell, Quiet, chip_size, is_dark};
+use crate::strip::cell::{Cell, Quiet, chip_size};
 use crate::strip::drag::Press;
 use crate::strip::group_editor::GroupEditor;
 use crate::strip::picture::{Colors, Face, Line, Look, Mark, Picture, Plus, Symbols, Thing};
 use crate::ui::spoken::Spoken;
+use crate::ui::theme;
 
-const HEIGHT: f64 = 40.0;
+const HEIGHT: f64 = 36.0;
 const TAB: f64 = 28.0;
-const TOP: f64 = 5.0;
-const CHIP: f64 = 20.0;
+const TOP: f64 = 4.0;
+const CHIP: f64 = 24.0;
 /// The line of a group, right below its tabs.
 const LINE: f64 = 2.0;
 const PLUS: f64 = 28.0;
@@ -47,14 +47,16 @@ const ROW: Measures = Measures {
     plus: PLUS,
     free: 40.0,
 };
-const COLUMN_TAB: f64 = 30.0;
-const COLUMN: Measures = Measures {
-    margin: 8.0,
-    gap: 2.0,
-    tab: (COLUMN_TAB, COLUMN_TAB),
-    plus: COLUMN_TAB,
-    free: 8.0,
-};
+const COLUMN_TAB: f64 = 28.0;
+fn column() -> Measures {
+    Measures {
+        margin: 8.0,
+        gap: 2.0,
+        tab: (COLUMN_TAB, COLUMN_TAB),
+        plus: COLUMN_TAB,
+        free: 8.0,
+    }
+}
 /// From the sides of the column to what is in it.
 const SIDE: f64 = 8.0;
 /// The tabs of a group leave room for its line.
@@ -272,6 +274,12 @@ define_class!(
         #[unsafe(method(hoverButton:))]
         fn hover_button(&self, _button: &Quiet) {
             self.place(false);
+        }
+
+        /// AppKit does not say the look that the window opens with.
+        #[unsafe(method(viewDidMoveToWindow))]
+        fn moved(&self) {
+            self.ivars().colors.set(colors(&self.effectiveAppearance()));
         }
 
         #[unsafe(method(viewDidChangeEffectiveAppearance))]
@@ -539,7 +547,7 @@ impl Strip {
     pub fn plus_frame(&self) -> NSRect {
         let start = self.layout_now().plus;
         if self.is_column() {
-            self.across(start, COLUMN.plus, SIDE, self.width_from(SIDE))
+            self.across(start, column().plus, SIDE, self.width_from(SIDE))
         } else {
             self.across(start, PLUS, TOP, TAB)
         }
@@ -565,7 +573,7 @@ impl Strip {
 
     fn measures(&self) -> Measures {
         if self.is_column() {
-            return COLUMN;
+            return column();
         }
         let (least, most) = ROW.tab;
         let most = self.ivars().held.get().unwrap_or(most);
@@ -647,13 +655,10 @@ impl Strip {
     /// How an item looks now.
     fn face(&self, shown: &Shown, item: Item) -> Face {
         let hovered = self.ivars().hovered.get();
-        let lifted = self.lifted();
+        let (lifted, pressed) = (self.lifted(), self.pressed());
         let is_lifted = match (item, lifted) {
             (Item::Tab(index), Some(Item::Chip(id))) => shown.own[index] == Some(id),
             _ => lifted == Some(item),
-        };
-        let is_plain = |index: usize| {
-            index != shown.active && hovered != Some(Item::Tab(index)) && lifted.is_none()
         };
         match item {
             Item::Tab(index) => Face {
@@ -665,18 +670,15 @@ impl Strip {
                 private: shown.tabs[index].private,
                 mark: shown.tabs[index].mark.clone(),
                 hovered: hovered == Some(item) && lifted.is_none(),
+                pressed: pressed == Some(item),
                 lifted: is_lifted,
-                divided: !self.is_column()
-                    && index > 0
-                    && shown.own[index - 1] == shown.own[index]
-                    && is_plain(index - 1)
-                    && is_plain(index),
                 close: None,
             },
             Item::Chip(id) => Face {
                 text: shown.chip_text(id).into(),
                 color: shown.group(id).map(|group| group.look.color),
                 hovered: hovered == Some(item),
+                pressed: pressed == Some(item),
                 lifted: is_lifted,
                 asks: shown.hides_question(id),
                 ..Face::default()
@@ -893,30 +895,11 @@ impl Strip {
     }
 }
 
-/// The colors of the system in a window with this look.
 fn colors(look: &NSAppearance) -> Colors {
-    let colors = Slot::default();
-    let read = RcBlock::new(|| {
-        let read = |color: Retained<NSColor>| {
-            let color = color.colorUsingColorSpace(&NSColorSpace::sRGBColorSpace());
-            let color = color.expect("a color that is not a pattern");
-            let part = |part: f64| part as f32;
-            let (r, g) = (part(color.redComponent()), part(color.greenComponent()));
-            let (b, a) = (part(color.blueComponent()), part(color.alphaComponent()));
-            gpui::Rgba { r, g, b, a }.into()
-        };
-        colors.set(Colors {
-            dark: is_dark(look),
-            text: read(NSColor::labelColor()),
-            second: read(NSColor::secondaryLabelColor()),
-            third: read(NSColor::tertiaryLabelColor()),
-            window: read(NSColor::windowBackgroundColor()),
-            orange: read(NSColor::systemOrangeColor()),
-            indigo: read(NSColor::systemIndigoColor()),
-        });
-    });
-    look.performAsCurrentDrawingAppearance(&read);
-    colors.get()
+    Colors {
+        dark: theme::is_dark(look),
+        sight: theme::sight(),
+    }
 }
 
 impl Shown {

@@ -10,6 +10,7 @@ use objc2_foundation::*;
 use bruma_core::settings::Side;
 
 use crate::browser::Browser;
+use crate::ui::theme;
 
 const LEAST: f64 = 140.0;
 const MOST: f64 = 400.0;
@@ -42,7 +43,7 @@ define_class!(
     impl Edge {
         #[unsafe(method(drawRect:))]
         fn draw(&self, _dirty: NSRect) {
-            NSColor::separatorColor().setFill();
+            theme::line().setFill();
             let mut line = self.bounds();
             line.origin.x = line.size.width - 1.0;
             line.size.width = 1.0;
@@ -182,7 +183,8 @@ impl Browser {
             self.strip().setFrame(part(0.0, width));
             self.column().edge.setFrame(part(width - EDGE, EDGE));
         }
-        self.column().page.setFrame(part(width, all.width - width));
+        let frame = part(width, all.width - width);
+        self.column().page.setFrame(frame);
     }
 }
 

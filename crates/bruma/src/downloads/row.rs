@@ -17,6 +17,7 @@ use crate::downloads::{Download, Reason, State};
 use crate::ui::button::HandButton;
 use crate::ui::layout::{activate, column, label};
 use crate::ui::list::Parts;
+use crate::ui::theme;
 
 const ICON_SIZE: f64 = 32.0;
 const BAR_HEIGHT: f64 = 6.0;
@@ -98,12 +99,11 @@ impl Hands {
         name.setLineBreakMode(NSLineBreakMode::ByTruncatingMiddle);
         name.setToolTip(Some(&NSString::from_str(&one.name)));
         // SAFETY: AppKit defines the weight.
-        let digits =
-            NSFont::monospacedDigitSystemFontOfSize_weight(NSFont::smallSystemFontSize(), unsafe {
-                NSFontWeightRegular
-            });
+        let digits = NSFont::monospacedDigitSystemFontOfSize_weight(theme::NOTE, unsafe {
+            NSFontWeightRegular
+        });
         let line = label("", &digits, mtm);
-        line.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        line.setTextColor(Some(&theme::second()));
         let text = column(3.0, mtm);
         text.addArrangedSubview(&name);
         let has_bar = is_whole && has_bar(one);
@@ -160,7 +160,7 @@ impl Hands {
         let is_lost = matches!(one.state, State::Done) && !one.is_there();
         if is_lost {
             icon.setAlphaValue(0.5);
-            name.setTextColor(Some(&NSColor::secondaryLabelColor()));
+            name.setTextColor(Some(&theme::second()));
         }
         let parts = Parts {
             texts: vec![name, line],
@@ -168,6 +168,7 @@ impl Hands {
             bar,
             quiet,
             check: None,
+            ..Parts::default()
         };
         update(&parts, one);
         (row, parts)

@@ -3,7 +3,6 @@
 
 use std::cell::Cell as Slot;
 
-use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{
@@ -13,12 +12,11 @@ use objc2_app_kit::*;
 use objc2_foundation::*;
 
 use bruma_core::tabs::Color;
-use bruma_core::tabs::palette::{self, Rgb};
 
-use crate::strip::picture::{CHIP_FONT, CHIP_PADDING};
+use crate::strip::picture::CHIP_PADDING;
 use crate::ui::button::show_hand;
+use crate::ui::theme;
 
-const RADIUS: f64 = 8.0;
 const CLOSE: f64 = 18.0;
 const CLOSE_INSET: f64 = 5.0;
 /// A chip is never longer, whatever the name.
@@ -56,7 +54,7 @@ define_class!(
 
         #[unsafe(method(drawFocusRingMask))]
         fn draw_focus(&self) {
-            let (bounds, radius) = (self.bounds(), RADIUS);
+            let (bounds, radius) = (self.bounds(), theme::RADIUS);
             NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(bounds, radius, radius).fill();
         }
 
@@ -154,7 +152,7 @@ pub fn chip_size(text: &str, height: f64) -> NSSize {
     }
     // SAFETY: the value has the type that the key asks for.
     let written = unsafe {
-        let font = NSFont::systemFontOfSize_weight(CHIP_FONT.into(), NSFontWeightSemibold);
+        let font = NSFont::systemFontOfSize_weight(theme::NOTE, NSFontWeightSemibold);
         let attributes =
             NSDictionary::from_slices(&[NSFontAttributeName], &[font.as_ref() as &AnyObject]);
         NSString::from_str(text).sizeWithAttributes(Some(&attributes))
@@ -165,21 +163,7 @@ pub fn chip_size(text: &str, height: f64) -> NSSize {
 
 /// The color of a group for a menu or a button, which follows the look of the window.
 pub fn chip_color(color: Color) -> Retained<NSColor> {
-    let provider = RcBlock::new(move |look: std::ptr::NonNull<NSAppearance>| {
-        // SAFETY: AppKit passes a valid appearance.
-        let Rgb([r, g, b]) = palette::color(color, is_dark(unsafe { look.as_ref() }));
-        let color = NSColor::colorWithSRGBRed_green_blue_alpha(r, g, b, 1.0);
-        std::ptr::NonNull::new(Retained::autorelease_return(color)).expect("a color")
-    });
-    // SAFETY: the block returns a color.
-    unsafe { NSColor::colorWithName_dynamicProvider(None, &provider) }
-}
-
-pub fn is_dark(look: &NSAppearance) -> bool {
-    // SAFETY: names of the system.
-    let (light, dark) = unsafe { (NSAppearanceNameAqua, NSAppearanceNameDarkAqua) };
-    let best = look.bestMatchFromAppearancesWithNames(&NSArray::from_slice(&[light, dark]));
-    best.is_some_and(|name| *name == *dark)
+    theme::color(theme::group(color))
 }
 
 pub struct QuietIvars {

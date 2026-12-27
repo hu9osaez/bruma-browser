@@ -16,6 +16,7 @@ use crate::page::sleep;
 use crate::page::tab::Page;
 use crate::ui::button::HandButton;
 use crate::ui::layout::activate;
+use crate::ui::theme;
 
 const HEIGHT: f64 = 36.0;
 const SCRIPT: &str = include_str!("find.js");
@@ -31,7 +32,7 @@ pub enum Step {
 pub struct Ivars {
     /// What the bar and the page share.
     content: Retained<NSView>,
-    bar: Retained<NSVisualEffectView>,
+    bar: Retained<NSView>,
     field: Retained<NSSearchField>,
     nothing: Retained<NSTextField>,
     /// The one that the bar is open for.
@@ -96,11 +97,11 @@ define_class!(
 impl Finder {
     pub fn new(content: &NSView) -> Retained<Self> {
         let mtm = content.mtm();
-        let nothing = NSTextField::labelWithString(&say!("find.nothing"), mtm);
-        nothing.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        let nothing = theme::label(&say!("find.nothing"), mtm);
+        nothing.setTextColor(Some(&theme::second()));
         let this = Self::alloc(mtm).set_ivars(Ivars {
             content: content.retain(),
-            bar: NSVisualEffectView::new(mtm),
+            bar: Retained::into_super(theme::filled(theme::FRAME, 0.0, mtm)),
             field: NSSearchField::new(mtm),
             nothing,
             page: RefCell::default(),
@@ -154,7 +155,6 @@ impl Finder {
             row.trailingAnchor()
                 .constraintEqualToAnchor_constant(&iv.bar.trailingAnchor(), -12.0),
         ]);
-        iv.bar.setMaterial(NSVisualEffectMaterial::HeaderView);
         iv.bar.setAutoresizingMask(
             NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewMinYMargin,
         );

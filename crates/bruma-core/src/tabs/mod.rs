@@ -3,7 +3,6 @@
 pub mod layout;
 pub mod memory;
 pub mod open_tabs;
-pub mod palette;
 
 use std::fmt;
 use std::ops::Range;

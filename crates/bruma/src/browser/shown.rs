@@ -26,9 +26,6 @@ impl Browser {
     /// The row with the address, and after it the buttons of the extensions and the downloads.
     pub(super) fn bar_views(&self) -> Vec<Retained<NSView>> {
         let iv = self.ivars();
-        let view = |button: Retained<BarButton>| {
-            Retained::into_super(Retained::into_super(Retained::into_super(button)))
-        };
         let has_home = self.settings().now().home.has_button;
         let mut buttons = iv.buttons.clone();
         if !has_home {
@@ -36,7 +33,6 @@ impl Browser {
         }
         let mut views: Vec<_> = buttons.into_iter().map(view).collect();
         views.push(iv.capsule.clone());
-        views.extend(self.notice_button());
         let extensions = self.extension_buttons().into_iter();
         let downloads = iv.download_list.get().and_then(|list| list.button());
         views.extend(extensions.chain(downloads).map(view));
@@ -51,6 +47,15 @@ impl Browser {
 
     pub fn place_buttons(&self) {
         self.ivars().bar.show(&self.bar_views());
+    }
+
+    /// What goes after the address: the notice of the windows that did not open, and the buttons that only some pages have.
+    pub fn place_in_address(&self) {
+        let iv = self.ivars();
+        let mut buttons: Vec<_> = self.store_button().into_iter().collect();
+        buttons.extend(iv.reader_panel.show(self.has_article(), self.is_reading()));
+        let buttons = buttons.into_iter().map(view).collect();
+        iv.address.show_at_end(self.notice_button(), buttons);
     }
 
     pub fn address_text(&self) -> String {
@@ -120,6 +125,7 @@ impl Browser {
             PROGRESS_HEIGHT,
         );
         iv.progress.setFrame(frame);
+        iv.line.setHidden(self.front_inner().is_some());
         iv.progress.setHidden(!loading);
         if iv.extensions.as_ref().is_some_and(Extensions::has_any) {
             self.tell_extensions();
@@ -128,9 +134,7 @@ impl Browser {
             panel.refresh();
         }
         self.refresh_switcher();
-        let mut end: Vec<_> = self.store_button().into_iter().collect();
-        end.extend(iv.reader_panel.show(self.has_article(), self.is_reading()));
-        iv.address.show_at_end(&end);
+        self.place_in_address();
         self.save_soon();
         self.let_rest();
         self.watch_unused();
@@ -160,7 +164,7 @@ impl Browser {
         content.addSubview_positioned_relativeTo(
             view,
             NSWindowOrderingMode::Below,
-            Some(&self.ivars().progress),
+            Some(&self.ivars().line),
         );
         let inner = self.inner_of(page).filter(|inner| *inner != Inner::NewTab);
         if unsafe { page.URL() }.is_some() || inner.is_some() {
@@ -175,6 +179,7 @@ impl Browser {
         let (page, address) = (self.page(), &self.ivars().address);
         address.show(&tab::text(self.url_of(&page).as_deref()).to_string());
         let is_error = self.awake(&page, |awake| awake.refused.is_some());
+        address.set_own(self.awake(&page, |awake| awake.is_own) == Some(true));
         address.warn(is_error != Some(true) && self.is_unsafe(&page));
     }
 
@@ -244,4 +249,8 @@ impl Browser {
     pub(super) fn content(&self) -> &NSView {
         self.column().page_area()
     }
+}
+
+fn view(button: Retained<BarButton>) -> Retained<NSView> {
+    Retained::into_super(Retained::into_super(Retained::into_super(button)))
 }

@@ -19,6 +19,7 @@ use crate::ui::button::HandButton;
 use crate::ui::dates::{Dates, has_twelve_hours};
 use crate::ui::layout::{Ground, Layout, activate, label};
 use crate::ui::list::{Edge, List, ListCell, Parts, TITLE_HEIGHT};
+use crate::ui::theme;
 
 const ROW_HEIGHT: f64 = 36.0;
 const SEARCH_WIDTH: f64 = 260.0;
@@ -262,7 +263,7 @@ impl HistoryPage {
         let search = NSSearchField::new(mtm);
         let list = List::new(&t!("history.visited"), mtm);
         let nothing = label("", &NSFont::systemFontOfSize(NSFont::systemFontSize()), mtm);
-        nothing.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        nothing.setTextColor(Some(&theme::second()));
         // The controls need the page, which does not exist yet.
         let nobody = NSObject::new();
         let button = |title: &str, action| HandButton::new(title, nobody.as_ref(), action, mtm);
@@ -524,7 +525,7 @@ impl HistoryPage {
         let mtm = self.mtm();
         let size = NSFont::systemFontSize();
         // SAFETY: the weight is a constant of AppKit.
-        let digits = NSFont::monospacedDigitSystemFontOfSize_weight(size - 1.0, unsafe {
+        let digits = NSFont::monospacedDigitSystemFontOfSize_weight(theme::NOTE, unsafe {
             NSFontWeightRegular
         });
         let time = label("", &digits, mtm);
@@ -535,9 +536,9 @@ impl HistoryPage {
             TIME_WIDTH
         };
         let title = label("", &NSFont::systemFontOfSize(size), mtm);
-        let site = label("", &NSFont::systemFontOfSize(size - 1.0), mtm);
+        let site = label("", &NSFont::systemFontOfSize(theme::NOTE), mtm);
         for text in [&time, &site] {
-            text.setTextColor(Some(&NSColor::secondaryLabelColor()));
+            text.setTextColor(Some(&theme::second()));
         }
         // The end of a site says whose it is.
         site.setLineBreakMode(NSLineBreakMode::ByTruncatingHead);
@@ -547,7 +548,7 @@ impl HistoryPage {
             NSLayoutConstraintOrientation::Horizontal,
         );
         let icon = NSImageView::new(mtm);
-        icon.setContentTintColor(Some(&NSColor::tertiaryLabelColor()));
+        icon.setContentTintColor(Some(&theme::third()));
         let check = HandButton::checkbox("", self, sel!(toggleRow:), mtm);
         let button = |symbol, label, action| HandButton::symbol(symbol, label, self, action, mtm);
         let quiet = vec![

@@ -25,6 +25,7 @@ use crate::browser::Browser;
 use crate::browser::command::Command;
 use crate::ui::button::HandButton;
 use crate::ui::layout::{activate, card, column, line, note, row};
+use crate::ui::theme;
 use crate::ui::window;
 
 const WIDTH: f64 = 480.0;
@@ -392,7 +393,7 @@ fn with_icon(source: &Source) -> Retained<NSAttributedString> {
     // SAFETY: both names take a value of that kind.
     unsafe {
         title.addAttribute_value_range(NSFontAttributeName, &font, all);
-        title.addAttribute_value_range(NSForegroundColorAttributeName, &NSColor::labelColor(), all);
+        title.addAttribute_value_range(NSForegroundColorAttributeName, &theme::text(), all);
     }
     Retained::into_super(title)
 }

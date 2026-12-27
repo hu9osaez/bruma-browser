@@ -23,3 +23,4 @@ pub mod session;
 pub mod settings;
 pub mod sites;
 pub mod tabs;
+pub mod theme;

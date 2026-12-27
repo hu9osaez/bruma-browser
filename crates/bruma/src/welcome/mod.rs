@@ -27,6 +27,7 @@ use crate::ui::button::{HandButton, HandPopUp, HandSwitch};
 use crate::ui::layout::{
     Flipped, Ground, MARGIN, activate, card, center, column, heading, label, note, row,
 };
+use crate::ui::theme;
 use crate::welcome::drawing::{Gradient, dots, place_choice, show_place};
 
 const STEPS: usize = 3;
@@ -245,7 +246,7 @@ impl Welcome {
         scroll.setDrawsBackground(false);
         scroll.setDocumentView(Some(&inside));
         let skip = HandButton::link(&t!("welcome.skip"), self, sel!(skip:), mtm);
-        skip.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
+        skip.setContentTintColor(Some(&theme::second()));
         for view in [&*scroll as &NSView, &iv.footer, &skip] {
             view.setTranslatesAutoresizingMaskIntoConstraints(false);
             ground.addSubview(view);
@@ -354,7 +355,7 @@ impl Welcome {
         let dots = dots(step, STEPS, mtm);
         let mut views: Vec<&NSView> = vec![&next, &dots];
         let back = HandButton::link(&t!("common.back"), self, sel!(back:), mtm);
-        back.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
+        back.setContentTintColor(Some(&theme::second()));
         if step > 0 {
             views.push(&back);
         }
@@ -390,15 +391,15 @@ impl Welcome {
 
     fn title(&self, text: &str, size: f64) -> Retained<NSTextField> {
         let title = note(text, self.mtm());
-        title.setFont(Some(&NSFont::boldSystemFontOfSize(size)));
-        title.setTextColor(Some(&NSColor::labelColor()));
+        title.setFont(Some(&theme::bold(size)));
+        title.setTextColor(Some(&theme::text()));
         title
     }
 
     fn greet(&self) {
-        let title = self.title(&t!("welcome.hello"), 40.0);
+        let title = self.title(&t!("welcome.hello"), theme::LARGE);
         let text = note(&t!("welcome.hello_detail"), self.mtm());
-        text.setFont(Some(&NSFont::systemFontOfSize(18.0)));
+        text.setFont(Some(&NSFont::systemFontOfSize(theme::SECTION)));
         for one in [&title, &text] {
             one.setAlignment(NSTextAlignment::Center);
         }
@@ -410,7 +411,7 @@ impl Welcome {
 
     fn offer_choices(&self) {
         let mtm = self.mtm();
-        let title = self.title(&t!("welcome.your_way"), 28.0);
+        let title = self.title(&t!("welcome.your_way"), theme::TITLE);
         let text = note(&t!("welcome.your_way_detail"), mtm);
         let places =
             SIDES.map(|(side, name, _)| place_choice(side, &t!(name), self, sel!(placeTabs:), mtm));
@@ -429,7 +430,7 @@ impl Welcome {
             &NSFont::systemFontOfSize(NSFont::systemFontSize() - 2.0),
             mtm,
         );
-        detail.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        detail.setTextColor(Some(&theme::second()));
         let first = row(None, &t!("settings.search"), "", &[&engine], mtm);
         let name = label(
             &t!("welcome.completes"),
@@ -489,7 +490,7 @@ impl Welcome {
 
     fn offer_bookmarks(&self) {
         let (iv, mtm) = (self.ivars(), self.mtm());
-        let title = self.title(&t!("welcome.bookmarks"), 28.0);
+        let title = self.title(&t!("welcome.bookmarks"), theme::TITLE);
         let text = note(&t!("welcome.bookmarks_detail"), mtm);
         let kept = iv.chooser.take();
         let chooser = kept.unwrap_or_else(|| Chooser::new(&iv.browser, false));
@@ -533,13 +534,11 @@ impl Welcome {
             None,
         );
         let image = NSImageView::imageViewWithImage(&image.unwrap_or_default(), mtm);
-        image.setContentTintColor(Some(&NSColor::controlAccentColor()));
+        image.setContentTintColor(Some(&theme::accent()));
         // The name says it all.
         image.setAccessibilityElement(false);
         let detail = note(detail, mtm);
-        detail.setFont(Some(&NSFont::systemFontOfSize(
-            NSFont::systemFontSize() - 1.0,
-        )));
+        detail.setFont(Some(&NSFont::systemFontOfSize(theme::NOTE)));
         let inside = column(6.0, mtm);
         inside.setEdgeInsets(NSEdgeInsets {
             top: 14.0,

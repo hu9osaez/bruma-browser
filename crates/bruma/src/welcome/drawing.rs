@@ -14,6 +14,7 @@ use bruma_core::settings::Side;
 
 use crate::ui::button::HandButton;
 use crate::ui::layout::{activate, card};
+use crate::ui::theme;
 
 const SUN: f64 = 132.0;
 /// The parts of the sun that the mist lets through, from the bottom: where each one starts and how high it is.
@@ -23,22 +24,15 @@ const PICTURE: NSSize = NSSize::new(248.0, 148.0);
 /// Between the picture and what is around it.
 const AIR: f64 = 18.0;
 
-/// The color of the system for each part, and how much of it goes over the ground. From the bottom to the top.
-type Colors = [(fn() -> Retained<NSColor>, f64)];
+/// How much of the accent goes over the ground, from the bottom to the top.
+type Parts = [f64];
 
-const SKY: &Colors = &[
-    (NSColor::systemBlueColor, 0.0),
-    (NSColor::systemBlueColor, 0.10),
-    (NSColor::systemBlueColor, 0.30),
-];
-const LIGHT: &Colors = &[
-    (NSColor::systemOrangeColor, 0.12),
-    (NSColor::systemOrangeColor, 0.55),
-];
+const SKY: &Parts = &[0.0, 0.10, 0.30];
+const LIGHT: &Parts = &[0.12, 0.55];
 
 pub struct Ivars {
     gradient: Retained<CAGradientLayer>,
-    colors: &'static Colors,
+    parts: &'static Parts,
 }
 
 define_class!(
@@ -71,10 +65,10 @@ define_class!(
 );
 
 impl Gradient {
-    fn new(colors: &'static Colors, mtm: MainThreadMarker) -> Retained<Self> {
+    fn new(parts: &'static Parts, mtm: MainThreadMarker) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(Ivars {
             gradient: CAGradientLayer::new(),
-            colors,
+            parts,
         });
         // SAFETY: the signature of NSView's designated initializer.
         let this: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] };
@@ -121,12 +115,12 @@ impl Gradient {
     fn paint(&self) {
         let iv = self.ivars();
         let paint = StackBlock::new(|| {
-            let ground = NSColor::windowBackgroundColor();
-            let mixed = |(color, part): &(fn() -> Retained<NSColor>, f64)| {
-                let mixed = ground.blendedColorWithFraction_ofColor(*part, &color());
+            let ground = theme::paper();
+            let mixed = |part: &f64| {
+                let mixed = ground.blendedColorWithFraction_ofColor(*part, &theme::accent());
                 mixed.unwrap_or_else(|| ground.clone())
             };
-            let colors: Vec<_> = iv.colors.iter().map(mixed).collect();
+            let colors: Vec<_> = iv.parts.iter().map(mixed).collect();
             without_animation(|| set_colors(&iv.gradient, &colors));
         });
         self.effectiveAppearance()
@@ -153,16 +147,12 @@ pub fn dots(step: usize, steps: usize, mtm: MainThreadMarker) -> Retained<NSStac
     let all = NSStackView::new(mtm);
     all.setSpacing(DOT);
     for index in 0..steps {
-        let dot = NSBox::new(mtm);
-        dot.setBoxType(NSBoxType::Custom);
-        dot.setBorderWidth(0.0);
-        dot.setCornerRadius(DOT / 2.0);
-        let (width, color) = if index == step {
-            (3.0 * DOT, NSColor::controlAccentColor())
+        let (width, ink) = if index == step {
+            (3.0 * DOT, theme::ACCENT)
         } else {
-            (DOT, NSColor::tertiaryLabelColor())
+            (DOT, theme::EDGE)
         };
-        dot.setFillColor(&color);
+        let dot = theme::filled(ink, DOT / 2.0, mtm);
         all.addArrangedSubview(&dot);
         activate(&[
             dot.widthAnchor().constraintEqualToConstant(width),
@@ -188,7 +178,7 @@ pub fn place_choice(
     let button = HandButton::new(name, target, action, mtm);
     button.setButtonType(NSButtonType::Radio);
     button.setBordered(false);
-    button.setContentTintColor(Some(&NSColor::labelColor()));
+    button.setContentTintColor(Some(&theme::text()));
     let picture = picture(side);
     button.setImage(Some(&picture));
     button.setAlternateImage(Some(&picture));
@@ -207,9 +197,9 @@ pub fn place_choice(
 /// Marks it as the one that the person has.
 pub fn show_place(border: &NSBox, button: &NSButton, is_own: bool) {
     let (color, width) = if is_own {
-        (NSColor::controlAccentColor(), 2.0)
+        (theme::accent(), 2.0)
     } else {
-        (NSColor::separatorColor(), 1.0)
+        (theme::line(), 0.0)
     };
     border.setBorderColor(&color);
     border.setBorderWidth(width);
@@ -243,16 +233,16 @@ fn draw_window(side: Side) {
         NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect, round, round).fill();
     };
     let (faint, soft, strong) = (
-        NSColor::quaternaryLabelColor(),
-        NSColor::tertiaryLabelColor(),
-        NSColor::secondaryLabelColor(),
+        theme::color(theme::LINE),
+        theme::color(theme::EDGE),
+        theme::second(),
     );
-    let accent = NSColor::controlAccentColor();
+    let accent = theme::accent();
     let (width, height) = (PICTURE.width, PICTURE.height);
     let window = rect(0.5, 0.5, width - 1.0, height - 1.0);
-    fill(window, 8.0, &NSColor::windowBackgroundColor());
+    fill(window, 8.0, &theme::color(theme::FRAME));
     let edge = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(window, 8.0, 8.0);
-    NSColor::separatorColor().setStroke();
+    theme::line().setStroke();
     edge.stroke();
     for index in 0..3 {
         fill(
@@ -295,8 +285,8 @@ fn draw_window(side: Side) {
             rect(82.0, 26.0, width - 92.0, height - 36.0)
         }
     };
-    fill(page, 5.0, &NSColor::textBackgroundColor());
-    NSColor::separatorColor().setStroke();
+    fill(page, 5.0, &theme::color(theme::PAPER));
+    theme::line().setStroke();
     NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(page, 5.0, 5.0).stroke();
     let (x, y) = (page.origin.x + 12.0, page.origin.y + 14.0);
     for (index, part) in [0.45, 0.8, 0.7].into_iter().enumerate() {

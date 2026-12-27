@@ -26,6 +26,7 @@ use crate::browser::command::Command;
 use crate::inner::InnerPage;
 use crate::ui::button::{HandButton, HandPopUp};
 use crate::ui::layout::{MARGIN, WISH, activate, column, label, middle};
+use crate::ui::theme;
 
 /// Of the box to search, over the five tiles of a row.
 pub const WIDTH: f64 = 580.0;
@@ -244,14 +245,14 @@ impl NewTabView {
         // SAFETY: the weights are constants of AppKit.
         let (date, hour, greeting) = unsafe {
             (
-                NSFont::systemFontOfSize_weight(15.0, NSFontWeightMedium),
-                NSFont::monospacedDigitSystemFontOfSize_weight(76.0, NSFontWeightSemibold),
-                NSFont::systemFontOfSize_weight(18.0, NSFontWeightMedium),
+                NSFont::systemFontOfSize_weight(theme::BASE, NSFontWeightMedium),
+                NSFont::monospacedDigitSystemFontOfSize_weight(theme::CLOCK, NSFontWeightSemibold),
+                NSFont::systemFontOfSize_weight(theme::SECTION, NSFontWeightMedium),
             )
         };
         let [date, hour, greeting] = [date, hour, greeting].map(|font| label("", &font, mtm));
-        date.setTextColor(Some(&NSColor::secondaryLabelColor()));
-        greeting.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        date.setTextColor(Some(&theme::second()));
+        greeting.setTextColor(Some(&theme::second()));
         let (field, search) = SearchField::new(self.browser());
         let rows = column(18.0, mtm);
         rows.setAlignment(NSLayoutAttribute::CenterX);
@@ -334,14 +335,14 @@ impl NewTabView {
 
     fn new_blocked(&self) -> (Retained<NSStackView>, Retained<NSTextField>) {
         let mtm = self.mtm();
-        let text = label("", &NSFont::systemFontOfSize(12.0), mtm);
-        text.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        let text = label("", &NSFont::systemFontOfSize(theme::NOTE), mtm);
+        text.setTextColor(Some(&theme::second()));
         let shield = NSImage::imageWithSystemSymbolName_accessibilityDescription(
             ns_string!("shield.lefthalf.filled"),
             None,
         );
         let shield = NSImageView::imageViewWithImage(&shield.unwrap_or_default(), mtm);
-        shield.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
+        shield.setContentTintColor(Some(&theme::second()));
         shield.setAccessibilityElement(false);
         let row = NSStackView::new(mtm);
         row.setSpacing(6.0);
@@ -360,7 +361,7 @@ impl NewTabView {
         paint.setPullsDown(true);
         paint.setBezelStyle(NSBezelStyle::AccessoryBar);
         paint.setShowsBorderOnlyWhileMouseInside(true);
-        paint.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
+        paint.setContentTintColor(Some(&theme::second()));
         if let Some(cell) = paint.cell()
             && let Some(cell) = cell.downcast_ref::<NSPopUpButtonCell>()
         {

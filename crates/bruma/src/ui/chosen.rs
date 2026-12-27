@@ -1,0 +1,127 @@
+//! The rows of the lists, whose texts change their color while they are chosen.
+
+use std::cell::RefCell;
+
+use objc2::rc::Retained;
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
+use objc2_app_kit::*;
+use objc2_foundation::*;
+
+use super::theme;
+
+type Painted = (Retained<NSView>, Option<Retained<NSColor>>);
+
+/// The views of a chosen row that changed their color, with the one that they had.
+#[derive(Default)]
+pub struct Inverted(RefCell<Vec<Painted>>);
+
+impl Inverted {
+    /// AppKit only turns the text of a chosen row white, which nobody could read over the light accent of a dark window.
+    pub fn set(&self, row: &NSView, is_chosen: bool) {
+        if is_chosen {
+            self.walk(row);
+        } else {
+            for (view, old) in self.0.take() {
+                paint(&view, old.as_deref());
+            }
+        }
+    }
+
+    fn walk(&self, view: &NSView) {
+        for view in view.subviews() {
+            let is_known = self.0.borrow().iter().any(|(known, _)| *known == view);
+            if let (Some(old), false) = (paint_of(&view), is_known) {
+                paint(&view, Some(&theme::on_accent()));
+                self.0.borrow_mut().push((view.retain(), old));
+            }
+            self.walk(&view);
+        }
+    }
+}
+
+fn paint_of(view: &NSView) -> Option<Option<Retained<NSColor>>> {
+    if let Some(text) = view.downcast_ref::<NSTextField>() {
+        return Some(text.textColor());
+    }
+    if let Some(image) = view.downcast_ref::<NSImageView>() {
+        return Some(image.contentTintColor());
+    }
+    let button = view.downcast_ref::<NSButton>()?;
+    (button.imagePosition() == NSCellImagePosition::ImageOnly).then(|| button.contentTintColor())
+}
+
+fn paint(view: &NSView, color: Option<&NSColor>) {
+    if let Some(text) = view.downcast_ref::<NSTextField>() {
+        text.setTextColor(color);
+    } else if let Some(image) = view.downcast_ref::<NSImageView>() {
+        image.setContentTintColor(color);
+    } else if let Some(button) = view.downcast_ref::<NSButton>() {
+        button.setContentTintColor(color);
+    }
+}
+
+define_class!(
+    /// AppKit would draw the selection square, and in gray because the field is what has the keyboard.
+    // SAFETY: NSTableRowView has no subclassing requirements, and `Row` does not implement `Drop`.
+    #[unsafe(super(NSTableRowView))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = Inverted]
+    pub struct Row;
+
+    impl Row {
+        #[unsafe(method(setSelected:))]
+        fn select(&self, selected: bool) {
+            let _: () = unsafe { msg_send![super(self), setSelected: selected] };
+            self.ivars().set(self, selected);
+        }
+
+        #[unsafe(method(didAddSubview:))]
+        fn added(&self, view: &NSView) {
+            let _: () = unsafe { msg_send![super(self), didAddSubview: view] };
+            self.ivars().set(self, self.isSelected());
+        }
+
+        /// A cell that goes to another row takes its own colors.
+        #[unsafe(method(willRemoveSubview:))]
+        fn leaves(&self, view: &NSView) {
+            // AppKit also calls this from `dealloc`, when the ivars are gone. A row with a superview is alive.
+            if unsafe { self.superview() }.is_some() {
+                self.ivars().set(self, false);
+            }
+            let _: () = unsafe { msg_send![super(self), willRemoveSubview: view] };
+        }
+
+        #[unsafe(method(viewWillMoveToSuperview:))]
+        fn moves(&self, to: Option<&NSView>) {
+            if to.is_none() {
+                self.ivars().set(self, false);
+            }
+            let _: () = unsafe { msg_send![super(self), viewWillMoveToSuperview: to] };
+        }
+
+        #[unsafe(method(interiorBackgroundStyle))]
+        fn style_of_text(&self) -> NSBackgroundStyle {
+            NSBackgroundStyle::Normal
+        }
+
+        #[unsafe(method(isEmphasized))]
+        fn is_emphasized(&self) -> bool {
+            true
+        }
+
+        #[unsafe(method(drawSelectionInRect:))]
+        fn draw_selection(&self, _dirty: NSRect) {
+            theme::color(theme::ACCENT).set();
+            let round = theme::RADIUS;
+            NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(self.bounds(), round, round).fill();
+        }
+    }
+);
+
+impl Row {
+    pub fn new(mtm: MainThreadMarker) -> Retained<Self> {
+        let new = Self::alloc(mtm).set_ivars(Inverted::default());
+        // SAFETY: the signature of NSView's designated initializer.
+        unsafe { msg_send![super(new), initWithFrame: NSRect::ZERO] }
+    }
+}

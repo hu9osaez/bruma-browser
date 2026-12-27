@@ -1,4 +1,4 @@
-//! The button next to the address that says that a page could not open a window, and its menu. It is only there meanwhile.
+//! The button after the address that says that a page could not open a window, and its menu. It is only there meanwhile.
 
 use std::cell::RefCell;
 
@@ -13,6 +13,8 @@ use crate::browser::Browser;
 use crate::browser::command::Command;
 use crate::page::popups::Blocked;
 use crate::ui::button::HandButton;
+use crate::ui::shape;
+use crate::ui::theme;
 
 /// How much of an address the menu shows.
 const LONGEST: usize = 60;
@@ -66,6 +68,7 @@ impl Notice {
     fn new(browser: &Browser) -> Retained<Self> {
         let mtm = browser.mtm();
         let button = HandButton::empty(mtm);
+        shape::plate(&button);
         let this = Self::alloc(mtm).set_ivars(Ivars {
             browser: browser.retain(),
             button: button.clone(),
@@ -78,7 +81,7 @@ impl Notice {
             button.setAction(Some(sel!(press:)));
             this
         };
-        button.setBezelStyle(NSBezelStyle::Toolbar);
+        button.setBezelStyle(NSBezelStyle::SmallSquare);
         button.setImage(
             NSImage::imageWithSystemSymbolName_accessibilityDescription(
                 ns_string!("macwindow.badge.plus"),
@@ -87,12 +90,9 @@ impl Notice {
             .as_deref(),
         );
         button.setImagePosition(NSCellImagePosition::ImageLeading);
-        // In a narrow window the address goes first.
-        button.setContentCompressionResistancePriority_forOrientation(
-            NSLayoutPriorityDefaultLow,
-            NSLayoutConstraintOrientation::Horizontal,
-        );
         button.setToolTip(Some(&say!("popups.help")));
+        button.setContentTintColor(Some(&theme::text()));
+        button.setFont(Some(&NSFont::systemFontOfSize(theme::NOTE)));
         this
     }
 
@@ -140,21 +140,19 @@ impl Browser {
     /// Shows the notice when the page in front needs it, and only then.
     pub fn show_blocked(&self) {
         let count = self.blocked_windows().count();
-        let notice = self.notice().borrow().clone();
-        match (notice, count) {
-            (None, 0) => {}
-            (Some(_), 0) => {
-                self.notice().take();
-                self.place_buttons();
-            }
-            (Some(notice), _) => write(&notice.ivars().button, count),
-            (None, _) => {
-                let notice = Notice::new(self);
-                write(&notice.ivars().button, count);
-                self.notice().replace(Some(notice));
-                self.place_buttons();
-            }
+        let is_there = self.notice().borrow().is_some();
+        if count == 0 && !is_there {
+            return;
         }
+        if count == 0 {
+            self.notice().take();
+        } else {
+            let notice = self.notice().borrow().clone();
+            let notice = notice.unwrap_or_else(|| Notice::new(self));
+            write(&notice.ivars().button, count);
+            self.notice().replace(Some(notice));
+        }
+        self.place_in_address();
     }
 
     pub fn notice_button(&self) -> Option<Retained<NSView>> {

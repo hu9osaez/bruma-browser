@@ -9,6 +9,7 @@ use crate::browser::Browser;
 use crate::inner::InnerPage;
 use crate::start::search_field::SearchField;
 use crate::ui::layout::{Ground, activate, column, label, middle, note};
+use crate::ui::theme;
 
 /// Of the mark of a private tab, wherever it is.
 pub const SYMBOL: &str = "sunglasses.fill";
@@ -34,11 +35,7 @@ impl PrivatePage {
             content.addArrangedSubview(&image);
             content.setCustomSpacing_afterView(12.0, &image);
         }
-        let title = label(
-            &t!("private.title"),
-            &NSFont::boldSystemFontOfSize(22.0),
-            mtm,
-        );
+        let title = label(&t!("private.title"), &theme::bold(theme::TITLE), mtm);
         content.addArrangedSubview(&title);
         content.setCustomSpacing_afterView(18.0, &title);
         let (field, search) = SearchField::new(browser);
@@ -50,7 +47,7 @@ impl PrivatePage {
             .constraintEqualToAnchor(&content.widthAnchor())]);
         let size = NSFont::systemFontSize();
         for (name, detail) in PARTS {
-            let name = label(&t!(name), &NSFont::boldSystemFontOfSize(size), mtm);
+            let name = label(&t!(name), &theme::bold(size), mtm);
             let detail = note(&t!(detail), mtm);
             content.addArrangedSubview(&name);
             content.addArrangedSubview(&detail);
@@ -90,7 +87,7 @@ pub fn symbol(points: f64) -> Option<Retained<NSImage>> {
     // SAFETY: the weight is a constant of AppKit.
     let weight = unsafe { NSFontWeightMedium };
     let size = NSImageSymbolConfiguration::configurationWithPointSize_weight(points, weight);
-    let color = NSColor::systemIndigoColor();
+    let color = theme::color(theme::PRIVATE);
     let color = NSImageSymbolConfiguration::configurationWithHierarchicalColor(&color);
     image.imageWithSymbolConfiguration(&size.configurationByApplyingConfiguration(&color))
 }

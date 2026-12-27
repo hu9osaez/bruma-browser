@@ -21,8 +21,10 @@ use bruma_core::search::read_suggestions;
 use crate::ask::Asked;
 use crate::browser::Browser;
 use crate::browser::command::Command;
+use crate::ui::chosen::Row;
 use crate::ui::layout::activate;
 use crate::ui::spoken::Spoken;
+use crate::ui::theme;
 
 /// How many pages to show, and how many of them are for the history when the bookmarks have something too.
 const MOST: usize = 6;
@@ -33,11 +35,10 @@ const MOST_ROWS: usize = 9;
 const LONGEST_SITE: usize = 32;
 /// How long to wait for the next key before asking the engine, in seconds.
 const PAUSE: f64 = 0.1;
-const ROW_HEIGHT: f64 = 30.0;
+const ROW_HEIGHT: f64 = 32.0;
 /// Between the capsule and the panel.
-const GAP: f64 = 6.0;
-const MARGIN: f64 = 6.0;
-const RADIUS: f64 = 14.0;
+const GAP: f64 = 0.0;
+const MARGIN: f64 = 4.0;
 
 /// What `Browser` keeps for the address bar.
 #[derive(Default)]
@@ -414,28 +415,6 @@ impl List {
 }
 
 define_class!(
-    /// AppKit would draw the selection square, and in gray because the field is what has the keyboard.
-    // SAFETY: NSTableRowView has no subclassing requirements, and `Row` does not implement `Drop`.
-    #[unsafe(super(NSTableRowView))]
-    #[thread_kind = MainThreadOnly]
-    pub struct Row;
-
-    impl Row {
-        #[unsafe(method(isEmphasized))]
-        fn is_emphasized(&self) -> bool {
-            true
-        }
-
-        #[unsafe(method(drawSelectionInRect:))]
-        fn draw_selection(&self, _dirty: NSRect) {
-            NSColor::selectedContentBackgroundColor().set();
-            let radius = RADIUS - MARGIN;
-            NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(self.bounds(), radius, radius).fill();
-        }
-    }
-);
-
-define_class!(
     // SAFETY: NSObject has no subclassing requirements, and `Panel` does not implement `Drop`.
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
@@ -462,8 +441,7 @@ define_class!(
 
         #[unsafe(method_id(tableView:rowViewForRow:))]
         fn row(&self, _table: &NSTableView, _row: NSInteger) -> Option<Retained<NSTableRowView>> {
-            // SAFETY: the signature of NSView's designated initializer.
-            let row: Retained<Row> = unsafe { msg_send![Row::alloc(self.mtm()), initWithFrame: NSRect::ZERO] };
+            let row = Row::new(self.mtm());
             Some(Retained::into_super(row))
         }
     }
@@ -501,10 +479,7 @@ impl Panel {
         window.setHasShadow(true);
         window.setHidesOnDeactivate(false);
 
-        let back = NSVisualEffectView::new(mtm);
-        back.setMaterial(NSVisualEffectMaterial::Menu);
-        back.setState(NSVisualEffectState::Active);
-        back.setMaskImage(Some(&rounded_mask()));
+        let back = back(mtm);
         window.setContentView(Some(&back));
 
         let table = List::new(mtm);
@@ -626,13 +601,13 @@ impl Panel {
             ),
         };
         let label = |text: &str| {
-            let label = NSTextField::labelWithString(&NSString::from_str(text), mtm);
+            let label = theme::label(&NSString::from_str(text), mtm);
             label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
             label.setTranslatesAutoresizingMaskIntoConstraints(false);
             label
         };
         let (title, address) = (label(&title), label(&address.unwrap_or_default()));
-        address.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        address.setTextColor(Some(&theme::second()));
         let across = NSLayoutConstraintOrientation::Horizontal;
         title.setContentCompressionResistancePriority_forOrientation(400.0, across);
         address.setContentCompressionResistancePriority_forOrientation(300.0, across);
@@ -674,7 +649,7 @@ fn add_symbol(cell: &NSTableCellView, symbol: &str, label: &str) {
         return;
     };
     let symbol = NSImageView::imageViewWithImage(&image, cell.mtm());
-    symbol.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
+    symbol.setContentTintColor(Some(&theme::second()));
     symbol.setTranslatesAutoresizingMaskIntoConstraints(false);
     cell.addSubview(&symbol);
     activate(&[
@@ -711,23 +686,9 @@ pub fn say(text: &str, window: &NSWindow) {
     }
 }
 
-/// An image that stretches from its middle to any size.
-pub fn rounded_mask() -> Retained<NSImage> {
-    let side = 2.0 * RADIUS + 1.0;
-    let size = NSSize::new(side, side);
-    let draw = RcBlock::new(|rect: NSRect| {
-        NSColor::blackColor().set();
-        NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect, RADIUS, RADIUS).fill();
-        true.into()
-    });
-    let mask = NSImage::imageWithSize_flipped_drawingHandler(size, false, &draw);
-    mask.setCapInsets(NSEdgeInsets {
-        top: RADIUS,
-        left: RADIUS,
-        bottom: RADIUS,
-        right: RADIUS,
-    });
-    mask
+/// What is under the rows of a panel that floats.
+pub fn back(mtm: MainThreadMarker) -> Retained<NSView> {
+    Retained::into_super(theme::filled(theme::PAPER, theme::CARD_RADIUS, mtm))
 }
 
 #[cfg(test)]

@@ -12,6 +12,9 @@ address:
   private:
     es: "Privada"
     en: "Private"
+  own:
+    es: "Página de Bruma"
+    en: "Bruma page"
   not_safe:
     es: "No es segura"
     en: "Not secure"

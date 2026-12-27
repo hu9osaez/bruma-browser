@@ -39,7 +39,9 @@ use bruma_core::sites::{Rule, Sites};
 use bruma_core::tabs::{Placement, Tabs};
 use bruma_extensions::package::Id;
 
-use self::setup::{dress, new_progress, new_window, old_sites, support_folder, user_folder};
+use self::setup::{
+    dress, new_line, new_progress, new_window, old_sites, support_folder, user_folder,
+};
 use crate::ask::{self, Asker};
 use crate::automation::{self, Config};
 use crate::bookmarks::Bookmarks;
@@ -133,6 +135,7 @@ pub struct Ivars {
     capsule: Retained<NSView>,
     address: Retained<AddressField>,
     progress: Retained<NSBox>,
+    line: Retained<NSBox>,
     finder: Spoken<Retained<Finder>>,
     strip: Retained<Strip>,
     configuration: Retained<WKWebViewConfiguration>,
@@ -453,6 +456,7 @@ define_class!(
                 awake.leaving = 0;
                 awake.gesture.leave();
                 awake.failure = None;
+                awake.is_own = is_error;
                 if !is_error {
                     awake.refused = None;
                 }
@@ -751,6 +755,7 @@ impl Browser {
         let blocker = Blocker::new(source, mtm);
         let window = new_window(mtm);
         let column = Column::new(&window);
+        let line = new_line(column.page_area(), mtm);
         let progress = new_progress(column.page_area(), mtm);
         let address = AddressField::new(mtm);
         let strip = Strip::new(mtm);
@@ -770,6 +775,7 @@ impl Browser {
             window,
             address,
             progress,
+            line,
             finder: Spoken::default(),
             strip,
             configuration,

@@ -11,9 +11,10 @@ use bruma_core::address::Address;
 use crate::browser::Browser;
 use crate::browser::command::Command;
 use crate::ui::layout::activate;
+use crate::ui::theme;
 
-pub const HEIGHT: f64 = 46.0;
-const INSET: f64 = 18.0;
+pub const HEIGHT: f64 = 44.0;
+const INSET: f64 = 16.0;
 
 pub struct Ivars {
     browser: Retained<Browser>,
@@ -27,6 +28,20 @@ define_class!(
     pub struct SearchField;
 
     impl SearchField {
+        #[unsafe(method(becomeFirstResponder))]
+        fn become_first(&self) -> bool {
+            self.show_focus(true);
+            unsafe { msg_send![super(self), becomeFirstResponder] }
+        }
+
+        #[unsafe(method(textDidEndEditing:))]
+        fn end_editing(&self, notification: &NSNotification) {
+            let _: () = unsafe { msg_send![super(self), textDidEndEditing: notification] };
+            if self.currentEditor().is_none() {
+                self.show_focus(false);
+            }
+        }
+
         #[unsafe(method(go:))]
         fn go(&self, _sender: &AnyObject) {
             if let Some(address) = Address::from_typed(&self.stringValue().to_string()) {
@@ -82,9 +97,11 @@ impl SearchField {
         let this: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] };
         this.setBezeled(false);
         this.setDrawsBackground(false);
-        this.setFont(Some(&NSFont::systemFontOfSize(16.0)));
+        this.setFont(Some(&NSFont::systemFontOfSize(theme::SECTION)));
         this.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
         this.setUsesSingleLineMode(true);
+        this.setTextColor(Some(&theme::text()));
+        this.setFocusRingType(NSFocusRingType::None);
         this.setAutomaticTextCompletionEnabled(false);
         if let Some(cell) = this.cell() {
             // Only Return goes there, and not a click somewhere else.
@@ -100,23 +117,36 @@ impl SearchField {
         (this, own)
     }
 
+    fn show_focus(&self, has_focus: bool) {
+        // SAFETY: the box holds the field while it is in a window.
+        let own = unsafe { self.superview() }.and_then(|view| view.downcast::<NSBox>().ok());
+        if let Some(own) = own {
+            own.setBorderWidth(if has_focus { 2.0 } else { 1.0 });
+            own.setBorderColor(&theme::color(if has_focus {
+                theme::ACCENT
+            } else {
+                theme::EDGE
+            }));
+        }
+    }
+
     fn boxed(&self) -> Retained<SearchBox> {
         let mtm = self.mtm();
         // SAFETY: the signature of NSView's designated initializer.
         let own: Retained<SearchBox> =
             unsafe { msg_send![SearchBox::alloc(mtm), initWithFrame: NSRect::ZERO] };
         own.setBoxType(NSBoxType::Custom);
-        own.setCornerRadius(HEIGHT / 2.0);
+        own.setCornerRadius(8.0);
         own.setBorderWidth(1.0);
-        own.setBorderColor(&NSColor::separatorColor());
-        own.setFillColor(&NSColor::controlBackgroundColor());
+        own.setBorderColor(&theme::color(theme::EDGE));
+        own.setFillColor(&theme::color(theme::PAPER));
         own.setContentViewMargins(NSSize::ZERO);
         let glass = NSImage::imageWithSystemSymbolName_accessibilityDescription(
             ns_string!("magnifyingglass"),
             None,
         );
         let glass = NSImageView::imageViewWithImage(&glass.unwrap_or_default(), mtm);
-        glass.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
+        glass.setContentTintColor(Some(&theme::second()));
         glass.setAccessibilityElement(false);
         for view in [&*glass as &NSView, self] {
             view.setTranslatesAutoresizingMaskIntoConstraints(false);

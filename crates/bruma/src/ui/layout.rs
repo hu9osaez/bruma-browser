@@ -1,5 +1,6 @@
 //! How a page of Bruma is laid out: its title and its tools on top, and what it has in a column below.
 
+use crate::ui::theme;
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::*;
@@ -13,7 +14,7 @@ pub const MARGIN: f64 = 32.0;
 const HEADER: f64 = 44.0;
 const ROW: f64 = 44.0;
 /// Inside a card, at both sides.
-pub const INSET: f64 = 14.0;
+pub const INSET: f64 = 16.0;
 
 define_class!(
     /// What is under everything else in a page. No click goes through it to the page of the web.
@@ -41,7 +42,7 @@ impl Ground {
         // SAFETY: the signature of NSView's designated initializer.
         let this: Retained<Self> =
             unsafe { msg_send![Self::alloc(mtm), initWithFrame: NSRect::ZERO] };
-        fill(&this);
+        theme::fill(&this, theme::PAPER);
         this.setAutoresizingMask(
             NSAutoresizingMaskOptions::ViewWidthSizable
                 | NSAutoresizingMaskOptions::ViewHeightSizable,
@@ -53,16 +54,7 @@ impl Ground {
 /// The view under everything in a popover. A popover lets through what is behind it, and over a white page nobody could
 /// read white text.
 pub fn popover_background(mtm: MainThreadMarker) -> Retained<NSBox> {
-    let background = NSBox::new(mtm);
-    fill(&background);
-    background
-}
-
-fn fill(area: &NSBox) {
-    area.setBoxType(NSBoxType::Custom);
-    area.setBorderWidth(0.0);
-    area.setContentViewMargins(NSSize::ZERO);
-    area.setFillColor(&NSColor::windowBackgroundColor());
+    theme::filled(theme::PAPER, 0.0, mtm)
 }
 
 define_class!(
@@ -156,7 +148,7 @@ impl Layout {
         mtm: MainThreadMarker,
     ) -> Retained<Ground> {
         let ground = Ground::new(mtm);
-        let name = label(title, &NSFont::boldSystemFontOfSize(24.0), mtm);
+        let name = label(title, &theme::bold(theme::TITLE), mtm);
         let header = NSStackView::new(mtm);
         header.setSpacing(8.0);
         header.addView_inGravity(&name, NSStackViewGravity::Leading);
@@ -281,7 +273,7 @@ pub fn column(spacing: f64, mtm: MainThreadMarker) -> Retained<NSStackView> {
 
 /// One line, which ends with an ellipsis where it does not fit.
 pub fn label(text: &str, font: &NSFont, mtm: MainThreadMarker) -> Retained<NSTextField> {
-    let label = NSTextField::labelWithString(&NSString::from_str(text), mtm);
+    let label = theme::label(&NSString::from_str(text), mtm);
     label.setFont(Some(font));
     label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
     label.setContentCompressionResistancePriority_forOrientation(
@@ -295,7 +287,7 @@ pub fn label(text: &str, font: &NSFont, mtm: MainThreadMarker) -> Retained<NSTex
 pub fn note(text: &str, mtm: MainThreadMarker) -> Retained<NSTextField> {
     let note = NSTextField::wrappingLabelWithString(&NSString::from_str(text), mtm);
     note.setSelectable(false);
-    note.setTextColor(Some(&NSColor::secondaryLabelColor()));
+    note.setTextColor(Some(&theme::second()));
     note.setContentCompressionResistancePriority_forOrientation(
         NSLayoutPriorityDefaultLow,
         NSLayoutConstraintOrientation::Horizontal,
@@ -303,10 +295,14 @@ pub fn note(text: &str, mtm: MainThreadMarker) -> Retained<NSTextField> {
     note
 }
 
+pub fn small(note: &NSTextField) {
+    note.setFont(Some(&NSFont::systemFontOfSize(theme::NOTE)));
+}
+
 /// The name of a group of cards.
 pub fn heading(text: &str, mtm: MainThreadMarker) -> Retained<NSTextField> {
     let size = NSFont::systemFontSize();
-    label(text, &NSFont::boldSystemFontOfSize(size), mtm)
+    label(text, &theme::bold(size), mtm)
 }
 
 /// `mark` goes before the name, and `tools` after it.
@@ -322,7 +318,7 @@ pub fn row(
     texts.addArrangedSubview(&label(name, &NSFont::systemFontOfSize(size), mtm));
     if !detail.is_empty() {
         let detail = label(detail, &NSFont::systemFontOfSize(size - 2.0), mtm);
-        detail.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        detail.setTextColor(Some(&theme::second()));
         texts.addArrangedSubview(&detail);
     }
     let first: Vec<&NSView> = mark.into_iter().chain([&**texts as &NSView]).collect();
@@ -353,13 +349,7 @@ pub fn line(first: &[&NSView], tools: &[&NSView], mtm: MainThreadMarker) -> Reta
 
 /// A box with round corners around `rows`, and a line between them.
 pub fn card(rows: &[&NSView], mtm: MainThreadMarker) -> Retained<NSBox> {
-    let card = NSBox::new(mtm);
-    card.setBoxType(NSBoxType::Custom);
-    card.setCornerRadius(10.0);
-    card.setBorderWidth(1.0);
-    card.setBorderColor(&NSColor::separatorColor());
-    card.setFillColor(&NSColor::controlBackgroundColor());
-    card.setContentViewMargins(NSSize::ZERO);
+    let card = theme::filled(theme::CARD, theme::CARD_RADIUS, mtm);
     let inside = column(0.0, mtm);
     card.addSubview(&inside);
     activate(&[
@@ -378,8 +368,7 @@ pub fn card(rows: &[&NSView], mtm: MainThreadMarker) -> Retained<NSBox> {
     ]);
     for (index, row) in rows.iter().enumerate() {
         if index > 0 {
-            let line = NSBox::new(mtm);
-            line.setBoxType(NSBoxType::Separator);
+            let line = theme::tall_line(mtm);
             inside.addArrangedSubview(&line);
             activate(&[line
                 .widthAnchor()

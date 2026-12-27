@@ -20,12 +20,13 @@ use crate::ui::button::HandButton;
 use crate::ui::dates::Dates;
 use crate::ui::layout::{Ground, Layout, activate, label};
 use crate::ui::list::{Edge, List, ListCell, TITLE_HEIGHT};
+use crate::ui::theme;
 
 const ROW_HEIGHT: f64 = 56.0;
 const RUNNING_HEIGHT: f64 = 68.0;
 const SEARCH_WIDTH: f64 = 220.0;
 /// From the edge of the card.
-const INSET: f64 = 14.0;
+const INSET: f64 = 16.0;
 /// With fewer, all of them are in sight and nobody has to look for one.
 const MANY: usize = 10;
 
@@ -231,7 +232,7 @@ impl DownloadsPage {
         let search = NSSearchField::new(mtm);
         let list = List::new(&t!("common.downloads"), mtm);
         let nothing = label("", &NSFont::systemFontOfSize(NSFont::systemFontSize()), mtm);
-        nothing.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        nothing.setTextColor(Some(&theme::second()));
         // The button needs the page, which does not exist yet.
         let clear = HandButton::new(&t!("downloads.clear"), &NSObject::new(), sel!(clear:), mtm);
         clear.setToolTip(Some(&say!("downloads.clear_help")));

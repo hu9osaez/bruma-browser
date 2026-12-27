@@ -17,7 +17,7 @@ use crate::strip::cell::chip_color;
 use crate::ui::layout::popover_background;
 use crate::window::bar::{closes_with, open_under};
 
-const EDGE: f64 = 14.0;
+const EDGE: f64 = 16.0;
 const FIELD: f64 = 24.0;
 const SWATCH: f64 = 24.0;
 const GAP: f64 = 4.0;

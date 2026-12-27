@@ -7,6 +7,8 @@ use std::fmt::Write;
 
 use serde_json::Value;
 
+use crate::theme;
+
 const SMALLEST: u8 = 13;
 const LARGEST: u8 = 33;
 const STEP: u8 = 2;
@@ -159,7 +161,7 @@ impl Article {
             letter = style.letter(),
             size = style.size_px,
             title = escaped(&self.title),
-            css = include_str!("reader.css"),
+            css = theme::reader_css() + include_str!("reader.css"),
             about = about.join(" · "),
             body = self.body,
         )

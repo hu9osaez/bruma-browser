@@ -1,0 +1,121 @@
+//! The colors and the letters of `bruma_core::theme`, as AppKit and GPUI take them.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::ptr::NonNull;
+
+use block2::RcBlock;
+pub use bruma_core::theme::*;
+use gpui::{Hsla, rgba};
+use objc2::MainThreadMarker;
+use objc2::rc::Retained;
+use objc2_app_kit::*;
+use objc2_foundation::*;
+
+pub fn is_dark(look: &NSAppearance) -> bool {
+    // SAFETY: names of the system.
+    let (light, dark) = unsafe { (NSAppearanceNameAqua, NSAppearanceNameDarkAqua) };
+    let best = look.bestMatchFromAppearancesWithNames(&NSArray::from_slice(&[light, dark]));
+    best.is_some_and(|name| *name == *dark)
+}
+
+/// What the person asked of macOS now. Every window is drawn again when it changes.
+pub fn sight() -> Sight {
+    let screen = NSWorkspace::sharedWorkspace();
+    Sight {
+        more_contrast: screen.accessibilityDisplayShouldIncreaseContrast(),
+        less_transparency: screen.accessibilityDisplayShouldReduceTransparency(),
+    }
+}
+
+/// A color that follows the look of whatever draws it.
+pub fn color(ink: Ink) -> Retained<NSColor> {
+    thread_local!(static MADE: RefCell<HashMap<Ink, Retained<NSColor>>> = RefCell::default());
+    MADE.with_borrow_mut(|made| made.entry(ink).or_insert_with(|| new_color(ink)).clone())
+}
+
+fn new_color(ink: Ink) -> Retained<NSColor> {
+    let choose = RcBlock::new(move |look: NonNull<NSAppearance>| {
+        // SAFETY: AppKit passes a valid appearance.
+        let rgba = ink.seen(sight()).of(is_dark(unsafe { look.as_ref() }));
+        let part = |shift: u32| f64::from(rgba >> shift & 0xff) / 255.0;
+        let color =
+            NSColor::colorWithSRGBRed_green_blue_alpha(part(24), part(16), part(8), part(0));
+        NonNull::new(Retained::autorelease_return(color)).expect("a color")
+    });
+    // SAFETY: the block returns a color.
+    unsafe { NSColor::colorWithName_dynamicProvider(None, &choose) }
+}
+
+pub fn text() -> Retained<NSColor> {
+    color(TEXT)
+}
+
+pub fn second() -> Retained<NSColor> {
+    color(SECOND)
+}
+
+pub fn third() -> Retained<NSColor> {
+    color(THIRD)
+}
+
+pub fn line() -> Retained<NSColor> {
+    color(LINE)
+}
+
+pub fn accent() -> Retained<NSColor> {
+    color(ACCENT)
+}
+
+pub fn on_accent() -> Retained<NSColor> {
+    color(ON_ACCENT)
+}
+
+pub fn paper() -> Retained<NSColor> {
+    color(PAPER)
+}
+
+pub fn bold(size: f64) -> Retained<NSFont> {
+    // SAFETY: a constant of AppKit.
+    NSFont::systemFontOfSize_weight(size, unsafe { NSFontWeightSemibold })
+}
+
+pub fn label(text: &NSString, mtm: MainThreadMarker) -> Retained<NSTextField> {
+    let label = NSTextField::labelWithString(text, mtm);
+    label.setTextColor(Some(&self::text()));
+    label
+}
+
+/// A box with one color and nothing else.
+pub fn filled(ink: Ink, radius: f64, mtm: MainThreadMarker) -> Retained<NSBox> {
+    let filled = NSBox::new(mtm);
+    fill(&filled, ink);
+    filled.setCornerRadius(radius);
+    filled
+}
+
+pub fn fill(area: &NSBox, ink: Ink) {
+    area.setBoxType(NSBoxType::Custom);
+    area.setBorderWidth(0.0);
+    area.setContentViewMargins(NSSize::ZERO);
+    area.setFillColor(&color(ink));
+}
+
+/// For GPUI, which does not follow the look by itself.
+pub fn hsla(ink: Ink, sight: Sight, dark: bool) -> Hsla {
+    rgba(ink.seen(sight).of(dark)).into()
+}
+
+/// A line that somebody else gives a place to.
+pub fn thin_line(mtm: MainThreadMarker) -> Retained<NSBox> {
+    filled(LINE, 0.0, mtm)
+}
+
+/// A line in a layout, as wide as the layout says.
+pub fn tall_line(mtm: MainThreadMarker) -> Retained<NSBox> {
+    let line = thin_line(mtm);
+    line.heightAnchor()
+        .constraintEqualToConstant(1.0)
+        .setActive(true);
+    line
+}

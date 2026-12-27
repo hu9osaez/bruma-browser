@@ -14,6 +14,7 @@ use objc2_quartz_core::{CAGradientLayer, CALayer, kCAGravityResizeAspectFill};
 use bruma_core::newtab::background::{Background, Colors};
 
 use super::picture::Picture;
+use crate::ui::theme;
 
 #[derive(Default)]
 pub struct Ivars {
@@ -97,7 +98,7 @@ impl Backdrop {
         }
         // What a layer has is not dynamic, so it takes the color of the look that the view has now.
         let ground = RcBlock::new(move || {
-            layer.setBackgroundColor(Some(&NSColor::windowBackgroundColor().CGColor()));
+            layer.setBackgroundColor(Some(&theme::paper().CGColor()));
         });
         self.effectiveAppearance()
             .performAsCurrentDrawingAppearance(&ground);
@@ -132,7 +133,7 @@ pub fn swatch(colors: Colors) -> Retained<NSImage> {
         if let Some(gradient) = gradient {
             gradient.drawInBezierPath_angle(&circle, -45.0);
         }
-        NSColor::separatorColor().setStroke();
+        theme::line().setStroke();
         circle.stroke();
     })
 }

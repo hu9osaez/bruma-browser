@@ -1,5 +1,6 @@
 //! Makes the windows of Bruma.
 
+use crate::ui::theme;
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::*;
@@ -30,5 +31,7 @@ fn new(size: NSSize, more: NSWindowStyleMask, mtm: MainThreadMarker) -> Retained
         window
     };
     window.setRestorable(false);
+    window.setBackgroundColor(Some(&theme::paper()));
+    window.setTitlebarAppearsTransparent(true);
     window
 }

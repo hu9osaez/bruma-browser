@@ -6,28 +6,26 @@ use std::time::{Duration, Instant};
 
 use gpui::prelude::*;
 use gpui::{
-    AssetSource, Context, Div, FontWeight, Hsla, ImageSource, RenderImage, Result, Rgba,
-    SharedString, Svg, Window, black, div, ease_in_out, img, px, svg, white,
+    AssetSource, Context, Div, FontWeight, Hsla, ImageSource, RenderImage, Result, SharedString,
+    Svg, Window, div, ease_in_out, img, px, svg,
 };
 use objc2_foundation::NSRect;
 
 use bruma_core::address::inner::Inner;
-use bruma_core::tabs::palette::{self, Rgb};
 use bruma_core::tabs::{self, GroupId};
 
 use crate::page::site_icon::Icon;
 use crate::strip::Key;
+use crate::ui::theme::{self, Ink, Sight};
 
-const RADIUS: f32 = 8.0;
-/// From the edge of a tab to its text.
-const PADDING: f32 = 10.0;
+const RADIUS: f32 = theme::RADIUS as f32;
+/// From the edge of a tab to what is in it.
+const PADDING: f32 = 8.0;
 pub const CHIP_PADDING: f32 = 8.0;
-pub const FONT: f32 = 12.0;
-pub const CHIP_FONT: f32 = 11.0;
-/// Fainter than the other tabs, and still stronger than a disabled control.
+/// How strong the icon of a tab without a page is.
 const ASLEEP: f32 = 0.75;
 /// The mark of a question.
-const MARK: f32 = 7.0;
+const MARK: f32 = 8.0;
 const MOVEMENT: Duration = Duration::from_millis(150);
 const CROSS: &str = "cross";
 const PLUS: &str = "plus";
@@ -106,10 +104,9 @@ pub struct Face {
     pub private: bool,
     pub mark: Mark,
     pub hovered: bool,
+    pub pressed: bool,
     /// It follows the pointer over the others.
     pub lifted: bool,
-    /// With a line between it and the one before.
-    pub divided: bool,
     /// Where its close button is, and if the pointer is there.
     pub close: Option<(Place, bool)>,
 }
@@ -138,16 +135,23 @@ pub struct Plus {
     pub text: Option<SharedString>,
 }
 
-/// The colors of the system that the strip uses, as the window has them now.
+/// What the colors of the strip depend on.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Colors {
     pub dark: bool,
-    pub text: Hsla,
-    pub second: Hsla,
-    pub third: Hsla,
-    pub window: Hsla,
-    pub orange: Hsla,
-    pub indigo: Hsla,
+    pub sight: Sight,
+}
+
+impl Colors {
+    fn of(self, ink: Ink) -> Hsla {
+        theme::hsla(ink, self.sight, self.dark)
+    }
+
+    /// What goes over something that can be pressed.
+    fn veil(self, hovered: bool, pressed: bool) -> Option<Hsla> {
+        let ink = if pressed { theme::PRESSED } else { theme::VEIL };
+        (hovered || pressed).then(|| self.of(ink))
+    }
 }
 
 /// All that there is to paint.
@@ -316,7 +320,7 @@ impl Render for Picture {
                 place
                     .holds(div())
                     .rounded_full()
-                    .bg(chip(line.color, colors.dark)),
+                    .bg(colors.of(theme::group(line.color))),
             )
         });
         let things = things.iter().filter_map(|thing| {
@@ -329,7 +333,7 @@ impl Render for Picture {
         div()
             .size_full()
             .font_family(".SystemUIFont")
-            .text_size(px(FONT))
+            .text_size(px(theme::BASE as f32))
             .child(
                 lane.holds(div())
                     .overflow_hidden()
@@ -341,18 +345,28 @@ impl Render for Picture {
 }
 
 fn paint_tab(face: &Face, place: Place, colors: &Colors) -> Div {
-    let tone = if face.active {
-        Some(tint(colors, 0.1, 0.18))
+    let ink = colors.of(match (face.active, face.asleep) {
+        (true, _) => theme::TEXT,
+        (_, true) => theme::THIRD,
+        _ => theme::SECOND,
+    });
+    let back = if face.active {
+        Some(colors.of(theme::FRONT))
+    } else if face.lifted {
+        // What it goes over does not show through it.
+        Some(colors.of(theme::FRAME).blend(colors.of(theme::VEIL)))
     } else {
-        (face.hovered || face.lifted).then(|| tint(colors, 0.05, 0.08))
-    };
-    let back = match (face.lifted, tone) {
-        (true, Some(tone)) => Some(colors.window.blend(tone)),
-        (_, tone) => tone,
+        colors.veil(face.hovered, face.pressed)
     };
     let end = face
         .close
         .map_or(PADDING, |(close, _)| place.width - close.x + 2.0);
+    let faded = if face.asleep && !face.active {
+        ASLEEP
+    } else {
+        1.0
+    };
+    let icon = |name| symbol(name, ICON, ink).mr(px(ICON_GAP)).opacity(faded);
     place
         .holds(div())
         .rounded(px(RADIUS))
@@ -362,42 +376,29 @@ fn paint_tab(face: &Face, place: Place, colors: &Colors) -> Div {
         .pr(px(end))
         // Where AppKit puts the text of a button.
         .pb(px(1.0))
-        .text_color(if face.active {
-            colors.text
-        } else {
-            colors.second
-        })
-        .when(face.asleep, |tab| tab.opacity(ASLEEP))
+        .text_color(ink)
+        .when(face.active, |tab| tab.font_weight(FontWeight::MEDIUM))
         .when_some(back, |tab, back| tab.bg(back))
-        .when(face.divided, |tab| {
-            let line = Place {
-                x: 0.0,
-                y: 7.0,
-                width: 1.0,
-                height: place.height - 14.0,
-            };
-            tab.child(line.holds(div()).bg(colors.third))
+        .when(face.active && colors.sight.more_contrast, |tab| {
+            tab.border_1().border_color(colors.of(theme::EDGE))
         })
         .when(face.asks, |tab| {
-            let mark = div().size(px(MARK)).mr(px(6.0)).flex_none();
-            tab.child(mark.rounded_full().bg(colors.orange))
+            let mark = div().size(px(MARK)).mr(px(ICON_GAP)).flex_none();
+            tab.child(mark.rounded_full().bg(colors.of(theme::NOTICE)))
         })
         .when(face.private, |tab| {
-            let glasses = symbol(GLASSES, 13.0, colors).mr(px(5.0));
-            tab.child(glasses.text_color(colors.indigo))
+            tab.child(icon(GLASSES).text_color(colors.of(theme::PRIVATE)))
         })
         .map(|tab| match &face.mark {
             Mark::Nothing => tab,
-            Mark::Globe => tab.child(symbol(GLOBE, ICON, colors).mr(px(ICON_GAP))),
-            Mark::Inner(inner) => match drawing_of(*inner) {
-                Some(name) => tab.child(symbol(name, ICON, colors).mr(px(ICON_GAP))),
-                None => tab,
-            },
-            Mark::Site(icon) => tab.child(
-                img(ImageSource::Render(icon.picture.clone()))
+            Mark::Globe => tab.child(icon(GLOBE)),
+            Mark::Inner(inner) => tab.children(drawing_of(*inner).map(icon)),
+            Mark::Site(site) => tab.child(
+                img(ImageSource::Render(site.picture.clone()))
                     .size(px(ICON))
                     .mr(px(ICON_GAP))
-                    .flex_none(),
+                    .flex_none()
+                    .opacity(faded),
             ),
         })
         .child(title(face))
@@ -405,31 +406,31 @@ fn paint_tab(face: &Face, place: Place, colors: &Colors) -> Div {
             tab.child(
                 paint_button(close, hovered, colors)
                     .justify_center()
-                    .child(symbol(CROSS, 7.5, colors)),
+                    .child(symbol(CROSS, 7.5, ink)),
             )
         })
 }
 
 fn paint_chip(face: &Face, place: Place, color: tabs::Color, colors: &Colors) -> Div {
-    let dark = colors.dark;
-    let (back, ink) = (
-        chip(color, dark),
-        rgb(palette::ink(palette::color(color, dark))),
-    );
+    let ink = colors.of(theme::ON_ACCENT);
+    let veil = colors.veil(face.hovered, face.pressed);
     place
         .holds(div())
-        .rounded_full()
-        .flex()
-        .items_center()
-        .px(px(CHIP_PADDING))
-        .bg(if face.hovered {
-            back.blend(ink.opacity(0.12))
-        } else {
-            back
-        })
-        .text_color(ink)
-        .text_size(px(CHIP_FONT))
-        .font_weight(FontWeight::SEMIBOLD)
+        .rounded(px(RADIUS))
+        .bg(colors.of(theme::group(color)))
+        .child(
+            div()
+                .size_full()
+                .rounded(px(RADIUS))
+                .flex()
+                .items_center()
+                .px(px(CHIP_PADDING))
+                .when_some(veil, |chip, veil| chip.bg(veil))
+                .text_color(ink)
+                .text_size(px(theme::NOTE as f32))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child(title(face)),
+        )
         .when(face.asks, |chip| {
             let corner = Place {
                 x: place.width - MARK,
@@ -437,9 +438,9 @@ fn paint_chip(face: &Face, place: Place, color: tabs::Color, colors: &Colors) ->
                 width: MARK,
                 height: MARK,
             };
-            chip.child(corner.holds(div()).rounded_full().bg(colors.orange))
+            let mark = corner.holds(div()).rounded_full();
+            chip.child(mark.bg(colors.of(theme::NOTICE)))
         })
-        .child(title(face))
 }
 
 fn title(face: &Face) -> Div {
@@ -448,13 +449,14 @@ fn title(face: &Face) -> Div {
 
 fn paint_plus(plus: &Plus, place: Place, colors: &Colors) -> Div {
     let button = paint_button(place, plus.hovered, colors);
-    let symbol = symbol(PLUS, 10.0, colors);
+    let ink = colors.of(theme::TEXT);
+    let symbol = symbol(PLUS, 10.0, ink);
     match &plus.text {
-        // The symbol starts where the text of a tab does.
+        // The symbol starts where the icon of a tab does.
         Some(text) => button
             .pl(px(PADDING))
-            .gap(px(6.0))
-            .text_color(colors.text)
+            .gap(px(ICON_GAP))
+            .text_color(ink)
             .child(symbol)
             .child(text.clone()),
         None => button.justify_center().child(symbol),
@@ -464,38 +466,15 @@ fn paint_plus(plus: &Plus, place: Place, colors: &Colors) -> Div {
 /// It only has a shape under the pointer.
 fn paint_button(place: Place, hovered: bool, colors: &Colors) -> Div {
     let button = place.holds(div()).rounded(px(RADIUS)).flex().items_center();
-    button.when(hovered, |button| button.bg(tint(colors, 0.08, 0.12)))
+    button.when_some(colors.veil(hovered, false), |button, veil| button.bg(veil))
 }
 
-fn symbol(name: &'static str, size: f32, colors: &Colors) -> Svg {
+fn symbol(name: &'static str, size: f32, color: Hsla) -> Svg {
     svg()
         .path(name)
         .size(px(size))
         .flex_none()
-        .text_color(colors.second)
-}
-
-/// Makes what is behind darker in a light window, and lighter in a dark one.
-fn tint(colors: &Colors, light: f32, dark: f32) -> Hsla {
-    if colors.dark {
-        white().opacity(dark)
-    } else {
-        black().opacity(light)
-    }
-}
-
-fn chip(color: tabs::Color, dark: bool) -> Hsla {
-    rgb(palette::color(color, dark))
-}
-
-fn rgb(Rgb([r, g, b]): Rgb) -> Hsla {
-    Rgba {
-        r: r as f32,
-        g: g as f32,
-        b: b as f32,
-        a: 1.0,
-    }
-    .into()
+        .text_color(color)
 }
 
 fn drawing_of(inner: Inner) -> Option<&'static str> {

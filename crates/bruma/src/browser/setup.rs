@@ -16,6 +16,7 @@ use crate::automation::{self, Config};
 use crate::extensions;
 use crate::page::tab::Page;
 use crate::page::{floating, inspector, passkeys, sleep, view};
+use crate::ui::theme;
 use crate::ui::window;
 use crate::window::bar::BarButton;
 
@@ -24,16 +25,32 @@ pub(super) fn new_window(mtm: MainThreadMarker) -> Retained<NSWindow> {
     let window = window::resizable(NSSize::new(1280.0, 800.0), mtm);
     window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
     window.setContentMinSize(NSSize::new(480.0, 240.0));
+    window.setBackgroundColor(Some(&theme::color(theme::FRAME)));
+    window.setTitlebarAppearsTransparent(true);
+    window.setTitlebarSeparatorStyle(NSTitlebarSeparatorStyle::None);
     window
 }
 
 pub(super) fn new_progress(content: &NSView, mtm: MainThreadMarker) -> Retained<NSBox> {
-    let bar = NSBox::new(mtm);
-    bar.setBoxType(NSBoxType::Custom);
-    bar.setBorderWidth(0.0);
-    bar.setFillColor(&NSColor::controlAccentColor());
+    let bar = theme::filled(theme::ACCENT, 0.0, mtm);
     content.addSubview(&bar);
     bar
+}
+
+/// Between the bar and a page of the web, over the page.
+pub(super) fn new_line(content: &NSView, mtm: MainThreadMarker) -> Retained<NSBox> {
+    let line = theme::thin_line(mtm);
+    let all = content.bounds().size;
+    line.setFrame(NSRect::new(
+        NSPoint::new(0.0, all.height - 1.0),
+        NSSize::new(all.width, 1.0),
+    ));
+    line.setAutoresizingMask(
+        NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewMinYMargin,
+    );
+    line.setHidden(true);
+    content.addSubview(&line);
+    line
 }
 
 /// `site` is the one that the button is about.

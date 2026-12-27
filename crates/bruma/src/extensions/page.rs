@@ -20,6 +20,7 @@ use crate::inner::InnerPage;
 use crate::sites::panel::state;
 use crate::ui::button::{HandButton, HandSwitch};
 use crate::ui::layout::{self, INSET, Layout, activate, column, label, note};
+use crate::ui::theme;
 
 const ICON_SIZE: f64 = 36.0;
 /// Between the icon and the text.
@@ -212,12 +213,7 @@ impl ExtensionsPage {
 
     fn empty(&self) -> Retained<NSStackView> {
         let mtm = self.mtm();
-        let size = NSFont::systemFontSize();
-        let title = label(
-            &t!("extensions.empty"),
-            &NSFont::boldSystemFontOfSize(size + 2.0),
-            mtm,
-        );
+        let title = label(&t!("extensions.empty"), &theme::bold(theme::SECTION), mtm);
         let install = HandButton::main(&t!("extensions.install_file"), self, sel!(install:), mtm);
         let all = column(10.0, mtm);
         let texts = [
@@ -243,13 +239,9 @@ impl ExtensionsPage {
             icon.heightAnchor().constraintEqualToConstant(ICON_SIZE),
         ]);
 
-        let name = label(
-            &one.name,
-            &NSFont::boldSystemFontOfSize(NSFont::systemFontSize()),
-            mtm,
-        );
+        let name = label(&one.name, &theme::bold(NSFont::systemFontSize()), mtm);
         let version = label(&one.version, &small, mtm);
-        version.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        version.setTextColor(Some(&theme::second()));
         let named = NSStackView::new(mtm);
         named.setSpacing(6.0);
         named.setAlignment(NSLayoutAttribute::FirstBaseline);
@@ -263,7 +255,7 @@ impl ExtensionsPage {
                 &NSFont::systemFontOfSize(NSFont::systemFontSize()),
                 mtm,
             );
-            description.setTextColor(Some(&NSColor::secondaryLabelColor()));
+            description.setTextColor(Some(&theme::second()));
             description.setToolTip(Some(&NSString::from_str(&text)));
             texts.addArrangedSubview(&description);
         }
@@ -301,7 +293,7 @@ impl ExtensionsPage {
             "extensions.remove_it",
         );
         let status = label("", &small, mtm);
-        status.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        status.setTextColor(Some(&theme::second()));
         let bottom = NSStackView::new(mtm);
         bottom.setSpacing(8.0);
         for button in [&details, &options, &remove] {

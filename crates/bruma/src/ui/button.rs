@@ -1,5 +1,7 @@
 //! Controls that show the hand while the mouse is over them, as a link does.
 
+use crate::ui::shape;
+use crate::ui::theme;
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyObject, Sel};
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
@@ -90,7 +92,7 @@ impl HandButton {
     ) -> Retained<Self> {
         let button = Self::new(title, target, action, mtm);
         button.setBordered(false);
-        button.setContentTintColor(Some(&NSColor::linkColor()));
+        button.setContentTintColor(Some(&theme::accent()));
         button
     }
 
@@ -102,12 +104,15 @@ impl HandButton {
         action: Sel,
         mtm: MainThreadMarker,
     ) -> Retained<Self> {
-        let button = Self::new(title, target, action, mtm);
+        let button = Self::empty(mtm);
+        shape::veil(&button);
+        button.setTitle(&NSString::from_str(title));
+        button.aim(target, action);
         button.setBezelStyle(NSBezelStyle::Toolbar);
         button.setShowsBorderOnlyWhileMouseInside(true);
         button.setAlignment(NSTextAlignment::Left);
         button.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-        button.setContentTintColor(Some(&NSColor::labelColor()));
+        button.setContentTintColor(Some(&theme::text()));
         if let Some(image) = image {
             button.setImage(Some(image));
             button.setImagePosition(NSCellImagePosition::ImageLeading);
@@ -131,6 +136,8 @@ impl HandButton {
         mtm: MainThreadMarker,
     ) -> Retained<Self> {
         let button = Self::empty(mtm);
+        shape::veil(&button);
+        button.setContentTintColor(Some(&theme::text()));
         let label = NSString::from_str(label);
         let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
             &NSString::from_str(symbol),

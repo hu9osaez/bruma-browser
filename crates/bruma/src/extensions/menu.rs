@@ -16,15 +16,16 @@ use crate::browser::command::Command;
 use crate::extensions::DEFAULT_ICON;
 use crate::ui::button::HandButton;
 use crate::ui::layout::{activate, column, note, popover_background};
+use crate::ui::theme;
 use crate::window::bar::{BarButton, closes_with, open_under};
 
 const WIDTH: f64 = 300.0;
 const MARGIN: f64 = 8.0;
-const ROW: f64 = 30.0;
+const TALL: f64 = 32.0;
 const ICON: NSSize = NSSize::new(18.0, 18.0);
 /// Between an icon and the name.
 const ROOM: f64 = 8.0;
-const BADGE_HEIGHT: f64 = 15.0;
+const BADGE_HEIGHT: f64 = 16.0;
 
 pub struct Ivars {
     browser: Retained<Browser>,
@@ -150,8 +151,12 @@ impl ExtensionsMenu {
         };
         button.dress(icon.as_deref(), &NSString::from_str(&label));
         // It still opens the panel, which says it too.
-        let color = is_private.then(NSColor::tertiaryLabelColor);
-        button.setContentTintColor(color.as_deref());
+        let ink = if is_private {
+            theme::THIRD
+        } else {
+            theme::TEXT
+        };
+        button.setContentTintColor(Some(&theme::color(ink)));
         if let Some(panel) = self.open_panel() {
             self.fill(panel, &rows, is_private);
         }
@@ -210,8 +215,7 @@ impl ExtensionsMenu {
         for row in rows {
             add(panel, &self.row(row));
         }
-        let line = NSBox::new(mtm);
-        line.setBoxType(NSBoxType::Separator);
+        let line = theme::tall_line(mtm);
         add(panel, &line);
         let before = panel.content.arrangedSubviews();
         // The line, and what is above it.
@@ -238,9 +242,9 @@ impl ExtensionsMenu {
         };
         let pin = HandButton::symbol(symbol, &label, self, sel!(pin:), mtm);
         let color = if row.is_pinned {
-            NSColor::controlAccentColor()
+            theme::accent()
         } else {
-            NSColor::secondaryLabelColor()
+            theme::second()
         };
         pin.setContentTintColor(Some(&color));
         let line = NSStackView::new(mtm);
@@ -255,7 +259,7 @@ impl ExtensionsMenu {
         for button in [&open, &pin] {
             button.setIdentifier(Some(&id));
         }
-        activate(&[line.heightAnchor().constraintEqualToConstant(ROW)]);
+        activate(&[line.heightAnchor().constraintEqualToConstant(TALL)]);
         line
     }
 
@@ -271,18 +275,11 @@ fn add(panel: &Panel, view: &NSView) {
 }
 
 fn badge(text: &str, mtm: MainThreadMarker) -> Retained<NSBox> {
-    let words = NSTextField::labelWithString(&NSString::from_str(text), mtm);
-    // SAFETY: a constant of AppKit.
-    let weight = unsafe { NSFontWeightSemibold };
-    words.setFont(Some(&NSFont::systemFontOfSize_weight(10.0, weight)));
-    words.setTextColor(Some(&NSColor::whiteColor()));
+    let words = theme::label(&NSString::from_str(text), mtm);
+    words.setFont(Some(&theme::bold(theme::NOTE)));
+    words.setTextColor(Some(&theme::on_accent()));
     words.setTranslatesAutoresizingMaskIntoConstraints(false);
-    let badge = NSBox::new(mtm);
-    badge.setBoxType(NSBoxType::Custom);
-    badge.setBorderWidth(0.0);
-    badge.setCornerRadius(BADGE_HEIGHT / 2.0);
-    badge.setContentViewMargins(NSSize::ZERO);
-    badge.setFillColor(&NSColor::systemRedColor());
+    let badge = theme::filled(theme::ACCENT, BADGE_HEIGHT / 2.0, mtm);
     badge.addSubview(&words);
     let narrow = badge.widthAnchor().constraintEqualToConstant(0.0);
     narrow.setPriority(NSLayoutPriorityDefaultHigh);

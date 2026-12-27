@@ -6,22 +6,27 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::*;
-use objc2_foundation::{NSDictionary, NSPoint, NSRange, NSRect, NSSize, NSString, NSUInteger};
+use objc2_foundation::{
+    NSDictionary, NSNotification, NSPoint, NSRange, NSRect, NSSize, NSString, NSUInteger,
+};
 
 use bruma_core::address::{with_end_of_host, without_password};
 
 use crate::browser::command::Command;
 use crate::browser::menu;
 use crate::private::notice::symbol;
-use crate::window::bar::BarButton;
+use crate::ui::theme;
 
 const HEIGHT: f64 = 32.0;
 const TEXT_HEIGHT: f64 = 18.0;
 const TEXT_INSET: f64 = 14.0;
 /// What the star takes at the end of the capsule. Its place is there even when there is no star.
 pub const END: f64 = 24.0;
-/// What each view between the text and the star takes.
-const AT_END: NSSize = NSSize::new(30.0, 28.0);
+/// What each button between the text and the star takes.
+const BUTTON: NSSize = NSSize::new(28.0, 28.0);
+const NOTICE_HEIGHT: f64 = 24.0;
+/// The border is always there, because the text moves with its width.
+const BORDER: f64 = theme::RING;
 const MARK_SPACE: f64 = 8.0;
 /// How much of an address is drawn. A page can write megabytes in its own.
 const LONGEST: usize = 2000;
@@ -40,8 +45,12 @@ pub struct Ivars {
     mark: RefCell<Option<View>>,
     /// Before the text, while what the page shows can be from somebody else.
     warning: RefCell<Option<View>>,
-    /// After the text.
-    end: RefCell<Vec<View>>,
+    /// Before the text, while Bruma writes the page.
+    own: RefCell<Option<View>>,
+    /// After the text, the notice of the windows that did not open.
+    notice: RefCell<Option<View>>,
+    /// After it.
+    buttons: RefCell<Vec<View>>,
 }
 
 define_class!(
@@ -69,6 +78,7 @@ define_class!(
             if let Some(whole) = self.ivars().whole.take() {
                 self.setStringValue(&NSString::from_str(&whole));
             }
+            self.show_focus(true);
             unsafe { msg_send![super(self), becomeFirstResponder] }
         }
 
@@ -77,6 +87,14 @@ define_class!(
         fn resized(&self, size: NSSize) {
             let _: () = unsafe { msg_send![super(self), setFrameSize: size] };
             self.fit();
+        }
+
+        #[unsafe(method(textDidEndEditing:))]
+        fn end_editing(&self, notification: &NSNotification) {
+            let _: () = unsafe { msg_send![super(self), textDidEndEditing: notification] };
+            if self.currentEditor().is_none() {
+                self.show_focus(false);
+            }
         }
 
         /// AppKit asks before every change, whatever makes it: a key, a menu or a drop.
@@ -90,17 +108,6 @@ define_class!(
         fn menu(&self, _editor: &NSTextView, menu: &NSMenu, _event: &NSEvent, _index: NSUInteger) -> Option<Retained<NSMenu>> {
             self.add_to(menu);
             Some(menu.retain())
-        }
-
-        #[unsafe(method(focusRingMaskBounds))]
-        fn focus_ring_bounds(&self) -> NSRect {
-            self.capsule_rect()
-        }
-
-        #[unsafe(method(drawFocusRingMask))]
-        fn draw_focus_ring(&self) {
-            let radius = HEIGHT / 2.0;
-            NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(self.capsule_rect(), radius, radius).fill();
         }
     }
 );
@@ -144,8 +151,29 @@ impl AddressField {
         field.setDrawsBackground(false);
         field.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
         field.setUsesSingleLineMode(true);
+        field.setTextColor(Some(&theme::text()));
+        field.setAlignment(NSTextAlignment::Natural);
+        field.setFocusRingType(NSFocusRingType::None);
         field.setAutomaticTextCompletionEnabled(false);
         field
+    }
+
+    fn show_focus(&self, has_focus: bool) {
+        // SAFETY: the capsule holds the field, inside the view that a box has for what it holds.
+        let holder = unsafe { self.superview() };
+        let capsule = holder.and_then(|view| match view.downcast::<NSBox>() {
+            Ok(capsule) => Some(capsule),
+            // SAFETY: as above.
+            Err(inner) => unsafe { inner.superview() }?.downcast().ok(),
+        });
+        if let Some(capsule) = capsule {
+            let ink = if has_focus {
+                theme::ACCENT
+            } else {
+                theme::PAPER
+            };
+            capsule.setBorderColor(&theme::color(ink));
+        }
     }
 
     fn add_to(&self, menu: &NSMenu) {
@@ -251,6 +279,14 @@ impl AddressField {
         }
     }
 
+    /// Says before the address that Bruma wrote the page. A site can copy all the rest of it.
+    pub fn set_own(&self, is_own: bool) {
+        let own = &self.ivars().own;
+        if own.borrow().is_some() != is_own {
+            self.swap(own, is_own.then(|| own_mark(self.mtm())));
+        }
+    }
+
     fn swap(&self, place: &RefCell<Option<View>>, new: Option<View>) {
         if let Some(old) = place.replace(new) {
             old.removeFromSuperview();
@@ -258,20 +294,17 @@ impl AddressField {
         self.arrange();
     }
 
-    /// Puts `views` after the text, in the place of the ones that were there.
-    pub fn show_at_end(&self, views: &[Retained<BarButton>]) {
-        let end = &self.ivars().end;
-        if end
-            .borrow()
-            .iter()
-            .map(|view| &**view)
-            .eq(views.iter().map(|view| -> &NSView { view }))
-        {
-            return;
+    /// Puts these after the text, in the place of the ones that were there.
+    pub fn show_at_end(&self, notice: Option<View>, buttons: Vec<View>) {
+        let iv = self.ivars();
+        let is_gone = |old: &&View| notice.as_ref() != Some(*old) && !buttons.contains(old);
+        let (old_notice, old_buttons) = (iv.notice.borrow(), iv.buttons.borrow());
+        for old in old_notice.iter().chain(&*old_buttons).filter(is_gone) {
+            old.removeFromSuperview();
         }
-        let views = views.iter().map(|view| -> &NSView { view });
-        let old = end.replace(views.map(Message::retain).collect());
-        old.iter().for_each(|view| view.removeFromSuperview());
+        drop((old_notice, old_buttons));
+        iv.notice.replace(notice);
+        iv.buttons.replace(buttons);
         self.arrange();
     }
 
@@ -281,15 +314,20 @@ impl AddressField {
         let Some(capsule) = (unsafe { self.superview() }) else {
             return;
         };
+        let tall = HEIGHT - 2.0 * BORDER;
         let put = |view: &NSView, left: f64, size: NSSize| {
-            let bottom = ((HEIGHT - size.height) / 2.0).round();
+            let bottom = ((tall - size.height) / 2.0).round();
             view.setFrame(NSRect::new(NSPoint::new(left, bottom), size));
             if unsafe { view.superview() }.is_none() {
                 capsule.addSubview(view);
             }
         };
         let iv = self.ivars();
-        let marks = [iv.mark.borrow().clone(), iv.warning.borrow().clone()];
+        let marks = [
+            iv.mark.borrow().clone(),
+            iv.warning.borrow().clone(),
+            iv.own.borrow().clone(),
+        ];
         let mut start = TEXT_INSET;
         for mark in marks.into_iter().flatten() {
             let size = mark.frame().size;
@@ -297,13 +335,21 @@ impl AddressField {
             start += size.width.ceil() + MARK_SPACE;
         }
         let mut end = capsule.bounds().size.width - END - 6.0;
-        for view in iv.end.borrow().clone().iter().rev() {
-            end -= AT_END.width;
+        let mut put_at_end = |view: &NSView, size: NSSize| {
+            end -= size.width;
             view.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin);
-            put(view, end, AT_END);
+            put(view, end, size);
+        };
+        for button in iv.buttons.borrow().iter().rev() {
+            put_at_end(button, BUTTON);
+        }
+        if let Some(notice) = &*iv.notice.borrow() {
+            // In a narrow window the address goes first.
+            let most = capsule.bounds().size.width / 2.0;
+            let width = notice.intrinsicContentSize().width.min(most);
+            put_at_end(notice, NSSize::new(width, NOTICE_HEIGHT));
         }
         put(self, start, NSSize::new(end - start, TEXT_HEIGHT));
-        self.noteFocusRingMaskChanged();
     }
 
     pub fn capsule_on_screen(&self) -> NSRect {
@@ -316,7 +362,11 @@ impl AddressField {
     pub fn edit(&self) {
         match self.currentEditor() {
             Some(editor) => unsafe { editor.selectAll(None) },
-            None => unsafe { self.selectText(None) },
+            None => {
+                // `selectText:` does not go through `becomeFirstResponder`.
+                self.show_focus(true);
+                unsafe { self.selectText(None) }
+            }
         }
     }
 
@@ -327,9 +377,11 @@ impl AddressField {
         let capsule: Retained<Capsule> =
             unsafe { msg_send![super(capsule), initWithFrame: NSRect::ZERO] };
         capsule.setBoxType(NSBoxType::Custom);
-        capsule.setBorderWidth(0.0);
-        capsule.setCornerRadius(HEIGHT / 2.0);
-        capsule.setFillColor(&NSColor::quaternarySystemFillColor());
+        capsule.setBorderWidth(BORDER);
+        capsule.setCornerRadius(theme::RADIUS);
+        let fill = theme::color(theme::PAPER);
+        capsule.setFillColor(&fill);
+        capsule.setBorderColor(&fill);
         capsule.setContentViewMargins(NSSize::ZERO);
         capsule.setFrameSize(NSSize::new(400.0, HEIGHT));
         self.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
@@ -353,16 +405,18 @@ impl AddressField {
     fn capsule_rect(&self) -> NSRect {
         // SAFETY: the capsule holds the field.
         let capsule = unsafe { self.superview() }.expect("the address is in its capsule");
-        self.convertRect_fromView(capsule.bounds(), Some(&capsule))
+        let NSRect { origin, size } = self.convertRect_fromView(capsule.bounds(), Some(&capsule));
+        NSRect::new(
+            NSPoint::new(origin.x - BORDER, origin.y - BORDER),
+            NSSize::new(size.width + 2.0 * BORDER, size.height + 2.0 * BORDER),
+        )
     }
 }
 
 fn private_mark(mtm: MainThreadMarker) -> View {
-    let text = NSTextField::labelWithString(&say!("address.private"), mtm);
-    text.setFont(Some(&NSFont::boldSystemFontOfSize(
-        NSFont::smallSystemFontSize(),
-    )));
-    text.setTextColor(Some(&NSColor::systemIndigoColor()));
+    let text = theme::label(&say!("address.private"), mtm);
+    text.setFont(Some(&theme::bold(theme::NOTE)));
+    text.setTextColor(Some(&theme::color(theme::PRIVATE)));
     // The label of the field already says it.
     text.setAccessibilityElement(false);
     let mark = NSStackView::new(mtm);
@@ -377,9 +431,17 @@ fn private_mark(mtm: MainThreadMarker) -> View {
     Retained::into_super(mark)
 }
 
+fn own_mark(mtm: MainThreadMarker) -> View {
+    let mark = theme::label(&say!("address.own"), mtm);
+    mark.setTextColor(Some(&theme::accent()));
+    mark.sizeToFit();
+    mark.setFrameSize(NSSize::new(mark.frame().size.width, TEXT_HEIGHT));
+    Retained::into_super(Retained::into_super(mark))
+}
+
 fn unsafe_mark(mtm: MainThreadMarker) -> View {
-    let mark = NSTextField::labelWithString(&say!("address.not_safe"), mtm);
-    mark.setTextColor(Some(&NSColor::systemRedColor()));
+    let mark = theme::label(&say!("address.not_safe"), mtm);
+    mark.setTextColor(Some(&theme::color(theme::DANGER)));
     mark.setToolTip(Some(&say!("address.not_safe_help")));
     mark.sizeToFit();
     // As tall as the field, so that both texts sit on one line.

@@ -16,6 +16,7 @@ use crate::browser::Browser;
 use crate::browser::command::Command;
 use crate::ui::button::{HandButton, HandPopUp};
 use crate::ui::layout::popover_background;
+use crate::ui::theme;
 use crate::window::bar::{closes_with, open_at};
 
 const EDGE: f64 = 16.0;
@@ -124,7 +125,7 @@ impl Editor {
             popover: NSPopover::new(mtm),
             name: NSTextField::new(mtm),
             choice: HandPopUp::empty(mtm),
-            title: NSTextField::labelWithString(title, mtm),
+            title: theme::label(title, mtm),
             folders: RefCell::default(),
             id,
             is_in_front,
@@ -149,7 +150,7 @@ impl Editor {
             content.addSubview(view);
         };
 
-        let bold = NSFont::boldSystemFontOfSize(NSFont::systemFontSize());
+        let bold = theme::bold(NSFont::systemFontSize());
         iv.title.setFont(Some(&bold));
         put(&iv.title, EDGE, line(0.0), WIDTH - 2.0 * EDGE);
         let rows: [(&NSString, &NSControl, f64); 2] = [
@@ -157,7 +158,7 @@ impl Editor {
             (&say!("bookmarks.folder"), &iv.choice, line(2.0)),
         ];
         for (text, control, y) in rows {
-            let label = NSTextField::labelWithString(text, mtm);
+            let label = theme::label(text, mtm);
             put(&label, EDGE, y - 4.0, LABEL);
             let x = EDGE + LABEL;
             put(control, x, y, WIDTH - EDGE - x);
