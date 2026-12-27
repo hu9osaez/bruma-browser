@@ -7,7 +7,7 @@ use std::cell::RefCell;
 use std::mem;
 use std::ptr;
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use block2::RcBlock;
 use dispatch2::{
@@ -26,7 +26,8 @@ use bruma_core::tabs::memory;
 use crate::browser::{Browser, NO_TAB};
 use crate::page::floating;
 use crate::page::inspector;
-use crate::page::tab::{Asleep, Awake, MOST_EDITED, Page, State, Tab};
+use crate::page::look::Look;
+use crate::page::tab::{Asleep, Awake, MOST_EDITED, Page, Slept, State, Tab};
 
 /// Name of the handler that `unsent.js` calls.
 const EDITED: &str = "edited";
@@ -99,6 +100,13 @@ impl Clock {
     }
 }
 
+/// What a tab that goes to sleep leaves, for who comes back to it.
+#[derive(Clone, Copy)]
+pub enum Leaves {
+    Look,
+    Nothing,
+}
+
 /// Learns whether the tab sleeps. A page that does not answer never calls it.
 type Done = Rc<dyn Fn(Result<(), Stays>)>;
 
@@ -127,7 +135,8 @@ impl Browser {
 
     /// Every tab that can sleep does it now.
     pub fn memory_is_low(&self) {
-        self.sleep_unused(Duration::ZERO);
+        // A look needs memory, and it is what nobody has now.
+        self.sleep_unused(Duration::ZERO, Leaves::Nothing);
         self.forget_left(Duration::ZERO);
     }
 
@@ -235,7 +244,7 @@ impl Browser {
         let this = self.retain();
         let check = RcBlock::new(move |_| {
             this.clock().next.take();
-            this.sleep_unused(idle);
+            this.sleep_unused(idle, Leaves::Look);
             this.forget_left(idle);
             // A video that floats can end in its own window, and nothing says so.
             this.let_rest();
@@ -289,12 +298,12 @@ impl Browser {
         }
     }
 
-    fn sleep_unused(&self, idle: Duration) {
+    fn sleep_unused(&self, idle: Duration, leaves: Leaves) {
         for (page, used) in memory::unused(self.behind(), idle, Instant::now()) {
             if busy(&page).is_some() {
                 self.keep(&page);
             } else {
-                self.sleep_if_safe(page, used, Rc::new(|_| ()));
+                self.sleep_if_safe(page, used, leaves, Rc::new(|_| ()));
             }
         }
     }
@@ -303,24 +312,36 @@ impl Browser {
     pub fn sleep_tab(&self, index: usize, done: Done) -> Result<(), &'static str> {
         let tab = self.tabs().0.into_iter().nth(index);
         match tab.ok_or(NO_TAB)?.state {
-            State::Awake(awake) => self.sleep_if_safe(awake.page, awake.used, done),
+            State::Awake(awake) => self.sleep_if_safe(awake.page, awake.used, Leaves::Look, done),
             State::Asleep(_) => done(Ok(())),
         }
         Ok(())
     }
 
     /// For a page that nobody used after `used`.
-    pub fn sleep_if_safe(&self, page: Page, used: Instant, done: Done) {
+    pub fn sleep_if_safe(&self, page: Page, used: Instant, leaves: Leaves, done: Done) {
         if let Some(why) = self.stays(&page, used) {
             return done(Err(why));
         }
         let (this, asked) = (self.retain(), page.clone());
+        let browser = this.clone();
         let answer = move |found: Option<Stays>| {
-            let stays = found.or_else(|| this.stays(&page, used));
-            if stays.is_none() {
-                this.put_to_sleep(&page);
+            if let Some(why) = found.or_else(|| this.stays(&page, used)) {
+                return done(Err(why));
             }
-            done(stays.map_or(Ok(()), Err));
+            let (this, asked, done) = (this.clone(), page.clone(), done.clone());
+            let sleep = move |look| {
+                // Somebody may have used the page meanwhile.
+                let stays = this.stays(&asked, used);
+                if stays.is_none() {
+                    this.put_to_sleep(&asked, look);
+                }
+                done(stays.map_or(Ok(()), Err));
+            };
+            match leaves {
+                Leaves::Look => browser.take_look(&page, sleep),
+                Leaves::Nothing => sleep(None),
+            }
         };
         let (this, page) = (self.retain(), asked.clone());
         let when_alone = move |is_linked| {
@@ -396,11 +417,16 @@ impl Browser {
     }
 
     /// Without any check. Does nothing to a page that is not in a tab any more.
-    pub fn put_to_sleep(&self, page: &WKWebView) {
+    pub fn put_to_sleep(&self, page: &WKWebView, look: Option<Look>) {
         let Some(awake) = self.awake(page, |awake| awake.clone()) else {
             return;
         };
-        self.replace(page, State::Asleep(Asleep::new(&awake)));
+        let mut asleep = Asleep::new(&awake);
+        asleep.slept = Some(Slept {
+            since: SystemTime::now(),
+            look: look.map(Rc::new),
+        });
+        self.replace(page, State::Asleep(asleep));
         self.retire(page);
         self.sync();
     }

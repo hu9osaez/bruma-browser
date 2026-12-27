@@ -156,12 +156,7 @@ impl NewTabView {
                 .trailingAnchor()
                 .constraintEqualToAnchor_constant(&card.trailingAnchor(), -INSET),
         ]);
-        let shadow = NSShadow::new();
-        shadow.setShadowColor(Some(&theme::color(theme::SHADOW)));
-        shadow.setShadowBlurRadius(24.0);
-        shadow.setShadowOffset(NSSize::new(0.0, -8.0));
-        card.setWantsLayer(true);
-        card.setShadow(Some(&shadow));
+        theme::float(&card);
         self.ivars().panel.replace(Some(Panel { card, choice }));
     }
 

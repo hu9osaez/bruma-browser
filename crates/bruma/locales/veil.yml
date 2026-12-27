@@ -3,12 +3,21 @@ veil:
   slept:
     es: "Dormida %{when} para ahorrar memoria."
     en: "It went to sleep %{when} to save memory."
+  was_like_this:
+    es: "Así estaba %{when}"
+    en: "This is how it was %{when}"
+  waking:
+    es: "Despertando…"
+    en: "Waking up…"
   asleep:
     es: "Dormida para ahorrar memoria."
     en: "Asleep to save memory."
   wake:
     es: "Despertar"
     en: "Wake up"
+  click:
+    es: "Haz clic en cualquier parte"
+    en: "Click anywhere"
   or_click:
     es: "o haz clic en cualquier parte"
     en: "or click anywhere"

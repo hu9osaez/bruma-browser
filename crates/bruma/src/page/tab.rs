@@ -23,6 +23,7 @@ use crate::history::visits::Visit;
 use crate::inner::Beginning;
 use crate::page::certificate::Refused;
 use crate::page::held::Row;
+use crate::page::look::Look;
 use crate::page::popups::Blocked;
 use crate::page::site_icon::Icon;
 use crate::page::web_tab::WebTab;
@@ -185,6 +186,7 @@ pub struct Asleep {
 pub struct Slept {
     /// By the clock of the wall, because the other one stops while the Mac sleeps.
     pub since: SystemTime,
+    pub look: Option<Rc<Look>>,
 }
 
 impl Awake {
@@ -424,14 +426,6 @@ pub fn address_to_show(url: &str) -> String {
     without_password(url).chars().take(LONGEST_LABEL).collect()
 }
 
-impl Slept {
-    fn now() -> Self {
-        Self {
-            since: SystemTime::now(),
-        }
-    }
-}
-
 impl Asleep {
     pub fn new(awake: &Awake) -> Self {
         let page = &awake.page;
@@ -440,7 +434,7 @@ impl Asleep {
             return Self {
                 title: title_of(inner),
                 beginning,
-                slept: Some(Slept::now()),
+                slept: None,
                 ..Self::at(address_of(inner))
             };
         }
@@ -453,7 +447,7 @@ impl Asleep {
                 secret_in_history: awake.secret_in_history || awake.form_on_its_way,
                 was_visited: awake.document.is_some(),
                 beginning,
-                slept: Some(Slept::now()),
+                slept: None,
             }
         }
     }

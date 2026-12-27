@@ -13,6 +13,7 @@ use bruma_core::sites::{Rule, Sites};
 
 use crate::browser::Browser;
 use crate::page::dialogs::Question;
+use crate::page::sleep::Leaves;
 use crate::page::tab::{Page, State, Tab, extension_of};
 use crate::sites::blocker;
 
@@ -133,7 +134,7 @@ impl Browser {
             if index == active {
                 self.load_again(page);
             } else if !self.site_has(page, Rule::StaysAwake) {
-                self.sleep_if_safe(page.clone(), awake.used, Rc::new(|_| ()));
+                self.sleep_if_safe(page.clone(), awake.used, Leaves::Look, Rc::new(|_| ()));
             }
         }
         self.let_rest();

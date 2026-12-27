@@ -204,13 +204,18 @@ impl Browser {
         }
     }
 
-    /// As big as it, below the line and the progress.
+    /// As big as it, below the line and the progress, and below what covers a page that wakes up.
     pub fn put_in_page_area(&self, view: &NSView) {
         view.setFrame(self.content().bounds());
+        let veil = self.front_veil();
+        let above: &NSView = match &veil {
+            Some(veil) => veil,
+            None => &self.ivars().line,
+        };
         self.content().addSubview_positioned_relativeTo(
             view,
             NSWindowOrderingMode::Below,
-            Some(&self.ivars().line),
+            Some(above),
         );
     }
 

@@ -833,7 +833,7 @@ fn state(browser: &Browser) -> Value {
 
 fn asleep_view(veil: &Veil) -> Value {
     let (texts, controls) = inner::look(veil);
-    json!({ "texts": texts, "controls": controls })
+    json!({ "texts": texts, "controls": controls, "look": veil.has_look(), "fog": veil.fog(), "waking": veil.is_waking() })
 }
 
 /// `panel` is null while it is closed, and `popup` says at which button the pop-up of an extension points.

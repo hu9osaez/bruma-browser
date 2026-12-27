@@ -20,6 +20,10 @@ thread_local! {
 
 /// Takes the pointer to `point` of the page in front, or out of it.
 pub fn hover(browser: &Browser, point: Option<NSPoint>) -> Result<(), &'static str> {
+    if let Some(veil) = browser.front_veil() {
+        veil.point(point.is_some());
+        return Ok(());
+    }
     let page = browser.view_of(&browser.front_page().ok_or(IS_ASLEEP)?);
     if POINTER.get().is_none() {
         pretend_to_have_the_keyboard(browser);

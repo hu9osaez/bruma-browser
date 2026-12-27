@@ -136,6 +136,16 @@ pub fn fill(area: &NSBox, ink: Ink) {
     area.setFillColor(&color(ink));
 }
 
+/// The shadow of what floats over a page.
+pub fn float(card: &NSView) {
+    let shadow = NSShadow::new();
+    shadow.setShadowColor(Some(&color(SHADOW)));
+    shadow.setShadowBlurRadius(24.0);
+    shadow.setShadowOffset(NSSize::new(0.0, -8.0));
+    card.setWantsLayer(true);
+    card.setShadow(Some(&shadow));
+}
+
 /// For GPUI, which does not follow the look by itself.
 pub fn hsla(ink: Ink, sight: Sight, dark: bool) -> Hsla {
     rgba(ink.seen(sight).of(dark)).into()

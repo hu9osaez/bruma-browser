@@ -531,7 +531,7 @@ define_class!(
         #[unsafe(method(webViewWebContentProcessDidTerminate:))]
         fn page_crashed(&self, page: &WKWebView) {
             if !self.is_front_page(page) {
-                return self.put_to_sleep(page);
+                return self.put_to_sleep(page, None);
             }
             self.awake(page, |awake| awake.document = None);
             // The article does not need it, and the page comes back when the person leaves it.
@@ -565,6 +565,14 @@ define_class!(
             // SAFETY: `_WKContentRuleListAction` has it.
             if unsafe { msg_send![action, blockedLoad] } && self.ivars().blocker.has(list) {
                 self.count_blocked(page);
+            }
+        }
+
+        /// Only the page of a tab that wakes up asks for this, for the first time that there is something to see.
+        #[unsafe(method(_webView:renderingProgressDidChange:))]
+        fn page_painted(&self, page: &WKWebView, _events: NSUInteger) {
+            if self.is_front_page(page) {
+                self.uncover();
             }
         }
     }

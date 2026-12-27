@@ -74,9 +74,9 @@ test('The history', { concurrency: 4 }, async t => {
     }),
     check('waking a tab, reopening it or restoring the session is not a visit', async start => {
       let app = await start(at('/a')); await app.loaded(at('/a')); await open(app, '/b'); const wanted = ['/b «B» 1', '/a «A» 1']; await keeps(app, ...wanted);
-      await until('A asleep', async () => (await app.state()).tabs[0].asleep); await app.send('do select-tab 0'); await app.loaded(at('/a')); await sleep(300); await keeps(app, ...wanted);
+      await until('A asleep', async () => (await app.state()).tabs[0].asleep); await app.wake(0); await app.loaded(at('/a')); await sleep(300); await keeps(app, ...wanted);
       await app.send('do close-tab'); await app.send('do reopen-tab'); await app.loaded(at('/a')); await sleep(300); await keeps(app, ...wanted);
-      await app.quit(); app = await start(); await app.loaded(at('/a')); await app.send('do next-tab'); await app.loaded(at('/b')); await sleep(300); await keeps(app, ...wanted);
+      await app.quit(); app = await start(); await app.loaded(at('/a')); await app.wake((await app.state()).tabs.findIndex(tab => tab.url === at('/b'))); await app.loaded(at('/b')); await sleep(300); await keeps(app, ...wanted);
       // Nor when it ends before the page is there: WebKit then loads it as a new one.
       await app.quit(); app = await start(); await app.quit(); app = await start(); await app.loaded(at('/b')); await sleep(300); await keeps(app, ...wanted);
       // The tabs that came back count again from there.

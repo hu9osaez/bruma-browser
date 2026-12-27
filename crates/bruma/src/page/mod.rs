@@ -10,6 +10,7 @@ pub mod find;
 pub mod floating;
 pub mod held;
 pub mod inspector;
+pub mod look;
 pub mod passkeys;
 pub mod popup_notice;
 pub mod popups;

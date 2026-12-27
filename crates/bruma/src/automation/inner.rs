@@ -52,11 +52,13 @@ pub fn look(root: &NSView) -> (Vec<String>, Vec<Value>) {
 }
 
 /// Presses the button, the box or the switch with this name. In a list to choose from, `name` is the one to choose.
-/// The short list of the downloads comes before the page while it is open.
+/// The short list of the downloads comes before the page while it is open, and a tab that sleeps has its own button.
 pub fn press(browser: &Browser, wanted: &str) -> Result<(), &'static str> {
-    let inner = browser.front_inner();
+    let (inner, veil) = (browser.front_inner(), browser.front_veil());
     let list = browser.download_list().open_view();
-    let root = list.as_deref().or(inner.as_ref().map(|inner| inner.view()));
+    let page = inner.as_ref().map(|inner| inner.view());
+    let page = page.or(veil.as_deref().map(|veil| &**veil));
+    let root = list.as_deref().or(page);
     let root = root.ok_or("no page of Bruma")?;
     browser.window().layoutIfNeeded();
     press_in(root, wanted)
