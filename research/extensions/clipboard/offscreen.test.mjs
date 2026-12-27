@@ -23,8 +23,11 @@ function copy(html, overrides = {}) {
 
 const fragment = '<design-fragment><div style="padding: 14px"><b>Sample</b></div></design-fragment>';
 
-test('offscreen copy gives WebKit an outer element for inherited formatting', () => {
-  assert.equal(copy(fragment), '<div>' + fragment + '</div>');
+test('offscreen copy protects the marker with and without an empty first block', () => {
+  const spacer = '<div style="height: 20px"></div>';
+  for (const html of [fragment, fragment.replace('<design-fragment>', '<design-fragment>' + spacer)]) {
+    assert.equal(copy(html), '<div style="display:table">' + html + '</div>');
+  }
 });
 
 test('other clipboard formats, ordinary markup and authored root attributes are left alone', () => {

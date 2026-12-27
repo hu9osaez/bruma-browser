@@ -36,5 +36,8 @@ window.addEventListener('copy', event => {
   const close = '</' + tag + '>';
   if (!html.endsWith(close) || html.indexOf(close) !== html.length - close.length) return;
 
-  event.clipboardData.setData('text/html', '<div>' + html + '</div>');
+  // With a normal block, WebKit can turn a leading empty line into an
+  // interchange newline and drop the enclosing marker. A table formatting
+  // context keeps the fragment together without adding any text.
+  event.clipboardData.setData('text/html', '<div style="display:table">' + html + '</div>');
 });

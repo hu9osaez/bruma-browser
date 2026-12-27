@@ -137,7 +137,7 @@ for (const write of [false, true]) {
     if (isolated) assert.equal(process.env.DISPOSABLE_GUI, 'no-clipboard-sharing');
     const before = isolated ? board() : null;
     const html = isolated
-      ? '<design-fragment><div style="padding: 14px;"><b>after-' + token + '</b></div></design-fragment>'
+      ? '<design-fragment><div style="height: 20px;"></div><div style="padding: 14px;"><b>after-' + token + '</b></div></design-fragment>'
       : null;
     const d = make('Copy', write ? ['offscreen', 'clipboardWrite'] : ['offscreen'], copyWorker);
     fs.writeFileSync(path.join(d, 'hidden.js'), '(' + copyInHiddenPage + ')(' + JSON.stringify(html) + ')');
