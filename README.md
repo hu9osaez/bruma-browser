@@ -110,8 +110,9 @@ El artículo se muestra sin JavaScript y sin nada que la página pueda ejecutar.
 ## Páginas que molestan
 
 - **La dirección es la de lo que ves.** Si una página pide ir a otro sitio, la dirección no cambia hasta que ese sitio responde. Un usuario escrito antes del servidor no se muestra, y de un nombre muy largo ves el final, que dice de quién es.
-- **Ventanas emergentes:** una página puede abrir una por cada clic tuyo. Las demás quedan en un aviso junto a la dirección, desde donde puedes abrirlas o permitirlas en ese sitio.
-- **Preguntas de una página que no estás viendo:** esperan hasta que vuelves a ella, y su pestaña muestra un punto naranja. Desde la segunda pregunta puedes elegir «No mostrar más».
+- **Una página que escribió Bruma lo dice en la dirección**, con «Página de Bruma». Un sitio puede copiar su aspecto, pero no esa marca.
+- **Ventanas emergentes:** una página puede abrir una por cada clic tuyo. Las demás quedan en un aviso dentro de la dirección, desde donde puedes abrirlas o permitirlas en ese sitio.
+- **Preguntas de una página que no estás viendo:** esperan hasta que vuelves a ella, y su pestaña muestra un punto. Desde la segunda pregunta puedes elegir «No mostrar más».
 - **Certificados propios**, como el de un router: la página de error ofrece «Entrar de todos modos». Vale solo para ese servidor y hasta que cierras Bruma, y la dirección dice «No es segura». Lo que aceptas en una pestaña privada termina con las privadas. Un sitio que exige un certificado bueno, como un banco, no ofrece ese botón.
 
 ## Pestañas y grupos
@@ -236,6 +237,7 @@ Dentro de [`crates/bruma/src`](crates/bruma/src) hay una carpeta por tema, y la 
 - **`start/`** es la pestaña nueva: el buscador, los sitios, el clima y el fondo.
 - **`page/`** es una pestaña y todo lo que su página le pide a la persona. `sleep.rs` la duerme y `reopen.rs` la devuelve.
 - **`bookmarks/`, `history/`, `downloads/`, `extensions/`, `reader/`, `private/`, `sites/`, `settings/` y `usage/`** tienen cada función completa, con sus ventanas.
+- **`ui/`** son las piezas que se repiten: botones, campos, filas y formas. Los colores y los tamaños están en [`bruma-core/src/theme.rs`](crates/bruma-core/src/theme.rs), en claro y en oscuro, y todo lo demás los toma de ahí.
 - **`language.rs`** elige el idioma y vuelve a escribir lo que está abierto.
 - **`automation/`** es la puerta de las pruebas.
 
