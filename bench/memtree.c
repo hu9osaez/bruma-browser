@@ -1,4 +1,5 @@
-// memtree <main-pid>: footprint, CPU and energy of an app and every process macOS attributes to it.
+// memtree <main-pid>: footprint, CPU, wakeups and energy of an app and every process macOS attributes to it.
+// All but the footprint count from the start of each process. `wakeups` are the times it took the processor out of idle, and `interrupts` all its wakeups.
 // Uses the kernel's phys_footprint, the figure Activity Monitor shows as "Memory".
 #include <libproc.h>
 #include <stdio.h>
@@ -22,6 +23,7 @@ int main(int c, char **v) {
   pid_t root = atoi(v[1]), pids[8192];
   int n = proc_listallpids(pids, sizeof pids), count = 0;
   double mb = 0, cpu = 0, nj = 0;
+  unsigned long long wakeups = 0, interrupts = 0;
   mach_timebase_info_data_t tb; mach_timebase_info(&tb);
   printf("{\"procs\":[");
   for (int i = 0; i < n; i++) {
@@ -31,8 +33,9 @@ int main(int c, char **v) {
     char name[256] = ""; proc_name(pids[i], name, sizeof name);
     double m = r.ri_phys_footprint / 1048576.0;
     double s = (double)(r.ri_user_time + r.ri_system_time) * tb.numer / tb.denom / 1e9;
-    printf("%s{\"pid\":%d,\"name\":\"%s\",\"mb\":%.1f,\"cpu_s\":%.3f}", count++ ? "," : "", pids[i], name, m, s);
-    mb += m; cpu += s; nj += r.ri_energy_nj;
+    printf("%s{\"pid\":%d,\"name\":\"%s\",\"mb\":%.1f,\"cpu_s\":%.3f,\"wakeups\":%llu,\"interrupts\":%llu,\"energy_j\":%.4f}",
+           count++ ? "," : "", pids[i], name, m, s, r.ri_pkg_idle_wkups, r.ri_interrupt_wkups, r.ri_energy_nj / 1e9);
+    mb += m; cpu += s; nj += r.ri_energy_nj; wakeups += r.ri_pkg_idle_wkups; interrupts += r.ri_interrupt_wkups;
   }
-  printf("],\"count\":%d,\"mb\":%.1f,\"cpu_s\":%.3f,\"energy_j\":%.4f}\n", count, mb, cpu, nj / 1e9);
+  printf("],\"count\":%d,\"mb\":%.1f,\"cpu_s\":%.3f,\"energy_j\":%.4f,\"wakeups\":%llu,\"interrupts\":%llu}\n", count, mb, cpu, nj / 1e9, wakeups, interrupts);
 }
