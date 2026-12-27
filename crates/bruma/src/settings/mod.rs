@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use objc2::rc::Retained;
-use objc2::{DefinedClass, MainThreadOnly, Message, define_class, msg_send, sel};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::*;
 use objc2_foundation::*;
 
@@ -22,16 +22,15 @@ use self::start::Controls;
 use crate::browser::Browser;
 use crate::browser::command::Command;
 use crate::page::tab::text;
-use crate::sites::panel::{small_text, state};
+use crate::sites::panel::state;
 use crate::sites::rules::{is_on, title};
 use crate::ui::button::{HandButton, HandPopUp};
-use crate::ui::layout::{List, activate};
+use crate::ui::layout::{self, List, activate, card, column, heading, label, note, small};
+use crate::ui::theme;
 use crate::ui::window;
 
 const SIZE: NSSize = NSSize::new(640.0, 560.0);
-const MARGIN: f64 = 20.0;
-/// Between two sections.
-const SECTION: f64 = 32.0;
+const MARGIN: f64 = 24.0;
 /// Where the tabs can be, the column last.
 const PLACES: [&str; 2] = ["settings.tabs_top", "settings.tabs_side"];
 /// The tag of the choice that has no time.
@@ -192,7 +191,7 @@ impl SettingsWindow {
         iv.list
             .setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
         iv.list.setAlignment(NSLayoutAttribute::Leading);
-        iv.list.setSpacing(16.0);
+        iv.list.setSpacing(MARGIN);
         iv.list.setEdgeInsets(NSEdgeInsets {
             top: MARGIN,
             left: MARGIN,
@@ -324,57 +323,55 @@ impl SettingsWindow {
         }
         self.add_start(iv.start.get_or_init(|| Controls::new(self)));
         self.add_places();
-        let mut names = self.names();
-        names.extend(iv.rows.take().into_iter().map(|row| row.site));
-        self.add_heading(
-            &t!("settings.sites"),
-            &if names.is_empty() {
-                t!("settings.no_sites")
-            } else {
-                t!("settings.sites_detail")
-            },
-        );
-        let rows = names.into_iter().map(|site| self.add_site(site));
-        let rows = rows.collect();
-        iv.rows.replace(rows);
-        self.show_choices();
-        self.end_section();
+        self.add_sites();
         self.add_data();
+        self.show_choices();
     }
 
     fn add_places(&self) {
-        self.add_heading(&t!("settings.tabs"), &t!("settings.tabs_detail"));
+        let mtm = self.mtm();
         let buttons = PLACES.iter().enumerate().map(|(index, title)| {
-            let button = HandButton::radio(&t!(*title), self, sel!(placeTabs:), self.mtm());
+            let button = HandButton::radio("", self, sel!(placeTabs:), mtm);
+            button.setAccessibilityLabel(Some(&NSString::from_str(&t!(*title))));
             button.setTag(index as NSInteger);
             button
         });
         let buttons: Vec<_> = buttons.collect();
-        self.add(&column(&[&buttons[0], &buttons[1]], self));
+        let rows = [0, 1].map(|index| named(&t!(PLACES[index]), &[&buttons[index]], mtm));
         self.ivars().places.replace(buttons);
-        self.end_section();
-        self.add_heading(&t!("settings.memory"), &t!("settings.sleep_detail"));
-        self.add_named(&t!("settings.sleep"), &[self.sleep()]);
-        self.end_section();
+        self.add_section(
+            &t!("settings.tabs"),
+            &t!("settings.tabs_detail"),
+            &[&rows[0], &rows[1]],
+        );
+        self.add_section(
+            &t!("settings.memory"),
+            &t!("settings.sleep_detail"),
+            &[&named(&t!("settings.sleep"), &[self.sleep()], mtm)],
+        );
     }
 
-    /// Controls with their name before them.
-    fn add_named(&self, name: &str, controls: &[&NSView]) {
-        let name = NSTextField::labelWithString(&NSString::from_str(name), self.mtm());
-        let row = NSStackView::new(self.mtm());
-        row.setAlignment(NSLayoutAttribute::FirstBaseline);
-        row.addView_inGravity(&name, NSStackViewGravity::Leading);
-        for control in controls {
-            row.addView_inGravity(control, NSStackViewGravity::Leading);
+    fn add_sites(&self) {
+        let iv = self.ivars();
+        let mut names = self.names();
+        names.extend(iv.rows.take().into_iter().map(|row| row.site));
+        let (rows, lines): (Vec<_>, Vec<_>) = names.into_iter().map(|site| self.site(site)).unzip();
+        iv.rows.replace(rows);
+        let title = t!("settings.sites");
+        if lines.is_empty() {
+            let nothing = note(&t!("settings.no_sites"), self.mtm());
+            let line = layout::line(&[&nothing], &[], self.mtm());
+            self.add_section(&title, &t!("settings.sites_detail"), &[&line]);
+        } else {
+            let lines: Vec<&NSView> = lines.iter().map(|line| -> &NSView { line }).collect();
+            self.add_section(&title, &t!("settings.sites_detail"), &lines);
         }
-        self.add(&row);
     }
 
     fn add_data(&self) {
-        let iv = self.ivars();
-        self.add_heading(&t!("settings.data"), &t!("settings.data_detail"));
+        let (iv, mtm) = (self.ivars(), self.mtm());
         let clear = iv.clear.get_or_init(|| {
-            let button = |title: &str, action| HandButton::new(title, self, action, self.mtm());
+            let button = |title: &str, action| HandButton::new(title, self, action, mtm);
             let label = &say!("settings.data_site");
             iv.data.setAccessibilityLabel(Some(label));
             iv.data
@@ -386,11 +383,14 @@ impl SettingsWindow {
                 button(&t!("settings.clear_all"), sel!(clearAll:)),
             ]
         });
-        let row = NSStackView::new(self.mtm());
-        row.addView_inGravity(&iv.data, NSStackViewGravity::Leading);
-        row.addView_inGravity(&clear[0], NSStackViewGravity::Leading);
-        row.addView_inGravity(&clear[1], NSStackViewGravity::Trailing);
-        self.add(&row);
+        self.add_section(
+            &t!("settings.data"),
+            &t!("settings.data_detail"),
+            &[
+                &named(&t!("settings.data_site"), &[&iv.data], mtm),
+                &layout::line(&[], &[&clear[0], &clear[1]], mtm),
+            ],
+        );
     }
 
     /// Asks WebKit, which answers later. A closed window does it when it opens.
@@ -430,52 +430,50 @@ impl SettingsWindow {
         }
     }
 
-    fn end_section(&self) {
-        let list = &self.ivars().list;
-        if let Some(last) = list.arrangedSubviews().lastObject() {
-            list.setCustomSpacing_afterView(SECTION, &last);
-        }
-    }
-
-    fn add_heading(&self, title: &str, detail: &str) {
+    /// `detail` explains the title, and `rows` go in a card below.
+    fn add_section(&self, title: &str, detail: &str, rows: &[&NSView]) {
         let mtm = self.mtm();
-        let name = NSTextField::labelWithString(&NSString::from_str(title), mtm);
-        name.setFont(Some(&NSFont::boldSystemFontOfSize(15.0)));
-        let text = small_text(SIZE.width - 2.0 * MARGIN, mtm);
-        text.setStringValue(&NSString::from_str(detail));
-        self.add(&column(&[&name, &text], self));
+        let detail = note(detail, mtm);
+        small(&detail);
+        let card = card(rows, mtm);
+        let section = column(2.0, mtm);
+        let parts: [&NSView; 3] = [&heading(title, mtm), &detail, &card];
+        for part in parts {
+            section.addArrangedSubview(part);
+            activate(&[part
+                .widthAnchor()
+                .constraintEqualToAnchor(&section.widthAnchor())]);
+        }
+        section.setCustomSpacing_afterView(8.0, &detail);
+        let list = &self.ivars().list;
+        list.addArrangedSubview(&section);
+        activate(&[section
+            .widthAnchor()
+            .constraintEqualToAnchor_constant(&list.widthAnchor(), -2.0 * MARGIN)]);
     }
 
-    fn add_site(&self, site: String) -> Row {
+    fn site(&self, site: String) -> (Row, Retained<NSStackView>) {
         let mtm = self.mtm();
         let id = NSString::from_str(&site);
-        let name = NSTextField::labelWithString(&id, mtm);
+        let name = label(&site, &NSFont::systemFontOfSize(theme::BASE), mtm);
         name.setLineBreakMode(NSLineBreakMode::ByTruncatingMiddle);
-        name.setFont(Some(
-            &NSFont::boldSystemFontOfSize(NSFont::systemFontSize()),
-        ));
-        name.setContentCompressionResistancePriority_forOrientation(
-            NSLayoutPriorityDefaultLow,
-            NSLayoutConstraintOrientation::Horizontal,
-        );
-        let zoom = small_text(120.0, mtm);
+        let zoom = label("", &NSFont::systemFontOfSize(theme::NOTE), mtm);
+        zoom.setTextColor(Some(&theme::second()));
         let first = NSStackView::new(mtm);
         first.setAlignment(NSLayoutAttribute::FirstBaseline);
         first.addArrangedSubview(&name);
         first.addArrangedSubview(&zoom);
-        let line = NSStackView::new(mtm);
-        line.setSpacing(14.0);
+        let choices = NSStackView::new(mtm);
+        choices.setSpacing(16.0);
         let boxes = Rule::SWITCHES.iter().enumerate().map(|(index, rule)| {
             let one = HandButton::checkbox(&title(*rule), self, sel!(toggle:), mtm);
             one.setControlSize(NSControlSize::Small);
-            one.setFont(Some(&NSFont::systemFontOfSize(
-                NSFont::smallSystemFontSize(),
-            )));
+            one.setFont(Some(&NSFont::systemFontOfSize(theme::NOTE)));
             one.setTag(index as NSInteger);
             one.setIdentifier(Some(&id));
             let label = t!("settings.rule_on", rule = title(*rule), site = site);
             one.setAccessibilityLabel(Some(&NSString::from_str(&label)));
-            line.addArrangedSubview(&one);
+            choices.addArrangedSubview(&one);
             one
         });
         let boxes = boxes.collect();
@@ -484,20 +482,11 @@ impl SettingsWindow {
         remove.setIdentifier(Some(&id));
         let label = t!("settings.forget", site = site);
         remove.setAccessibilityLabel(Some(&NSString::from_str(&label)));
-        let row = NSStackView::new(mtm);
-        row.addView_inGravity(&column(&[&first, &line], self), NSStackViewGravity::Leading);
-        row.addView_inGravity(&remove, NSStackViewGravity::Trailing);
-        self.add(&row);
-        Row { site, boxes, zoom }
-    }
-
-    /// As wide as the window.
-    fn add(&self, view: &NSView) {
-        let list = &self.ivars().list;
-        list.addArrangedSubview(view);
-        view.widthAnchor()
-            .constraintEqualToAnchor_constant(&list.widthAnchor(), -2.0 * MARGIN)
-            .setActive(true);
+        let texts = column(4.0, mtm);
+        texts.addArrangedSubview(&first);
+        texts.addArrangedSubview(&choices);
+        let line = layout::line(&[&texts], &[&remove], mtm);
+        (Row { site, boxes, zoom }, line)
     }
 
     fn run(&self, command: Command) {
@@ -505,15 +494,11 @@ impl SettingsWindow {
     }
 }
 
-fn column(views: &[&NSView], window: &SettingsWindow) -> Retained<NSStackView> {
-    let column = NSStackView::new(window.mtm());
-    column.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
-    column.setAlignment(NSLayoutAttribute::Leading);
-    column.setSpacing(4.0);
-    views
-        .iter()
-        .for_each(|view| column.addArrangedSubview(view));
-    column
+/// The name of something, and its controls at the end of the row. They say their own names to VoiceOver.
+fn named(name: &str, controls: &[&NSView], mtm: MainThreadMarker) -> Retained<NSStackView> {
+    let name = label(name, &NSFont::systemFontOfSize(theme::BASE), mtm);
+    name.setAccessibilityElement(false);
+    layout::line(&[&name], controls, mtm)
 }
 
 /// "después de 5 minutos"

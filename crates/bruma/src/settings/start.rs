@@ -10,23 +10,23 @@ use bruma_core::language::Language;
 use bruma_core::search::Engine;
 use bruma_core::settings::{Settings, Start};
 
-use super::{SettingsWindow, column};
+use super::{SettingsWindow, named};
 use crate::sites::panel::state;
-use crate::ui::button::{HandButton, HandPopUp};
+use crate::ui::button::{HandButton, HandPopUp, HandSwitch};
 
 /// In the order of their list.
 const STARTS: [(Start, &str); 2] = [
     (Start::LastTabs, "settings.last_tabs"),
     (Start::Home, "settings.home_page"),
 ];
-const HOME_WIDTH: f64 = 260.0;
+const HOME_WIDTH: f64 = 240.0;
 
 pub struct Controls {
     start: Retained<HandPopUp>,
     home: Retained<NSTextField>,
-    has_button: Retained<HandButton>,
+    has_button: Retained<HandSwitch>,
     engine: Retained<HandPopUp>,
-    suggests: Retained<HandButton>,
+    suggests: Retained<HandSwitch>,
     language: Retained<HandPopUp>,
 }
 
@@ -57,8 +57,9 @@ impl Controls {
             language: HandPopUp::new(languages, window, sel!(speak:), mtm),
             start: HandPopUp::new(starts, window, sel!(startWith:), mtm),
             home,
-            has_button: HandButton::checkbox(
+            has_button: HandSwitch::new(
                 &t!("settings.home_button"),
+                false,
                 window,
                 sel!(toggleHomeButton:),
                 mtm,
@@ -69,8 +70,9 @@ impl Controls {
                 sel!(searchWith:),
                 mtm,
             ),
-            suggests: HandButton::checkbox(
+            suggests: HandSwitch::new(
                 &t!("settings.suggests"),
+                false,
                 window,
                 sel!(toggleSuggestions:),
                 mtm,
@@ -111,24 +113,30 @@ impl Controls {
 
 impl SettingsWindow {
     pub(super) fn add_start(&self, controls: &Controls) {
-        let use_open = HandButton::new(
-            &t!("settings.use_open"),
-            self,
-            sel!(useOpenPage:),
-            self.mtm(),
+        let mtm = self.mtm();
+        let use_open = HandButton::new(&t!("settings.use_open"), self, sel!(useOpenPage:), mtm);
+        self.add_section(
+            &t!("settings.language"),
+            &t!("settings.language_detail"),
+            &[&named(&t!("settings.language"), &[&controls.language], mtm)],
         );
-        self.add_heading(&t!("settings.language"), &t!("settings.language_detail"));
-        self.add(&column(&[&controls.language], self));
-        self.end_section();
-        self.add_heading(&t!("settings.start"), &t!("settings.start_detail"));
-        self.add_named(&t!("settings.on_start"), &[&controls.start]);
-        self.add_named(&t!("common.home"), &[&controls.home, &use_open]);
-        self.add(&controls.has_button);
-        self.end_section();
-        self.add_heading(&t!("settings.search"), &t!("settings.search_detail"));
-        self.add_named(&t!("settings.search_with"), &[&controls.engine]);
-        self.add(&controls.suggests);
-        self.end_section();
+        self.add_section(
+            &t!("settings.start"),
+            &t!("settings.start_detail"),
+            &[
+                &named(&t!("settings.on_start"), &[&controls.start], mtm),
+                &named(&t!("common.home"), &[&controls.home, &use_open], mtm),
+                &named(&t!("settings.home_button"), &[&controls.has_button], mtm),
+            ],
+        );
+        self.add_section(
+            &t!("settings.search"),
+            &t!("settings.search_detail"),
+            &[
+                &named(&t!("settings.search_with"), &[&controls.engine], mtm),
+                &named(&t!("settings.suggests"), &[&controls.suggests], mtm),
+            ],
+        );
     }
 
     pub(super) fn language_at(index: NSInteger) -> Option<Language> {
