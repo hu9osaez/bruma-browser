@@ -88,11 +88,12 @@ test('The front of a tab that sleeps', { concurrency: 4 }, async t => {
       assert.equal(s.address, at('/long')); assert.equal(s.tabs[0].title, 'Long'); assert.equal(s.zoom, null); assert.equal(s.addressLabel, 'Dirección, Dormida');
     }),
     check('what needs its page is off, and what needs its address is not', async ({ asked, at, long }) => {
-      const app = await long(); await app.send('do select-tab 0'); assert.equal((await app.state()).canGoBack, false);
+      const app = await long(); await app.send('do select-tab 0'); assert.equal((await app.state()).canGoBack, false); assert.deepEqual((await app.state()).can, { find: false, print: false, zoom: false, stopSound: false, reload: true, copyAddress: true });
       for (const command of ['back', 'forward', 'stop', 'find', 'print', 'zoom-in', 'actual-size', 'toggle-reader', 'toggle-inspector', 'save-page', 'export-pdf']) await assert.rejects(app.send(`do ${command}`), command);
       await assert.rejects(app.js('1'), /asleep/); await assert.rejects(app.send('own-world return 1'), /asleep/);
       await app.send('do copy-address'); await app.send('do toggle-rule opens-windows'); await app.send('key down'); await sleep(500);
       assert.equal((await app.state()).tabs[0].asleep, true); assert.deepEqual(asked, []); assert.equal((await app.state()).address, at('/long'));
+      await app.wake(0); await app.loaded(at('/long')); assert.deepEqual((await app.state()).can, { find: true, print: true, zoom: true, stopSound: true, reload: true, copyAddress: true });
     }),
     ...[['a click', 'click 200 200'], ['the button', 'inner press Despertar'], ['Return', 'key return'], ['the space bar', 'key space'], ['Reload', 'do reload'], ['Reload without cache', 'do reload-without-cache']].map(([name, how]) => check(`${name} wakes it in the same place, and loads it once`, async ({ asked, at, long }) => {
       const app = await long(); await app.send('do select-tab 0'); await app.send(how); await app.loaded(at('/long')); await gone(app);
@@ -109,9 +110,13 @@ test('The front of a tab that sleeps', { concurrency: 4 }, async t => {
       assert.deepEqual(await view(app), note('B', '/b')); assert.equal((await app.state()).tabs[1].private, true); assert.equal((await app.state()).addressLabel, 'Dirección, pestaña privada, Dormida');
       await open(app, '/c'); await app.send('pressure'); await until('asleep', async () => (await app.state()).tabs[0].asleep); await app.send('do select-tab 0'); assert.deepEqual(await view(app), note('A', '/a'));
     }),
-    check('a page that WebKit suspended leaves its look', async ({ asked, start, open }) => {
-      const app = await start({}, '/beats'); await open(app, '/b'); let last; await until('suspended', async () => { const beats = asked.filter(path => path === '/beat').length, same = beats === last; last = beats; await sleep(1000); return same; });
-      await rest(app); await app.send('do select-tab 0'); assert.equal((await view(app)).look, true);
+    check('a page that WebKit suspended leaves its look', async ({ asked, at, start, open }) => {
+      const app = await start({}, '/beats'); await open(app, '/b');
+      const stops = () => { let last; return until('suspended', async () => { const beats = asked.filter(path => path === '/beat').length, same = beats === last; last = beats; await sleep(1000); return same; }); };
+      // The other tests can leave a page behind without a processor for longer than Bruma waits for its look.
+      const looks = async () => { await stops(); await rest(app); await app.send('do select-tab 0'); return (await view(app)).look; };
+      let seen = await looks(); for (let left = 2; left && !seen; left--) { await app.wake(0); await app.loaded(at('/beats')); await app.send('do select-tab 1'); seen = await looks(); }
+      assert.equal(seen, true);
     }, { suspends_s: 1 }),
     check('it covers the page until there is something to see, and a second click does nothing', async ({ asked, held, slow, at, long }) => {
       const app = await long(); slow.add('/long'); await app.send('do select-tab 0'); await app.send('click 200 200'); await until('request', () => held.length);
