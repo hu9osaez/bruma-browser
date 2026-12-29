@@ -1,23 +1,25 @@
-// Whether the page looks like an article, for less than what laying it out once more costs: it only reads the text of its paragraphs.
+// Selects an eligible article without copying the document. Both the indicator and the extractor use it.
 (() => {
-  const ENOUGH = 1200, seen = new Set(), blocks = new Map();
-  for (const e of document.querySelectorAll('p, pre, br + br')) {
-    // Old pages have no paragraphs, only text between breaks.
+  const ENOUGH = 1200, seen = new Set(), lengths = new Map();
+  for (const e of document.querySelectorAll('article p, article pre, article br + br')) {
+    // Some articles use line breaks instead of paragraphs.
     const block = e.localName === 'br' ? e.parentElement : e;
     if (seen.has(block)) continue;
     seen.add(block);
+    const article = block.closest('article');
+    const length = lengths.get(article) ?? 0;
+    if (length >= ENOUGH || block.closest('li, nav, aside, footer, dialog, [role=dialog]') || !block.checkVisibility()) continue;
     const size = block.textContent.trim().length;
-    if (size < 80 || block.closest('li, nav, aside, footer, dialog, [role=dialog]') || !block.checkVisibility()) continue;
-    blocks.set(block, size);
+    if (size >= 80) lengths.set(article, length + size);
   }
-  const around = new Map();
-  for (const [block, size] of blocks) {
-    // Sections and columns split an article, but not much deeper than this.
-    for (let e = block, level = 0; e && level < 4; e = e.parentElement, level++) {
-      const sum = (around.get(e) ?? 0) + size;
-      if (sum >= ENOUGH) return true;
-      around.set(e, sum);
+  const eligible = new Set([...lengths].filter(([, length]) => length >= ENOUGH).map(([article]) => article));
+  const outer = [...eligible].filter(article => {
+    for (let parent = article.parentElement?.closest('article'); parent; parent = parent.parentElement?.closest('article')) {
+      if (eligible.has(parent)) return false;
     }
-  }
-  return false;
+    return true;
+  });
+  const main = outer.filter(article => article.closest('main, [role=main]'));
+  const candidates = main.length ? main : outer;
+  return candidates.length === 1 ? candidates[0] : null;
 })()

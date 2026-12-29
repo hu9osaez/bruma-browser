@@ -6,6 +6,10 @@ const prose = (n, word = 'palabra') => Array.from({ length: n }, (_, i) => `<p>P
 const article = body => `<!DOCTYPE html><html lang=es><meta charset=utf-8><title>Un artículo</title><nav><a href=/a>Portada</a></nav><article>${body}</article>`;
 const html = {
   '/short': '<title>short</title><p>Poca cosa.</p><button id=b>b</button>',
+  '/outside-prose': `<title>Reader scope</title><div class=content><article><h2>Selected article</h2>${prose(9, 'inside-marker')}</article>${prose(22, 'outside-marker')}</div>`,
+  '/no-article': `<title>No article</title><main>${prose(12, 'no-article-marker')}</main>`,
+  '/competing-articles': `<title>Multiple articles</title><section><article>${prose(22, 'related-marker')}</article></section><main><article><h2>Primary article</h2>${prose(9, 'primary-marker')}<section><article>${prose(9, 'nested-marker')}</article></section></article></main>`,
+  '/equal-articles': `<title>Equal articles</title><main><article>${prose(9, 'alpha')}</article><article>${prose(9, 'bravo')}</article></main>`,
   '/long': article(`<h1>Un artículo</h1><p class=byline rel=author>Ana Pérez</p><time datetime=2026-12-24T10:00:00Z>ayer</time>${prose(6)}
     <h2>Segunda parte</h2><ul><li>uno</li></ul><table><tr><th>a</th><td>b</td></tr></table><pre><code>let a = 1;\nlet b;</code></pre><blockquote>una cita</blockquote>
     <p>Con <a id=out href=/other>otro sitio</a> y una <a id=note href="#nota">nota</a>.</p><img src=/a.png width=30 height=30>${prose(20)}<p id=nota>La nota del final.</p>
@@ -55,6 +59,26 @@ test('Reading mode', { concurrency: 4 }, async t => {
     check('is only offered where there is an article', '/short', async app => {
       await sleep(500); assert.equal((await app.state()).article, false); await app.send('do toggle-reader'); await sleep(500); assert.equal((await app.state()).reading, false);
       await app.send(`do go ${at('/long')}`); await has(app, 'article'); await app.send('do back'); await app.loaded(at('/short')); await has(app, 'article', false);
+    }),
+    check('does not extract competing prose outside the article', '/outside-prose', async (app, inside) => {
+      await has(app, 'article'); await read(app);
+      const text = await inside('document.querySelector("main").innerText');
+      assert.deepEqual([text.includes('inside-marker'), text.includes('outside-marker')], [true, false]);
+    }),
+    check('does not offer or open the reader for long pages without an article', '/no-article', async app => {
+      await sleep(900); await app.send('do toggle-reader'); await sleep(500);
+      const { article, reading } = await app.state();
+      assert.deepEqual({ article, reading }, { article: false, reading: false });
+    }),
+    check('chooses the primary outer article over nested and related candidates', '/competing-articles', async (app, inside) => {
+      await has(app, 'article'); await read(app);
+      const text = await inside('document.querySelector("main").innerText');
+      assert.deepEqual([text.includes('primary-marker'), text.includes('related-marker')], [true, false]);
+    }),
+    check('does not guess between equally eligible articles', '/equal-articles', async app => {
+      await sleep(900); await app.send('do toggle-reader'); await sleep(500);
+      const { article, reading } = await app.state();
+      assert.deepEqual({ article, reading }, { article: false, reading: false });
     }),
     check('nothing of a hostile page runs, covers the window, or asks for anything', '/hostile', async (app, inside) => {
       // What the page itself does is not of the reading mode, so everything is counted from here.

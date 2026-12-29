@@ -24,14 +24,16 @@ use crate::page::sleep::{plays_sound, world};
 use crate::page::tab::{Page, State, Tab};
 use crate::page::view;
 
-const PROBE: &str = include_str!("article_probe.js");
+const PROBE: &str = concat!("Boolean(", include_str!("article_probe.js"), ")");
 /// How long a page is in front before it is looked at, in seconds.
 const DELAY: f64 = 0.5;
 /// In UTF-16 units. `reader.js` takes fewer letters than this, and some of them are longer in JSON.
 const LONGEST_ANSWER: usize = 40_000_000;
 const EXTRACTOR: &str = concat!(
     include_str!("../../../../vendor/readability/Readability.js"),
-    "\n",
+    "\nconst article = ",
+    include_str!("article_probe.js"),
+    ";\n",
     include_str!("reader.js")
 );
 
@@ -239,7 +241,7 @@ impl Browser {
         reader.map_or_else(|| page.clone(), |reader| reader.view().clone())
     }
 
-    pub fn can_read(&self, page: &WKWebView) -> bool {
+    fn can_read(&self, page: &WKWebView) -> bool {
         self.url_of(page).is_some_and(|url| is_web(&url))
     }
 

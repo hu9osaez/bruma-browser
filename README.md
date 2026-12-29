@@ -31,14 +31,15 @@ La primera vez, Bruma saluda en una pestaña con tres pasos: dónde van las pest
 | ⌘L | Escribe una dirección o una búsqueda. Sugiere tus páginas y lo que otros buscan |
 | ⇧⌘H | Va a la página de inicio, igual que el botón de la casa |
 | ⌘D, ⇧⌘B, ⌥⌘B | Guarda la página en marcadores, muestra su barra y abre la ventana con todos |
-| ⇧⌘R | Pasa al modo lectura |
+| ⌃⌘R | Pasa al modo lectura |
 | ⇧⌘C | Copia la dirección sin contraseñas ni códigos de seguimiento, como `utm_source` |
 | ⌘[, ⌘] | Va a la página anterior o a la siguiente, igual que los botones laterales del mouse |
 | ⌘F, ⌘G, ⇧⌘G | Busca en la página y pasa al resultado siguiente o al anterior |
 | ⌘Y | Abre el historial en una pestaña, donde puedes buscar y borrar |
 | ⌥⌘L | Abre las descargas en una pestaña, con su avance |
 | ⌘S, ⌘P | Guarda o imprime la página |
-| ⌘R, ⌥⌘R | Recarga la página, o la recarga sin usar copias guardadas |
+| ⌘R | Recarga la página |
+| ⌥⌘R o ⇧⌘R | Recarga la página sin usar copias guardadas |
 | ⇧⌘P | Deja el video flotando sobre las otras ventanas. No ve los videos de un marco de otro sitio |
 | ⌘, | Abre la configuración |
 | ⌥⌘E | Abre la página de las extensiones |

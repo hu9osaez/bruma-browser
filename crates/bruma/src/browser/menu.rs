@@ -138,9 +138,10 @@ static MENUS: &[(&str, &[Entry])] = &[
                 "r",
                 Command::ReloadWithoutCache,
             ),
+            Hidden(CMD_SHIFT, "R", Command::ReloadWithoutCache),
             Run("menu.view.stop", CMD, ".", Command::Stop),
             Separator,
-            Run("menu.view.reader", CMD_SHIFT, "R", Command::ToggleReader),
+            Run("menu.view.reader", CMD_CTRL, "r", Command::ToggleReader),
             Separator,
             Run(
                 "menu.view.block_ads",
@@ -372,4 +373,38 @@ fn item(
         item.setAllowsKeyEquivalentWhenHidden(true);
     }
     item
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reload_shortcuts_resolve_without_overriding_reader() {
+        for (keys, key, expected) in [
+            (CMD, "r", Command::Reload),
+            (CMD_OPTION, "r", Command::ReloadWithoutCache),
+            (CMD_CTRL, "r", Command::ToggleReader),
+            (CMD_SHIFT, "R", Command::ReloadWithoutCache),
+        ] {
+            let mut bindings = MENUS
+                .iter()
+                .flat_map(|(_, entries)| *entries)
+                .enumerate()
+                .filter(|(_, entry)| match entry {
+                    Run(_, modifiers, letter, _)
+                    | Hidden(modifiers, letter, _)
+                    | Send(_, modifiers, letter, _) => *modifiers == keys && *letter == key,
+                    Separator => false,
+                });
+            let actual = bindings
+                .next()
+                .and_then(|(tag, _)| command(tag as NSInteger));
+            assert_eq!(actual, Some(&expected), "{keys:?} {key}");
+            assert!(
+                bindings.next().is_none(),
+                "duplicate shortcut: {keys:?} {key}"
+            );
+        }
+    }
 }

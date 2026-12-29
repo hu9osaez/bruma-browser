@@ -11,7 +11,7 @@ for (const { name, body } of [...articles, ...others]) {
   const url = `http://localhost:${server.port}/${name}`;
   await app.send(`do go ${url}`); await app.loaded(url).catch(() => {});
   // The clock of a page only has whole milliseconds.
-  const [is, first, ms] = (await app.js(`(() => { const probe = () => ${probe}; const zero = performance.now(); const is = probe(); const start = performance.now(); for (let i = 0; i < 50; i++) probe(); return [is, start - zero, (performance.now() - start) / 50].join(); })()`)).split(',');
+  const [is, first, ms] = (await app.js(`(() => { const probe = () => Boolean(${probe}); const zero = performance.now(); const is = probe(); const start = performance.now(); for (let i = 0; i < 50; i++) probe(); return [is, start - zero, (performance.now() - start) / 50].join(); })()`)).split(',');
   times.push(+ms); console.log(`${name}: ${is}${(is === 'true') === !!body ? '' : '  <- wrong'}  first ${first} ms, then ${ms} ms`);
 }
 console.log(`mean ${(times.reduce((a, b) => a + b) / times.length).toFixed(2)} ms, worst ${Math.max(...times).toFixed(2)} ms`);

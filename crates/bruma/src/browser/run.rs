@@ -103,7 +103,7 @@ impl Browser {
         match command {
             Command::Back => page.is_some_and(|page| self.can_go_back(page)),
             Command::Forward => page.is_some_and(|page| self.can_go_forward(page)),
-            Command::ToggleReader => page.is_some_and(|page| self.can_read(page)),
+            Command::ToggleReader => self.has_article() || self.is_reading(),
             Command::ShowReaderLook => self.is_reading(),
             Command::Reload
             | Command::ReloadWithoutCache

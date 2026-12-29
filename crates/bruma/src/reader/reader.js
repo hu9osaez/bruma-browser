@@ -5,8 +5,18 @@ const DROPPED = new Set('script style noscript template object embed input butto
 /** Elements that only say how their text looks, or nothing. */
 const BLOCKS = new Set('div section article main header footer aside nav center address details summary form fieldset legend hgroup'.split(' '));
 
-if (!document.body) return null;
-const copy = document.cloneNode(true);
+if (!article || !document.body) return null;
+const copy = document.cloneNode(false);
+const html = copy.importNode(document.documentElement, false);
+const body = copy.importNode(document.body, false);
+const container = copy.createElement('div');
+const content = copy.importNode(article, true);
+copy.append(html);
+if (document.head) html.append(copy.importNode(document.head, true));
+html.append(body);
+// A wrapper keeps Readability's candidate search below the document root.
+body.append(container);
+container.append(content);
 const twins = new Map();
 const pair = (here, there) => {
   const [elements, copies] = [here, there].map(root => [...root.querySelectorAll('*')]);
@@ -40,7 +50,9 @@ function open(host) {
   }
   twins.get(host).replaceChildren(inside);
 }
-pair(document.body, copy.body);
+twins.set(article, content);
+pair(article, content);
+if (article.shadowRoot) open(article);
 
 // A form has a property for the name of each field, and some of them would hide the properties that Readability reads.
 copy.querySelectorAll('form :is(button, fieldset, img, input, object, output, select, textarea), [form]').forEach(e => ['name', 'id', 'form'].forEach(name => e.removeAttribute(name)));
