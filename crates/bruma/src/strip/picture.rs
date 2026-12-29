@@ -108,6 +108,7 @@ pub struct Face {
     pub text: SharedString,
     /// `None` for a tab.
     pub color: Option<tabs::Color>,
+    pub pinned: bool,
     pub active: bool,
     pub asleep: bool,
     /// With a mark, because its page waits for an answer.
@@ -383,14 +384,15 @@ fn paint_tab(face: &Face, place: Place, colors: &Colors) -> Div {
     } else {
         1.0
     };
-    let icon = |name| symbol(name, ICON, ink).mr(px(ICON_GAP)).opacity(faded);
+    let gap = if face.pinned { 0.0 } else { ICON_GAP };
+    let icon = |name| symbol(name, ICON, ink).mr(px(gap)).opacity(faded);
     place
         .holds(div())
         .rounded(px(RADIUS))
         .flex()
         .items_center()
-        .pl(px(PADDING))
-        .pr(px(end))
+        .when(face.pinned, |tab| tab.justify_center())
+        .when(!face.pinned, |tab| tab.pl(px(PADDING)).pr(px(end)))
         // Where AppKit puts the text of a button.
         .pb(px(1.0))
         .text_color(ink)
@@ -400,22 +402,29 @@ fn paint_tab(face: &Face, place: Place, colors: &Colors) -> Div {
             tab.child(icon(GLASSES).text_color(colors.of(theme::PRIVATE)))
         })
         .map(|tab| match &face.mark {
+            _ if face.pinned && face.private => tab,
             _ if face.loading => tab.child(icon(LOADING).text_color(colors.of(theme::ACCENT))),
+            Mark::Nothing if face.pinned => tab.child(icon(GLOBE)),
             Mark::Nothing => tab,
             Mark::Globe => tab.child(icon(GLOBE)),
             Mark::Inner(inner) => tab.children(drawing_of(*inner).map(icon)),
             Mark::Site(site) => tab.child(
                 img(ImageSource::Render(site.picture.clone()))
                     .size(px(ICON))
-                    .mr(px(ICON_GAP))
+                    .mr(px(gap))
                     .flex_none()
                     .opacity(faded),
             ),
         })
-        .child(title(face))
+        .when(!face.pinned, |tab| tab.child(title(face)))
         .when(face.asks, |tab| {
             let ink = colors.of(theme::NOTICE);
-            let mark = div().flex_none().mx(px(ICON_GAP));
+            let mark = div()
+                .flex_none()
+                .when(face.pinned, |mark| {
+                    mark.absolute().top(px(3.0)).right(px(3.0))
+                })
+                .when(!face.pinned, |mark| mark.mx(px(ICON_GAP)));
             tab.child(if colors.sight.without_color {
                 mark.font_weight(FontWeight::BOLD)
                     .text_color(ink)

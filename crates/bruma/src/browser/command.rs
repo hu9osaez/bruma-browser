@@ -33,6 +33,7 @@ pub enum Command {
     /// Opens the panel that looks for an open tab, or closes it.
     SearchTabs,
     MoveTab(usize, Place),
+    SetPinned(usize, bool),
     /// Puts the tab in a new group.
     GroupTab(usize),
     JoinGroup(usize, GroupId),

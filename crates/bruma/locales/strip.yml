@@ -33,6 +33,9 @@ strip:
   private:
     es: "(privada)"
     en: "(private)"
+  pinned:
+    es: "(fijada)"
+    en: "(pinned)"
   asleep:
     es: "(dormida para ahorrar memoria)"
     en: "(asleep to save memory)"

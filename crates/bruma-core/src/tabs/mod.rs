@@ -16,7 +16,7 @@ pub trait Member {
     }
 }
 
-/// The pages of a group are next to each other, every group has one, and the one in front is never in a collapsed group.
+/// Pinned tabs come first. The pages of each group are together, and the one in front is never in a collapsed group.
 pub struct Tabs<P> {
     slots: Vec<Slot<P>>,
     groups: Vec<Group>,
@@ -27,7 +27,22 @@ pub struct Tabs<P> {
 
 struct Slot<P> {
     page: P,
-    group: Option<GroupId>,
+    location: Location<GroupId>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Location<G> {
+    Pinned,
+    Regular(Option<G>),
+}
+
+impl<G> Location<G> {
+    fn group(self) -> Option<G> {
+        match self {
+            Self::Pinned => None,
+            Self::Regular(group) => group,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -129,7 +144,10 @@ impl FromStr for GroupId {
 impl<P: Member> Tabs<P> {
     pub fn new(page: P) -> Self {
         Self {
-            slots: vec![Slot { page, group: None }],
+            slots: vec![Slot {
+                page,
+                location: Location::Regular(None),
+            }],
             groups: Vec::new(),
             active: 0,
             made: 0,
@@ -180,7 +198,34 @@ impl<P: Member> Tabs<P> {
 
     /// `None` too for a tab that is not there.
     pub fn group_of(&self, index: usize) -> Option<GroupId> {
-        self.slots.get(index)?.group
+        self.location_of(index)?.group()
+    }
+
+    pub fn location_of(&self, index: usize) -> Option<Location<GroupId>> {
+        self.slots.get(index).map(|slot| slot.location)
+    }
+
+    pub fn pinned_count(&self) -> usize {
+        self.slots
+            .partition_point(|slot| slot.location == Location::Pinned)
+    }
+
+    /// Changes the tab's section without changing which page is in front.
+    pub fn set_pinned(&mut self, index: usize, pinned: bool) -> bool {
+        let Some(location) = self.location_of(index) else {
+            return false;
+        };
+        if (location == Location::Pinned) != pinned {
+            let end = self.pinned_count();
+            self.slots[index].location = if pinned {
+                Location::Pinned
+            } else {
+                Location::Regular(None)
+            };
+            self.shift(index..index + 1, end);
+            self.drop_empty_groups();
+        }
+        true
     }
 
     /// Whether the tab is in a collapsed group.
@@ -191,7 +236,7 @@ impl<P: Member> Tabs<P> {
 
     /// The positions of its tabs.
     pub fn range(&self, id: GroupId) -> Option<Range<usize>> {
-        let is_in = |slot: &Slot<P>| slot.group == Some(id);
+        let is_in = |slot: &Slot<P>| slot.location.group() == Some(id);
         let start = self.slots.iter().position(is_in)?;
         let len = self.slots[start..].iter().take_while(|slot| is_in(slot));
         Some(start..start + len.count())
@@ -209,26 +254,40 @@ impl<P: Member> Tabs<P> {
             }
             Placement::Last => (self.len(), None),
         };
-        self.insert(index, Slot { page, group });
+        let index = index.max(self.pinned_count());
+        self.insert(
+            index,
+            Slot {
+                page,
+                location: Location::Regular(group),
+            },
+        );
         if placement != Placement::Behind {
             self.active = index;
         }
     }
 
-    /// Opens a page that was closed, in the group where it was. The group comes back too when it is gone.
-    pub fn reopen(&mut self, page: P, group: Option<Group>) {
-        let id = group.as_ref().map(|group| group.id);
-        let own = id.and_then(|id| self.range(id));
-        let front = self.group_of(self.active).and_then(|id| self.range(id));
-        let index = own.or(front).map_or(self.active + 1, |range| range.end);
-        self.groups
-            .extend(group.filter(|group| self.group(group.id).is_none()));
-        self.insert(index, Slot { page, group: id });
+    /// Opens a closed page in its section. The group comes back too when it is gone.
+    pub fn reopen(&mut self, page: P, location: Location<Group>) {
+        let end = self.pinned_count();
+        let (index, location) = match location {
+            Location::Pinned => (end, Location::Pinned),
+            Location::Regular(group) => {
+                let id = group.as_ref().map(|group| group.id);
+                let own = id.and_then(|id| self.range(id));
+                let front = self.group_of(self.active).and_then(|id| self.range(id));
+                let index = own.or(front).map_or(self.active + 1, |range| range.end);
+                self.groups
+                    .extend(group.filter(|group| self.group(group.id).is_none()));
+                (index.max(end), Location::Regular(id))
+            }
+        };
+        self.insert(index, Slot { page, location });
         self.select(index);
     }
 
-    /// The tabs of another time, each with the position in `looks` of its group. The one in front stays in front.
-    pub fn put_before(&mut self, pages: Vec<(P, Option<usize>)>, looks: Vec<Look>) {
+    /// Restores tabs ahead of existing ones in each section. Group positions refer to `looks`.
+    pub fn put_before(&mut self, pages: Vec<(P, Location<usize>)>, looks: Vec<Look>) {
         let first = self.made;
         self.made += looks.len() as u32;
         let groups = (first..).map(GroupId).zip(looks);
@@ -236,8 +295,15 @@ impl<P: Member> Tabs<P> {
             .extend(groups.map(|(id, look)| Group { id, look }));
         let mut last = None;
         let mut ended = Vec::new();
-        let mut slots = Vec::new();
-        for (page, group) in pages {
+        let (mut pinned, mut regular) = (Vec::new(), Vec::new());
+        for (page, location) in pages {
+            let Location::Regular(group) = location else {
+                pinned.push(Slot {
+                    page,
+                    location: Location::Pinned,
+                });
+                continue;
+            };
             let id = group.map(|group| GroupId(first + group as u32));
             // A file can say anything. A group that already ended does not start again.
             let id = id.filter(|id| self.group(*id).is_some() && !ended.contains(id));
@@ -245,10 +311,18 @@ impl<P: Member> Tabs<P> {
                 ended.extend(last);
                 last = id;
             }
-            slots.push(Slot { page, group: id });
+            regular.push(Slot {
+                page,
+                location: Location::Regular(id),
+            });
         }
-        self.active += slots.len();
-        self.slots.splice(..0, slots);
+        let end = self.pinned_count();
+        if self.active >= end {
+            self.active += regular.len();
+        }
+        self.active += pinned.len();
+        self.slots.splice(end..end, regular);
+        self.slots.splice(..0, pinned);
         self.drop_empty_groups();
     }
 
@@ -302,7 +376,15 @@ impl<P: Member> Tabs<P> {
         if index >= self.len() || to.before > self.len() {
             return false;
         }
-        if to.group.is_some() && !self.slots[index].page.joins_groups() {
+        let end = self.pinned_count();
+        if index < end {
+            if to.before > end || to.group.is_some() {
+                return false;
+            }
+            self.shift(index..index + 1, to.before);
+            return true;
+        }
+        if to.before < end || (to.group.is_some() && !self.slots[index].page.joins_groups()) {
             return false;
         }
         let group_at = |index: usize| self.group_of(index);
@@ -316,7 +398,7 @@ impl<P: Member> Tabs<P> {
             to.group.is_none() || to.group == left || to.group == right || is_alone
         };
         if fits {
-            self.slots[index].group = to.group;
+            self.slots[index].location = Location::Regular(to.group);
             self.shift(index..index + 1, to.before);
             self.drop_empty_groups();
             self.uncover();
@@ -348,8 +430,8 @@ impl<P: Member> Tabs<P> {
 
     /// A group with only this tab, which leaves the one where it was. `None` when there is no such tab, or it cannot be in one.
     pub fn new_group(&mut self, index: usize) -> Option<GroupId> {
-        let page = &self.slots.get(index)?.page;
-        if !page.joins_groups() {
+        let slot = self.slots.get(index)?;
+        if slot.location == Location::Pinned || !slot.page.joins_groups() {
             return None;
         }
         let own = self.group_of(index).and_then(|id| self.range(id));
@@ -368,13 +450,16 @@ impl<P: Member> Tabs<P> {
             ..Look::default()
         };
         self.groups.push(Group { id, look });
-        self.slots[index].group = Some(id);
+        self.slots[index].location = Location::Regular(Some(id));
         Some(id)
     }
 
     /// `before` is like the one of `Place`. Returns false for the middle of another group.
     pub fn move_group(&mut self, id: GroupId, before: usize) -> bool {
-        let Some(range) = self.range(id).filter(|_| before <= self.len()) else {
+        let Some(range) = self
+            .range(id)
+            .filter(|_| (self.pinned_count()..=self.len()).contains(&before))
+        else {
             return false;
         };
         if (range.start..=range.end).contains(&before) {
@@ -416,7 +501,9 @@ impl<P: Member> Tabs<P> {
     pub fn ungroup(&mut self, id: GroupId) -> bool {
         let exists = self.group(id).is_some();
         for slot in &mut self.slots {
-            slot.group = slot.group.filter(|own| *own != id);
+            if slot.location == Location::Regular(Some(id)) {
+                slot.location = Location::Regular(None);
+            }
         }
         self.drop_empty_groups();
         exists
@@ -457,8 +544,11 @@ impl<P: Member> Tabs<P> {
 
     fn drop_empty_groups(&mut self) {
         let slots = &self.slots;
-        self.groups
-            .retain(|group| slots.iter().any(|slot| slot.group == Some(group.id)));
+        self.groups.retain(|group| {
+            slots
+                .iter()
+                .any(|slot| slot.location.group() == Some(group.id))
+        });
     }
 
     /// The group of the tab in front opens.
@@ -509,7 +599,7 @@ mod tests {
                     if letter.is_uppercase() {
                         front = pages.len();
                     }
-                    pages.push((letter.to_ascii_lowercase(), group));
+                    pages.push((letter.to_ascii_lowercase(), Location::Regular(group)));
                 }
             }
         }
@@ -591,14 +681,14 @@ mod tests {
     fn a_closed_tab_comes_back_to_its_group() {
         let mut t = tabs("(ab)C");
         let own = t.group(group(&t, 0)).cloned();
-        t.reopen('x', own.clone());
+        t.reopen('x', Location::Regular(own.clone()));
         assert_eq!(text(&t), "(abX)c");
-        t.reopen('y', None);
+        t.reopen('y', Location::Regular(None));
         assert_eq!(text(&t), "(abx)Yc", "not in the group in front");
         while t.group_of(0).is_some() {
             t.close(0);
         }
-        t.reopen('z', own.clone());
+        t.reopen('z', Location::Regular(own.clone()));
         assert_eq!(
             (text(&t), t.groups()),
             ("y(Z)c".into(), &[own.unwrap()][..])
@@ -609,7 +699,13 @@ mod tests {
     fn what_goes_before_leaves_the_same_tab_in_front() {
         let mut t = tabs("a(B)");
         let looks = vec![Look::default(); 2];
-        t.put_before(vec![('c', Some(0)), ('d', None)], looks);
+        t.put_before(
+            vec![
+                ('c', Location::Regular(Some(0))),
+                ('d', Location::Regular(None)),
+            ],
+            looks,
+        );
         assert_eq!(text(&t), "(c)da(B)");
         assert_eq!(t.groups().len(), 2, "the one without tabs is not there");
     }
@@ -619,10 +715,63 @@ mod tests {
         let mut t = Tabs::new('z');
         let pages = [Some(0), None, Some(0), Some(7), Some(1), Some(0), Some(1)];
         t.put_before(
-            "abcdefg".chars().zip(pages).collect(),
+            "abcdefg"
+                .chars()
+                .zip(pages.map(Location::Regular))
+                .collect(),
             vec![Look::default(); 2],
         );
         assert_eq!(text(&t), "(a)bcd(e)fgZ");
+    }
+
+    #[test]
+    fn pinning_detaches_tabs_and_unpinning_never_restores_the_group() {
+        let mut t = tabs("a(bc)D");
+        assert!(t.set_pinned(2, true));
+        assert_eq!(text(&t), "ca(b)D");
+        assert!(t.set_pinned(2, true));
+        assert_eq!((text(&t), t.pinned_count()), ("cbaD".into(), 2));
+        assert!(t.groups().is_empty());
+        assert!(t.select(0));
+        assert!(t.set_pinned(0, false));
+        assert_eq!((text(&t), t.pinned_count()), ("bCad".into(), 1));
+    }
+
+    #[test]
+    fn moves_and_insertions_stay_on_their_side_of_the_pinned_boundary() {
+        let mut t = tabs("Ab(cd)e");
+        assert!(t.set_pinned(0, true));
+        assert!(t.set_pinned(1, true));
+        t.open('x', Behind);
+        assert_eq!(text(&t), "Abx(cd)e");
+        let group = group(&t, 3);
+        assert!(!t.join(0, group));
+        assert!(t.new_group(0).is_none());
+        assert!(!t.move_group(group, 1));
+        let place = |before| Place {
+            before,
+            group: None,
+        };
+        assert!(!t.move_tab(2, place(1)));
+        assert!(!t.move_tab(0, place(3)));
+        assert!(t.move_tab(0, place(2)));
+        assert!(t.move_tab(5, place(2)));
+        assert_eq!(text(&t), "bAex(cd)");
+    }
+
+    #[test]
+    fn restored_tabs_keep_pins_first_even_with_a_mixed_file_and_existing_pins() {
+        let mut t = tabs("aB");
+        assert!(t.set_pinned(1, true));
+        t.put_before(
+            vec![
+                ('c', Location::Regular(Some(0))),
+                ('d', Location::Pinned),
+                ('e', Location::Regular(Some(0))),
+            ],
+            vec![Look::default()],
+        );
+        assert_eq!((text(&t), t.pinned_count()), ("dB(ce)a".into(), 2));
     }
 
     #[test]

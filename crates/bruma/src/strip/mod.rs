@@ -44,6 +44,7 @@ const ROW: Measures = Measures {
     gap: 4.0,
     // The least has room for the close button and the start of the title.
     tab: (76.0, 220.0),
+    pinned: 36.0,
     plus: PLUS,
     free: 40.0,
 };
@@ -53,6 +54,7 @@ fn column() -> Measures {
         margin: 8.0,
         gap: 2.0,
         tab: (COLUMN_TAB, COLUMN_TAB),
+        pinned: 24.0,
         plus: COLUMN_TAB,
         free: 8.0,
     }
@@ -67,6 +69,7 @@ pub struct Shown {
     pub tabs: Vec<Title>,
     /// The group of each tab.
     pub own: Vec<Option<GroupId>>,
+    pub pinned: usize,
     pub groups: Vec<Group>,
     pub active: usize,
 }
@@ -547,7 +550,10 @@ impl Strip {
     fn close(&self, index: usize) {
         let tab = Item::Tab(index);
         // Without the pointer it is VoiceOver, and the tabs of a column always measure the same. After the last tab there is none to bring, and the others may take its room.
-        if !self.is_column() && self.ivars().hovered.get().is_some() {
+        if !self.is_column()
+            && !self.ivars().shown.borrow().is_pinned(index)
+            && self.ivars().hovered.get().is_some()
+        {
             let layout = self.layout_now();
             let is_last = layout.placed.last().is_some_and(|one| one.item == tab);
             let len = layout.find(tab).map(|one| one.len);
@@ -703,6 +709,7 @@ impl Strip {
             Item::Tab(index) => Face {
                 text: shown.tabs[index].text.clone().into(),
                 color: None,
+                pinned: shown.is_pinned(index),
                 active: index == shown.active,
                 asleep: shown.tabs[index].asleep,
                 asks: shown.tabs[index].asks,
@@ -747,7 +754,7 @@ impl Strip {
         let size = self.bounds().size;
         let room = self.along_point(NSPoint::new(size.width, size.height));
         let private = |(index, title): (usize, &Title)| title.private.then_some(index);
-        let mut layout = Layout::new(&shown.own, &chips, room, self.measures());
+        let mut layout = Layout::new(&shown.own, &chips, shown.pinned, room, self.measures());
         layout.loners = shown.tabs.iter().enumerate().filter_map(private).collect();
         iv.layout.replace(layout);
     }
@@ -839,7 +846,10 @@ impl Strip {
             cell.setFrame(frame);
             cell.setHidden(false);
             let mut face = self.face(&shown, one.item);
-            cell.set_state(face.active, face.active || face.touch.hovered);
+            cell.set_state(
+                face.active,
+                !face.pinned && (face.active || face.touch.hovered),
+            );
             face.close = cell
                 .close_button()
                 .map(|(frame, touch)| (frame.into(), touch));
@@ -908,7 +918,12 @@ impl Strip {
     /// In the lane.
     fn frame_of(&self, one: &Placed) -> NSRect {
         let chip = match one.item {
-            Item::Tab(_) => None,
+            Item::Tab(index) => {
+                if self.is_column() && self.ivars().shown.borrow().is_pinned(index) {
+                    return self.across(one.start, one.len, SIDE, one.len);
+                }
+                None
+            }
             Item::Chip(id) => {
                 let text = self.ivars().shown.borrow().chip_text(id);
                 Some(chip_size(&text, CHIP))
@@ -941,6 +956,10 @@ fn colors(look: &NSAppearance) -> Colors {
 }
 
 impl Shown {
+    fn is_pinned(&self, index: usize) -> bool {
+        index < self.pinned
+    }
+
     fn front(&self) -> Option<usize> {
         self.tabs.get(self.active).map(|title| title.key)
     }
@@ -959,7 +978,8 @@ impl Shown {
             groups.map(|g| g.look.collapsed).collect::<Vec<_>>()
         };
         let keys = |shown: &Self| shown.tabs.iter().map(|t| t.key).collect::<Vec<_>>();
-        self.own == other.own
+        self.pinned == other.pinned
+            && self.own == other.own
             && keys(self) == keys(other)
             && is_collapsed(self) == is_collapsed(other)
     }
@@ -1026,6 +1046,7 @@ impl Shown {
             Some(Item::Tab(index)) => {
                 let title = &self.tabs[index];
                 let notes = [
+                    self.is_pinned(index).then(|| t!("strip.pinned")),
                     title.private.then(|| t!("strip.private")),
                     title.asleep.then(|| t!("strip.asleep")),
                     title.asks.then(|| t!("strip.asks")),

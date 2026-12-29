@@ -293,6 +293,12 @@ menu:
       es: "Abrir en una pestaña nueva"
       en: "Open in New Tab"
   tab:
+    pin:
+      es: "Fijar pestaña"
+      en: "Pin Tab"
+    unpin:
+      es: "Desfijar pestaña"
+      en: "Unpin Tab"
     unnamed_group:
       es: "Grupo sin nombre"
       en: "Unnamed Group"

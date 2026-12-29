@@ -12,7 +12,7 @@ use objc2_web_kit::*;
 
 use bruma_core::address::inner::Inner;
 use bruma_core::lasting::Privacy;
-use bruma_core::tabs::{Closed, Group, GroupId, Placement, Tabs};
+use bruma_core::tabs::{Closed, Group, GroupId, Location, Placement, Tabs};
 use bruma_extensions::package::Id;
 
 use super::setup::new_page;
@@ -35,6 +35,10 @@ impl Browser {
         let tabs = self.ivars().tabs.borrow();
         let own = (0..tabs.len()).map(|index| tabs.group_of(index));
         (tabs.groups().to_vec(), own.collect())
+    }
+
+    pub fn pinned_count(&self) -> usize {
+        self.ivars().tabs.borrow().pinned_count()
     }
 
     pub fn is_hidden(&self, index: usize) -> bool {
@@ -211,9 +215,12 @@ impl Browser {
     }
 
     pub(super) fn close(&self, index: usize) -> Result<(), &'static str> {
-        let (closed, group) = self.change_tabs(|tabs| {
-            let group = tabs.group_of(index).and_then(|id| tabs.group(id)).cloned();
-            (tabs.close(index), group)
+        let (closed, location) = self.change_tabs(|tabs| {
+            let location = match tabs.location_of(index) {
+                Some(Location::Pinned) => Location::Pinned,
+                _ => Location::Regular(tabs.group_of(index).and_then(|id| tabs.group(id)).cloned()),
+            };
+            (tabs.close(index), location)
         });
         let closed = closed.ok_or(NO_TAB)?;
         match closed {
@@ -222,7 +229,7 @@ impl Browser {
                 this.window().close();
             }),
             Closed::Page(tab) => {
-                self.keep_closed(&tab, group);
+                self.keep_closed(&tab, location);
                 if let State::Awake(awake) = &tab.state {
                     self.retire(&awake.page);
                 }

@@ -100,6 +100,7 @@ impl Browser {
         iv.strip.show(Shown {
             tabs: titles,
             own,
+            pinned: self.pinned_count(),
             groups,
             active,
         });

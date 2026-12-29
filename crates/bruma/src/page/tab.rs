@@ -499,6 +499,7 @@ impl Asleep {
                 .and_then(|state| state.downcast_ref::<NSData>())
                 .map(NSData::to_vec),
             group: None,
+            pinned: false,
         })
     }
 
