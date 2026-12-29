@@ -17,8 +17,9 @@ pub struct Measures {
     pub margin: f64,
     /// Before all the others.
     pub gap: f64,
-    /// The least and the most that a tab measures. All measure the same.
+    /// The least and the most that a regular tab measures.
     pub tab: (f64, f64),
+    pub pinned: f64,
     pub plus: f64,
     /// What stays free after that button when the tabs fill the strip.
     pub free: f64,
@@ -50,6 +51,7 @@ pub struct Layout {
     gap: f64,
     margin: f64,
     tabs: usize,
+    pinned: usize,
     /// The groups whose tabs are hidden, and the first tab of each group.
     collapsed: Vec<GroupId>,
     first: Vec<(GroupId, usize)>,
@@ -73,12 +75,19 @@ impl Placed {
 }
 
 impl Layout {
-    /// `own` has the group of each tab, and `room` is the length of the strip.
-    pub fn new(own: &[Option<GroupId>], chips: &[Chip], room: f64, measures: Measures) -> Self {
+    /// `own` has the group of each tab, `pinned` counts the leading tabs, and `room` is the length of the strip.
+    pub fn new(
+        own: &[Option<GroupId>],
+        chips: &[Chip],
+        pinned: usize,
+        room: f64,
+        measures: Measures,
+    ) -> Self {
         let Measures {
             margin,
             gap,
             tab,
+            pinned: compact,
             plus,
             free,
         } = measures;
@@ -101,16 +110,16 @@ impl Layout {
                 add(Item::Chip(chip.id), chip.len);
             }
             if chip.is_none_or(|chip| !chip.collapsed) {
-                add(Item::Tab(index), 0.0);
+                add(Item::Tab(index), if index < pinned { compact } else { 0.0 });
             }
         }
-        let is_tab = |one: &Placed| matches!(one.item, Item::Tab(_));
+        let is_regular = |one: &Placed| matches!(one.item, Item::Tab(index) if index >= pinned);
         let seen = (room - gap - plus - free).max(0.0);
-        let count = placed.iter().filter(|one| is_tab(one)).count();
+        let count = placed.iter().filter(|one| is_regular(one)).count();
         let taken: f64 = placed.iter().map(|one| one.len + gap).sum();
-        let len = (seen - margin + gap - taken) / count as f64;
+        let len = (seen - margin + gap - taken) / count.max(1) as f64;
         let len = len.clamp(tab.0, tab.1);
-        for one in placed.iter_mut().filter(|one| is_tab(one)) {
+        for one in placed.iter_mut().filter(|one| is_regular(one)) {
             one.len = len;
         }
         let end = line_up(&mut placed, margin, gap);
@@ -122,6 +131,7 @@ impl Layout {
             gap,
             margin,
             tabs: own.len(),
+            pinned,
             collapsed: chips.iter().filter(|c| c.collapsed).map(|c| c.id).collect(),
             first,
             loners: Vec::new(),
@@ -181,7 +191,9 @@ impl Layout {
         };
         let (mut moved, mut rest): (Vec<Placed>, Vec<Placed>) =
             self.placed.iter().partition(|one| is_moved(one));
-        let is_tab = matches!(item, Item::Tab(index) if !self.loners.contains(&index));
+        let is_pinned = matches!(item, Item::Tab(index) if index < self.pinned);
+        let is_tab =
+            matches!(item, Item::Tab(index) if !is_pinned && !self.loners.contains(&index));
         let len = moved.last()?.end() - moved[0].start;
         let end = line_up(&mut rest, self.margin, self.gap);
 
@@ -202,7 +214,13 @@ impl Layout {
                     matches!(next.item, Item::Tab(_)) && next.group == left_of(slot)
                 })
         };
-        let slots = (0..=rest.len()).filter(|slot| is_tab || !is_inside(*slot));
+        let boundary = self.pinned - usize::from(is_pinned);
+        let (first, last) = if is_pinned {
+            (0, boundary)
+        } else {
+            (boundary, rest.len())
+        };
+        let slots = (first..=last).filter(|slot| is_tab || !is_inside(*slot));
         let far = |slot: &usize| (start_of(*slot) - at).abs();
         let slot = slots.min_by(|a, b| far(a).total_cmp(&far(b)))?;
 
@@ -217,9 +235,9 @@ impl Layout {
             None => self.tabs,
         };
 
-        let last = start_of(rest.len());
         let can_leave = is_tab && left_of(rest.len()).is_some();
-        let most = if can_leave { last + len / 2.0 } else { last };
+        let most = start_of(last) + if can_leave { len / 2.0 } else { 0.0 };
+        let start = at.clamp(start_of(first), most);
         if is_tab {
             moved[0].group = group;
         }
@@ -228,7 +246,7 @@ impl Layout {
         Some(Drag {
             place: Place { before, group },
             placed: rest,
-            start: at.clamp(self.margin, most),
+            start,
         })
     }
 }
@@ -271,6 +289,7 @@ mod tests {
         margin: 8.0,
         gap: 4.0,
         tab: (76.0, 220.0),
+        pinned: 36.0,
         plus: 28.0,
         free: 40.0,
     };
@@ -301,7 +320,42 @@ mod tests {
             len: CHIP,
             collapsed: group.look.collapsed,
         });
-        Layout::new(&own, &chips.collect::<Vec<_>>(), room, ROW)
+        Layout::new(
+            &own,
+            &chips.collect::<Vec<_>>(),
+            tabs.pinned_count(),
+            room,
+            ROW,
+        )
+    }
+
+    #[test]
+    fn pinned_tabs_are_compact_and_drag_stays_in_the_same_section() {
+        let mut tabs = some(4, &[(2, 3, false)]);
+        assert!(tabs.set_pinned(0, true));
+        assert!(tabs.set_pinned(1, true));
+        let layout = lay(&tabs, 800.0);
+        let pinned = Item::Tab(0);
+        let group = Item::Chip(tabs.group_of(2).unwrap());
+        assert!(layout.find(pinned).unwrap().len < layout.find(Item::Tab(2)).unwrap().len);
+        let dragged = layout.drag(pinned, 600.0).unwrap();
+        assert_eq!(
+            dragged.place,
+            Place {
+                before: 2,
+                group: None
+            }
+        );
+        assert_eq!(dragged.placed[1].item, pinned);
+        let dragged = layout.drag(group, 0.0).unwrap();
+        assert_eq!(
+            dragged.place,
+            Place {
+                before: 4,
+                group: None
+            }
+        );
+        assert_eq!(dragged.placed[2].item, group);
     }
 
     fn order(tabs: &Tabs<usize>) -> Vec<(usize, Option<GroupId>)> {

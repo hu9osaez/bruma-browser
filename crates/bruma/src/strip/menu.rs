@@ -61,10 +61,17 @@ impl Strip {
             Command::NewPrivateTab(None),
         );
         menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
-        if !shown.tabs[index].private {
+        let pinned = shown.is_pinned(index);
+        let pin = if pinned {
+            t!("menu.tab.unpin")
+        } else {
+            t!("menu.tab.pin")
+        };
+        self.offer(&menu, &pin, Command::SetPinned(index, !pinned));
+        if !pinned && !shown.tabs[index].private {
             self.offer_groups(&menu, index, &shown);
-            menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
         }
+        menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
         let duplicate = Command::DuplicateTab(Some(index));
         self.offer(&menu, &t!("menu.file.duplicate_tab"), duplicate);
         if !shown.tabs[index].asleep {

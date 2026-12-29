@@ -57,6 +57,7 @@ pub struct SavedTab {
     pub state: Option<Vec<u8>>,
     /// Position of its group in `Saved::groups`.
     pub group: Option<usize>,
+    pub pinned: bool,
 }
 
 pub struct Session {
@@ -109,6 +110,7 @@ fn to_json(saved: &Saved) -> Value {
             "zoom": tab.zoom,
             "state": tab.state.as_ref().map(|state| BASE64_STANDARD.encode(state)),
             "group": tab.group,
+            "pinned": tab.pinned,
         })
     };
     let group = |look: &Look| {
@@ -132,6 +134,7 @@ fn from_json(value: &Value) -> Option<Saved> {
             zoom: tab["zoom"].as_f64().unwrap_or(1.0),
             state: state.and_then(|state| BASE64_STANDARD.decode(state).ok()),
             group: tab["group"].as_u64().map(|group| group as usize),
+            pinned: tab["pinned"].as_bool().unwrap_or_default(),
         }))
     };
     let group = |look: &Value| Look {
@@ -181,6 +184,7 @@ mod tests {
                 zoom: 1.1,
                 state,
                 group,
+                pinned: false,
             })
         };
         Saved {
@@ -223,6 +227,20 @@ mod tests {
         let old = json!({ "tabs": [{ "url": "a:", "title": "", "zoom": 1.0, "state": null }], "active": 0 });
         let saved = from_json(&old).unwrap();
         assert_eq!((saved.tabs[0].group, saved.groups), (None, vec![]));
+    }
+
+    #[test]
+    fn round_trips_pinned_tabs_and_defaults_older_tabs_to_unpinned() {
+        let file = json!({
+            "tabs": [{"url": "a:", "pinned": true}, {"url": "b:"}],
+            "active": 1,
+        });
+        let saved = from_json(&file).unwrap();
+        let written = to_json(&saved);
+        assert_eq!(written["tabs"][0]["pinned"], true);
+        assert_eq!(written["tabs"][1]["pinned"], false);
+        assert_eq!(from_json(&written).unwrap(), saved);
+        assert_eq!(saved.active, 1);
     }
 
     #[test]

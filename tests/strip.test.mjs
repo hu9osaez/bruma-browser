@@ -41,6 +41,43 @@ const group = async (app, name, ...indexes) => {
   return id;
 };
 
+test('pinning from the tab menu keeps the front tab and survives a restart', async () => {
+  const profile = temporary('profile'); let app = await launch({ profile }, at('a'));
+  const menu = async (name, title) => {
+    const item = await find(app, name);
+    return app.send(`menu ${item.middle} ${item.y + item.height / 2}${title ? ` ${title}` : ''}`);
+  };
+  try {
+    await app.loaded(at('a')); await open(app, 'b', 'c'); await group(app, 'x', 1);
+    await menu('b', 'Fijar pestaña'); await shows(app, 'b a c*');
+    assert.deepEqual((await app.state()).groups, []);
+    const top = await find(app, 'b'), normal = await find(app, 'a');
+    assert.ok(top.x < normal.x && top.width < normal.width);
+    assert.ok((await menu('b')).menu.includes('Desfijar pestaña'));
+    assert.ok(!(await menu('b')).menu.includes('Agregar a un grupo nuevo'));
+    await drag(app, 'c', top.middle); await shows(app, 'b c* a');
+    assert.ok((await menu('c')).menu.includes('Fijar pestaña'));
+
+    await app.send('do toggle-column');
+    const left = await find(app, 'b'), below = await find(app, 'a');
+    assert.ok(left.y < below.y && left.height < below.height);
+    await menu('c', 'Fijar pestaña'); await shows(app, 'b c* a');
+    assert.equal((await find(app, 'c')).close, null);
+    await app.send(`do new-private-tab ${at('private')}`); await app.loaded(at('private'));
+    await menu('private', 'Fijar pestaña'); await shows(app, 'b c private* a');
+    await app.send('do select-tab 1');
+    await app.quit(); app = await launch({ profile }); await app.loaded(at('c'));
+    await shows(app, 'b c* a');
+    assert.ok((await menu('b')).menu.includes('Desfijar pestaña'));
+    await menu('c', 'Desfijar pestaña'); await shows(app, 'b c* a');
+    assert.equal((await find(app, 'c')).height, (await find(app, 'a')).height);
+    assert.ok((await menu('c')).menu.includes('Fijar pestaña'));
+    await menu('b', 'Cerrar pestaña'); await shows(app, 'c* a');
+    await app.send('do reopen-tab'); await app.loaded(at('b')); await shows(app, 'b* c a');
+    assert.ok((await menu('b')).menu.includes('Desfijar pestaña'));
+  } finally { await app.kill(); }
+});
+
 test('The strip', { concurrency: 4 }, async t => {
   const check = (name, body, config = {}) => t.test(name, async () => { const app = await launch(config, at('a')); try { await app.loaded(at('a')); await body(app); } finally { await app.kill(); } });
   await Promise.all([
@@ -87,7 +124,7 @@ test('The strip', { concurrency: 4 }, async t => {
     }),
     check('the menus do what they say, and a new group asks for its name', async app => {
       await open(app, 'b', 'c'); const menu = async (name, title = '') => app.send(`menu ${(await find(app, name)).middle} 18 ${title}`.trim());
-      assert.deepEqual((await menu('b')).menu, ['Nueva pestaña privada', 'Agregar a un grupo nuevo', 'Duplicar pestaña', 'Detener sonido y video', 'Cerrar pestaña']); await menu('b', 'Agregar a un grupo nuevo'); await until('the name', async () => (await app.state()).strip.editing === '');
+      assert.deepEqual((await menu('b')).menu, ['Nueva pestaña privada', 'Fijar pestaña', 'Agregar a un grupo nuevo', 'Duplicar pestaña', 'Detener sonido y video', 'Cerrar pestaña']); await menu('b', 'Agregar a un grupo nuevo'); await until('the name', async () => (await app.state()).strip.editing === '');
       const { id } = (await app.state()).groups[0]; await app.send(`do name-group ${id} x`); await menu('a', 'x'); await shows(app, 'x(b a) c*');
       await menu('a', 'Quitar del grupo'); await shows(app, 'x(b) a c*'); await menu('x', 'Ocultar pestañas'); await shows(app, 'x[b] a c*'); await menu('x · 1', 'Desagrupar'); await shows(app, 'b a c*');
       await group(app, 'y', 0, 1); await menu('y', 'Cerrar grupo'); await shows(app, 'c*'); await assert.rejects(menu('c', 'Desagrupar'), /no such item/);

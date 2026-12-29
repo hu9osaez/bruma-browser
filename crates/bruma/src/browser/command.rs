@@ -33,6 +33,7 @@ pub enum Command {
     /// Opens the panel that looks for an open tab, or closes it.
     SearchTabs,
     MoveTab(usize, Place),
+    SetPinned(usize, bool),
     /// Puts the tab in a new group.
     GroupTab(usize),
     JoinGroup(usize, GroupId),
@@ -308,6 +309,9 @@ pub enum Key {
     Escape,
     Delete,
     Space,
+    Plus,
+    Minus,
+    Zero,
 }
 
 impl Request {
@@ -481,6 +485,9 @@ fn parse_key(text: &str) -> Option<Request> {
         "escape" => Key::Escape,
         "delete" => Key::Delete,
         "space" => Key::Space,
+        "+" => Key::Plus,
+        "-" => Key::Minus,
+        "0" => Key::Zero,
         _ => return None,
     };
     let command = parse_modifier(words.next())?;

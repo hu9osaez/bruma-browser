@@ -12,6 +12,7 @@ mod setup;
 mod shown;
 mod side_buttons;
 mod tabs;
+mod zoom;
 
 pub use setup::{new_configuration, profile, use_proxy, user_agent};
 
@@ -43,6 +44,7 @@ use bruma_extensions::package::Id;
 use self::setup::{
     dress, new_line, new_progress, new_window, old_sites, support_folder, user_folder,
 };
+use self::zoom::ZoomIndicator;
 use crate::ask::{self, Asker};
 use crate::automation::{self, Config};
 use crate::bookmarks::Bookmarks;
@@ -152,6 +154,7 @@ pub struct Ivars {
     extensions: Option<Extensions>,
     site_panel: Spoken<Retained<SitePanel>>,
     reader_panel: Retained<ReaderPanel>,
+    zoom_indicator: Retained<ZoomIndicator>,
     settings_window: RefCell<Option<Retained<SettingsWindow>>>,
     usage: RefCell<Option<Retained<UsageWindow>>>,
     /// The questions that wait for an answer.
@@ -465,6 +468,9 @@ define_class!(
 
         #[unsafe(method(webView:didCommitNavigation:))]
         fn page_arrived(&self, page: &WKWebView, navigation: Option<&WKNavigation>) {
+            if self.is_front_page(page) {
+                self.ivars().zoom_indicator.close();
+            }
             let is_error = self.awake(page, |awake| navigation.is_some_and(|new| awake.is_failure(new))) == Some(true);
             // The page of an error takes nobody away from what they asked for after it.
             self.navigation_ended(page, navigation.filter(|_| is_error));
@@ -835,6 +841,7 @@ impl Browser {
             extensions,
             site_panel: Spoken::default(),
             reader_panel: ReaderPanel::new(mtm),
+            zoom_indicator: ZoomIndicator::new(mtm),
             settings_window: RefCell::default(),
             usage: RefCell::default(),
             alerts: RefCell::default(),
@@ -871,6 +878,7 @@ impl Browser {
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
         this.connect(app);
         this.ivars().reader_panel.connect_browser(&this);
+        this.ivars().zoom_indicator.connect_browser(&this);
         this.ivars().strip.connect_browser(&this);
         this.column().connect_browser(&this);
         this.arrange();
@@ -954,6 +962,7 @@ impl Browser {
             }
         }
         iv.reader_panel.close();
+        iv.zoom_indicator.close();
         iv.strip.close_editor();
         if let Some(editor) = iv.bookmarks.editor.take() {
             editor.close();

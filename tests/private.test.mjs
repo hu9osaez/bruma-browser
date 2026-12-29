@@ -131,7 +131,7 @@ test('Private tabs', { concurrency: 4 }, async t => {
     }),
     check('no group takes one, so that no group names what was private', async start => {
       const app = await start(at('/plain')); await app.loaded(at('/plain')); await app.send('do group-tab 0'); await openPrivate(app, at('/a')); const own = (await app.state()).strip.items.find(one => one.private);
-      const { menu } = await app.send(`menu ${own.x + own.width / 2} ${own.y + own.height / 2}`); assert.deepEqual(menu, ['Nueva pestaña privada', 'Duplicar pestaña', 'Detener sonido y video', 'Cerrar pestaña']);
+      const { menu } = await app.send(`menu ${own.x + own.width / 2} ${own.y + own.height / 2}`); assert.deepEqual(menu, ['Nueva pestaña privada', 'Fijar pestaña', 'Duplicar pestaña', 'Detener sonido y video', 'Cerrar pestaña']);
       await app.send('do group-tab 1').catch(() => {}); const s = await app.state(); assert.equal(s.tabs[1].group, null); assert.equal(s.groups.length, 1);
     }),
   ]);

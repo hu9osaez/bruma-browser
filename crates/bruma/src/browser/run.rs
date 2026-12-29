@@ -212,6 +212,9 @@ impl Browser {
                 &|tabs| tabs.move_tab(index, to),
                 "the tab does not go there",
             )?,
+            Command::SetPinned(index, pinned) => {
+                change(&|tabs| tabs.set_pinned(index, pinned), NO_TAB)?
+            }
             Command::GroupTab(index) => change(&|tabs| tabs.new_group(index).is_some(), NO_TAB)?,
             Command::JoinGroup(index, id) => change(&|tabs| tabs.join(index, id), NO_GROUP)?,
             Command::LeaveGroup(index) => change(&|tabs| tabs.leave(index), NO_GROUP)?,

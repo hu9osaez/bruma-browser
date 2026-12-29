@@ -54,6 +54,7 @@ impl Browser {
         let iv = self.ivars();
         let mut buttons: Vec<_> = self.store_button().into_iter().collect();
         buttons.extend(iv.reader_panel.show(self.has_article(), self.is_reading()));
+        buttons.extend(iv.zoom_indicator.refresh());
         let buttons = buttons.into_iter().map(view).collect();
         iv.address.show_at_end(self.notice_button(), buttons);
     }
@@ -99,6 +100,7 @@ impl Browser {
         iv.strip.show(Shown {
             tabs: titles,
             own,
+            pinned: self.pinned_count(),
             groups,
             active,
         });
@@ -193,6 +195,7 @@ impl Browser {
     pub fn clear_page_area(&self) {
         self.dismiss_sheet();
         self.hide_link();
+        self.ivars().zoom_indicator.close();
         if let Some(finder) = self.used_finder() {
             finder.close();
         }

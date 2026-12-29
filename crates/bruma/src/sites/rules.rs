@@ -87,7 +87,12 @@ impl Browser {
             Ok(site) => {
                 self.change_zooms(self.privacy_of(page), &|zooms| zooms.set(&site, zoom));
             }
-            Err(_) => unsafe { page.setPageZoom(zoom) },
+            Err(_) => {
+                unsafe { page.setPageZoom(zoom) };
+                if self.is_front_page(page) {
+                    self.place_in_address();
+                }
+            }
         }
     }
 
@@ -97,6 +102,7 @@ impl Browser {
         for page in self.tabs().0.iter().filter_map(Tab::page) {
             self.zoom_as_its_site(page);
         }
+        self.place_in_address();
         self.settings_changed();
     }
 
