@@ -7,7 +7,13 @@ import { launch, sleep, temporary, until, usage } from '../bench/app.mjs';
 import { listen } from '../bench/server.mjs';
 
 let web;
-before(async () => { web = await listen((q, s) => s.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html><title>${q.url.slice(1)}</title>${q.url.slice(1)}`)); });
+before(async () => {
+  web = await listen((q, s) => {
+    if (q.url === '/pin.svg') return s.writeHead(200, { 'content-type': 'image/svg+xml' }).end('<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="lime"/></svg>');
+    const name = q.url.slice(1), icon = name === 'pin' ? '<link rel="icon" href="/pin.svg">' : '';
+    s.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html><title>${name}</title>${icon}${name}`);
+  });
+});
 after(() => web.close());
 const at = p => `http://localhost:${web.port}/${p}`;
 const open = async (app, ...pages) => { for (const p of pages) { await app.send(`do new-tab ${at(p)}`); await app.loaded(at(p)); } };
@@ -75,6 +81,61 @@ test('pinning from the tab menu keeps the front tab and survives a restart', asy
     await menu('b', 'Cerrar pestaña'); await shows(app, 'c* a');
     await app.send('do reopen-tab'); await app.loaded(at('b')); await shows(app, 'b* c a');
     assert.ok((await menu('b')).menu.includes('Desfijar pestaña'));
+  } finally { await app.kill(); }
+});
+
+test('pinned tabs have a rounded outline and centered icon, and regular tabs have dividers', async () => {
+  const app = await launch({}, at('pin'));
+  const pixel = async (x, y) => (await app.send(`paint ${x} ${y}`)).paint;
+  try {
+    await app.loaded(at('pin'));
+    const pin = await find(app, 'pin');
+    await app.send(`menu ${pin.middle} ${pin.y + pin.height / 2} Fijar pestaña`);
+    await open(app, 'a', 'b', 'c');
+    await until('green pinned favicon', async () => (await find(app, 'pin')).icon === '#00ff00');
+    await mouse(app, 'leave', 0);
+    for (const side of ['top', 'left']) {
+      if (side === 'left') await app.send('do toggle-column');
+      for (const appearance of ['light', 'dark']) {
+        await app.send(`look ${appearance}`);
+        await sleep(200);
+        const [pin, a, b, last] = await Promise.all(['pin', 'a', 'b', 'c'].map(name => find(app, name)));
+        const middle = one => one.y + one.height / 2;
+        const name = `${side} ${appearance}`;
+        assert.ok((await pixel(pin.middle, pin.y + 0.25))[3] > 20, `${name}: pinned top edge`);
+        assert.equal((await pixel(pin.x + 0.25, pin.y + 0.25))[3], 0, `${name}: rounded outer corner`);
+        const green = [];
+        for (let dy = -9; dy <= 9; dy += 0.5) {
+          const [r, g, b, alpha] = await pixel(pin.middle, middle(pin) + dy);
+          if (g > r + 40 && g > b + 40 && alpha > 100) green.push(dy);
+        }
+        assert.ok(green.length > 20 && Math.abs((green[0] + green.at(-1) + 0.5) / 2) <= 0.25, `${name}: pinned icon range ${green[0]} to ${green.at(-1)}`);
+        const divider = side === 'top' ? [(a.end + b.x) / 2, middle(a)] : [a.middle, (a.y + a.height + b.y) / 2];
+        const gap = await Promise.all([-0.75, 0, 0.75].map(offset =>
+          pixel(divider[0] + (side === 'top' ? offset : 0), divider[1] + (side === 'left' ? offset : 0))));
+        assert.ok(gap.some(color => color[3] > 20), `${name}: gap between regular tabs`);
+        const after = side === 'top' ? [last.end + 1.5, middle(last)] : [last.middle, last.y + last.height + 1];
+        assert.equal((await pixel(...after))[3], 0, `${name}: no divider after the last tab`);
+      }
+    }
+    const pinnedPixel = async () => {
+      const pin = await find(app, 'pin');
+      return pixel(pin.middle, pin.y + pin.height / 2);
+    };
+    await app.send('do select-tab 0');
+    const awake = await until('the awake icon is green', async () => {
+      const color = await pinnedPixel();
+      return color[1] > 240 && color;
+    });
+    await app.send('do select-tab 3');
+    await app.send('do sleep-tab 0');
+    await until('the pinned tab is asleep', async () => (await app.state()).tabs[0].asleep);
+    await app.send('do select-tab 0');
+    assert.equal((await app.state()).tabs[0].asleep, true);
+    await until('the selected dormant icon is still green, but dimmer', async () => {
+      const [r, g, b] = await pinnedPixel();
+      return g < awake[1] - 20 && g > Math.max(r, b) + 40;
+    }, 3000);
   } finally { await app.kill(); }
 });
 

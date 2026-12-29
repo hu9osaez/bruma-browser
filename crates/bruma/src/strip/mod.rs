@@ -40,6 +40,7 @@ const HEIGHT: f64 = 36.0;
 const TAB: f64 = 28.0;
 const TOP: f64 = 4.0;
 const CHIP: f64 = 24.0;
+const SEPARATOR: f64 = 16.0;
 /// The line of a group, right below its tabs.
 const LINE: f64 = 2.0;
 const PLUS: f64 = 28.0;
@@ -878,6 +879,33 @@ impl Strip {
             });
         }
         things.sort_by_key(|thing| thing.face.lifted);
+        let separators = if drag.is_none() {
+            placed
+                .windows(2)
+                .filter_map(|pair| {
+                    let (before, after) = (&pair[0], &pair[1]);
+                    let (Item::Tab(a), Item::Tab(b)) = (before.item, after.item) else {
+                        return None;
+                    };
+                    if shown.is_pinned(a) || shown.is_pinned(b) {
+                        return None;
+                    }
+                    let middle = (before.end() + after.start) / 2.0;
+                    let across = if self.is_column() {
+                        let indent = before.group.or(after.group).map_or(0.0, |_| INDENT);
+                        (thick + indent) / 2.0
+                    } else {
+                        TOP + TAB / 2.0
+                    };
+                    Some(
+                        self.across(middle - 0.5, 1.0, across - SEPARATOR / 2.0, SEPARATOR)
+                            .into(),
+                    )
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         let lines = lines(placed, !self.is_column())
             .into_iter()
             .filter_map(|(id, start, end)| {
@@ -901,6 +929,7 @@ impl Strip {
             lane: lane.into(),
             scroll: scroll.into(),
             things,
+            separators,
             lines: lines.collect(),
             plus: Plus {
                 place: plus.into(),

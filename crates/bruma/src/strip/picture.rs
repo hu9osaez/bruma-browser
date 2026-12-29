@@ -25,7 +25,7 @@ const RING: f32 = theme::RING as f32;
 const PADDING: f32 = 8.0;
 pub const CHIP_PADDING: f32 = 8.0;
 /// How strong the icon of a tab without a page is.
-const ASLEEP: f32 = 0.75;
+const ASLEEP: f32 = 0.55;
 /// The mark of a question.
 const MARK: f32 = 8.0;
 const MOVEMENT: Duration = Duration::from_millis(150);
@@ -48,6 +48,7 @@ const PINNED_SOUND_GAP: f32 = 2.0;
 const ICON: f32 = 16.0;
 const ICON_GAP: f32 = 6.0;
 const SOUND_GAP: f32 = 4.0;
+const TITLE_BASELINE_PAD: f32 = 1.0;
 
 /// In points, from the left top corner of what has it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -211,6 +212,7 @@ pub struct Look {
     pub scroll: Place,
     /// In its own points, and the last one over the others.
     pub things: Vec<Thing>,
+    pub separators: Vec<Place>,
     pub lines: Vec<Line>,
     pub plus: Plus,
     pub colors: Colors,
@@ -340,20 +342,21 @@ impl Render for Picture {
             let _ = window.drop_image(icon);
         }
         self.painted_icons = icons(&self.look).collect();
-        if self.is_moving() {
+        let moving = self.is_moving();
+        if moving {
             window.request_animation_frame();
         }
         let Look {
             lane,
             things,
+            separators,
             lines,
             plus,
             colors,
             ..
         } = &self.look;
         let scroll = self.place(Part::Scroll, now);
-        let seen = |part: Part| {
-            let mut place = self.place(part, now);
+        let visible = |mut place: Place| {
             place.x -= scroll.x;
             place.y -= scroll.y;
             let is_out = place.x > lane.width
@@ -362,6 +365,11 @@ impl Render for Picture {
                 || place.y + place.height < 0.0;
             (!is_out).then_some(place)
         };
+        let seen = |part: Part| visible(self.place(part, now));
+        let separators = separators.iter().copied().filter_map(|place| {
+            let place = visible(place)?;
+            (!moving).then(|| place.holds(div()).bg(colors.of(theme::LINE)))
+        });
         let lines = lines.iter().filter_map(|line| {
             let place = seen(Part::Line(line.group))?;
             Some(
@@ -386,6 +394,7 @@ impl Render for Picture {
                 lane.holds(div())
                     .overflow_hidden()
                     .children(lines)
+                    .children(separators)
                     .children(things),
             )
             .child(paint_plus(plus, self.place(Part::Plus, now), colors))
@@ -410,11 +419,7 @@ fn paint_tab(face: &Face, place: Place, colors: &Colors) -> Div {
     let end = face
         .close
         .map_or(PADDING, |(close, _)| place.width - close.x + 2.0);
-    let faded = if face.asleep && !face.active {
-        ASLEEP
-    } else {
-        1.0
-    };
+    let faded = if face.asleep { ASLEEP } else { 1.0 };
     let gap = if face.pinned { 0.0 } else { ICON_GAP };
     let speaker = face.sound.drawing();
     // A pinned row at the left is a square. Keep both icons inside it.
@@ -428,9 +433,9 @@ fn paint_tab(face: &Face, place: Place, colors: &Colors) -> Div {
         .flex()
         .items_center()
         .when(face.pinned, |tab| tab.justify_center())
-        .when(!face.pinned, |tab| tab.pl(px(PADDING)).pr(px(end)))
-        // Where AppKit puts the text of a button.
-        .pb(px(1.0))
+        .when(!face.pinned, |tab| {
+            tab.pl(px(PADDING)).pr(px(end)).pb(px(TITLE_BASELINE_PAD))
+        })
         .text_color(ink)
         .when(face.active, |tab| tab.font_weight(FontWeight::MEDIUM))
         .when_some(back, |tab, back| tab.bg(back))
@@ -484,13 +489,21 @@ fn paint_tab(face: &Face, place: Place, colors: &Colors) -> Div {
                     .child(symbol(CROSS, 7.5, ink)),
             )
         })
-        .when(face.active && colors.sight.more_contrast, |tab| {
-            tab.child(
-                around(0.0, RADIUS)
-                    .border_1()
-                    .border_color(colors.of(theme::EDGE)),
-            )
-        })
+        .when(
+            face.pinned || (face.active && colors.sight.more_contrast),
+            |tab| {
+                let border = if colors.sight.more_contrast {
+                    theme::EDGE
+                } else {
+                    theme::LINE
+                };
+                tab.child(
+                    around(0.0, RADIUS)
+                        .border_1()
+                        .border_color(colors.of(border)),
+                )
+            },
+        )
         .when(face.touch.focused, |tab| {
             tab.child(ring(0.0, RADIUS, colors))
         })

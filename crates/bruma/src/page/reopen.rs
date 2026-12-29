@@ -19,6 +19,7 @@ use bruma_core::tabs::{Group, Location, Placement};
 
 use crate::browser::Browser;
 use crate::browser::command::Command;
+use crate::page::site_icon::Icon;
 use crate::page::tab::{Asleep, State, Tab, inner_at};
 
 /// Seconds that a change waits for others, so that all of them go to the disk at once.
@@ -106,30 +107,39 @@ impl Browser {
             self.start_at_home(saved, &urls, &home, failed);
             return self.open_from_outside(urls);
         }
-        let own = |tab: &Lasting<SavedTab>| {
+        let mut before = 0;
+        let own = |(index, tab): (usize, &Lasting<SavedTab>)| {
+            let asleep = Asleep::from_saved(tab)?;
+            before += usize::from(index < saved.active);
             let location = if tab.pinned {
                 Location::Pinned
             } else {
                 Location::Regular(tab.group)
             };
-            Some((Asleep::from_saved(tab)?, location))
+            let icon = asleep
+                .url
+                .as_deref()
+                .zip(tab.icon.as_deref())
+                .and_then(|(address, pixels)| Icon::from_saved(address, pixels));
+            let mut restored = self.new_tab(State::Asleep(asleep), Privacy::Normal);
+            restored.icon = icon;
+            Some((restored, location))
         };
-        let before = saved.tabs.iter().take(saved.active).filter_map(own).count();
-        let mut tabs: Vec<_> = saved.tabs.iter().filter_map(own).collect();
+        let mut tabs: Vec<_> = saved.tabs.iter().enumerate().filter_map(own).collect();
         let first_address = tabs.len();
-        tabs.extend(
-            urls.iter()
-                .map(|url| (Asleep::at(Some(url.clone())), Location::Regular(None))),
-        );
+        tabs.extend(urls.iter().map(|url| {
+            let asleep = Asleep::at(Some(url.clone()));
+            (
+                self.new_tab(State::Asleep(asleep), Privacy::Normal),
+                Location::Regular(None),
+            )
+        }));
         if !tabs.is_empty() {
             let active = if urls.is_empty() {
                 before.min(tabs.len() - 1)
             } else {
                 first_address
             };
-            let tab =
-                |(tab, location)| (self.new_tab(State::Asleep(tab), Privacy::Normal), location);
-            let tabs: Vec<_> = tabs.into_iter().map(tab).collect();
             let front = tabs[active].0.web.clone();
             let addresses: Vec<_> = tabs[first_address..]
                 .iter()
