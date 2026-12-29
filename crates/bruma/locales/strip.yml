@@ -42,6 +42,12 @@ strip:
   asks:
     es: "(tiene una pregunta para ti)"
     en: "(has a question for you)"
+  playing:
+    es: "(reproduciendo sonido)"
+    en: "(playing sound)"
+  muted:
+    es: "(silenciada)"
+    en: "(muted)"
   tabs:
     one:
       es: "%{count} pestaña"

@@ -22,6 +22,7 @@ use crate::page::tab::{EXTENSION_SCHEME, Going, Page, extension_of, url_on_scree
 
 impl Browser {
     pub fn navigation_ended(&self, page: &WKWebView, navigation: Option<&WKNavigation>) {
+        self.set_coming(page, None);
         let was_going = self.awake(page, |awake| {
             let is_own = |going: &mut Going| navigation.is_none() || going.is(navigation);
             awake.going.take_if(is_own).is_some()

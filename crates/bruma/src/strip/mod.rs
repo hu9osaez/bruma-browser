@@ -30,7 +30,9 @@ use crate::strip::cell::{Cell, Quiet, chip_size};
 use crate::strip::drag::Press;
 use crate::strip::grid::Grid;
 use crate::strip::group_editor::GroupEditor;
-use crate::strip::picture::{Colors, Face, Line, Look, Mark, Picture, Plus, Symbols, Thing, Touch};
+use crate::strip::picture::{
+    Colors, Face, Line, Look, Mark, Picture, Plus, Sound, Symbols, Thing, Touch,
+};
 use crate::ui::spoken::Spoken;
 use crate::ui::theme;
 
@@ -87,6 +89,9 @@ pub struct Title {
     pub asks: bool,
     pub private: bool,
     pub mark: Mark,
+    pub sound: Sound,
+    /// The host of its page over http or https, and whether it is muted for tabs like this one.
+    pub site: Option<(String, bool)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -726,6 +731,7 @@ impl Strip {
                 asks: shown.tabs[index].asks,
                 private: shown.tabs[index].private,
                 mark: shown.tabs[index].mark.clone(),
+                sound: shown.tabs[index].sound,
                 loading: shown.tabs[index].loading,
                 touch,
                 lifted: is_lifted,
@@ -1073,6 +1079,8 @@ impl Shown {
                     title.private.then(|| t!("strip.private")),
                     title.asleep.then(|| t!("strip.asleep")),
                     title.asks.then(|| t!("strip.asks")),
+                    (title.sound == Sound::Playing).then(|| t!("strip.playing")),
+                    (title.sound == Sound::Muted).then(|| t!("strip.muted")),
                 ];
                 let mut help = title.text.clone();
                 for note in notes.iter().flatten() {

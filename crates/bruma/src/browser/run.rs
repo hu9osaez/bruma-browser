@@ -202,6 +202,8 @@ impl Browser {
             Command::CloseActiveTab => self.close(self.tabs().1)?,
             Command::DuplicateTab(index) => self.duplicate_tab(index)?,
             Command::StopSound(index) => self.stop_sound(index)?,
+            Command::MuteTab(index, silent) => self.mute_tab(index, silent)?,
+            Command::MuteSite(privacy, host, silent) => self.mute_site(privacy, &host, silent),
             Command::ReopenTab => self.reopen_tab()?,
             Command::SelectTab(index) => select(index)?,
             Command::SelectLastTab => select(self.tabs().0.len() - 1)?,

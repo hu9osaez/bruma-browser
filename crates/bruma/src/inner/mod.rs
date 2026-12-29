@@ -259,6 +259,13 @@ impl Browser {
         if let State::Awake(old) = self.replace_front(State::Awake(Box::new(awake))) {
             self.retire(&old.page);
         }
+        // A page of Bruma is no host, so the tab left the one it had.
+        let front = self.front_tab();
+        self.change_mutes(|tab| {
+            if tab.web == front {
+                tab.mute.arrived_at(None);
+            }
+        });
     }
 
     /// Goes to the home of the person in the tab in front. One that sleeps does not have to wake up for that.
