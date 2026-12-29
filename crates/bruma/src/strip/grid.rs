@@ -18,12 +18,12 @@ const PITCH: u32 = 6;
 const ROWS: u32 = 6;
 const HEIGHT: u32 = (ROWS - 1) * PITCH + SQUARE;
 const SAMPLE_SIZE: NSSize = NSSize::new(WIDTH as f64, HEIGHT as f64);
-const SAMPLE_ALPHA: f32 = 0.050;
+const CELL_ALPHA: f32 = 0.15;
 
 const OPACITY_PAIRS: [(f64, [f32; 7]); 3] = [
-    (8.3, [0.15, 0.90, 0.44, 0.81, 0.16, 0.61, 0.15]),
-    (9.7, [0.77, 0.34, 0.10, 0.66, 0.32, 0.91, 0.77]),
-    (11.2, [0.49, 0.93, 0.63, 0.17, 0.69, 0.20, 0.49]),
+    (4.1, [0.12, 1.00, 0.28, 0.86, 0.00, 0.73, 0.12]),
+    (4.9, [0.84, 0.00, 0.67, 0.14, 1.00, 0.22, 0.84]),
+    (5.8, [0.39, 0.95, 0.00, 0.78, 0.17, 1.00, 0.39]),
 ];
 
 #[derive(Default)]
@@ -213,14 +213,28 @@ fn sample(seed: u32, dark: bool, scale: f32) -> Scene {
 }
 
 fn alpha(seed: u32, row: u32, column: u32) -> f32 {
-    let mut n = (seed << 16) | (row << 8) | column;
+    let mut n = (row << 8) | column;
     n ^= n >> 16;
     n = n.wrapping_mul(0x7feb352d);
     n ^= n >> 15;
     n = n.wrapping_mul(0x846ca68b);
     n ^= n >> 16;
-    let brightness = (n >> 8) as f32 / 16_777_215.0;
-    SAMPLE_ALPHA * brightness.powi(3)
+    // A second pair varies the fade without averaging away the main curve.
+    // Leave some cells on one curve so they can disappear completely.
+    let [main, tone, other, mix] = n.to_le_bytes();
+    let samples = OPACITY_PAIRS.len() as u32 * 2;
+    let primary = u32::from(main) % samples;
+    let next_pair = (primary / 2 + 1) * 2;
+    let secondary = (next_pair + u32::from(other) % (samples - 2)) % samples;
+    let blend = f32::from(mix.saturating_sub(64)) / 512.0;
+    let peak = CELL_ALPHA * (0.65 + 0.35 * f32::from(tone) / 255.0);
+    if seed == primary {
+        peak * (1.0 - blend)
+    } else if seed == secondary {
+        peak * blend
+    } else {
+        0.0
+    }
 }
 
 #[cfg(test)]
@@ -273,8 +287,10 @@ mod tests {
             assert_eq!(curve.first(), curve.last(), "the loop must close");
             [curve[0], curve[1]]
         });
-        let mut lighter = false;
-        let mut darker = false;
+        let mut lighter = 0;
+        let mut darker = 0;
+        let mut vanished = 0;
+        let mut drift = 0.0;
         for row in 0..ROWS {
             for column in 0..WIDTH / PITCH {
                 let opacity = [0, 1].map(|key| {
@@ -290,10 +306,21 @@ mod tests {
                     1.0 - transparency
                 });
                 assert!(opacity.iter().all(|alpha| (0.0..=0.15).contains(alpha)));
-                lighter |= opacity[1] - opacity[0] > 0.01;
-                darker |= opacity[0] - opacity[1] > 0.01;
+                let delta = opacity[1] - opacity[0];
+                lighter += u32::from(delta > 0.05);
+                darker += u32::from(delta < -0.05);
+                vanished += u32::from(opacity[0] > 0.05 && opacity[1] == 0.0);
+                drift += delta;
             }
         }
-        assert!(lighter && darker);
+        let cells = ROWS * (WIDTH / PITCH);
+        assert!(
+            lighter > cells / 5 && darker > cells / 5 && vanished > 0,
+            "{lighter} lighter, {darker} darker, {vanished} vanished out of {cells}"
+        );
+        assert!(drift.abs() / (cells as f32) < 0.005);
+        for (duration, curve) in OPACITY_PAIRS {
+            assert!(duration / (curve.len() - 1) as f64 <= 1.0);
+        }
     }
 }
