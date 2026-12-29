@@ -10,7 +10,7 @@ use bruma_core::tabs::layout::Item;
 
 use crate::browser::command::Mouse;
 use crate::strip::Strip;
-use crate::strip::picture::Mark;
+use crate::strip::picture::{Mark, Sound};
 
 /// What is in the strip, in its own points from its left top corner.
 pub fn state(strip: &Strip) -> Value {
@@ -23,6 +23,11 @@ pub fn state(strip: &Strip) -> Value {
                 one["private"] = shown.tabs[index].private.into();
                 one["close"] = close.map_or(Value::Null, rect);
                 one["icon"] = icon(&shown.tabs[index].mark);
+                one["sound"] = match shown.tabs[index].sound {
+                    Sound::Quiet => Value::Null,
+                    Sound::Playing => "playing".into(),
+                    Sound::Muted => "muted".into(),
+                };
             }
             Item::Chip(id) => {
                 one["group"] = id.to_string().into();

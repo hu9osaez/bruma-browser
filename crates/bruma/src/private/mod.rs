@@ -3,7 +3,7 @@
 
 pub mod notice;
 
-use std::cell::RefCell;
+use std::cell::{Ref, RefCell};
 
 use block2::RcBlock;
 use objc2::rc::Retained;
@@ -17,6 +17,7 @@ use bruma_core::lasting::Privacy;
 use bruma_core::sites::Sites;
 use bruma_core::sites::zooms::Zooms;
 use bruma_core::tabs::Placement;
+use bruma_core::tabs::mute::MutedHosts;
 
 use crate::browser::{Browser, new_configuration, use_proxy};
 use crate::inner::Beginning;
@@ -36,6 +37,7 @@ struct Shared {
     /// It starts as what the person decided for the other tabs.
     sites: Sites,
     zooms: Zooms,
+    muted: MutedHosts,
 }
 
 impl Private {
@@ -43,6 +45,20 @@ impl Private {
         Self {
             proxy,
             shared: RefCell::default(),
+        }
+    }
+
+    /// The sites muted for the private tabs. `None` while there are none.
+    pub fn muted(&self) -> Option<Ref<'_, MutedHosts>> {
+        Ref::filter_map(self.shared.borrow(), |shared| {
+            shared.as_ref().map(|shared| &shared.muted)
+        })
+        .ok()
+    }
+
+    pub fn change_muted(&self, change: impl FnOnce(&mut MutedHosts)) {
+        if let Some(shared) = &mut *self.shared.borrow_mut() {
+            change(&mut shared.muted);
         }
     }
 }
@@ -74,6 +90,7 @@ impl Browser {
             configuration: configuration.clone(),
             sites: self.settings().now().sites.clone().into_inner(),
             zooms: self.settings().now().zooms.clone().into_inner(),
+            muted: self.with_muted(Privacy::Normal, MutedHosts::clone),
         }));
         configuration
     }

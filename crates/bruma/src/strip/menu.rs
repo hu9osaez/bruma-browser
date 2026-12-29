@@ -8,11 +8,13 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSArray, NSInteger, NSString, ns_string};
 
+use bruma_core::lasting::Privacy;
 use bruma_core::tabs::layout::Item;
 use bruma_core::tabs::{Group, GroupId};
 
 use crate::browser::command::Command;
 use crate::strip::cell::chip_color;
+use crate::strip::picture::Sound;
 use crate::strip::{Shown, Strip};
 
 impl Strip {
@@ -74,12 +76,39 @@ impl Strip {
         menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
         let duplicate = Command::DuplicateTab(Some(index));
         self.offer(&menu, &t!("menu.file.duplicate_tab"), duplicate);
+        self.offer_mutes(&menu, index, &shown);
         if !shown.tabs[index].asleep {
             let stop = Command::StopSound(Some(index));
             self.offer(&menu, &t!("menu.view.stop_sound"), stop);
         }
         self.offer(&menu, &t!("menu.file.close_tab"), Command::CloseTab(index));
         menu
+    }
+
+    /// Also for a tab that is quiet or sleeps: what plays there later does as the person said.
+    fn offer_mutes(&self, menu: &NSMenu, index: usize, shown: &Shown) {
+        let tab = &shown.tabs[index];
+        let muted = tab.sound == Sound::Muted;
+        let title = if muted {
+            t!("menu.tab.unmute")
+        } else {
+            t!("menu.tab.mute")
+        };
+        self.offer(menu, &title, Command::MuteTab(index, !muted));
+        if let Some((host, muted)) = &tab.site {
+            let title = if *muted {
+                t!("menu.tab.unmute_site", site = host)
+            } else {
+                t!("menu.tab.mute_site", site = host)
+            };
+            let privacy = if tab.private {
+                Privacy::Private
+            } else {
+                Privacy::Normal
+            };
+            let command = Command::MuteSite(privacy, host.clone(), !muted);
+            self.offer(menu, &title, command);
+        }
     }
 
     /// What a private tab does not have.

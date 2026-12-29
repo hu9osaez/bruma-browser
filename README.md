@@ -54,6 +54,8 @@ La primera vez, Bruma saluda en una pestaña con tres pasos: dónde van las pest
 
 **Al pasar el puntero sobre un enlace**, su dirección aparece abajo a la izquierda de la página. Si el puntero está ahí, aparece a la derecha. No muestra el usuario ni la contraseña que lleve la dirección.
 
+**Una pestaña que suena lleva un altavoz** antes de su título. Con el clic derecho puedes silenciar esa pestaña o su sitio sin pausar la reproducción. El silencio del sitio solo afecta al host exacto: `video.ejemplo.com` no es `ejemplo.com`. Una pestaña silenciada lleva el altavoz tachado. Si el sitio está silenciado, puedes reactivar una sola pestaña mientras siga ahí. Bruma no restaura el silencio al volver a abrir, aunque recupere las pestañas. Las pestañas privadas empiezan con los sitios silenciados de las demás, y lo que decides en ellas termina con ellas.
+
 **Los menús Archivo y Visualización** también duplican una pestaña, comparten la página, la exportan como PDF y detienen su sonido. El clic derecho en la dirección tiene «Pegar e ir». Bruma recuerda el tamaño de texto que eliges para cada sitio.
 
 **Qué queda en el disco:** las direcciones, los títulos y el texto que escribiste en campos comunes, en archivos que solo tu usuario puede leer. Bruma no guarda contraseñas. Las pestañas, los marcadores, el historial y la lista de descargas están en `~/Library/Application Support/app.bruma.Bruma`.

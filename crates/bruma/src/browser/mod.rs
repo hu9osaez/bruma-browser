@@ -38,6 +38,7 @@ use bruma_core::lasting::{Lasting, Privacy};
 use bruma_core::settings;
 use bruma_core::settings::Settings;
 use bruma_core::sites::{Rule, Sites};
+use bruma_core::tabs::mute::{Mute, MutedHosts};
 use bruma_core::tabs::{Placement, Tabs};
 use bruma_extensions::package::Id;
 
@@ -75,7 +76,7 @@ use crate::private::Private;
 use crate::reader::Probe;
 use crate::reader::panel::ReaderPanel;
 use crate::settings::SettingsWindow;
-use crate::sites::blocker::{Blocker, Source, Status};
+use crate::sites::blocker::{self, Blocker, Source, Status};
 use crate::sites::panel::SitePanel;
 use crate::start::Start;
 use crate::strip::Strip;
@@ -150,6 +151,8 @@ pub struct Ivars {
     settings: Rc<settings::Kept>,
     blocker: Rc<Blocker>,
     tabs: RefCell<Tabs<Tab>>,
+    /// The sites muted in this run for the normal tabs. It is never written.
+    muted: RefCell<MutedHosts>,
     web: Retained<WebWindow>,
     extensions: Option<Extensions>,
     site_panel: Spoken<Retained<SitePanel>>,
@@ -436,7 +439,9 @@ define_class!(
         fn decide_response_policy(&self, page: &WKWebView, response: &WKNavigationResponse, decide: &DynBlock<dyn Fn(WKNavigationResponsePolicy)>) {
             let policy = self.response_policy(page, response);
             if policy == WKNavigationResponsePolicy::Allow && unsafe { response.isForMainFrame() } {
-                self.block_there(page, unsafe { response.response().URL() }.as_deref());
+                let url = unsafe { response.response().URL() };
+                self.block_there(page, url.as_deref());
+                self.set_coming(page, blocker::host(url.as_deref()));
             }
             decide.call((policy,));
         }
@@ -509,6 +514,7 @@ define_class!(
             if url.as_deref().is_some_and(is_web) {
                 self.block_there(page, url.as_deref());
             }
+            self.hush_arrival(page);
             self.leave_inner(page);
             self.zoom_as_its_site(page);
             self.leave_reader(page);
@@ -836,7 +842,9 @@ impl Browser {
                 state: State::Asleep(Asleep::at(None)),
                 seen: None,
                 icon: None,
+                mute: Mute::default(),
             })),
+            muted: RefCell::default(),
             web,
             extensions,
             site_panel: Spoken::default(),
@@ -1055,6 +1063,10 @@ impl Browser {
             return done.call((std::ptr::null_mut(),));
         }
         done.call((Retained::as_ptr(&menu.retain()).cast_mut(),));
+    }
+
+    pub fn muted(&self) -> &RefCell<MutedHosts> {
+        &self.ivars().muted
     }
 
     pub fn held(&self) -> &Held {
