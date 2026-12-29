@@ -254,7 +254,7 @@ pub fn site(url: Option<&NSURL>) -> Option<String> {
     host(url).map(|host| sites::name(&host).into())
 }
 
-fn host(url: Option<&NSURL>) -> Option<String> {
+pub fn host(url: Option<&NSURL>) -> Option<String> {
     let url = url?;
     let scheme = url.scheme()?.to_string();
     let host = url

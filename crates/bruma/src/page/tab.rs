@@ -16,6 +16,7 @@ use bruma_core::lasting::{Lasting, Privacy};
 use bruma_core::session::SavedTab;
 use bruma_core::tabs::Member;
 use bruma_core::tabs::memory::Left;
+use bruma_core::tabs::mute::Mute;
 use bruma_extensions::package::Id;
 
 use crate::downloads::downloading::{Allowance, Due};
@@ -48,6 +49,8 @@ pub struct Tab {
     /// When it was last in front, or opened. `None` for one of the last time that nobody has seen yet.
     pub seen: Option<Instant>,
     pub icon: Option<Icon>,
+    /// Of this run only: neither the session nor another tab like it has it.
+    pub mute: Mute,
 }
 
 #[derive(Clone)]
@@ -117,6 +120,8 @@ pub struct Awake {
     pub reader: Option<Retained<Reader>>,
     /// `None` for a tab that began with the web.
     pub beginning: Option<Beginning>,
+    /// The host of a document that the main frame still has to show. See `Browser::set_coming`.
+    pub coming: Option<String>,
 }
 
 /// How many titles a page had in the last second.
@@ -219,6 +224,7 @@ impl Awake {
             runs: None,
             reader: None,
             beginning: None,
+            coming: None,
         }
     }
 

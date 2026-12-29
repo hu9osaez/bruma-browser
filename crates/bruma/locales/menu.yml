@@ -293,6 +293,18 @@ menu:
       es: "Abrir en una pestaña nueva"
       en: "Open in New Tab"
   tab:
+    mute:
+      es: "Silenciar pestaña"
+      en: "Mute Tab"
+    unmute:
+      es: "Reactivar sonido de la pestaña"
+      en: "Unmute Tab"
+    mute_site:
+      es: "Silenciar %{site}"
+      en: "Mute %{site}"
+    unmute_site:
+      es: "Reactivar sonido de %{site}"
+      en: "Unmute %{site}"
     pin:
       es: "Fijar pestaña"
       en: "Pin Tab"

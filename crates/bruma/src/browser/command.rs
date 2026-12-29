@@ -6,6 +6,7 @@ use std::time::Duration;
 use bruma_core::address::Address;
 use bruma_core::article::{Change, Look};
 use bruma_core::language::Language;
+use bruma_core::lasting::Privacy;
 use bruma_core::search::Engine;
 use bruma_core::settings::Start;
 use bruma_core::sites::Rule;
@@ -25,6 +26,10 @@ pub enum Command {
     CloseActiveTab,
     DuplicateTab(Option<usize>),
     StopSound(Option<usize>),
+    /// `true` mutes the tab, whatever it plays later, and `false` lets it sound.
+    MuteTab(usize, bool),
+    /// The same for every tab of that kind on exactly that host.
+    MuteSite(Privacy, String, bool),
     ReopenTab,
     SelectTab(usize),
     SelectLastTab,

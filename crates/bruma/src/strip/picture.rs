@@ -37,8 +37,17 @@ const CLOCK: &str = "clock";
 const ARROW: &str = "arrow";
 const PIECE: &str = "piece";
 const LOADING: &str = "loading";
+const SPEAKER: &str = "speaker";
+const SPEAKER_OFF: &str = "speaker-off";
+/// The speaker before the favicon.
+const SOUND: f32 = 14.0;
+const PINNED_SOUND: f32 = 11.0;
+const TIGHT_PINNED_SOUND: f32 = 9.0;
+const TIGHT_PINNED_ICON: f32 = 12.0;
+const PINNED_SOUND_GAP: f32 = 2.0;
 const ICON: f32 = 16.0;
 const ICON_GAP: f32 = 6.0;
+const SOUND_GAP: f32 = 4.0;
 
 /// In points, from the left top corner of what has it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -93,6 +102,27 @@ pub enum Mark {
     Inner(Inner),
 }
 
+/// What a tab does with sound.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Sound {
+    #[default]
+    Quiet,
+    /// It is heard.
+    Playing,
+    /// Nothing of it is heard, whether it plays or not.
+    Muted,
+}
+
+impl Sound {
+    fn drawing(self) -> Option<&'static str> {
+        match self {
+            Self::Quiet => None,
+            Self::Playing => Some(SPEAKER),
+            Self::Muted => Some(SPEAKER_OFF),
+        }
+    }
+}
+
 /// What a person does with something that can be pressed.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Touch {
@@ -116,6 +146,7 @@ pub struct Face {
     /// With a pair of glasses.
     pub private: bool,
     pub mark: Mark,
+    pub sound: Sound,
     pub loading: bool,
     pub touch: Touch,
     /// It follows the pointer over the others.
@@ -385,7 +416,12 @@ fn paint_tab(face: &Face, place: Place, colors: &Colors) -> Div {
         1.0
     };
     let gap = if face.pinned { 0.0 } else { ICON_GAP };
-    let icon = |name| symbol(name, ICON, ink).mr(px(gap)).opacity(faded);
+    let speaker = face.sound.drawing();
+    // A pinned row at the left is a square. Keep both icons inside it.
+    let tight =
+        face.pinned && speaker.is_some() && place.width < PINNED_SOUND + PINNED_SOUND_GAP + ICON;
+    let icon_size = if tight { TIGHT_PINNED_ICON } else { ICON };
+    let icon = |name| symbol(name, icon_size, ink).mr(px(gap)).opacity(faded);
     place
         .holds(div())
         .rounded(px(RADIUS))
@@ -398,6 +434,14 @@ fn paint_tab(face: &Face, place: Place, colors: &Colors) -> Div {
         .text_color(ink)
         .when(face.active, |tab| tab.font_weight(FontWeight::MEDIUM))
         .when_some(back, |tab, back| tab.bg(back))
+        .when_some(speaker, |tab, name| {
+            let (size, gap) = match (face.pinned, tight) {
+                (_, true) => (TIGHT_PINNED_SOUND, PINNED_SOUND_GAP),
+                (true, false) => (PINNED_SOUND, PINNED_SOUND_GAP),
+                (false, false) => (SOUND, SOUND_GAP),
+            };
+            tab.child(symbol(name, size, ink).mr(px(gap)))
+        })
         .when(face.private, |tab| {
             tab.child(icon(GLASSES).text_color(colors.of(theme::PRIVATE)))
         })
@@ -410,7 +454,7 @@ fn paint_tab(face: &Face, place: Place, colors: &Colors) -> Div {
             Mark::Inner(inner) => tab.children(drawing_of(*inner).map(icon)),
             Mark::Site(site) => tab.child(
                 img(ImageSource::Render(site.picture.clone()))
-                    .size(px(ICON))
+                    .size(px(icon_size))
                     .mr(px(gap))
                     .flex_none()
                     .opacity(faded),
@@ -583,6 +627,12 @@ impl AssetSource for Symbols {
             LOADING => Some(
                 br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path d="M12.9 8A5 5 0 1 1 11.4 4.4L13 6M13 2.9V6H9.9" fill="none" stroke="black" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>"#,
             ),
+            SPEAKER => Some(
+                br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><g stroke="black" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M1.8 5.8H4.4L7.8 2.9V13.1L4.4 10.2H1.8Z" fill="black"/><path d="M10.4 5.7Q11.9 8 10.4 10.3M12.5 3.8Q15.5 8 12.5 12.2" fill="none"/></g></svg>"#,
+            ),
+            SPEAKER_OFF => Some(
+                br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><g stroke="black" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"><path d="M1.8 5.8H4.4L7.8 2.9V13.1L4.4 10.2H1.8Z" fill="black"/><path d="M10.2 5.8 14.6 10.2M14.6 5.8 10.2 10.2" fill="none"/></g></svg>"#,
+            ),
             _ => None,
         };
         Ok(drawing.map(Cow::Borrowed))
@@ -598,6 +648,8 @@ impl AssetSource for Symbols {
             ARROW.into(),
             PIECE.into(),
             LOADING.into(),
+            SPEAKER.into(),
+            SPEAKER_OFF.into(),
         ])
     }
 }

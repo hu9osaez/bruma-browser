@@ -12,6 +12,7 @@ use objc2_web_kit::*;
 
 use bruma_core::address::inner::Inner;
 use bruma_core::lasting::Privacy;
+use bruma_core::tabs::mute::Mute;
 use bruma_core::tabs::{Closed, Group, GroupId, Location, Placement, Tabs};
 use bruma_extensions::package::Id;
 
@@ -20,8 +21,10 @@ use super::{Browser, NO_GROUP, NO_TAB, OBSERVED};
 use crate::history::visits::Visit;
 use crate::inner::Beginning;
 use crate::page::site_icon::{self, Icon};
+use crate::page::sound;
 use crate::page::tab::{Awake, Going, Page, State, Tab, extension_of};
 use crate::page::web_tab::WebTab;
+use crate::sites::blocker;
 
 impl Browser {
     /// All the tabs as they are now, and the position of the one in front.
@@ -109,7 +112,10 @@ impl Browser {
         awake.beginning = asleep
             .to_beginning()
             .filter(|beginning| tab.privacy == Privacy::Normal || beginning.inner == Inner::NewTab);
+        // Muted before anything of it can sound.
+        awake.coming = blocker::host(asleep.url.as_deref());
         self.change_tabs(|tabs| tabs.page_mut(index).state = State::Awake(awake));
+        self.hush_page(&page);
         page
     }
 
@@ -143,6 +149,11 @@ impl Browser {
             awake.used = Instant::now();
         }
         change(&mut tabs)
+    }
+
+    /// What each tab was asked about its sound is no change of order or of the tab in front.
+    pub fn change_mutes(&self, change: impl FnMut(&mut Tab)) {
+        self.ivars().tabs.borrow_mut().pages_mut().for_each(change);
     }
 
     /// `None` when it is not in a tab. Cheap enough for each request of a page.
@@ -289,7 +300,7 @@ impl Browser {
     /// Lets go of a page that is not in a tab any more.
     pub fn retire(&self, page: &WKWebView) {
         self.refuse_held(page);
-        for key in OBSERVED {
+        for key in observed(page) {
             // SAFETY: `adopt` added this observer.
             unsafe { page.removeObserver_forKeyPath(self, &NSString::from_str(key)) };
         }
@@ -350,6 +361,7 @@ impl Browser {
             state,
             seen,
             icon: None,
+            mute: Mute::default(),
         }
     }
 
@@ -369,6 +381,7 @@ impl Browser {
         awake.beginning = beginning.flatten();
         if self.replace(page, State::Awake(awake)) {
             self.retire(page);
+            self.hush_page(&new);
             unsafe { new.loadRequest(request) };
         } else {
             self.retire(&new);
@@ -396,7 +409,7 @@ impl Browser {
         unsafe {
             page.setNavigationDelegate(Some(ProtocolObject::from_ref(self)));
             page.setUIDelegate(Some(ProtocolObject::from_ref(self)));
-            for key in OBSERVED {
+            for key in observed(page) {
                 page.addObserver_forKeyPath_options_context(
                     self,
                     &NSString::from_str(key),
@@ -406,4 +419,10 @@ impl Browser {
             }
         }
     }
+}
+
+/// The keys of `page` that the window follows. The same for a page as long as it lives.
+fn observed(page: &WKWebView) -> impl Iterator<Item = &'static str> {
+    let playing = sound::says_when_it_plays(page).then_some(sound::PLAYING);
+    OBSERVED.into_iter().chain(playing)
 }

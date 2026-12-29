@@ -91,6 +91,11 @@ impl Browser {
                 asks: index != active && tab.page().is_some_and(|page| self.is_asking(page)),
                 private: tab.is_private(),
                 mark: tab.mark(),
+                sound: self.hush(tab),
+                site: tab.host().map(|host| {
+                    let is_muted = self.with_muted(tab.privacy, |muted| muted.has(&host));
+                    (host, is_muted)
+                }),
             })
             .collect();
         iv.window

@@ -47,6 +47,7 @@ use crate::downloads::{self, Download, Reason};
 use crate::extensions;
 use crate::extensions::store::Store;
 use crate::page::sleep;
+use crate::page::sound;
 use crate::page::tab::Page;
 use crate::page::veil::Veil;
 use crate::sites::blocker::{Source, Status};
@@ -793,6 +794,7 @@ fn state(browser: &Browser) -> Value {
                 "asleep": tab.page().is_none(),
                 "asks": tab.page().is_some_and(|page| browser.is_asking(page)),
                 "private": tab.is_private(),
+                "muted": tab.page().and_then(|page| sound::is_muted(page)),
             })
         })
         .collect();

@@ -2,6 +2,7 @@
 
 pub mod layout;
 pub mod memory;
+pub mod mute;
 pub mod open_tabs;
 
 use std::fmt;

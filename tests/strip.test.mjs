@@ -124,7 +124,7 @@ test('The strip', { concurrency: 4 }, async t => {
     }),
     check('the menus do what they say, and a new group asks for its name', async app => {
       await open(app, 'b', 'c'); const menu = async (name, title = '') => app.send(`menu ${(await find(app, name)).middle} 18 ${title}`.trim());
-      assert.deepEqual((await menu('b')).menu, ['Nueva pestaña privada', 'Fijar pestaña', 'Agregar a un grupo nuevo', 'Duplicar pestaña', 'Detener sonido y video', 'Cerrar pestaña']); await menu('b', 'Agregar a un grupo nuevo'); await until('the name', async () => (await app.state()).strip.editing === '');
+      assert.deepEqual((await menu('b')).menu, ['Nueva pestaña privada', 'Fijar pestaña', 'Agregar a un grupo nuevo', 'Duplicar pestaña', 'Silenciar pestaña', 'Silenciar localhost', 'Detener sonido y video', 'Cerrar pestaña']); await menu('b', 'Agregar a un grupo nuevo'); await until('the name', async () => (await app.state()).strip.editing === '');
       const { id } = (await app.state()).groups[0]; await app.send(`do name-group ${id} x`); await menu('a', 'x'); await shows(app, 'x(b a) c*');
       await menu('a', 'Quitar del grupo'); await shows(app, 'x(b) a c*'); await menu('x', 'Ocultar pestañas'); await shows(app, 'x[b] a c*'); await menu('x · 1', 'Desagrupar'); await shows(app, 'b a c*');
       await group(app, 'y', 0, 1); await menu('y', 'Cerrar grupo'); await shows(app, 'c*'); await assert.rejects(menu('c', 'Desagrupar'), /no such item/);

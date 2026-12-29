@@ -20,6 +20,7 @@ pub mod reopen;
 pub mod sign_in;
 pub mod site_icon;
 pub mod sleep;
+pub mod sound;
 pub mod tab;
 pub mod veil;
 pub mod view;
