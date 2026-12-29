@@ -20,10 +20,7 @@ pub fn shown(browser: &Browser) -> Value {
     let windows = windows(&app);
     let windows = windows.iter().map(|window| {
         let mut texts = vec![window.title().to_string()];
-        if let Some(content) = window.contentView() {
-            // The bars of a window are next to its content.
-            // SAFETY: a plain getter.
-            let all = unsafe { content.superview() }.unwrap_or(content);
+        if let Some(all) = window_view(window) {
             read(&all, &mut texts);
         }
         texts.retain(|text| !text.is_empty());
@@ -35,7 +32,8 @@ pub fn shown(browser: &Browser) -> Value {
 /// In the first window that has a control with this name.
 pub fn press(browser: &Browser, name: &str) -> Result<(), &'static str> {
     let app = NSApplication::sharedApplication(browser.mtm());
-    let contents = windows(&app).into_iter().filter_map(|it| it.contentView());
+    let windows = windows(&app);
+    let contents = windows.iter().filter_map(|it| window_view(it));
     let mut done = Err("no window");
     for content in contents {
         done = press_in(&content, name);
@@ -49,6 +47,13 @@ pub fn press(browser: &Browser, name: &str) -> Result<(), &'static str> {
 fn windows(app: &NSApplication) -> Vec<Retained<NSWindow>> {
     let windows = app.windows().into_iter();
     windows.filter(|window| window.isVisible()).collect()
+}
+
+fn window_view(window: &NSWindow) -> Option<Retained<NSView>> {
+    let content = window.contentView()?;
+    // The bars of a window are next to its content.
+    // SAFETY: a plain getter.
+    Some(unsafe { content.superview() }.unwrap_or(content))
 }
 
 pub fn read_menu(menu: &NSMenu, texts: &mut Vec<String>) {

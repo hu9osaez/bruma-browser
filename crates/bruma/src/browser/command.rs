@@ -308,6 +308,9 @@ pub enum Key {
     Escape,
     Delete,
     Space,
+    Plus,
+    Minus,
+    Zero,
 }
 
 impl Request {
@@ -481,6 +484,9 @@ fn parse_key(text: &str) -> Option<Request> {
         "escape" => Key::Escape,
         "delete" => Key::Delete,
         "space" => Key::Space,
+        "+" => Key::Plus,
+        "-" => Key::Minus,
+        "0" => Key::Zero,
         _ => return None,
     };
     let command = parse_modifier(words.next())?;

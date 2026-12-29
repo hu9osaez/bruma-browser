@@ -18,6 +18,9 @@ address:
   own:
     es: "Página de Bruma"
     en: "Bruma page"
+  zoom:
+    es: "Zoom de la página"
+    en: "Page Zoom"
   not_safe:
     es: "No es segura"
     en: "Not secure"

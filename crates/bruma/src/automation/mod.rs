@@ -655,6 +655,9 @@ fn press(browser: &Browser, key: Key, command: bool) {
         Key::Escape => (53, ns_string!("\u{1b}")),
         Key::Delete => (51, ns_string!("\u{7f}")),
         Key::Space => (49, ns_string!(" ")),
+        Key::Plus => (24, ns_string!("+")),
+        Key::Minus => (27, ns_string!("-")),
+        Key::Zero => (29, ns_string!("0")),
     };
     let usage = browser.usage_window().borrow().clone();
     let usage = usage.map(|usage| usage.window().retain());
@@ -679,6 +682,14 @@ fn press(browser: &Browser, key: Key, command: bool) {
     if browser.strip().lifted().is_some() {
         // The strip listens to the app, because the page has the focus.
         return NSApplication::sharedApplication(browser.mtm()).sendEvent(&event);
+    }
+    if command
+        && matches!(key, Key::Plus | Key::Minus | Key::Zero)
+        && NSApplication::sharedApplication(browser.mtm())
+            .mainMenu()
+            .is_some_and(|menu| menu.performKeyEquivalent(&event))
+    {
+        return;
     }
     if command && window.performKeyEquivalent(&event) {
         return;
