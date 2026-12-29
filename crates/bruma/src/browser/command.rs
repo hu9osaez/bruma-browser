@@ -235,6 +235,12 @@ pub enum Request {
         x: f64,
         y: f64,
     },
+    /// A press of a button at the side of a mouse over a point of the page in front, from its top left. Above it there is the bar.
+    Side {
+        button: Side,
+        x: f64,
+        y: f64,
+    },
     /// The menu of what is at a point of the strip, or what one of its items does.
     Menu {
         x: f64,
@@ -286,6 +292,12 @@ pub enum Mouse {
     Move,
     /// Out of the strip.
     Leave,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Side {
+    Back,
+    Forward,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -347,6 +359,7 @@ impl Request {
             }
             "typing" => Ok(Self::Typing),
             "mouse" => parse_mouse(rest).ok_or("mouse <down|drag|up|middle|move> <x> <y>".into()),
+            "side" => parse_side(rest).ok_or("side <back|forward> <x> <y>".into()),
             "menu" => parse_menu(rest).ok_or("menu <x> <y> [title]".into()),
             "paint" => parse_paint(rest).ok_or("paint <x> <y>".into()),
             "look" if rest == "light" => Ok(Self::Look { dark: false }),
@@ -431,6 +444,18 @@ fn parse_mouse(text: &str) -> Option<Request> {
     let (x, y) = point.split_once(' ')?;
     let (x, y) = (x.parse().ok()?, y.parse().ok()?);
     Some(Request::Mouse { mouse, x, y })
+}
+
+fn parse_side(text: &str) -> Option<Request> {
+    let (name, point) = text.split_once(' ')?;
+    let button = match name {
+        "back" => Side::Back,
+        "forward" => Side::Forward,
+        _ => return None,
+    };
+    let (x, y) = point.split_once(' ')?;
+    let (x, y) = (x.parse().ok()?, y.parse().ok()?);
+    Some(Request::Side { button, x, y })
 }
 
 fn parse_paint(text: &str) -> Option<Request> {
@@ -847,6 +872,8 @@ mod tests {
             "click 1",
             "hover 1",
             "mouse jump 1 2",
+            "side up 1 2",
+            "side back 1",
             "menu 1",
             "click 1 2 x",
             "key",

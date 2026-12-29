@@ -96,6 +96,15 @@ test('A page and its tab', { concurrency: 4 }, async t => {
       await app.send('hover 100 125'); await is('arrow');
     }),
 
+    check('the buttons at the side of the mouse go back and forward, over a link and over the bar, and the page does not hear them', '/a', async app => {
+      const covered = is => until(`print panel ${is}`, async () => (await app.state()).covered === is), stays = async p => { await sleep(300); assert.equal((await app.state()).address, at(p)); };
+      await app.send('side back 50 100'); await stays('/a'); await app.send(`do go ${at('/links')}`); await app.loaded(at('/links'));
+      await app.js('heard = 0; for (const t of ["pointerdown", "mousedown", "mouseup", "auxclick"]) addEventListener(t, () => heard++, true); 0');
+      await app.send('side forward 50 25'); await stays('/links'); assert.equal(await app.js('heard'), '0');
+      await app.send('do print'); await covered(true); await app.send('side back 50 25'); await stays('/links'); await app.send('close-sheet'); await covered(false);
+      await app.send('side back 50 25'); await app.loaded(at('/a')); await app.send('side forward 50 -20'); await app.loaded(at('/links')); await app.send('side back 50 -20'); await app.loaded(at('/a'));
+      assert.equal((await app.state()).tabs.length, 1);
+    }),
     check('the address of a link says where it goes, whatever its page wrote', '/links', async app => {
       const shown = async selector => { await app.send('hover out'); await until('nothing', async () => !(await app.state()).link); return app.hover(selector); };
       assert.equal((await shown('#trick')).text, 'http://evil.test/login'); assert.match((await shown('#far')).text, /^http:\/\/….*evil\.test/); const { text } = await shown('#huge'); assert.match(text, /^data:text\/html,x+$/); assert.equal(text.length, 1000);

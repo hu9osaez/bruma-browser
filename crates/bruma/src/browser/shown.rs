@@ -302,7 +302,7 @@ impl Browser {
     }
 
     /// Where the page is, and everything that sits on it.
-    pub(super) fn content(&self) -> &NSView {
+    pub fn content(&self) -> &NSView {
         self.column().page_area()
     }
 }

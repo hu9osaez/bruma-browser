@@ -1,7 +1,7 @@
 //! What makes a download start, and what may stop it: the pages, the menus and the person.
 
 use std::mem;
-use std::ptr::NonNull;
+use std::ptr::{self, NonNull};
 use std::time::Instant;
 
 use block2::RcBlock;
@@ -273,11 +273,16 @@ impl Browser {
     }
 
     /// Notices every click and key in the window of the page in front, wherever it is: in full screen it has another one.
+    /// The buttons at the side of a mouse end here, in any window.
     pub fn watch_actions(&self) {
         let this = self.retain();
         let handler = RcBlock::new(move |event: NonNull<NSEvent>| {
             // SAFETY: AppKit passes a valid event.
-            this.notice_event(unsafe { event.as_ref() });
+            let seen = unsafe { event.as_ref() };
+            if this.take_side_button(seen) {
+                return ptr::null_mut();
+            }
+            this.notice_event(seen);
             event.as_ptr()
         });
         let actions = NSEventMask::LeftMouseDown
@@ -286,7 +291,7 @@ impl Browser {
             | NSEventMask::LeftMouseUp
             | NSEventMask::OtherMouseUp
             | NSEventMask::KeyDown;
-        // SAFETY: the handler gives back the event that it gets.
+        // SAFETY: the handler gives back the event that it gets, or null.
         let monitor =
             unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(actions, &handler) };
         // It has to last as long as the app.

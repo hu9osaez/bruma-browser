@@ -31,6 +31,7 @@ La primera vez, Bruma saluda en una pestaña con tres pasos: dónde van las pest
 | ⌘D, ⇧⌘B, ⌥⌘B | Guarda la página en marcadores, muestra su barra y abre la ventana con todos |
 | ⇧⌘R | Pasa al modo lectura |
 | ⇧⌘C | Copia la dirección sin contraseñas ni códigos de seguimiento, como `utm_source` |
+| ⌘[, ⌘] | Va a la página anterior o a la siguiente, igual que los botones laterales del mouse |
 | ⌘F, ⌘G, ⇧⌘G | Busca en la página y pasa al resultado siguiente o al anterior |
 | ⌘Y | Abre el historial en una pestaña, donde puedes buscar y borrar |
 | ⌥⌘L | Abre las descargas en una pestaña, con su avance |

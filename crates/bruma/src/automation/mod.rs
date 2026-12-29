@@ -28,7 +28,7 @@ use objc2_app_kit::{
 use objc2_core_foundation::{
     CFRunLoop, CFRunLoopActivity, CFRunLoopObserver, kCFRunLoopCommonModes,
 };
-use objc2_core_graphics::{CGWindowLevelForKey, CGWindowLevelKey};
+use objc2_core_graphics::{CGEvent, CGEventField, CGWindowLevelForKey, CGWindowLevelKey};
 use objc2_foundation::{
     NSArray, NSBundle, NSDate, NSDefaultRunLoopMode, NSDictionary, NSError, NSNotFound, NSNumber,
     NSPoint, NSProcessInfo, NSRange, NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSTimer,
@@ -40,7 +40,7 @@ use serde_json::{Value, json};
 use bruma_core::language::Language;
 use bruma_extensions::store::Hash;
 
-use crate::browser::command::{Act, Command, Key, Request};
+use crate::browser::command::{Act, Command, Key, Request, Side};
 use crate::browser::{Browser, IS_ASLEEP};
 use crate::downloads::row::describe;
 use crate::downloads::{self, Download, Reason};
@@ -463,6 +463,10 @@ fn answer_line(browser: &Browser, line: &str, reply: mpsc::Sender<Value>) {
             strip::act(browser.strip(), mouse, NSPoint::new(x, y));
             json!({ "ok": true })
         }
+        Ok(Request::Side { button, x, y }) => {
+            press_side(browser, button, NSPoint::new(x, y));
+            json!({ "ok": true })
+        }
         Ok(Request::Menu { x, y, title }) => {
             strip::menu(browser.strip(), NSPoint::new(x, y), title.as_deref())
         }
@@ -550,6 +554,41 @@ fn click(browser: &Browser, point: NSPoint, command: bool) {
     }
     page.mouseDown(&event(NSEventType::LeftMouseDown));
     page.mouseUp(&event(NSEventType::LeftMouseUp));
+}
+
+/// Goes through the app like the events of a real mouse, because Bruma listens there and not in a view.
+fn press_side(browser: &Browser, button: Side, point: NSPoint) {
+    let content = browser.content();
+    let point = NSPoint::new(point.x, content.bounds().size.height - point.y);
+    let place = content.convertPoint_toView(point, None);
+    let number = match button {
+        Side::Back => 3,
+        Side::Forward => 4,
+    };
+    for kind in [NSEventType::OtherMouseDown, NSEventType::OtherMouseUp] {
+        let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+            kind,
+            place,
+            flags(false),
+            NSProcessInfo::processInfo().systemUptime(),
+            browser.window().windowNumber(),
+            None,
+            0,
+            1,
+            1.0,
+        );
+        // AppKit makes no event with the number of a button.
+        let event = event
+            .and_then(|event| event.CGEvent())
+            .expect("a mouse event");
+        CGEvent::set_integer_value_field(
+            Some(&event),
+            CGEventField::MouseEventButtonNumber,
+            number,
+        );
+        let event = NSEvent::eventWithCGEvent(&event).expect("a mouse event");
+        NSApplication::sharedApplication(browser.mtm()).sendEvent(&event);
+    }
 }
 
 /// Does what the window does with a click, because one that is not active would swallow it.

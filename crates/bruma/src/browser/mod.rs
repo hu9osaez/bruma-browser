@@ -10,6 +10,7 @@ pub mod pages;
 mod run;
 mod setup;
 mod shown;
+mod side_buttons;
 mod tabs;
 
 pub use setup::{new_configuration, profile, use_proxy, user_agent};

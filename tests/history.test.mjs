@@ -194,7 +194,9 @@ test('The history', { concurrency: 4 }, async t => {
       const app = await old(start, profile), press = async (title, more = '') => { const { at: [x, y] } = (await page(app)).find(r => r.title === title); await app.send(`click ${x} ${y}${more}`); }; await app.send('do show-history');
       await press('Old 3', ' command'); let s = await until('behind', async () => { const s = await app.state(); return s.tabs.length === 2 && s; }); assert.deepEqual([s.active, s.tabs[1].url], [0, at('/old/3')]);
       const [day] = await page(app); await app.send(`click ${day.at[0]} ${day.at[1]}`); assert.equal((await app.state()).tabs[0].url, 'bruma://history');
-      await press('Old 5'); await until('here', async () => (await app.state()).tabs[0].url === at('/old/5'));
+      await press('Old 5'); const here = url => until(url, async () => (await app.state()).tabs[0].url === url); await here(at('/old/5')); await app.loaded(at('/old/5'));
+      // The button at the side of the mouse, over a row: it goes where the person was, and does not open the row.
+      await app.send('side back 50 100'); await here('bruma://history'); const { at: [x, y] } = (await page(app)).find(r => r.title === 'Old 7'); await app.send(`side forward ${x} ${y}`); await here(at('/old/5')); assert.equal((await app.state()).tabs.length, 2);
     }),
     check('the page is one, and shows what was visited while it was behind', async start => {
       const app = await start(at('/a')); await app.loaded(at('/a')); await app.send('do show-history'); const titles = async () => (await page(app)).filter(r => r.url).map(r => r.title); assert.deepEqual(await titles(), ['A']);
