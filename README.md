@@ -1,3 +1,5 @@
+<img src="icon/bruma.svg" width="128" alt="">
+
 # Bruma
 
 Un browser para macOS que busca gastar la menor memoria y CPU posible. Usa el WebKit que ya trae el sistema y una interfaz nativa escrita en Rust.
@@ -221,6 +223,7 @@ cargo run --release --example history -- <carpeta nueva> 100000   # el historial
 | `crates/` | El código, en cinco paquetes de Rust |
 | `bench/` | Medidores, páginas de prueba y presupuesto |
 | `tests/` | Lo que una persona puede observar en la app real |
+| `icon/` | El ícono. `python3 icon/draw.py` lo dibuja de nuevo en todos sus tamaños |
 | `locales/` | Lo que macOS dice en nombre de Bruma, como el permiso para usar la cámara |
 | `research/` | Experimentos que justifican las decisiones, como la [comparación de motores](docs/motores.md). No es producto |
 | `vendor/` | Código de otros, sin cambios |

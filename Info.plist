@@ -8,6 +8,10 @@
 	<string>Bruma</string>
 	<key>CFBundleExecutable</key>
 	<string>bruma</string>
+	<key>CFBundleIconFile</key>
+	<string>AppIcon</string>
+	<key>CFBundleIconName</key>
+	<string>AppIcon</string>
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleInfoDictionaryVersion</key>

@@ -6,10 +6,14 @@ use std::cell::{Cell, RefCell};
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
-use objc2_app_kit::{NSApplication, NSBezierPath, NSView};
+use objc2_app_kit::{
+    NSAppearance, NSAppearanceCustomization, NSAppearanceNameDarkAqua, NSApplication, NSBezierPath,
+    NSView,
+};
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString, NSTimer};
 
 use crate::browser::Browser;
+use crate::ui::icon::icon;
 use crate::ui::theme;
 
 /// Seconds between two looks at the downloads, which do not say when they grow.
@@ -64,18 +68,15 @@ define_class!(
         #[unsafe(method(drawRect:))]
         fn draw(&self, _dirty: NSRect) {
             let NSSize { width, height } = self.bounds().size;
-            let app = NSApplication::sharedApplication(self.mtm());
-            if let Some(icon) = app.applicationIconImage() {
-                icon.drawInRect(self.bounds());
-            }
-            let (x, y, wide, tall) = (width * 0.12, height * 0.12, width * 0.76, height * 0.08);
+            icon().drawInRect(self.bounds());
+            let (x, y, wide, tall) = (width * 0.2, height * 0.19, width * 0.6, height * 0.08);
             let bar = |width: f64, ink| {
                 let rect = NSRect::new(NSPoint::new(x, y), NSSize::new(width, tall));
                 theme::color(ink).setFill();
                 let radius = tall / 2.0;
                 NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(rect, radius, radius).fill();
             };
-            bar(wide, theme::LINE);
+            bar(wide, theme::FRAME);
             // Never thinner than its round ends.
             bar((wide * f64::from(*self.ivars()) / 100.0).max(tall), theme::ACCENT);
         }
@@ -86,7 +87,13 @@ impl Icon {
     fn new(percent: u8, size: NSSize, mtm: MainThreadMarker) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(percent);
         // SAFETY: the signature of NSView's designated initializer.
-        unsafe { msg_send![super(this), initWithFrame: NSRect::new(NSPoint::ZERO, size)] }
+        let this: Retained<Self> =
+            unsafe { msg_send![super(this), initWithFrame: NSRect::new(NSPoint::ZERO, size)] };
+        // The bar goes over the dark part of the icon, whatever the look of the system.
+        // SAFETY: a constant of AppKit.
+        let dark = NSAppearance::appearanceNamed(unsafe { NSAppearanceNameDarkAqua });
+        this.setAppearance(dark.as_deref());
+        this
     }
 }
 

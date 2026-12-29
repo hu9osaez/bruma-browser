@@ -1,6 +1,7 @@
-//! What the welcome draws: a sun behind the mist, the dots of the steps and a small window for each place of the tabs.
+//! What the welcome draws: the sky, the icon of Bruma, the dots of the steps and a small window for each place of the
+//! tabs.
 //!
-//! The sky and the sun are layers with a color, so it takes no memory for its pixels.
+//! The sky is a layer with colors, so it takes no memory for its pixels.
 
 use block2::{RcBlock, StackBlock};
 use objc2::rc::Retained;
@@ -8,46 +9,38 @@ use objc2::runtime::{AnyObject, Bool, Sel};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::*;
 use objc2_foundation::*;
-use objc2_quartz_core::{CAGradientLayer, CALayer, CATransaction};
+use objc2_quartz_core::{CAGradientLayer, CATransaction};
 
 use bruma_core::settings::Side;
 
 use crate::ui::button::HandButton;
+use crate::ui::icon::icon;
 use crate::ui::layout::{activate, card};
 use crate::ui::theme;
 
-const SUN: f64 = 132.0;
-/// The parts of the sun that the mist lets through, from the bottom: where each one starts and how high it is.
-const SEEN: [(f64, f64); 4] = [(0.0, 10.0), (18.0, 13.0), (39.0, 17.0), (64.0, SUN - 64.0)];
 const DOT: f64 = 6.0;
 const PICTURE: NSSize = NSSize::new(248.0, 148.0);
 /// Between the picture and what is around it.
 const AIR: f64 = 18.0;
 
+/// macOS leaves room around the icon, for its shadow.
+const ICON: f64 = 160.0;
 /// How much of the accent goes over the ground, from the bottom to the top.
-type Parts = [f64];
-
-const SKY: &Parts = &[0.0, 0.10, 0.30];
-const LIGHT: &Parts = &[0.12, 0.55];
-
-pub struct Ivars {
-    gradient: Retained<CAGradientLayer>,
-    parts: &'static Parts,
-}
+const SKY: [f64; 3] = [0.0, 0.10, 0.30];
 
 define_class!(
     /// Colors that go from one to the other, for the look that the system has now.
     // SAFETY: NSView has no subclassing requirements, and `Gradient` does not implement `Drop`.
     #[unsafe(super(NSView))]
     #[thread_kind = MainThreadOnly]
-    #[ivars = Ivars]
+    #[ivars = Retained<CAGradientLayer>]
     pub struct Gradient;
 
     impl Gradient {
         #[unsafe(method(layout))]
         fn layout(&self) {
             let _: () = unsafe { msg_send![super(self), layout] };
-            without_animation(|| self.ivars().gradient.setFrame(self.bounds()));
+            without_animation(|| self.ivars().setFrame(self.bounds()));
         }
 
         #[unsafe(method(viewDidChangeEffectiveAppearance))]
@@ -65,63 +58,33 @@ define_class!(
 );
 
 impl Gradient {
-    fn new(parts: &'static Parts, mtm: MainThreadMarker) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(Ivars {
-            gradient: CAGradientLayer::new(),
-            parts,
-        });
+    /// As big as what it is in.
+    pub fn sky(mtm: MainThreadMarker) -> Retained<Self> {
+        let this = Self::alloc(mtm).set_ivars(CAGradientLayer::new());
         // SAFETY: the signature of NSView's designated initializer.
         let this: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] };
         this.setWantsLayer(true);
         if let Some(own) = this.layer() {
-            own.addSublayer(&this.ivars().gradient);
+            own.addSublayer(this.ivars());
         }
+        this.setAutoresizingMask(
+            NSAutoresizingMaskOptions::ViewWidthSizable
+                | NSAutoresizingMaskOptions::ViewHeightSizable,
+        );
         this.paint();
         this
     }
 
-    /// As big as what it is in.
-    pub fn sky(mtm: MainThreadMarker) -> Retained<Self> {
-        let sky = Self::new(SKY, mtm);
-        sky.setAutoresizingMask(
-            NSAutoresizingMaskOptions::ViewWidthSizable
-                | NSAutoresizingMaskOptions::ViewHeightSizable,
-        );
-        sky
-    }
-
-    pub fn sun(mtm: MainThreadMarker) -> Retained<Self> {
-        let sun = Self::new(LIGHT, mtm);
-        let gradient = &sun.ivars().gradient;
-        gradient.setCornerRadius(SUN / 2.0);
-        let seen = CALayer::new();
-        for (start, height) in SEEN {
-            let part = CALayer::new();
-            let start = NSPoint::new(0.0, start);
-            part.setFrame(NSRect::new(start, NSSize::new(SUN, height)));
-            part.setBackgroundColor(Some(&NSColor::blackColor().CGColor()));
-            seen.addSublayer(&part);
-        }
-        // SAFETY: the mask is of nobody else.
-        unsafe { gradient.setMask(Some(&seen)) };
-        activate(&[
-            sun.widthAnchor().constraintEqualToConstant(SUN),
-            sun.heightAnchor().constraintEqualToConstant(SUN),
-        ]);
-        sun
-    }
-
     /// A layer keeps the color that it got, whatever happens with the look of the system after.
     fn paint(&self) {
-        let iv = self.ivars();
         let paint = StackBlock::new(|| {
             let ground = theme::paper();
             let mixed = |part: &f64| {
                 let mixed = ground.blendedColorWithFraction_ofColor(*part, &theme::accent());
                 mixed.unwrap_or_else(|| ground.clone())
             };
-            let colors: Vec<_> = iv.parts.iter().map(mixed).collect();
-            without_animation(|| set_colors(&iv.gradient, &colors));
+            let colors: Vec<_> = SKY.iter().map(mixed).collect();
+            without_animation(|| set_colors(self.ivars(), &colors));
         });
         self.effectiveAppearance()
             .performAsCurrentDrawingAppearance(&paint);
@@ -140,6 +103,18 @@ fn without_animation(change: impl FnOnce()) {
     CATransaction::setDisableActions(true);
     change();
     CATransaction::commit();
+}
+
+/// Bruma presents itself with it.
+pub fn face(mtm: MainThreadMarker) -> Retained<NSImageView> {
+    let icon = NSImageView::imageViewWithImage(&icon(), mtm);
+    icon.setImageScaling(NSImageScaling::ScaleProportionallyUpOrDown);
+    icon.setAccessibilityElement(false);
+    activate(&[
+        icon.widthAnchor().constraintEqualToConstant(ICON),
+        icon.heightAnchor().constraintEqualToConstant(ICON),
+    ]);
+    icon
 }
 
 /// One for each step, with a longer one for `step`.

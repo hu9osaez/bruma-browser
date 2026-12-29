@@ -3,6 +3,7 @@
 pub mod button;
 pub mod chosen;
 pub mod dates;
+pub mod icon;
 pub mod layout;
 pub mod list;
 pub mod shape;

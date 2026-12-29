@@ -28,7 +28,7 @@ use crate::ui::layout::{
     Flipped, Ground, MARGIN, activate, card, center, column, heading, label, note, row,
 };
 use crate::ui::theme;
-use crate::welcome::drawing::{Gradient, dots, place_choice, show_place};
+use crate::welcome::drawing::{Gradient, dots, face, place_choice, show_place};
 
 const STEPS: usize = 3;
 /// Above and below what a step has.
@@ -444,10 +444,10 @@ impl Welcome {
         for one in [&title, &text] {
             one.setAlignment(NSTextAlignment::Center);
         }
-        let sun = column(0.0, self.mtm());
-        sun.setAlignment(NSLayoutAttribute::CenterX);
-        sun.addArrangedSubview(&Gradient::sun(self.mtm()));
-        self.fill(&[(&sun, 40.0), (&title, 12.0), (&text, 0.0)]);
+        let middle = column(0.0, self.mtm());
+        middle.setAlignment(NSLayoutAttribute::CenterX);
+        middle.addArrangedSubview(&face(self.mtm()));
+        self.fill(&[(&middle, 28.0), (&title, 12.0), (&text, 0.0)]);
     }
 
     fn offer_choices(&self) {
