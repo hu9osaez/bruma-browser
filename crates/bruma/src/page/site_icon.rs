@@ -19,15 +19,12 @@ use objc2_foundation::*;
 use objc2_web_kit::WKWebView;
 
 use bruma_core::history;
+use bruma_core::session::{TAB_ICON_SIDE as SIDE, TabIconPixels};
 
 use crate::browser::Browser;
 use crate::page::tab::{self, Page};
-use crate::sites::blocker;
 use crate::start::SiteIcon;
 
-/// In pixels, for a place of half as many points.
-const SIDE: usize = 32;
-/// The same for the tile of the site in the new tab.
 const TILE_SIDE: usize = 64;
 /// Of a file. Nobody needs more for a picture this small.
 const MOST: usize = 1 << 20;
@@ -39,13 +36,36 @@ pub type Taker = Block<dyn Fn(*mut Block<dyn Fn(*mut NSData)>)>;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Icon {
-    pub site: String,
+    origin: Origin,
     pub picture: Arc<RenderImage>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Origin {
+    secure: bool,
+    host: String,
+    port: isize,
+}
+
+impl Origin {
+    fn of(address: Option<&NSURL>) -> Option<Self> {
+        let address = address?;
+        let (secure, port) = match address.scheme()?.to_string().as_str() {
+            "http" => (false, 80),
+            "https" => (true, 443),
+            _ => return None,
+        };
+        Some(Self {
+            secure,
+            host: address.host()?.to_string().to_ascii_lowercase(),
+            port: address.port().map_or(port, |port| port.integerValue()),
+        })
+    }
 }
 
 impl Icon {
     /// `picture` has only pixels, whatever the file was.
-    fn new(site: String, picture: &NSImage) -> Option<Self> {
+    fn new(origin: Origin, picture: &NSImage) -> Option<Self> {
         let (mut pixels, ()) = draw(picture, SIDE, |_| ())?;
         // GPUI wants the colors without the opacity in them.
         for pixel in pixels.as_chunks_mut::<4>().0 {
@@ -54,12 +74,28 @@ impl Icon {
                 *part = (u32::from(*part) * 255 / alpha).min(255) as u8;
             }
         }
+        Self::from_pixels(origin, pixels)
+    }
+
+    pub fn from_saved(address: &NSURL, pixels: &TabIconPixels) -> Option<Self> {
+        Self::from_pixels(Origin::of(Some(address))?, pixels.to_vec())
+    }
+
+    fn from_pixels(origin: Origin, pixels: Vec<u8>) -> Option<Self> {
         let side = SIDE as u32;
         let pixels = RgbaImage::from_raw(side, side, pixels)?;
         Some(Self {
-            site,
+            origin,
             picture: Arc::new(RenderImage::new([Frame::new(pixels)])),
         })
+    }
+
+    pub fn is_for(&self, address: Option<&NSURL>) -> bool {
+        Origin::of(address).as_ref() == Some(&self.origin)
+    }
+
+    pub fn pixels(&self) -> Option<Box<TabIconPixels>> {
+        self.picture.as_bytes(0)?.try_into().ok().map(Box::new)
     }
 
     pub fn image(&self) -> Option<Retained<NSImage>> {
@@ -182,7 +218,7 @@ impl Browser {
         let kind: isize = unsafe { msg_send![icon, iconType] };
         // The tab can be on its way to another site, and the icon is of the page that is there.
         let shown = tab::url_on_screen(page);
-        let Some(site) = blocker::site(shown.as_deref()).filter(|_| kind == FAVICON) else {
+        let Some(origin) = Origin::of(shown.as_deref()).filter(|_| kind == FAVICON) else {
             return taker.call((ptr::null_mut(),));
         };
         let (this, page) = (self.retain(), page.retain());
@@ -190,7 +226,7 @@ impl Browser {
             // SAFETY: WebKit passes a valid object or null.
             let file = unsafe { file.as_ref() };
             if let Some(file) = file.filter(|file| (1..=MOST).contains(&file.length())) {
-                this.draw_icon(&page, &site, file);
+                this.draw_icon(&page, origin.clone(), file);
                 this.keep_tile_icon(&page, shown.as_deref(), file);
             }
         });
@@ -198,18 +234,17 @@ impl Browser {
     }
 
     pub fn icon_of(&self, url: &NSURL) -> Option<Retained<NSImage>> {
-        let site = blocker::site(Some(url))?;
+        let origin = Origin::of(Some(url))?;
         let tabs = self.tabs().0.into_iter().filter(|tab| !tab.is_private());
         let mut icons = tabs.filter_map(|tab| tab.icon);
-        icons.find(|icon| icon.site == site)?.image()
+        icons.find(|icon| icon.origin == origin)?.image()
     }
 
-    fn draw_icon(&self, page: &Page, site: &str, file: &NSData) {
-        let (this, own, site) = (self.retain(), page.clone(), site.to_owned());
+    fn draw_icon(&self, page: &Page, origin: Origin, file: &NSData) {
+        let (this, own) = (self.retain(), page.clone());
         decode(page, file, SIDE, move |picture| {
-            // Somebody may have gone to another site since.
-            if blocker::site(this.url_of(&own).as_deref()).as_ref() == Some(&site) {
-                this.take_icon(&own, site.clone(), picture);
+            if Origin::of(this.url_of(&own).as_deref()).as_ref() == Some(&origin) {
+                this.take_icon(&own, origin.clone(), picture);
             }
         });
     }
@@ -240,14 +275,14 @@ impl Browser {
     }
 
     /// A page can have several. The last one stays, unless one before had more pixels of the ones that are seen.
-    fn take_icon(&self, page: &WKWebView, site: String, picture: &NSImage) {
+    fn take_icon(&self, page: &WKWebView, origin: Origin, picture: &NSImage) {
         let width = width(picture, SIDE);
         let is_better = self.awake(page, |awake| {
             let document = awake.document.as_mut()?;
             (width >= document.icon).then(|| document.icon = width)
         });
         if is_better.flatten().is_some()
-            && let Some(icon) = Icon::new(site, picture)
+            && let Some(icon) = Icon::new(origin, picture)
         {
             self.change_icon(page, icon);
             self.sync();

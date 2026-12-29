@@ -8,8 +8,8 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
 use gpui::{
-    AtlasKey, AtlasTextureId, AtlasTile, Bounds, DevicePixels, PlatformAtlas, Point,
-    PrimitiveBatch, Quad, Result, Rgba, ScaledPixels, Scene, Size, TileId, point,
+    AtlasKey, AtlasTextureId, AtlasTile, BorderStyle, Bounds, DevicePixels, Edges, PlatformAtlas,
+    Point, PrimitiveBatch, Quad, Result, Rgba, ScaledPixels, Scene, Size, TileId, point,
 };
 
 /// The letters and symbols already drawn, each with its own pixels.
@@ -155,14 +155,20 @@ impl Pixels<'_> {
     }
 
     fn fill(&mut self, quad: &Quad) {
-        let Some(color) = quad
+        let background = quad
             .background
             .as_solid()
             .map(Rgba::from)
-            .filter(|color| color.a > 0.0)
-        else {
+            .filter(|color| color.a > 0.0);
+        let width = quad.border_widths.top;
+        let border = (width.as_f32() > 0.0
+            && quad.border_widths == Edges::all(width)
+            && quad.border_style == BorderStyle::Solid
+            && quad.border_color.a > 0.0)
+            .then(|| Rgba::from(quad.border_color));
+        if background.is_none() && border.is_none() {
             return;
-        };
+        }
         let radii = &quad.corner_radii;
         let half = quad.bounds.size.map(|side| side.as_f32() / 2.0);
         let center = point(
@@ -186,7 +192,14 @@ impl Pixels<'_> {
             // How far the center of the pixel is outside the edge.
             let distance =
                 out_x.max(out_y).min(0.0) + out_x.max(0.0).hypot(out_y.max(0.0)) - radius;
-            blend(pixel, color, color.a * (0.5 - distance).clamp(0.0, 1.0));
+            let outer = (0.5 - distance).clamp(0.0, 1.0);
+            if let Some(color) = background {
+                blend(pixel, color, color.a * outer);
+            }
+            if let Some(color) = border {
+                let inner = (0.5 - distance - width.as_f32()).clamp(0.0, 1.0);
+                blend(pixel, color, color.a * (outer - inner));
+            }
         });
     }
 
@@ -347,6 +360,19 @@ mod tests {
         let halves = [scaled(0.0, 0.0, 7.4, 20.0), scaled(7.4, 0.0, 12.6, 20.0)];
         let parts = with_quads(halves.map(|clip| quad(bounds, clip, 4.0, 0.2)).to_vec());
         assert_eq!(whole, parts);
+    }
+
+    #[test]
+    fn a_rounded_outline_leaves_the_middle_and_corners_transparent() {
+        let mut outline = quad(scaled(2.0, 2.0, 12.0, 12.0), all(), 5.0, 0.0);
+        outline.border_color = hsla(0.0, 1.0, 0.5, 1.0);
+        outline.border_widths = Edges::all(ScaledPixels(1.0));
+        let pixels = with_quads(vec![outline]);
+        assert_eq!(pixels[2 * SIDE + 8], [0, 0, 255, 255]);
+        assert_eq!(pixels[3 * SIDE + 8], [0; 4]);
+        assert_eq!(pixels[8 * SIDE + 8], [0; 4]);
+        assert_eq!(pixels[2 * SIDE + 2], [0; 4]);
+        assert!(pixels.iter().any(|pixel| (1..255).contains(&pixel[3])));
     }
 
     fn stamped(size: i32, pixels: &[u8], bounds: Bounds<ScaledPixels>) -> Vec<[u8; 4]> {

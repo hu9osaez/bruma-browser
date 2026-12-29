@@ -36,6 +36,51 @@ test('Icons', { concurrency: 4 }, async t => {
       await shows(app, '#ff0000'); await app.send(`do new-tab ${at('lime', '127.0.0.1')}`);
       await until('the first one asleep', async () => (await app.state()).tabs[0].asleep); await shows(app, '#ff0000', '#00ff00');
     }, { memory: { idle_ms: 400 } }),
+    t.test('sleeping tabs keep their own icons across restarts without loading', async () => {
+      const profile = temporary('profile'), settings = { profile, memory: { idle_ms: 400 } };
+      const [first, second, front] = ['fuchsia', 'aqua', 'bare'].map(name => at(name));
+      const dormant = app => until('both tabs asleep', async () => (await app.state()).tabs.slice(0, 2).filter(tab => tab.asleep).length === 2);
+      const requests = () => asked.filter(a => /^(fuchsia|aqua|new-route)(\.svg)?$/.test(a.name)).length;
+      const run = async (body, ...urls) => {
+        const app = await launch(settings, ...urls);
+        try { await body(app); await app.quit(); } finally { await app.kill(); }
+      };
+      await run(async app => {
+        await app.loaded(first); await shows(app, '#ff00ff');
+        await app.js('history.pushState({}, "", "/new-route#section"); 0');
+        await until('the URL changed without loading another document', async () => (await app.state()).tabs[0].url === at('new-route#section'));
+        await app.send(`do new-tab ${second}`); await app.loaded(second); await shows(app, '#ff00ff', '#00ffff');
+        await app.send(`do new-tab ${front}`); await app.loaded(front); await dormant(app);
+      }, first);
+      const before = requests();
+      for (let restart = 0; restart < 2; restart++) {
+        await run(async app => {
+          await app.loaded(front); await dormant(app); await shows(app, '#ff00ff', '#00ffff', 'globe');
+          await app.send('do select-tab 1');
+          const state = await app.state();
+          assert.equal(state.active, 1); assert.equal(state.tabs[1].asleep, true);
+          await shows(app, '#ff00ff', '#00ffff', 'globe');
+          await app.send('do select-tab 2');
+        });
+        assert.equal(requests(), before, 'neither dormant page nor its favicon was requested again');
+      }
+    }),
+    t.test('the session does not keep an icon from another origin with the same host', async () => {
+      const other = await listen((q, s) => q.url === '/bare' ?
+        s.writeHead(200, { 'content-type': 'text/html' }).end('<title>bare</title>') : s.writeHead(404).end());
+      const profile = temporary('profile'), first = at('orange'), next = `http://localhost:${other.port}/bare`;
+      let app;
+      try {
+        app = await launch({ profile }, first);
+        await app.loaded(first); await shows(app, '#ffa500');
+        await app.send(`do go ${next}`); await app.loaded(next);
+        await app.send(`do new-tab ${at('bare')}`); await app.loaded(at('bare'));
+        await app.quit(); app = await launch({ profile }); await app.loaded(at('bare'));
+        const [tab] = (await app.state()).tabs;
+        assert.equal(tab.url, next); assert.equal(tab.asleep, true);
+        await shows(app, 'globe', 'globe');
+      } finally { if (app) await app.kill(); other.close(); }
+    }),
     ...['gone', 'broken', 'huge'].map(name => check(`a site whose icon is ${name} has a globe`, async app => {
       await until('the request', () => asked.some(a => a.name === `${name}.svg`)); await sleep(500); assert.deepEqual(await icons(app), ['globe']);
     }, {}, at(name))),

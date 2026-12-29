@@ -29,7 +29,7 @@ use crate::page::popups::Blocked;
 use crate::page::site_icon::Icon;
 use crate::page::web_tab::WebTab;
 use crate::reader::{Probe, Reader};
-use crate::sites::blocker::{self, Status};
+use crate::sites::blocker::Status;
 use crate::strip::picture::Mark;
 
 /// How much of a title or an address the window shows. A page can write megabytes.
@@ -332,7 +332,9 @@ impl Tab {
 
     /// `None` for a tab that no address brings back, and for a private one.
     pub fn to_saved(&self) -> Option<Lasting<SavedTab>> {
-        self.privacy.lasting(self.asleep().to_saved()?)
+        let tab = self.privacy.lasting(self)?;
+        let saved = tab.asleep().to_saved(tab.icon.as_ref())?;
+        Some(tab.map(|_| saved))
     }
 
     pub fn extension(&self) -> Option<Id> {
@@ -394,9 +396,8 @@ impl Tab {
         if let Some(inner) = inner_at(url.as_deref()) {
             return Mark::Inner(inner);
         }
-        let site = blocker::site(url.as_deref());
         match &self.icon {
-            Some(icon) if site.as_ref() == Some(&icon.site) => Mark::Site(icon.clone()),
+            Some(icon) if icon.is_for(url.as_deref()) => Mark::Site(icon.clone()),
             _ if url.is_some() => Mark::Globe,
             _ => Mark::Nothing,
         }
@@ -490,7 +491,7 @@ impl Asleep {
     }
 
     /// `None` for a tab that no address brings back.
-    fn to_saved(&self) -> Option<SavedTab> {
+    fn to_saved(&self, icon: Option<&Icon>) -> Option<SavedTab> {
         // The next time it would be the welcome of somebody who already was here.
         if inner_at(self.url.as_deref()) == Some(Inner::Welcome) {
             return None;
@@ -504,6 +505,9 @@ impl Asleep {
             state: state
                 .and_then(|state| state.downcast_ref::<NSData>())
                 .map(NSData::to_vec),
+            icon: icon
+                .filter(|icon| icon.is_for(self.url.as_deref()))
+                .and_then(Icon::pixels),
             group: None,
             pinned: false,
         })
