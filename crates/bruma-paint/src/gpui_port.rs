@@ -95,44 +95,51 @@ impl Surface {
 
     fn show(&self, scene: &Scene) {
         let size = self.size.get().to_device_pixels(self.scale.get());
-        let (width, height) = (size.width.0 as usize, size.height.0 as usize);
-        // SAFETY: Core Graphics makes the memory, with 4 bytes for each pixel, and keeps it while the context lives.
-        let image = unsafe {
-            let space = CGColorSpace::with_name(Some(kCGColorSpaceSRGB));
-            let info =
-                CGImageAlphaInfo::PremultipliedFirst.0 | CGImageByteOrderInfo::Order32Little.0;
-            let context = CGBitmapContextCreate(
-                std::ptr::null_mut(),
-                width,
-                height,
-                8,
-                0,
-                space.as_deref(),
-                info,
-            );
-            let Some(context) = context else {
-                return;
-            };
-            let row = CGBitmapContextGetBytesPerRow(Some(&context));
-            let data = CGBitmapContextGetData(Some(&context)).cast::<u8>();
-            let data = std::slice::from_raw_parts_mut(data, row * height);
-            Buffer {
-                width,
-                height,
-                row,
-                data,
-            }
-            .paint(scene, &self.stamps);
-            self.stamps.trim(scene);
-            CGBitmapContextCreateImage(Some(&context))
+        let Some(image) = rasterize(size, scene, &self.stamps) else {
+            return;
         };
+        self.stamps.trim(scene);
         CATransaction::begin();
         CATransaction::setDisableActions(true);
         // SAFETY: a layer shows an image.
-        unsafe { self.layer.setContents(image.as_deref().map(AsRef::as_ref)) };
+        unsafe { self.layer.setContents(Some((*image).as_ref())) };
         CATransaction::commit();
-        self.image.replace(image);
+        self.image.replace(Some(image));
         self.painted.set(self.painted.get() + 1);
+    }
+}
+
+/// Renders a GPUI scene at device resolution, without a window or display link.
+pub fn rasterize(
+    size: Size<DevicePixels>,
+    scene: &Scene,
+    stamps: &Stamps,
+) -> Option<CFRetained<CGImage>> {
+    let (width, height) = (size.width.0 as usize, size.height.0 as usize);
+    // SAFETY: Core Graphics makes the memory, with 4 bytes for each pixel, and keeps it while the context lives.
+    unsafe {
+        let space = CGColorSpace::with_name(Some(kCGColorSpaceSRGB));
+        let info = CGImageAlphaInfo::PremultipliedFirst.0 | CGImageByteOrderInfo::Order32Little.0;
+        let context = CGBitmapContextCreate(
+            std::ptr::null_mut(),
+            width,
+            height,
+            8,
+            0,
+            space.as_deref(),
+            info,
+        )?;
+        let row = CGBitmapContextGetBytesPerRow(Some(&context));
+        let data = CGBitmapContextGetData(Some(&context)).cast::<u8>();
+        let data = std::slice::from_raw_parts_mut(data, row * height);
+        Buffer {
+            width,
+            height,
+            row,
+            data,
+        }
+        .paint(scene, stamps);
+        CGBitmapContextCreateImage(Some(&context))
     }
 }
 

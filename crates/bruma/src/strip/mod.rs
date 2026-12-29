@@ -3,6 +3,7 @@
 
 pub mod cell;
 pub mod drag;
+mod grid;
 pub mod group_editor;
 pub mod menu;
 pub mod picture;
@@ -27,6 +28,7 @@ use crate::browser::Browser;
 use crate::browser::command::Command;
 use crate::strip::cell::{Cell, Quiet, chip_size};
 use crate::strip::drag::Press;
+use crate::strip::grid::Grid;
 use crate::strip::group_editor::GroupEditor;
 use crate::strip::picture::{Colors, Face, Line, Look, Mark, Picture, Plus, Symbols, Thing, Touch};
 use crate::ui::spoken::Spoken;
@@ -103,6 +105,7 @@ pub struct Ivars {
     plus: OnceCell<Retained<Quiet>>,
     /// The part without tabs, where the window has its title bar.
     free: Retained<NSView>,
+    grid: RefCell<Grid>,
     /// From top to bottom instead of from left to right.
     is_column: Slot<bool>,
     cells: RefCell<Vec<(Key, Retained<Cell>)>>,
@@ -294,6 +297,13 @@ define_class!(
         #[unsafe(method(viewDidMoveToWindow))]
         fn moved(&self) {
             self.ivars().colors.set(colors(&self.effectiveAppearance()));
+            self.refresh_grid();
+        }
+
+        #[unsafe(method(viewDidChangeBackingProperties))]
+        fn backing_changed(&self) {
+            let _: () = unsafe { msg_send![super(self), viewDidChangeBackingProperties] };
+            self.refresh_grid();
         }
 
         #[unsafe(method(viewDidChangeEffectiveAppearance))]
@@ -326,6 +336,7 @@ impl Strip {
             lane,
             plus: OnceCell::new(),
             free: NSView::new(mtm),
+            grid: RefCell::default(),
             is_column: Slot::default(),
             cells: RefCell::default(),
             shown: RefCell::default(),
@@ -893,7 +904,19 @@ impl Strip {
             colors: iv.colors.get(),
         };
         let is_still = NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion();
+        self.place_grid(is_still);
         self.paint(look, animated && !is_still, len.max(start));
+    }
+
+    fn place_grid(&self, still: bool) {
+        let iv = self.ivars();
+        iv.grid
+            .borrow_mut()
+            .place(&iv.free, self.is_column(), iv.colors.get().dark, still);
+    }
+
+    fn refresh_grid(&self) {
+        self.place_grid(NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion());
     }
 
     /// The picture is only as long as what it has, because each point of it is memory.
