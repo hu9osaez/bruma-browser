@@ -68,7 +68,7 @@ fn main() -> ExitCode {
             Some(config) => (Some(config), addresses),
             None => {
                 eprintln!(
-                    "--automation takes {{ proxy?: port, blocking?: {{ store, lists, scriptlets? }}, memory?: {{ idle_ms }}, suspends_s?: seconds, extensions?: folder, profile?: folder, keeps_data?: bool, front?: bool, answers?: port, welcome?: bool, downloads?: {{ stays_ms }}, language?: \"es\"|\"en\" }}, and extensions need CFFIXED_USER_HOME"
+                    "--automation takes {{ proxy?: port, blocking?: {{ store, lists, scriptlets? }}, memory?: {{ idle_ms }}, suspends_s?: seconds, extensions?: folder, profile?: folder, keeps_data?: bool, front?: bool, answers?: port, welcome?: bool, downloads?: {{ stays_ms?, shows_ms? }}, language?: \"es\"|\"en\" }}, and extensions need CFFIXED_USER_HOME"
                 );
                 return ExitCode::FAILURE;
             }
