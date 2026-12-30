@@ -15,6 +15,7 @@ use super::{
     BUTTONS, Browser, HOME, PROGRESS_HEIGHT, RELOAD, SHIELD, SHIELD_OFF, SHIELD_PREPARING, STOP,
 };
 use crate::extensions::Extensions;
+use crate::inner::is_in;
 use crate::page::tab::{self, Page, Tab};
 use crate::settings::SettingsWindow;
 use crate::sites::blocker::{self, Status};
@@ -23,7 +24,6 @@ use crate::usage::window::UsageWindow;
 use crate::window::bar::BarButton;
 
 impl Browser {
-    /// The row with the address, and after it the buttons of the extensions and the downloads.
     pub(super) fn bar_views(&self) -> Vec<Retained<NSView>> {
         let iv = self.ivars();
         let has_home = self.settings().now().home.has_button;
@@ -136,7 +136,7 @@ impl Browser {
         iv.line.setHidden(self.front_inner().is_some());
         iv.progress.setHidden(!loading);
         if let Some(page) = front.page().filter(|_| loading) {
-            self.show_progress(page);
+            self.show_progress(&front, page);
         }
         if iv.extensions.as_ref().is_some_and(Extensions::has_any) {
             self.tell_extensions();
@@ -151,25 +151,16 @@ impl Browser {
         self.watch_unused();
     }
 
-    fn show_progress(&self, page: &Page) {
+    fn show_progress(&self, front: &Tab, page: &Page) {
+        let bar = &self.ivars().progress;
+        let done = unsafe { page.estimatedProgress() };
         let mut frame = self.content().bounds();
         frame.origin.y = frame.size.height - PROGRESS_HEIGHT;
-        frame.size = NSSize::new(
-            frame.size.width * unsafe { page.estimatedProgress() },
-            PROGRESS_HEIGHT,
-        );
-        self.ivars().progress.setFrame(frame);
-        self.name_progress(page);
-    }
-
-    /// What VoiceOver says of the bar.
-    fn name_progress(&self, page: &Page) {
-        let bar = &self.ivars().progress;
-        let (tabs, active) = self.tabs();
-        let label = say!("bar.loading", title = tabs[active].title());
+        frame.size = NSSize::new(frame.size.width * done, PROGRESS_HEIGHT);
+        bar.setFrame(frame);
+        let label = say!("bar.loading", title = front.title());
         bar.setAccessibilityLabel(Some(&label));
-        let done = unsafe { page.estimatedProgress() } * 100.0;
-        let done = NSString::from_str(&format!("{done:.0} %"));
+        let done = NSString::from_str(&format!("{:.0} %", done * 100.0));
         // SAFETY: the value of a progress indicator can be a text.
         unsafe { bar.setAccessibilityValue(Some(&done)) };
     }
@@ -178,10 +169,9 @@ impl Browser {
     pub(super) fn show(&self, page: &Page) {
         let content = self.content();
         let view = &self.view_of(page);
-        let is_here =
-            |page: &Page| unsafe { page.superview() }.is_some_and(|parent| *parent == *content);
         // In full screen WebKit has the page in a window of its own.
-        if is_here(view) || unsafe { page.fullscreenState() } != WKFullscreenState::NotInFullscreen
+        if is_in(view, content)
+            || unsafe { page.fullscreenState() } != WKFullscreenState::NotInFullscreen
         {
             return;
         }
@@ -196,7 +186,6 @@ impl Browser {
         }
     }
 
-    /// Takes away the page of another tab, and what was over it.
     pub fn clear_page_area(&self) {
         self.dismiss_sheet();
         self.hide_link();
@@ -204,9 +193,7 @@ impl Browser {
         if let Some(finder) = self.used_finder() {
             finder.close();
         }
-        let content = self.content();
-        let is_here =
-            |page: &&Page| unsafe { page.superview() }.is_some_and(|parent| *parent == *content);
+        let is_here = |page: &&Page| is_in(page, self.content());
         for other in self.tabs().0.iter().flat_map(Tab::views).filter(is_here) {
             other.removeFromSuperview();
         }
@@ -258,10 +245,6 @@ impl Browser {
         self.window().convertRectToScreen(area)
     }
 
-    pub fn page_size(&self) -> NSSize {
-        self.content().bounds().size
-    }
-
     pub fn usage_window(&self) -> &RefCell<Option<Retained<UsageWindow>>> {
         &self.ivars().usage
     }
@@ -295,7 +278,6 @@ impl Browser {
         window.show();
     }
 
-    /// What the window with the settings shows is not true any more.
     pub fn settings_changed(&self) {
         if let Some(window) = self.settings_window() {
             window.refresh();
@@ -309,7 +291,6 @@ impl Browser {
         }
     }
 
-    /// Where the page is, and everything that sits on it.
     pub fn content(&self) -> &NSView {
         self.column().page_area()
     }

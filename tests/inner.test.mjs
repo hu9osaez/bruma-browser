@@ -10,10 +10,10 @@ const pages = {
   '/a': '<title>A</title><p>a</p>', '/b': '<title>B</title><p>b</p>',
   '/traps': `<title>Traps</title><a id=link href="${goal}" style="position:absolute;left:0;top:0;width:100px;height:50px">link</a><button id=window onclick="opened = window.open('${goal}')" style="position:absolute;left:0;top:60px;width:100px;height:50px">window</button><iframe id=frame src="${goal}"></iframe><iframe id=redirected src=/away></iframe>`,
 };
-let web;
+let web; const asked = [];
 before(async () => {
   web = await listen((q, s) => {
-    const { pathname } = new URL(q.url, 'http://x');
+    const { pathname } = new URL(q.url, 'http://x'); asked.push(q.url);
     if (pathname === '/away') return s.writeHead(302, { location: goal }).end();
     s.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(pages[pathname] ?? '<title>No</title>');
   });
@@ -46,9 +46,9 @@ test('The pages of Bruma', { concurrency: 4 }, async t => {
       await app.send('do forward'); await app.loaded(at('/b')); assert.equal(await app.js('document.title'), 'B');
     }),
     check('no site gets to one with a link, a window, a frame or a redirect', '/traps', async app => {
-      await app.click('#link'); await app.click('#window'); await app.js(`location = '${goal}'`).catch(() => {}); await app.js(`fetch('${goal}').then(() => got = 'it', e => got = e.name); 0`);
+      await app.click('#link'); await app.click('#window'); await app.js(`location = '${goal}'; 0`); await app.js(`fetch('${goal}').then(() => got = 'it', e => got = e.name); 0`);
       await sleep(300); assert.equal(await app.js('got'), 'TypeError'); const now = await app.state(); assert.deepEqual(now.tabs.map(t => t.url), [at('/traps')]); assert.equal(now.dialog, null); assert.equal(await inner(app), null); assert.equal(await app.js('String(opened)'), 'null');
-      await app.js(`location = '/away'`).catch(() => {}); await sleep(300); assert.equal((await app.state()).dialog, null); assert.deepEqual(await urls(app), [at('/traps')]);
+      await app.js("location = '/away?top'; 0"); await until('the redirect', () => asked.includes('/away?top')); await sleep(300); assert.equal((await app.state()).dialog, null); assert.deepEqual(await urls(app), [at('/traps')]);
     }),
     check('another app cannot open one either', '/a', async app => {
       await app.send(`open ${goal}`); await sleep(300); assert.deepEqual(await urls(app), [at('/a')]);
@@ -62,7 +62,7 @@ test('The pages of Bruma', { concurrency: 4 }, async t => {
 
 test('They come back the next time', async () => {
   const profile = temporary('profile'), first = await launch({ profile }, at('/a'));
-  await first.loaded(at('/a')); await first.send(`do go ${goal}`); await until('saved', async () => (await urls(first)).includes(goal)); await sleep(1500); await first.quit();
+  try { await first.loaded(at('/a')); await first.send(`do go ${goal}`); await until('saved', async () => (await urls(first)).includes(goal)); await sleep(1500); await first.quit(); } finally { await first.kill(); }
   const again = await launch({ profile });
   try { await until('both tabs', async () => (await urls(again)).length === 2); assert.deepEqual(await urls(again), [at('/a'), goal]); assert.equal(await inner(again), goal); } finally { await again.kill(); }
 });

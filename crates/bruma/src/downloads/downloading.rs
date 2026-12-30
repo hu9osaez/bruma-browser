@@ -18,7 +18,7 @@ use crate::browser::Browser;
 use crate::downloads::{Answer, Leaving, State, is_web};
 use crate::page::actions::NOTHING_TO_SAVE;
 use crate::page::dialogs::{Question, site};
-use crate::page::tab::Awake;
+use crate::page::tab::{Awake, Page};
 
 /// What a page may download without asking.
 #[derive(Clone, Debug, PartialEq)]
@@ -70,7 +70,6 @@ impl Default for Allowance {
 }
 
 impl Allowance {
-    /// For a file that `site` wants.
     fn start(&mut self, site: &str) -> Verdict {
         if self.use_act() {
             return Verdict::Go;
@@ -121,7 +120,6 @@ impl Allowance {
 }
 
 impl Browser {
-    /// For what a page is about to show.
     pub fn response_policy(
         &self,
         page: &WKWebView,
@@ -257,8 +255,18 @@ impl Browser {
         if !is_new || tabs.len() == 1 {
             return;
         }
-        if index == front && index > 0 {
-            self.change_tabs(|tabs| tabs.select(index - 1));
+        let opener = self.awake(page, |awake| awake.opener.load()).flatten();
+        if index == front {
+            let target = opener
+                .and_then(|opener| {
+                    let mut pages = tabs.iter().map(|tab| tab.page().map(|page| &**page));
+                    pages.position(|own| own == Some(&*opener))
+                })
+                .filter(|target| *target != index)
+                .or_else(|| index.checked_sub(1));
+            if let Some(target) = target {
+                self.change_tabs(|tabs| tabs.select(target));
+            }
         }
         self.drop_tab(index);
     }
@@ -364,22 +372,20 @@ impl Browser {
         }
     }
 
-    pub fn can_save_page(&self) -> bool {
+    /// The page in front when it has something to save, and whether its address is enough to load it again.
+    pub fn page_to_save(&self) -> Option<(Page, bool)> {
         let front = self.front();
-        let has_document = front.as_awake().is_some_and(|it| it.document.is_some());
-        self.downloads().are_possible() && has_document
+        let can = self.downloads().are_possible();
+        let awake = front.as_awake().filter(|_| can)?;
+        Some((awake.page.clone(), awake.document.as_ref()?.can_return))
     }
 
     /// The file that the tab shows. The answer to a form has no address, so it comes from the page itself.
     pub fn save_page(&self) -> Result<(), &'static str> {
-        let page = self.front_page().filter(|_| self.can_save_page());
-        let page = page.ok_or(NOTHING_TO_SAVE)?;
+        let (page, has_address) = self.page_to_save().ok_or(NOTHING_TO_SAVE)?;
         let url = self.url_of(&page).ok_or(NOTHING_TO_SAVE)?;
-        let has_address = self.awake(&page, |awake| {
-            awake.document.as_ref().is_some_and(|d| d.can_return)
-        });
         let (this, privacy) = (self.retain(), self.privacy_of(&page));
-        if has_address == Some(true) && is_web(&url) {
+        if has_address && is_web(&url) {
             let from = url.clone();
             let started = RcBlock::new(move |download: NonNull<WKDownload>| {
                 // SAFETY: WebKit passes a valid object.
@@ -427,7 +433,6 @@ impl Browser {
         self.downloads().resume(id, &page)
     }
 
-    /// With the app that the person has for it.
     pub fn open_download(&self, id: usize) -> Result<(), &'static str> {
         let url = self.finished_file(id)?;
         let opened = NSWorkspace::sharedWorkspace().openURL(&url);

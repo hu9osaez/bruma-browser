@@ -9,7 +9,6 @@ use objc2::MainThreadOnly;
 use objc2_foundation::ns_string;
 use objc2_web_kit::{WKUserContentController, WKUserScript, WKUserScriptInjectionTime};
 
-/// For every document that starts under `controller`.
 pub fn tell_the_truth(controller: &WKUserContentController) {
     unsafe {
         controller.addUserScript(

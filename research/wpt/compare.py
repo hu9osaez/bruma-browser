@@ -11,10 +11,9 @@ def load(path):
     return json.loads(gzip.decompress(b) if b[:2] == b"\x1f\x8b" else b)
 R = {e: load(f"{D}/{e}.json.gz") for e in E}
 def full(r):
-    if r is None: return None
     p, t = r["c"]
     return r["s"] in ("O", "P") and p == t
-F = {e: {k: full(v) for k, v in R[e].items() if not k.startswith("/infrastructure/")} for e in E}
+F = {e: {k: full(v) for k, v in R[e].items() if v is not None and not k.startswith("/infrastructure/")} for e in E}
 common = set.intersection(*(set(F[e]) for e in E))
 print("files run by all engines:", len(common))
 print("\nengine     all files passed    subtests passed")

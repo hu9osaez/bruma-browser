@@ -38,8 +38,10 @@ export function start({ exe = EXE, ...config }, urls, stdio) {
 
 /** The time is for a busy computer: with every suite at once, a process took 16 s to end. */
 export async function until(what, check, ms = 30_000) {
-  for (const end = Date.now() + ms; Date.now() < end; await sleep(25)) { const r = await check(); if (r) return r; }
-  throw Error(`timeout: ${what}`);
+  const end = Date.now() + ms; let timer;
+  // A Bruma that hangs never answers the check either.
+  const late = new Promise((_, no) => { timer = setTimeout(no, ms, Error(`timeout: ${what}`)); });
+  try { for (; Date.now() < end; await sleep(25)) { const r = await Promise.race([check(), late]); if (r) return r; } return await late; } finally { clearTimeout(timer); }
 }
 
 /** `config`: `proxy` is a local port that answers for every site. `blocking` is `{ store, lists }`: a folder for the compiled rules and the URLs of the filter lists.
@@ -52,7 +54,8 @@ export async function launch(config, ...urls) {
   const p = start(config, urls, ['pipe', 'pipe', 'inherit']), waiting = []; let end;
   const exited = once(p, 'exit').then(([code, signal]) => { end = Error(`Bruma exited: ${code ?? signal}`); waiting.splice(0).forEach(w => w.no(end)); return code; });
   createInterface({ input: p.stdout }).on('line', l => waiting.shift()?.ok(JSON.parse(l)));
-  const answer = () => new Promise((ok, no) => end ? no(end) : waiting.push({ ok, no }));
+  // One that comes too late still takes its own place, so the next ones get theirs.
+  const answer = () => new Promise((ok, no) => { if (end) return no(end); waiting.push({ ok, no }); setTimeout(no, 60_000, Error('timeout: an answer of Bruma')).unref(); });
   const send = async line => { const a = answer(); p.stdin.write(line + '\n'); const r = await a; if (r.error) throw Error(`${line}: ${r.error}`); return r; };
   const { pid } = await answer();
   const state = () => send('state');
@@ -70,7 +73,17 @@ export async function launch(config, ...urls) {
     wake: async index => { await send(`do select-tab ${index}`); const s = await state(); if (s.tabs[s.active].asleep) await send('click 100 100'); },
     blocking: value => until(`blocking ${value}`, async () => (await state()).blocking === value, 120_000),
     /** Ends it as a person would. */
-    quit: async () => { p.stdin.end(); await exited; },
+    quit: async () => { p.stdin.end(); await until('the end of Bruma', () => exited.then(() => true)); },
     kill: async () => { if (!end) process.kill(pid, 'SIGKILL'); await exited; },
   };
+}
+
+/** Installs those real extensions one by one, closes the pages that they open to say hello, and leaves an ordinary page. */
+export async function install(app, folder, names) {
+  for (const [i, name] of names.entries()) {
+    await app.send(`do install-extension ${folder}/${name}.zip`); await until('the question', async () => (await app.state()).dialog);
+    await app.send('answer Instalar'); await until(`${name} on`, async () => (await app.state()).extensions.filter(one => one.on).length > i);
+  }
+  await sleep(3000); while ((await app.state()).tabs.length > 1) await app.send('do close-tab');
+  await app.send('do new-tab https://example.com/'); await app.loaded(); await sleep(8000);
 }

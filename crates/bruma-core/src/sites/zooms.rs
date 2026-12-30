@@ -1,8 +1,6 @@
-//! How big the person wants the pages of each site.
-
 use std::collections::BTreeMap;
 
-use crate::sites::{covers, name};
+use crate::sites::covers;
 
 const STEP_FACTOR: f64 = 1.1;
 const SMALLEST: f64 = 0.3;
@@ -29,8 +27,8 @@ impl Zooms {
         closest.map_or(1.0, |(_, zoom)| *zoom)
     }
 
-    pub fn set(&mut self, host: &str, zoom: f64) {
-        let (site, zoom) = (name(host), round(zoom));
+    pub fn set(&mut self, site: &str, zoom: f64) {
+        let zoom = round(zoom);
         self.0.remove(site);
         if self.of(site) != zoom {
             self.0.insert(site.into(), zoom);
@@ -61,7 +59,7 @@ mod tests {
     #[test]
     fn covers_a_site_and_the_closest_one_counts() {
         let mut zooms = Zooms::default();
-        zooms.set("www.news.test", 1.5);
+        zooms.set("news.test", 1.5);
         assert_eq!(
             (zooms.of("m.news.test"), zooms.of("fakenews.test")),
             (1.5, 1.0)

@@ -1,4 +1,3 @@
-// The controls in the address change the page, not the Reader.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -84,6 +83,7 @@ test('page zoom stays separate from Reader, internal pages and files without a s
 
   await app.send('do new-tab');
   assert.equal((await show(app)).sign, null);
+  await assert.rejects(press(app, 'Page Zoom'), /no such button/);
   const file = path.join(profile, 'page.html');
   fs.writeFileSync(file, '<title>Local page</title><p>Local page</p>');
   const url = pathToFileURL(file).href;

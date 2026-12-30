@@ -1,11 +1,8 @@
-//! Which of the open tabs somebody looks for, and in what order.
-
 use std::cmp::Reverse;
 use std::time::Instant;
 
 use crate::history::{searchable, words};
 
-/// What a person can know a tab by.
 pub struct OpenTab {
     pub title: String,
     pub address: String,
@@ -33,7 +30,6 @@ mod tests {
 
     use super::*;
 
-    /// `seen` is in seconds.
     fn tab(title: &str, address: &str, seen: Option<u64>, start: Instant) -> OpenTab {
         OpenTab {
             title: title.into(),

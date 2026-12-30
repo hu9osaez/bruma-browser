@@ -41,6 +41,8 @@ struct Card {
     id: Id,
     name: String,
     version: String,
+    icon: Retained<NSImageView>,
+    description: Retained<NSTextField>,
     status: Retained<NSTextField>,
     switch: Retained<HandSwitch>,
     options: Retained<HandButton>,
@@ -166,8 +168,7 @@ impl ExtensionsPage {
         };
         // Without any there is one in the middle.
         install.setHidden(summaries.is_empty());
-        let made: Vec<_> = summaries.iter().map(|one| self.card(one)).collect();
-        let (cards, boxes): (Vec<_>, Vec<_>) = made.into_iter().unzip();
+        let (cards, boxes): (Vec<_>, Vec<_>) = summaries.iter().map(|one| self.card(one)).unzip();
         // The old ones outlive the borrow, because letting a view go calls AppKit.
         let _old = iv.cards.replace(cards);
         if boxes.is_empty() {
@@ -184,6 +185,13 @@ impl ExtensionsPage {
             card.status.setStringValue(&describe(one));
             card.switch.setState(state(one.status != Status::Off));
             card.options.setHidden(!one.has_options);
+            card.icon.setImage(one.icon.as_deref());
+            let description = iv.browser.extension_description(&one.id);
+            let text = description.clone().unwrap_or_default();
+            card.description.setStringValue(&NSString::from_str(&text));
+            let tip = description.as_deref().map(NSString::from_str);
+            card.description.setToolTip(tip.as_deref());
+            card.description.setHidden(description.is_none());
             let powers = iv.browser.extension_powers(&one.id);
             card.powers.setStringValue(&NSString::from_str(&powers));
         }
@@ -249,16 +257,18 @@ impl ExtensionsPage {
         named.addArrangedSubview(&version);
         let texts = column(2.0, mtm);
         texts.addArrangedSubview(&named);
-        if let Some(text) = self.ivars().browser.extension_description(&one.id) {
-            let description = label(
-                &text,
-                &NSFont::systemFontOfSize(NSFont::systemFontSize()),
-                mtm,
-            );
-            description.setTextColor(Some(&theme::second()));
-            description.setToolTip(Some(&NSString::from_str(&text)));
-            texts.addArrangedSubview(&description);
-        }
+        let description_text = self.ivars().browser.extension_description(&one.id);
+        let text = description_text.clone().unwrap_or_default();
+        let description = label(
+            &text,
+            &NSFont::systemFontOfSize(NSFont::systemFontSize()),
+            mtm,
+        );
+        description.setTextColor(Some(&theme::second()));
+        let tip = description_text.as_deref().map(NSString::from_str);
+        description.setToolTip(tip.as_deref());
+        description.setHidden(description_text.is_none());
+        texts.addArrangedSubview(&description);
         let is_on = one.status != Status::Off;
         let switch = HandSwitch::new(
             &t!("extensions.turn_on", name = one.name),
@@ -325,6 +335,8 @@ impl ExtensionsPage {
             id: one.id.clone(),
             name: one.name.clone(),
             version: one.version.clone(),
+            icon: icon.clone(),
+            description: description.clone(),
             status,
             switch,
             options,
@@ -354,7 +366,6 @@ impl ExtensionsPage {
     }
 }
 
-/// The control carries the identity of the extension that it is for.
 fn name_for(control: &NSControl, one: &Summary, label: Option<&str>) {
     control.setIdentifier(Some(&NSString::from_str(one.id.as_str())));
     if let Some(label) = label {

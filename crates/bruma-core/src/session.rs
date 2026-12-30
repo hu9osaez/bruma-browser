@@ -1,5 +1,3 @@
-//! The file with the tabs of the last time that Bruma was open.
-
 use std::cell::Cell;
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
@@ -195,13 +193,7 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     use super::*;
-
-    fn folder(name: &str) -> PathBuf {
-        let name = format!("bruma-session-{name}-{}", std::process::id());
-        let folder = std::env::temp_dir().join(name);
-        let _ = fs::remove_dir_all(&folder);
-        folder
-    }
+    use crate::clean_folder;
 
     fn saved() -> Saved {
         let tab = |url: &str, state, group: Option<usize>| {
@@ -233,7 +225,7 @@ mod tests {
 
     #[test]
     fn gives_back_what_was_written_and_only_to_its_owner() {
-        let folder = folder("round");
+        let folder = clean_folder("session-round");
         let session = Session::new(&folder);
         assert_eq!(session.read().unwrap(), Saved::default());
         session.write(&saved()).unwrap();
@@ -296,7 +288,7 @@ mod tests {
 
     #[test]
     fn knows_when_the_last_run_ended_before_it_wrote() {
-        let folder = folder("start");
+        let folder = clean_folder("session-start");
         assert!(!Session::new(&folder).start());
         assert!(Session::new(&folder).start());
         Session::new(&folder).write(&saved()).unwrap();
@@ -306,7 +298,7 @@ mod tests {
 
     #[test]
     fn a_file_that_makes_no_sense_is_no_session() {
-        let folder = folder("strange");
+        let folder = clean_folder("session-strange");
         let session = Session::new(&folder);
         session.write(&saved()).unwrap();
         let file = folder.join(FILE);
@@ -319,7 +311,6 @@ mod tests {
             r#"{"tabs":[{}],"active":0}"#.into(),
         ];
         for text in strange {
-            assert_ne!(text, whole);
             fs::write(&file, &text).unwrap();
             assert_eq!(session.read().unwrap(), Saved::default(), "{text}");
         }
@@ -364,7 +355,7 @@ mod tests {
 
     #[test]
     fn a_file_that_cannot_be_read_is_not_an_empty_session() {
-        let folder = folder("closed");
+        let folder = clean_folder("session-closed");
         let session = Session::new(&folder);
         session.write(&saved()).unwrap();
         let file = folder.join(FILE);

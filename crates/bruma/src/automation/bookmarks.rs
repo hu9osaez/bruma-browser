@@ -1,5 +1,3 @@
-//! What an automated run sees of the bookmarks, and how it acts there like a person.
-
 use std::path::Path;
 
 use objc2::MainThreadOnly;
@@ -35,6 +33,9 @@ pub fn answer(browser: &Browser, text: &str) -> Value {
         "" => true,
         "import" => return use_import(browser, rest),
         "press" => {
+            if title.is_some_and(|how| !["command", "middle"].contains(&how)) {
+                return nothing();
+            }
             let (command, middle) = (title == Some("command"), title == Some("middle"));
             bar.is_some_and(|bar| bar.press_at(number, command, middle))
         }
@@ -51,7 +52,7 @@ pub fn answer(browser: &Browser, text: &str) -> Value {
             });
         }
         "row" => {
-            let menu = window.and_then(|window| window.menu_of_row(number as NSInteger));
+            let menu = window.and_then(|window| window.menu_at(number as NSInteger));
             return menu.map_or_else(nothing, |menu| use_menu(&menu, title));
         }
         "list" => {
@@ -105,6 +106,8 @@ fn use_import(browser: &Browser, text: &str) -> Value {
         if chosen.is_none() {
             return nothing();
         }
+    } else if !text.is_empty() {
+        return nothing();
     }
     let window = own.window().map(|window| {
         let (texts, controls) = look(window.chooser().view());
@@ -117,7 +120,6 @@ fn nothing() -> Value {
     json!({ "error": "nothing there to do that with" })
 }
 
-/// The color in the middle of the icon of a site, or what a symbol of the system says.
 fn picture(image: Option<Retained<NSImage>>) -> Value {
     let color = |picture: &NSBitmapImageRep| {
         let middle = picture.colorAtX_y(picture.pixelsWide() / 2, picture.pixelsHigh() / 2)?;
@@ -145,7 +147,6 @@ fn picture(image: Option<Retained<NSImage>>) -> Value {
     }
 }
 
-/// One of the two folders of the menu bar, with what it has when it opens.
 fn open_folder(browser: &Browser, index: usize) -> Option<Retained<NSMenu>> {
     let app = NSApplication::sharedApplication(browser.window().mtm());
     let title = say!(BOOKMARKS_MENU);

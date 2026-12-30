@@ -4,6 +4,7 @@ import json
 import math
 import pathlib
 import statistics
+import sys
 
 HERE = pathlib.Path(__file__).parent / 'results'
 ORDER = ['webkit', 'bruma', 'bruma-blocking', 'bruma-soon', 'ardia', 'chromium', 'servo', 'ladybird', 'hemoglobin', 'webkitgtk']
@@ -33,10 +34,27 @@ def table(title, head, lines):
         print('| ' + ' | '.join(map(str, line)) + ' |')
 
 
+def keep(name, records, stands):
+    """The runs that stand. The others are named, so that nobody misses them in silence."""
+    records = list(records)
+    kept = [run for run in records if stands(run)]
+    if len(kept) < len(records):
+        print(f'{name}: {len(records) - len(kept)} of {len(records)} runs do not count', file=sys.stderr)
+    return kept
+
+
+def in_sight(run):
+    """Hemoglobin has no window on macOS, and Linux does not say."""
+    return all(run['pages']) and (run.get('seen') != 0 or run['engine'] == 'hemoglobin')
+
+
 def tabs(name, title):
-    by = group(rows(name), 'engine', 'tabs')
+    by = group(keep(name, rows(name), in_sight), 'engine', 'tabs')
     lines = []
     for engine in dict.fromkeys(key[0] for key in by):
+        if any((engine, count) not in by for count in (1, 10, 30)):
+            print(f'{name}: {engine} has no good run for some count of tabs', file=sys.stderr)
+            continue
         runs = {count: by[engine, count] for count in (1, 10, 30)}
         middle = {count: statistics.median(run['mb'] for run in found) for count, found in runs.items()}
         lines.append([engine, *(span([run['mb'] for run in found]) for found in runs.values()), f'{(middle[30] - middle[10]) / 20:.0f}',
@@ -54,20 +72,21 @@ def speed():
         lines.append([engine, span([run['score'] for run in runs], 1), span([run['cpu_s'] for run in runs], 1), span([run['peak_mb'] for run in runs]), len(runs)])
     table('Speedometer 3.1', ['motor', 'puntaje', 'CPU, s', 'memoria máxima, MB', 'rondas'], lines)
     lines = []
-    for (engine,), runs in group(good(rows('jetstream')), 'engine').items():
+    for (engine,), runs in group(keep('jetstream', good(rows('jetstream')), lambda run: 'tests' in run), 'engine').items():
         scores = [math.exp(statistics.fmean(math.log(value) for key, value in run['tests'].items() if key != SKIPPED)) for run in runs]
         lines.append([engine, span(scores), span([run['cpu_s'] for run in runs]), span([run['peak_mb'] for run in runs]), len(runs)])
     table('JetStream 3, las 76 pruebas que terminan todos', ['motor', 'puntaje', 'CPU, s', 'memoria máxima, MB', 'rondas'], lines)
-    lines = [[engine, span([run['score'] for run in runs], 1), len(runs)] for (engine,), runs in group(rows('speedometer1'), 'engine').items()]
+    lines = [[engine, span([run['score'] for run in runs], 1), len(runs)] for (engine,), runs in group(keep('speedometer1', rows('speedometer1'), lambda run: run.get('score')), 'engine').items()]
     table('Speedometer con una sola vuelta', ['motor', 'puntaje', 'rondas'], lines)
-    lines = [[engine, span([run['score'] for run in runs], 1), len(runs)] for (engine,), runs in group(rows('linux-speed'), 'engine').items()]
+    lines = [[engine, span([run['score'] for run in runs], 1), len(runs)] for (engine,), runs in group(keep('linux-speed', rows('linux-speed'), lambda run: run.get('score')), 'engine').items()]
     table('Speedometer en Linux, sin GPU', ['motor', 'puntaje', 'rondas'], lines)
 
 
 def web():
-    for name, title in (('web', 'Seis portadas de noticias, sin bloqueo'), ('web-blocking', 'Seis portadas de noticias, cada uno con su bloqueo')):
+    for name, title in (('web', 'Seis portadas de noticias, sin bloqueo salvo el que trae Ardia'), ('web-blocking', 'Seis portadas de noticias, cada uno con su bloqueo')):
         # The rounds of `web` only looked at the window at the end, so all of them count there.
         runs = [run for run in rows(name) if run['list'] == 'news' and (name == 'web' or run['seen'] == 1)]
+        runs = keep(name, runs, lambda run: len(run['sites']) == 6 and run.get('still') in (None, 6))
         lines = [[engine, span([run['mb'] for run in found]), span([run['idle_cpu'] for run in found], 1), len(found)] for (engine,), found in group(runs, 'engine').items()]
         table(title, ['motor', 'memoria, MB', 'CPU en reposo, %', 'rondas'], lines)
 

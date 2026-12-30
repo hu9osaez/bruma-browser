@@ -15,7 +15,10 @@ const ready = temporary('rules'), used = temporary('extensions');
 
 async function startup() {
   served = []; const t0 = performance.now(), p = start({ front, blocking: blocking(ready), extensions: used }, [url(0, port)], ['pipe', 'ignore', 'inherit']);
-  try { return (await until('first request', () => served[0])).at - t0; } finally { p.kill('SIGKILL'); await sleep(300); }
+  try { return (await until('first request', () => served[0])).at - t0; } finally {
+    // Hidden, `p` only waits for Bruma, which leaves when nobody writes to it.
+    front ? p.kill('SIGKILL') : p.stdin.end(); await until('the last one closed', () => p.exitCode !== null || p.signalCode); await sleep(300);
+  }
 }
 
 /** The GPU helper keeps up to 40 MB of drawings for as long as 13 s after a page loads, so read after 14 s, once the last three were quiet. A page that never rests is read anyway and fails on CPU.
@@ -30,7 +33,7 @@ async function settle(pid, drawings = Infinity) {
 async function blockingCosts() {
   const page = `http://localhost:${port}/probe/index.html`;
   const apps = await Promise.all(Array.from({ length: reps * 2 }, (_, i) => launch({ front, extensions: temporary('extensions'), ...(i % 2 && { blocking: blocking(ready) }) }, page)));
-  await Promise.all(apps.map(app => app.loaded(page))); await sleep(10_000);
+  await Promise.all(apps.map(app => app.loaded(page))); await Promise.all(apps.filter((_, i) => i % 2).map(app => app.blocking('on'))); await sleep(10_000);
   const mb = apps.map(app => usage(app.pid).procs.filter(p => /^bruma$|WebContent|Networking/.test(p.name)).reduce((sum, p) => sum + p.mb, 0));
   await Promise.all(apps.map(app => app.kill()));
   return Array.from({ length: reps }, (_, i) => mb[2 * i + 1] - mb[2 * i]);

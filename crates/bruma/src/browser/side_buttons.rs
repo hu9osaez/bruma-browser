@@ -1,5 +1,3 @@
-//! The buttons at the side of a mouse, which go back and forward.
-
 use objc2::{MainThreadOnly, Message};
 use objc2_app_kit::{NSEvent, NSEventType};
 use objc2_foundation::NSInteger;

@@ -1,7 +1,7 @@
 // Opens each engine without taking the keyboard, with a throwaway profile, and gives back { pid, open(url), stop() }.
 // ENGINES is the folder that setup.sh fills. AT="x,y" is where windows go, in screen points from the top left.
 import { spawn, execFileSync } from 'node:child_process';
-import { createInterface } from 'node:readline';
+import { createInterface } from 'node:readline'; import http from 'node:http';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 
 const root = process.env.ENGINES ?? path.join(os.homedir(), '.cache/bruma-engines');
@@ -19,6 +19,11 @@ export async function until(what, check, ms = 60_000) {
   }
   throw Error(`timeout: ${what}`);
 }
+
+/** The JSON of an address, or null for one that has nothing. `fetch` gives up after five minutes without an answer. */
+export const hear = address => new Promise((done, no) => http.get(address, answer => {
+  let text = ''; answer.on('data', part => { text += part; }).on('end', () => done(answer.statusCode === 200 ? JSON.parse(text) : null));
+}).on('error', no));
 
 /** Starts an app bundle in the background. `mark` is an argument that no other process has. */
 async function background(app, args, mark, env = {}, said) {
@@ -38,6 +43,8 @@ function stopper(pid, dir) {
     if (dir) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
   };
 }
+/** What `connect` gives, for an engine that already runs. If it fails, nobody else would stop it. */
+async function orStop(stop, connect) { try { return await connect(); } catch (error) { await stop(); throw error; } }
 const profile = () => fs.mkdtempSync(path.join(os.tmpdir(), 'bruma-engine-'));
 const freePort = () => 20_000 + Math.floor(Math.random() * 20_000);
 
@@ -51,7 +58,7 @@ async function webkit(args = [], env = {}) {
   createInterface({ input: child.stdout }).on('line', line => answers[line.startsWith('js ') ? 'js' : 'other'].shift()?.(line));
   const answer = kind => new Promise(done => answers[kind].push(done));
   await answer('other');
-  const send = line => { const done = answer(line.startsWith('js ') ? 'js' : 'other'); child.stdin.write(`${line}\n`); return done; };
+  const send = async line => { const done = answer(line.startsWith('js ') ? 'js' : 'other'); child.stdin.write(`${line}\n`); const said = await done; if (said.startsWith('error')) throw Error(said); return said; };
   let last = -1;
   return { pid: child.pid, version: `WebKit ${webkitVersion()}`, stop: stopper(child.pid), send, open: url => { last++; return send(`open ${url}`); },
     run: async script => { const said = await send(`js ${last} JSON.stringify((() => { ${script.replace(/\n\s*/g, ' ')} })())`); return JSON.parse(said.slice(3)); } };
@@ -59,28 +66,30 @@ async function webkit(args = [], env = {}) {
 
 export async function devtools(port) {
   const version = await until('devtools', async () => (await fetch(`http://127.0.0.1:${port}/json/version`)).json());
-  const socket = new WebSocket(version.webSocketDebuggerUrl); await new Promise(done => { socket.onopen = done; });
-  let last = 0; const waiting = new Map();
-  socket.onmessage = m => { const d = JSON.parse(m.data); if (d.id) { waiting.get(d.id)?.(d); waiting.delete(d.id); } };
-  const send = (method, params = {}, sessionId) => new Promise(done => { waiting.set(++last, done); socket.send(JSON.stringify({ id: last, method, params, sessionId })); });
+  const socket = new WebSocket(version.webSocketDebuggerUrl), waiting = new Map(); let last = 0, gone;
+  await new Promise((done, no) => {
+    socket.onopen = done;
+    socket.onclose = () => { gone = Error('the browser closed devtools'); no(gone); waiting.forEach(one => one.no(gone)); waiting.clear(); };
+  });
+  socket.onmessage = m => { const d = JSON.parse(m.data); if (d.id) { waiting.get(d.id)?.done(d); waiting.delete(d.id); } };
+  const send = (method, params = {}, sessionId) => new Promise((done, no) => { if (gone) return no(gone); waiting.set(++last, { done, no }); socket.send(JSON.stringify({ id: last, method, params, sessionId })); });
   return { version: version.Browser, send };
 }
 async function chromium(app, args = [], env = {}, flag = '--user-data-dir=', prepare = () => {}) {
   const dir = profile(), port = freePort(); prepare(dir);
   const pid = await background(app, [...(flag.endsWith('=') ? [flag + dir] : [flag, dir]), ...(flag.endsWith('=') ? [`--remote-debugging-port=${port}`] : ['--remote-debugging-port', String(port)]), ...args], dir, env);
-  const { version, send } = await devtools(port);
-  let first = (await send('Target.getTargets')).result.targetInfos.filter(t => t.type === 'page').map(t => t.targetId);
+  const stop = stopper(pid, dir), { version, send } = await orStop(stop, () => devtools(port));
+  let first = (await orStop(stop, () => send('Target.getTargets'))).result.targetInfos.filter(t => t.type === 'page').map(t => t.targetId);
   let last;
-  /** The addresses of the pages that are open, without those of extensions. */
   const pages = async () => (await send('Target.getTargets')).result.targetInfos.filter(t => t.type === 'page' && t.url.startsWith('http')).map(t => t.url);
-  return { pid, version, send, dir, pages, stop: stopper(pid, dir), run: async script => {
+  return { pid, version, send, dir, pages, stop, run: async script => {
     const { result: attached, error } = await send('Target.attachToTarget', { targetId: last, flatten: true });
     if (error) throw Error(`${error.message}: ${last}`);
     const { sessionId } = attached, { result } = await send('Runtime.evaluate', { returnByValue: true, expression: `(() => { ${script} })()` }, sessionId);
     await send('Target.detachFromTarget', { sessionId }); return result.result.value;
   }, shot: async () => {
     const { result: { sessionId } } = await send('Target.attachToTarget', { targetId: last, flatten: true });
-    return Buffer.from((await send('Page.captureScreenshot', {}, sessionId)).result.data, 'base64');
+    const { result } = await send('Page.captureScreenshot', {}, sessionId); await send('Target.detachFromTarget', { sessionId }); return Buffer.from(result.data, 'base64');
   }, open: async url => {
     const { result, error } = await send('Target.createTarget', { url }); if (error) throw Error(error.message);
     for (const targetId of first) await send('Target.closeTarget', { targetId });
@@ -108,7 +117,7 @@ export async function webdriver(port, capabilities = { alwaysMatch: { webSocketU
 async function servo() {
   const port = freePort(), app = path.join(root, 'apps/servo/Servo.app');
   const pid = await background(app, [`--webdriver=${port}`, '--temporary-storage', `--window-size=${size.width}x${size.height}`, 'about:blank'], `--webdriver=${port}`);
-  return { pid, version: 'Servo 0.9.0', stop: stopper(pid), ...await webdriver(port) };
+  const stop = stopper(pid); return { pid, version: 'Servo 0.9.0', stop, ...await orStop(stop, () => webdriver(port)) };
 }
 /** What the person had in front, to give it back after an engine that comes forward by itself. */
 function front() {
@@ -120,9 +129,9 @@ async function ladybird() {
   const child = spawn(path.join(bin, 'disclaim'), ['--orphan', path.join(out, 'ladybird-driver'), `--port=${port}`, `--profile-path=${dir}/p`], { stdio: 'ignore' });
   child.unref();
   const pid = await until('process', () => Number(execFileSync('ps', ['-Axo', 'pid=,command=']).toString().split('\n').find(l => l.trim().split(/\s+/)[1]?.endsWith('/ladybird-driver') && l.includes(`--port=${port}`))?.trim().split(/\s+/)[0]));
-  const driven = await webdriver(port);
+  const stop = stopper(pid, dir), driven = await orStop(stop, () => webdriver(port));
   if (before && before !== front()) execFileSync('open', ['-b', before]);
-  return { pid, version: 'Ladybird 2026.52.0', stop: stopper(pid, dir), ...driven };
+  return { pid, version: 'Ladybird 2026.52.0', stop, ...driven };
 }
 
 /** Without a window: on macOS it has none yet. */
@@ -130,22 +139,22 @@ async function hemoglobin() {
   const port = freePort(), dir = profile();
   const child = spawn(path.join(bin, 'disclaim'), [path.join(root, 'dl/hemo-mac/x/hemo'), '--size', `${size.width}x${size.height}@2`, 'driver', String(port)],
     { stdio: 'ignore', env: { ...process.env, XDG_CONFIG_HOME: dir, XDG_DATA_HOME: dir, XDG_CACHE_HOME: dir, HOME: dir } });
-  return { pid: child.pid, version: 'Hemoglobin 61199f0', hidden: true, stop: stopper(child.pid, dir), ...await webdriver(port) };
+  const stop = stopper(child.pid, dir); return { pid: child.pid, version: 'Hemoglobin 61199f0', hidden: true, stop, ...await orStop(stop, () => webdriver(port)) };
 }
 /** Bruma without extensions, built with bruma-at.patch so that its window goes where nothing covers it. `lists` turns on the blocking, as people have it. `suspends` is how many seconds
  *  a hidden page runs before WebKit suspends it: the 480 of WebKit were also the ones of Bruma when docs/motores.md compared them. */
 async function bruma({ lists = [], suspends = 480 } = {}) {
-  const config = { front: true, suspends_s: suspends, ...(lists.length && { blocking: { store: profile(), lists } }) };
+  const dir = lists.length ? profile() : null, config = { front: true, suspends_s: suspends, ...(dir && { blocking: { store: dir, lists } }) };
   const app = process.env.BRUMA ?? path.join(root, 'bruma/Bruma.app/Contents/MacOS/bruma');
   const child = spawn(path.join(bin, 'disclaim'), ['--orphan', app, '--automation', JSON.stringify(config), 'about:blank'],
     { stdio: ['pipe', 'pipe', 'ignore'], env: { ...process.env, BENCH_AT: `${left},${mainHeight - top - size.height}` } });
   const answers = [];
   const answer = () => new Promise(done => answers.push(done));
   createInterface({ input: child.stdout }).on('line', line => answers.shift()?.(JSON.parse(line)));
-  const { pid } = await answer(); let first = true;
+  const { pid } = await answer(), stop = stopper(pid, dir); let first = true;
   const send = async line => { const done = answer(); child.stdin.write(`${line}\n`); const said = await done; if (said.error) throw Error(said.error); return said; };
-  if (lists.length) await until('the rules', async () => (await send('state')).blocking === 'on', 120_000);
-  return { pid, version: 'Bruma', stop: stopper(pid), send,
+  if (dir) await orStop(stop, () => until('the rules', async () => (await send('state')).blocking === 'on', 120_000));
+  return { pid, version: 'Bruma', stop, send,
     open: url => { const line = `do ${first ? 'go' : 'new-tab'} ${url}`; first = false; return send(line); },
     run: async script => JSON.parse((await send(`js JSON.stringify((() => { ${script.replace(/\n\s*/g, ' ')} })())`)).js) };
 }

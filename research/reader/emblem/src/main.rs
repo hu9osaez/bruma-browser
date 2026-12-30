@@ -1,4 +1,3 @@
-//! Prints what Emblem's reading mode takes out of a saved page, and how long that took.
 
 use std::time::{Duration, Instant};
 

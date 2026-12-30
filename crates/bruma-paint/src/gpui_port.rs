@@ -28,14 +28,12 @@ use crate::pixels::{Pixels as Buffer, Stamps};
 type Frame = Box<dyn FnMut(RequestFrameOptions)>;
 type Resize = Box<dyn FnMut(Size<Pixels>, f32)>;
 
-/// What the view and the window of GPUI share.
 pub struct Surface {
     layer: Retained<CALayer>,
     stamps: Arc<Stamps>,
     size: Cell<Size<Pixels>>,
     scale: Cell<f32>,
     link: OnceCell<Retained<CADisplayLink>>,
-    /// Something asked for a frame since the last one.
     wanted: Cell<bool>,
     /// The last picture. The layer has the same one, so it is only once in memory.
     image: RefCell<Option<CFRetained<CGImage>>>,
@@ -223,7 +221,15 @@ impl Canvas {
         let image = surface.image.borrow();
         let bytes = CGDataProvider::data(CGImage::data_provider(image.as_deref()).as_deref())?;
         let scale = f64::from(surface.scale.get());
-        let (x, y) = ((point.x * scale) as usize, (point.y * scale) as usize);
+        let (x, y) = (point.x * scale, point.y * scale);
+        let (columns, rows) = (
+            CGImage::width(image.as_deref()),
+            CGImage::height(image.as_deref()),
+        );
+        if !(0.0..columns as f64).contains(&x) || !(0.0..rows as f64).contains(&y) {
+            return None;
+        }
+        let (x, y) = (x as usize, y as usize);
         let pixel = y * CGImage::bytes_per_row(image.as_deref()) + x * 4;
         let [b, g, r, a] = *bytes.to_vec().get(pixel..)?.first_chunk()?;
         Some([r, g, b, a])

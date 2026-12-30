@@ -1,5 +1,3 @@
-//! A tab, its web page, and everything a page asks of the person.
-
 pub mod actions;
 pub mod certificate;
 pub mod context_menu;

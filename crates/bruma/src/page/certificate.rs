@@ -15,6 +15,7 @@ use objc2_foundation::*;
 use objc2_web_kit::{WKNavigationAction, WKWebView, WKWebsiteDataRecord};
 
 use bruma_core::lasting::Privacy;
+use bruma_core::sites::covers;
 
 use crate::browser::Browser;
 use crate::browser::pages::source;
@@ -33,7 +34,6 @@ unsafe extern "C" {
     fn SecCertificateCopyData(certificate: NonNull<c_void>) -> *mut NSData;
 }
 
-/// A server and the certificate that it showed.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Refused {
     pub host: String,
@@ -156,11 +156,8 @@ impl Browser {
         let known = RcBlock::new(move |records: NonNull<NSArray<WKWebsiteDataRecord>>| {
             // SAFETY: WebKit passes a valid array.
             let mut records = unsafe { records.as_ref() }.iter();
-            let is_known = records.any(|site| {
-                let name = unsafe { site.displayName() }.to_string();
-                let rest = host.strip_suffix(&name);
-                rest.is_some_and(|rest| rest.is_empty() || rest.ends_with('.'))
-            });
+            let is_known =
+                records.any(|site| covers(&unsafe { site.displayName() }.to_string(), &host));
             if is_known {
                 answer(true);
             } else {
@@ -211,7 +208,6 @@ fn system_is_strict(host: &str, answer: Rc<dyn Fn(bool)>) {
     }
 }
 
-/// `None` for an address without a certificate.
 fn server(url: &NSURL) -> Option<(String, isize)> {
     let is_https = url.scheme()?.to_string().eq_ignore_ascii_case("https");
     let port = url.port().map_or(443, |port| port.integerValue());

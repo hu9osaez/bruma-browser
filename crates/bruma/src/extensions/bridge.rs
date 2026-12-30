@@ -17,7 +17,6 @@ const NO_PERMISSION: &str = "The manifest does not have the permission for that 
 
 pub type Options = Map<String, Value>;
 pub type Answer = Result<Value, String>;
-/// Gets the text for `bridge.js`.
 pub type Reply = Box<dyn Fn(Answer)>;
 
 #[derive(Debug, PartialEq)]
@@ -73,7 +72,6 @@ impl Call {
 }
 
 impl Call {
-    /// What the manifest has to have for it.
     fn permission(&self) -> Option<&'static str> {
         match self {
             Self::Notify { .. }
@@ -108,7 +106,6 @@ pub fn write(answer: Answer) -> String {
 }
 
 impl Browser {
-    /// A message for an app. `Err` when the app is another one, which nobody finds here.
     pub fn answer_extension(
         &self,
         context: &WKWebExtensionContext,

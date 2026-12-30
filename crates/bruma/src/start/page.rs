@@ -1,5 +1,3 @@
-//! What a person sees in an empty tab: the time, a box to search, their sites and, if they want it, the weather.
-
 use std::cell::{OnceCell, RefCell};
 
 use block2::RcBlock;
@@ -16,7 +14,7 @@ use bruma_core::newtab::blocked_text;
 use bruma_core::newtab::moment::Moment;
 use bruma_core::newtab::tiles::{MOST, Tile};
 
-use super::background::{Backdrop, is_dark, swatch};
+use super::background::{Backdrop, swatch};
 use super::search_field::SearchField;
 use super::tile::{self, TileButton};
 use super::weather::Panel;
@@ -376,7 +374,6 @@ impl NewTabView {
         paint
     }
 
-    /// The page is in front of the person again, or for the first time.
     fn arrive(&self) {
         self.refresh();
         self.tick();
@@ -409,7 +406,7 @@ impl NewTabView {
         let look = picture.as_ref().map(|_| dark);
         self.setAppearance(look.and_then(NSAppearance::appearanceNamed).as_deref());
         self.parts().backdrop.show(background, picture);
-        let is_dark = is_dark(self);
+        let is_dark = theme::is_dark(&self.effectiveAppearance());
         for (index, item) in self.parts().paint.itemArray().iter().enumerate().skip(1) {
             let own = Background::DRAWN.get(index - 1).copied();
             let is_on = own.unwrap_or(Background::Picture) == background;
@@ -474,7 +471,6 @@ impl NewTabView {
         self.ivars().shown.replace(Some(tiles));
     }
 
-    /// Shows the time, and comes back at the next minute.
     fn tick(&self) {
         let now = now();
         let has_twelve = self.start().has_twelve_hours();
@@ -517,6 +513,7 @@ impl NewTabView {
             "background": self.start().kept().now().background.name(),
             "blocked": self.start().kept().blocked(),
             "ticks": self.ivars().timer.borrow().is_some(),
+            "focused": self.parts().field.is_lit(),
         })
     }
 }
@@ -529,7 +526,10 @@ fn now() -> Moment {
         | NSCalendarUnit::Weekday
         | NSCalendarUnit::Day
         | NSCalendarUnit::Month;
-    let now = NSCalendar::currentCalendar().components_fromDate(units, &NSDate::now());
+    // The new tab says the day of the calendar that everybody here reads: Gregorian.
+    let calendar = NSCalendar::calendarWithIdentifier(unsafe { NSCalendarIdentifierGregorian })
+        .unwrap_or_else(NSCalendar::currentCalendar);
+    let now = calendar.components_fromDate(units, &NSDate::now());
     let part = |part: NSInteger| usize::try_from(part).unwrap_or_default();
     Moment {
         hour: part(now.hour()),

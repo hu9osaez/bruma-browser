@@ -25,6 +25,7 @@ use crate::ui::layout::activate;
 use crate::ui::theme;
 use crate::ui::window;
 use crate::usage::{self, Column, Engine, Line, Meter, Order, Pid, Share, Use};
+use crate::window::suggestions;
 
 const SIZE: NSSize = NSSize::new(620.0, 460.0);
 const MARGIN: f64 = 16.0;
@@ -41,7 +42,6 @@ const COLUMNS: [(&str, &str, f64, Column); 3] = [
 ];
 const NAME: &str = COLUMNS[0].0;
 
-/// What a row is about.
 #[derive(Clone, PartialEq)]
 enum Who {
     Tab(Retained<WebTab>),
@@ -51,7 +51,6 @@ enum Who {
     Spare,
 }
 
-/// Something that uses processes, before anybody knows how much.
 struct Owner {
     who: Who,
     name: String,
@@ -471,9 +470,8 @@ impl UsageWindow {
     fn show_lines(&self, mut lines: Vec<Line<Who>>) {
         let iv = self.ivars();
         usage::sort(&mut lines, iv.order.get());
-        let who = |lines: &[Line<Who>]| lines.iter().map(|l| l.who.clone()).collect::<Vec<_>>();
-        let rows = who(&lines);
-        let are_the_same = who(&iv.lines.borrow()) == rows;
+        let who = lines.iter().map(|line| &line.who);
+        let are_the_same = iv.lines.borrow().iter().map(|line| &line.who).eq(who);
         iv.lines.replace(lines);
         if are_the_same {
             // Keeps the cells, and with them where VoiceOver is.
@@ -482,7 +480,7 @@ impl UsageWindow {
             iv.arranging.set(true);
             iv.table.reloadData();
             let chosen = iv.chosen.borrow().clone();
-            let row = rows.iter().position(|who| Some(who) == chosen.as_ref());
+            let row = chosen.and_then(|who| iv.lines.borrow().iter().position(|l| l.who == who));
             let row = row.map_or_else(NSIndexSet::indexSet, NSIndexSet::indexSetWithIndex);
             iv.table.selectRowIndexes_byExtendingSelection(&row, false);
             iv.arranging.set(false);
@@ -567,17 +565,7 @@ impl UsageWindow {
             return;
         }
         self.write(text);
-        let text = NSString::from_str(text);
-        // SAFETY: the names are constants of AppKit, and the value of the key is a string.
-        unsafe {
-            let said =
-                NSDictionary::from_slices(&[NSAccessibilityAnnouncementKey], &[text.as_ref()]);
-            NSAccessibilityPostNotificationWithUserInfo(
-                &iv.window,
-                NSAccessibilityAnnouncementRequestedNotification,
-                Some(&said),
-            );
-        }
+        suggestions::say(text, &iv.window);
     }
 
     /// A window that is covered, as those of a test can be, reads first.
@@ -637,7 +625,7 @@ impl Browser {
             window.write(&t!("usage.checking"));
         }
         self.sleep_tab(
-            index,
+            tab,
             Rc::new(move |result: Result<(), Stays>| {
                 let Some(window) = &window else { return };
                 // The name of a tab that is closed has nothing to do here, and less if it was private.
@@ -650,7 +638,8 @@ impl Browser {
                 });
                 window.refresh();
             }),
-        )
+        );
+        Ok(())
     }
 
     /// Everything that uses processes, and whether that is all.
@@ -676,13 +665,13 @@ impl Browser {
                 details.push(site(&url).into());
             }
             if tab.is_private() {
-                details.push(t!("usage.private").into());
+                details.push(t!("address.private").into());
             }
             if index == front {
                 details.push(t!("usage.in_front").into());
             }
             if tab.page().is_none() {
-                details.push(t!("usage.is_asleep").into());
+                details.push(t!("address.asleep").into());
             }
             owners.push(Owner {
                 who: Who::Tab(tab.web.clone()),

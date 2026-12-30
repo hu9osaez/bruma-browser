@@ -46,13 +46,11 @@ pub struct Ivars {
     /// How long an unused tab waits to sleep. Its items have the seconds as their tags, and the last one has none.
     sleep: OnceCell<Retained<HandPopUp>>,
     rows: RefCell<Vec<Row>>,
-    /// The sites that keep something on this Mac.
     data: Retained<HandPopUp>,
     /// What deletes it, from the one chosen there and from all.
     clear: OnceCell<[Retained<HandButton>; 2]>,
 }
 
-/// A site in the list.
 #[derive(Clone)]
 struct Row {
     site: String,
@@ -265,7 +263,6 @@ impl SettingsWindow {
         }
     }
 
-    /// After the person took `site` away.
     pub fn drop_site(&self, site: &str) {
         self.ivars()
             .rows
@@ -276,7 +273,6 @@ impl SettingsWindow {
         }
     }
 
-    /// The sites with something of their own.
     fn names(&self) -> BTreeSet<String> {
         let settings = self.ivars().browser.settings().now();
         let mut names = settings.sites.names();
@@ -410,8 +406,10 @@ impl SettingsWindow {
         }
     }
 
-    /// The sites that a person can choose there.
     pub fn data_sites(&self) -> Vec<String> {
+        if !self.ivars().data.isEnabled() {
+            return Vec::new();
+        }
         let titles = self.ivars().data.itemTitles();
         titles.iter().map(|title| title.to_string()).collect()
     }
@@ -438,7 +436,6 @@ impl SettingsWindow {
         }
     }
 
-    /// `detail` explains the title, and `rows` go in a card below.
     fn add_section(&self, title: &str, detail: &str, rows: &[&NSView]) {
         let mtm = self.mtm();
         let detail = note(detail, mtm);
@@ -509,7 +506,6 @@ fn named(name: &str, controls: &[&NSView], mtm: MainThreadMarker) -> Retained<NS
     layout::line(&[&name], controls, mtm)
 }
 
-/// "después de 5 minutos"
 fn wait_name(seconds: u64) -> String {
     match seconds {
         NEVER => t!("settings.only_if_needed").into(),

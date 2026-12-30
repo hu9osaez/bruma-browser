@@ -99,7 +99,6 @@ define_class!(
 );
 
 impl Cleaner {
-    /// Only the first time does something.
     fn end(&self) {
         if let Some(Work { page, done }) = self.ivars().take() {
             drop(page);

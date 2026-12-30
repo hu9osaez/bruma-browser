@@ -1,4 +1,3 @@
-// The new tab in the real app: its search, the tiles, the clock, the weather and what is behind.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -47,11 +46,14 @@ test('The new tab', { concurrency: 4 }, async t => {
     try { if (first[0]) await app.loaded(first[0]); await body(app, { profile, again }); } finally { await last.kill(); }
   });
   await Promise.all([
-    check('its box goes to an address or searches with the engine of the person', async app => {
+    check('its box goes to an address', async app => {
       const { controls } = await inner(app); assert.ok(controls.some(it => it.field === 'Buscar con Google o escribir una dirección'));
       await app.send(`inner write ${at('one')}`); await app.send('inner accept'); await app.loaded(at('one'));
       await app.send('do new-tab'); await app.send('do find'); await app.send('inner accept'); assert.equal((await inner(app)).page, 'bruma://newtab', 'nothing to look for');
     }),
+    check('its box searches with the engine of the person', async app => {
+      await app.send('do search-with duckduckgo'); await app.send('inner write gatos'); await app.send('inner accept'); await until('search', async () => (await app.state()).address === 'https://duckduckgo.com/?q=gatos');
+    }, { proxy: 1 }),
     check('the window can be as narrow as with any other page', async app => {
       assert.equal((await app.send('size 480 400')).width, 480); await app.send('inner press Agregar el clima'); assert.equal((await app.send('size 480 400')).width, 480);
       await app.send('do new-private-tab'); assert.equal((await app.send('size 480 400')).width, 480);
@@ -102,31 +104,25 @@ test('The new tab', { concurrency: 4 }, async t => {
       for (let i = 0; i < 10; i++) await app.send(`do fix-tile ${at(`s${i}`)} S${i}`);
       await assert.rejects(app.send(`do fix-tile ${at('more')}`), /no room/); assert.equal((await names(app)).length, 10); assert.ok(!(await buttons(app)).includes('Agregar un sitio'));
     }),
-    t.test('the weather', async t => {
-      const config = () => ({ answers: meteo.port, place: [-33.4567, -70.6483] });
-      await Promise.all([
-        check('nobody asks for it before a person chooses a city, nor again while it is recent', async (app, { profile, again }) => {
-          assert.equal(asked.length, 0); await app.send('inner press Agregar el clima'); await app.send('inner write valpo'); await app.send('inner accept');
-          await settle('the cities', async () => (await buttons(app)).filter(name => name.startsWith('Valparaíso')), ['Valparaíso, Región de Valparaíso, Chile', 'Valparaíso, Zacatecas, México']);
-          await app.send('inner press Valparaíso, Región de Valparaíso, Chile'); await settle('the weather', async () => (await buttons(app)).includes('Clima en Valparaíso: 18°, Despejado'), true);
-          assert.deepEqual([asked[0].searchParams.get('name'), asked[1].searchParams.get('latitude'), asked[1].searchParams.get('longitude')], ['valpo', '-33.0', '-71.6']);
-          assert.deepEqual(asked.map(url => url.pathname.split('/')[1]), ['geocoding-api.open-meteo.com', 'api.open-meteo.com']);
-          assert.match(fs.readFileSync(path.join(profile, 'settings.json'), 'utf8'), /-71\.6[^0-9]/);
-          await app.send('do new-tab'); await sleep(300); assert.equal(forecasts(), 1, 'it is recent');
-          await app.send('inner press Clima en Valparaíso: 18°, Despejado'); assert.ok((await inner(app)).texts.includes('Máxima 22°  ·  Mínima 11°')); assert.ok((await buttons(app)).includes('Datos de Open-Meteo, CC BY 4.0'));
-          const next = await again(); await settle('the weather of the next run', async () => (await buttons(next)).includes('Clima en Valparaíso: 18°, Despejado'), true); assert.equal(forecasts(), 2);
-          await next.send('inner press Clima en Valparaíso: 18°, Despejado'); await next.send('inner press Quitar el clima'); assert.ok((await buttons(next)).includes('Agregar el clima'));
-          // The ones below use the same server.
-          await next.send('inner press Agregar el clima'); await next.send('inner write nada'); await next.send('inner accept'); await settle('no city', async () => (await inner(next)).texts.includes('Ninguna ciudad se llama así.'), true);
-          await next.send('inner press Usar mi ubicación'); await settle('the weather here', async () => (await buttons(next)).includes('Clima en Mi ubicación: 18°, Despejado'), true);
-          assert.deepEqual([asked.at(-1).searchParams.get('latitude'), asked.at(-1).searchParams.get('longitude')], ['-33.5', '-70.6']);
-        }, config()),
-        check('without a permission or an answer it says so', async app => {
-          await app.send('inner press Agregar el clima'); await app.send('inner press Usar mi ubicación'); assert.ok((await inner(app)).texts.some(text => text.startsWith('macOS no deja')));
-          await app.send('inner write valpo'); await app.send('inner accept'); await settle('no answer', async () => (await inner(app)).texts.includes('No se pudo buscar. Revisa tu conexión.'), true);
-        }, { answers: 1 }),
-      ]);
-    }),
+    check('nobody asks for the weather before a person chooses a city, nor again while it is recent', async (app, { profile, again }) => {
+      assert.equal(asked.length, 0); await app.send('inner press Agregar el clima'); await app.send('inner write valpo'); await app.send('inner accept');
+      await settle('the cities', async () => (await buttons(app)).filter(name => name.startsWith('Valparaíso')), ['Valparaíso, Región de Valparaíso, Chile', 'Valparaíso, Zacatecas, México']);
+      await app.send('inner press Valparaíso, Región de Valparaíso, Chile'); await settle('the weather', async () => (await buttons(app)).includes('Clima en Valparaíso: 18°, Despejado'), true);
+      assert.deepEqual([asked[0].searchParams.get('name'), asked[1].searchParams.get('latitude'), asked[1].searchParams.get('longitude')], ['valpo', '-33.0', '-71.6']);
+      assert.deepEqual(asked.map(url => url.pathname.split('/')[1]), ['geocoding-api.open-meteo.com', 'api.open-meteo.com']);
+      assert.match(fs.readFileSync(path.join(profile, 'settings.json'), 'utf8'), /-71\.6[^0-9]/);
+      await app.send('do new-tab'); await sleep(300); assert.equal(forecasts(), 1, 'it is recent');
+      await app.send('inner press Clima en Valparaíso: 18°, Despejado'); assert.ok((await inner(app)).texts.includes('Máxima 22°  ·  Mínima 11°')); assert.ok((await buttons(app)).includes('Datos de Open-Meteo, CC BY 4.0'));
+      const next = await again(); await settle('the weather of the next run', async () => (await buttons(next)).includes('Clima en Valparaíso: 18°, Despejado'), true); assert.equal(forecasts(), 2);
+      await next.send('inner press Clima en Valparaíso: 18°, Despejado'); await next.send('inner press Quitar el clima'); assert.ok((await buttons(next)).includes('Agregar el clima'));
+      await next.send('inner press Agregar el clima'); await next.send('inner write nada'); await next.send('inner accept'); await settle('no city', async () => (await inner(next)).texts.includes('Ninguna ciudad se llama así.'), true);
+      await next.send('inner press Usar mi ubicación'); await settle('the weather here', async () => (await buttons(next)).includes('Clima en Mi ubicación: 18°, Despejado'), true);
+      assert.deepEqual([asked.at(-1).searchParams.get('latitude'), asked.at(-1).searchParams.get('longitude')], ['-33.5', '-70.6']);
+    }, { answers: meteo.port, place: [-33.4567, -70.6483] }),
+    check('without a permission or an answer the weather says so', async app => {
+      await app.send('inner press Agregar el clima'); await app.send('inner press Usar mi ubicación'); assert.ok((await inner(app)).texts.some(text => text.startsWith('macOS no deja')));
+      await app.send('inner write valpo'); await app.send('inner accept'); await settle('no answer', async () => (await inner(app)).texts.includes('No se pudo buscar. Revisa tu conexión.'), true);
+    }, { answers: 1 }),
     check('what is behind is one that Bruma draws or a copy of a picture', async (app, { profile, again }) => {
       const copy = path.join(profile, 'newtab-picture.jpg'), big = '/System/Library/Desktop Pictures/Sonoma.heic';
       await app.send('inner press Bruma'); assert.equal((await state(app)).background, 'mist');

@@ -12,7 +12,6 @@ use gpui::{
     Point, PrimitiveBatch, Quad, Result, Rgba, ScaledPixels, Scene, Size, TileId, point,
 };
 
-/// The letters and symbols already drawn, each with its own pixels.
 #[derive(Default)]
 pub struct Stamps(RefCell<Kept>);
 
@@ -211,9 +210,8 @@ impl Pixels<'_> {
         mut one: impl FnMut(usize, usize, &mut [u8; 4]),
     ) {
         let seen = bounds.intersect(&clip);
-        let first = |edge: ScaledPixels, limit: usize| {
-            ((edge.as_f32() - 0.5).ceil().max(0.0) as usize).min(limit)
-        };
+        let first =
+            |edge: ScaledPixels, limit: usize| ((edge.as_f32() - 0.5).ceil() as usize).min(limit);
         let (left, right) = (
             first(seen.left(), self.width),
             first(seen.right(), self.width),
@@ -254,7 +252,7 @@ impl Stamp {
     /// The mean of what falls on the pixel, from 0 to 1.
     fn at(&self, pixels: &[u8], x: usize, y: usize, part: usize) -> f32 {
         let along = |at: usize, start: f32, scale: f32, len: usize| {
-            let from = (((at as f32 - start) * scale).round().max(0.0) as usize).min(len);
+            let from = (((at as f32 - start) * scale).round() as usize).min(len);
             from..((from as f32 + scale).round() as usize)
                 .max(from + 1)
                 .min(len)
@@ -320,7 +318,6 @@ mod tests {
         }
     }
 
-    /// The four parts of each pixel.
     fn painted(scene: &Scene, stamps: &Stamps) -> Vec<[u8; 4]> {
         let mut data = vec![0; SIDE * SIDE * 4];
         Pixels {
@@ -407,16 +404,26 @@ mod tests {
     #[test]
     fn with_too_many_letters_only_the_ones_on_the_screen_stay() {
         let stamps = Stamps::default();
-        let add = |name: &str| {
-            let size = gpui::size(DevicePixels(1000), DevicePixels(1000));
-            let key = AtlasKey::Svg(gpui::RenderSvgParams {
-                path: name.to_string().into(),
-                size,
-            });
+        let size = gpui::size(DevicePixels(1000), DevicePixels(1000));
+        let add = |key: AtlasKey| {
             let mut build = || Ok(Some((size, Cow::Owned(vec![0; 1_000_000]))));
             stamps.get_or_insert_with(key, &mut build).unwrap().unwrap()
         };
-        let tiles = ["a", "b", "c", "d"].map(add);
+        let symbol = |name: &str| {
+            let path = name.to_string().into();
+            AtlasKey::Svg(gpui::RenderSvgParams { path, size })
+        };
+        let letter = AtlasKey::Glyph(gpui::RenderGlyphParams {
+            font_id: gpui::FontId(0),
+            glyph_id: gpui::GlyphId(0),
+            font_size: gpui::px(13.0),
+            subpixel_variant: Point::default(),
+            scale_factor: 2.0,
+            is_emoji: false,
+            subpixel_rendering: false,
+            dilation: 0,
+        });
+        let tiles = ["a", "b", "c", "d"].map(|name| add(symbol(name)));
         let mut scene = Scene::default();
         scene.monochrome_sprites = vec![MonochromeSprite {
             order: 0,
@@ -429,8 +436,11 @@ mod tests {
         }];
         stamps.trim(&scene);
         assert_eq!(stamps.0.borrow().pixels.len(), 4, "there is room for these");
-        add("e");
+        add(letter);
         stamps.trim(&scene);
+        assert!(stamps.take_glyphs_invalidated());
+        assert!(!stamps.take_glyphs_invalidated(), "it says it once");
+        assert_eq!(add(symbol("b")).tile_id.0, tiles[1].tile_id.0);
         let kept = stamps.0.borrow();
         assert_eq!(kept.tiles.len(), 1);
         assert!(kept.pixels.contains_key(&tiles[1].tile_id.0));

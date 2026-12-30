@@ -16,8 +16,8 @@ const page = '<title>News</title><p id=text>text</p><p class=banner>banner</p>'
 const withoutIcon = asked => asked.filter(a => !a.endsWith('/favicon.ico')).sort();
 const hidden = app => app.js('getComputedStyle(document.querySelector(".banner")).display').then(d => d === 'none');
 
-let lists;
-before(async () => { lists = await listen((q, s) => q.url === '/good.txt' ? s.end(LIST) : q.url === '/portal' ? s.setHeader('content-type', 'text/html').end('<html>Sign in to this Wi-Fi') : s.writeHead(500).end()); });
+let lists; const served = new Set;
+before(async () => { lists = await listen((q, s) => served.add(q.url) && q.url === '/good.txt' ? s.end(LIST) : q.url === '/portal' ? s.setHeader('content-type', 'text/html').end('<html>Sign in to this Wi-Fi') : s.writeHead(500).end()); });
 after(() => lists.close());
 const from = (...names) => names.map(n => `http://localhost:${lists.port}/${n}`);
 
@@ -26,7 +26,6 @@ test('Blocking', { concurrency: 4 }, async t => {
     const asked = [], store = temporary('test'), apps = [];
     const web = await proxy((q, s) => { asked.push(q.headers.host + q.url); if (q.url === '/never') return; s.writeHead(200, { 'content-type': q.url.endsWith('.js') ? 'text/javascript' : 'text/html', 'cache-control': 'no-store' }).end(q.url.endsWith('.js') ? '' : page); });
     const open = async (names, ...urls) => { const app = await launch({ proxy: web.port, blocking: { store, lists: from(...names) } }, ...urls); apps.push(app); return app; };
-    /** What a visit to `url` asked for, page included. */
     const visit = async (app, url) => { asked.length = 0; await app.send(`do go ${url}`); await app.loaded(url); await sleep(200); return withoutIcon(asked); };
     try { await body({ open, visit, asked, store }); } finally { for (const app of apps) await app.kill(); web.close(); fs.rmSync(store, { recursive: true, force: true }); }
   });
@@ -84,8 +83,11 @@ test('Blocking', { concurrency: 4 }, async t => {
       const same = await open(['good.txt']); await same.blocking('on'); await sleep(1500); await same.kill(); assert.deepEqual(read().lists, old.lists, 'nothing changed');
       fs.writeFileSync(file, JSON.stringify(old)); const app = await open(['good.txt']); await until('new rules', () => read().version === version && read().lists[0] !== old.lists[0]); assert.equal((await app.state()).blocking, 'on');
     }),
-    check('does not take a sign-in page or a half download for a list', async ({ open }) => {
-      for (const names of [['portal'], ['good.txt', 'down']]) { const app = await open(names); await sleep(2500); assert.equal((await app.state()).blocking, 'preparing'); await app.kill(); }
+    check('does not take a sign-in page or a half download for a list', async ({ open, store }) => {
+      for (const names of [['portal'], ['good.txt', 'down?half']]) {
+        const app = await open(names); await until('the last answer', () => served.has(`/${names.at(-1)}`)); await sleep(2000);
+        assert.equal((await app.state()).blocking, 'preparing'); assert.ok(!fs.existsSync(`${store}/manifest.json`), names.join()); await app.kill();
+      }
     }),
   ]);
 });

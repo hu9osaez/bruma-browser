@@ -1,6 +1,3 @@
-//! The weather in the new tab: its button at the top, and the panel that it opens with the forecast or with the way to
-//! choose a city.
-
 use std::cell::RefCell;
 
 use objc2::rc::Retained;
@@ -24,7 +21,6 @@ use crate::ui::theme;
 const WIDTH: f64 = 320.0;
 const INSET: f64 = 16.0;
 
-/// What is open under the button.
 pub struct Panel {
     card: Retained<NSBox>,
     choice: Option<Choice>,
@@ -32,7 +28,6 @@ pub struct Panel {
 
 struct Choice {
     field: Retained<NSTextField>,
-    /// Under the field.
     results: Retained<NSStackView>,
     found: RefCell<Vec<Found>>,
     asked: RefCell<Option<Asked>>,
@@ -41,6 +36,13 @@ struct Choice {
 
 impl Drop for Choice {
     fn drop(&mut self) {
+        self.stop_asking();
+    }
+}
+
+impl Choice {
+    fn stop_asking(&self) {
+        self.asked.take();
         if let Some(finder) = self.finder.take() {
             finder.stop();
         }
@@ -57,7 +59,6 @@ impl NewTabView {
         last.map(|(_, weather)| weather)
     }
 
-    /// Without a city it only offers to choose one.
     pub fn show_weather(&self) {
         let chip = &self.parts().chip;
         let weather = self.weather();
@@ -123,7 +124,6 @@ impl NewTabView {
         self.close_panel();
         let mtm = self.mtm();
         let card = card(&[], mtm);
-        card.setCornerRadius(theme::CARD_RADIUS);
         card.setFillColor(&theme::paper());
         card.setTranslatesAutoresizingMaskIntoConstraints(false);
         card.addSubview(content);
@@ -314,6 +314,7 @@ impl NewTabView {
         self.say(&t!("weather.searching"), Vec::new());
         let this = objc2::rc::Weak::new(self);
         let address = forecast::address_of_places(name);
+        self.stop_asking();
         let asked = self.browser().asker().get(&address, move |answer| {
             let Some(this) = this.load() else {
                 return;
@@ -326,6 +327,9 @@ impl NewTabView {
                 None => this.say(&t!("weather.cannot_search"), Vec::new()),
             }
         });
+        if !asked.is_on_its_way() {
+            return self.say(&t!("weather.cannot_search"), Vec::new());
+        }
         self.with_panel(|panel| {
             if let Some(choice) = &panel.choice {
                 choice.asked.replace(Some(asked));
@@ -346,6 +350,7 @@ impl NewTabView {
     }
 
     pub fn use_location(&self) {
+        self.stop_asking();
         let start = self.browser().start();
         if self.browser().is_automated() {
             // A test never asks where this Mac is.
@@ -364,6 +369,15 @@ impl NewTabView {
         self.with_panel(|panel| {
             if let Some(choice) = &panel.choice {
                 choice.finder.replace(Some(finder));
+            }
+        });
+    }
+
+    /// The next question takes the place of the one before.
+    fn stop_asking(&self) {
+        self.with_panel(|panel| {
+            if let Some(choice) = &panel.choice {
+                choice.stop_asking();
             }
         });
     }

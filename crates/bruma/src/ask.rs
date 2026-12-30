@@ -23,7 +23,6 @@ const LONGEST: usize = 1 << 20;
 const DOWNLOAD_LIMIT: Duration = Duration::from_secs(15 * 60);
 
 pub struct Asker {
-    /// Without cookies or files. It starts with the first question.
     session: OnceCell<Retained<NSURLSession>>,
     downloads: OnceCell<Retained<NSURLSession>>,
     from: From,
@@ -34,7 +33,6 @@ pub enum From {
     Web,
     /// A server of a test, which gets the host as the first part of the path.
     Port(u16),
-    /// A test that asks for nothing.
     Nobody,
 }
 

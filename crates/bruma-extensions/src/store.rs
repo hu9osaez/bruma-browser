@@ -1,5 +1,3 @@
-//! What the Chrome Web Store offers, and whether a package is the one that it published.
-
 use std::fs::File;
 use std::io::{ErrorKind, Read};
 use std::path::Path;
@@ -84,7 +82,8 @@ fn is_https(url: &str) -> bool {
     })
 }
 
-fn read_hash(text: &str) -> Option<Hash> {
+/// From 64 hexadecimal digits.
+pub fn read_hash(text: &str) -> Option<Hash> {
     let digits = text.chars().map(|digit| digit.to_digit(16));
     let digits: Vec<u32> = digits.collect::<Option<_>>()?;
     let bytes = digits.chunks(2).map(|pair| (pair[0] << 4 | pair[1]) as u8);

@@ -1,5 +1,3 @@
-//! Makes the windows of Bruma.
-
 use crate::ui::theme;
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly};

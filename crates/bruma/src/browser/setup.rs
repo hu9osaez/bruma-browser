@@ -1,5 +1,3 @@
-//! Makes the window, the pages and the folders that a browser starts with.
-
 use std::path::PathBuf;
 
 use objc2::rc::Retained;
@@ -54,21 +52,13 @@ pub(super) fn new_line(content: &NSView, mtm: MainThreadMarker) -> Retained<NSBo
     line
 }
 
-/// `site` is the one that the button is about.
 pub(super) fn dress(button: &BarButton, index: usize, site: Option<&str>) {
     let (symbol, label, _) = &BUTTONS[index];
     let label = match site {
         Some(site) => say!("bar.on_site", what = t!(*label), site = site),
         None => say!(*label),
     };
-    if button.toolTip().as_ref() == Some(&label) {
-        return;
-    }
-    let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
-        &NSString::from_str(symbol),
-        Some(&label),
-    );
-    button.dress(image.as_deref(), &label);
+    button.dress_with(symbol, &label);
     button.setTag(index as NSInteger);
 }
 
@@ -161,12 +151,7 @@ pub(super) fn new_page(
         if extension.is_none() {
             page.setCustomUserAgent(Some(&user_agent()));
         }
-        page.setAutoresizingMask(
-            NSAutoresizingMaskOptions::ViewWidthSizable
-                | NSAutoresizingMaskOptions::ViewHeightSizable,
-        );
         page.setAllowsBackForwardNavigationGestures(true);
-        page.setAllowsMagnification(true);
         page.setInspectable(true);
         page
     }

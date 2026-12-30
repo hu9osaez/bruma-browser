@@ -132,6 +132,8 @@ pub struct Source {
     pub label: String,
     /// `None` when macOS does not let Bruma see them.
     files: Option<Vec<PathBuf>>,
+    /// One of its files could not be read.
+    is_partial: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -158,18 +160,19 @@ pub fn look_in(browser: &'static Browser, folder: &Path) -> Vec<Source> {
             .map(|name| own.join(name))
             .map(|file| (see(&file), file))
             .collect();
-        is_closed |= files.iter().any(|(seen, _)| *seen == Seen::Closed);
+        let profile_closed = files.iter().any(|(seen, _)| *seen == Seen::Closed);
+        is_closed |= profile_closed;
         // The log of Firefox alone says nothing, but Chrome can have only its second file.
         let is_enough = files[0].0 == Seen::Open || browser.kind == Kind::Chromium;
         let files = files.into_iter().filter(|(seen, _)| *seen == Seen::Open);
         let files: Vec<_> = files.map(|(_, file)| file).collect();
         if is_enough && !files.is_empty() {
-            all.push((profile, files));
+            all.push((profile, files, profile_closed));
         }
     }
     let is_alone = all.len() == 1;
     let mut sources: Vec<Source> = Vec::new();
-    for (profile, files) in all {
+    for (profile, files, is_partial) in all {
         let name = profile.name.unwrap_or(profile.folder);
         let name = one_short_line(&name);
         let label = if name.is_empty() || is_alone && profile.is_usual {
@@ -178,7 +181,6 @@ pub fn look_in(browser: &'static Browser, folder: &Path) -> Vec<Source> {
             format!("{} ({name})", browser.name)
         };
         let is_taken = |label: &str| sources.iter().any(|source| source.label == label);
-        // Two profiles can have the same name.
         let mut numbered = (2..).map(|number| format!("{label} {number}"));
         let label = if is_taken(&label) {
             numbered.find(|label| !is_taken(label)).expect("no end")
@@ -189,6 +191,7 @@ pub fn look_in(browser: &'static Browser, folder: &Path) -> Vec<Source> {
             browser,
             label,
             files: Some(files),
+            is_partial,
         });
     }
     if sources.is_empty() && is_closed {
@@ -196,6 +199,7 @@ pub fn look_in(browser: &'static Browser, folder: &Path) -> Vec<Source> {
             browser,
             label: browser.name.into(),
             files: None,
+            is_partial: false,
         });
     }
     sources
@@ -317,24 +321,28 @@ impl Source {
     pub fn read(&self, temporary: &Path) -> Result<Imported, Unread> {
         let files = self.files.as_ref().ok_or(Unread::Closed)?;
         let read = || {
-            let kind = self.browser.kind;
-            if kind == Kind::Firefox {
-                let copies = Copies::new(temporary)?;
-                let own = files.iter().map(|file| copies.add(file, LARGEST_DATABASE));
-                let own = own.collect::<io::Result<Vec<_>>>()?;
-                return Ok(firefox::read(&own[0]));
-            }
-            let own = files.iter().map(|file| read_all(file));
-            let own = own.collect::<io::Result<Vec<_>>>()?;
-            Ok(match kind {
-                Kind::Chromium => chromium::read(&own),
-                Kind::Arc => arc::read(&own[0]),
-                Kind::Safari => safari::read(&own[0]),
-                Kind::Firefox => None,
+            let all = || -> io::Result<Vec<Vec<u8>>> {
+                files.iter().map(|file| read_all(file)).collect()
+            };
+            Ok(match self.browser.kind {
+                Kind::Chromium => chromium::read(&all()?),
+                Kind::Arc => arc::read(&all()?[0]),
+                Kind::Safari => safari::read(&all()?[0]),
+                Kind::Firefox => {
+                    let copies = Copies::new(temporary)?;
+                    let own = files.iter().map(|file| copies.add(file, LARGEST_DATABASE));
+                    let own = own.collect::<io::Result<Vec<_>>>()?;
+                    firefox::read(&own[0])
+                }
             })
         };
         match read() {
-            Ok(imported) => imported.ok_or(Unread::Malformed),
+            Ok(imported) => imported
+                .map(|mut imported| {
+                    imported.is_partial |= self.is_partial;
+                    imported
+                })
+                .ok_or(Unread::Malformed),
             Err(error) if io::Error::kind(&error) == ErrorKind::PermissionDenied => {
                 Err(Unread::Closed)
             }
@@ -352,6 +360,7 @@ mod tests {
     use rusqlite::Connection;
     use serde_json::{Value, json};
 
+    use super::super::tests::drawn;
     use super::*;
 
     struct Home(PathBuf);
@@ -404,6 +413,21 @@ mod tests {
     }
 
     #[test]
+    fn a_file_that_macos_refuses_is_said_to_be_missing() {
+        let home = Home::new("refused");
+        home.write(&format!("{CHROME}/Default/Bookmarks"), bookmarks("own"));
+        let refused = home.write(
+            &format!("{CHROME}/Default/AccountBookmarks"),
+            bookmarks("account"),
+        );
+        for (mode, pages, is_partial) in [(0o000, 1, true), (0o600, 2, false)] {
+            fs::set_permissions(&refused, Permissions::from_mode(mode)).unwrap();
+            let read = home.read("Chrome").unwrap();
+            assert_eq!((read.pages, read.is_partial), (pages, is_partial));
+        }
+    }
+
+    #[test]
     fn lists_each_profile_with_something_by_its_name() {
         let home = Home::new("profiles");
         assert_eq!(home.labels(), [""; 0]);
@@ -428,7 +452,7 @@ mod tests {
         assert_eq!(home.labels(), all);
         for (label, name) in all.iter().zip(["a", "b", "c", "d"]) {
             let read = home.read(label).unwrap();
-            assert!(format!("{:?}", read.bar).contains(&format!("{name:?}")));
+            assert_eq!(drawn(&read.bar), format!("{name} <https://a.test/>"));
         }
     }
 
@@ -479,7 +503,7 @@ mod tests {
         lock("uchg");
         let read = home.read("Chrome");
         lock("nouchg");
-        assert!(read.is_ok());
+        assert_eq!(drawn(&read.unwrap().bar), "a <https://a.test/>");
     }
 
     #[test]

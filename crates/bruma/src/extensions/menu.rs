@@ -13,11 +13,11 @@ use bruma_extensions::package::Id;
 
 use crate::browser::Browser;
 use crate::browser::command::Command;
-use crate::extensions::DEFAULT_ICON;
+use crate::extensions::default_icon;
 use crate::ui::button::HandButton;
-use crate::ui::layout::{activate, column, note, popover_background};
+use crate::ui::layout::{activate, column, note};
 use crate::ui::theme;
-use crate::window::bar::{BarButton, closes_with, open_under};
+use crate::window::bar::{BarButton, open_under, put_in};
 
 const WIDTH: f64 = 300.0;
 const MARGIN: f64 = 8.0;
@@ -30,7 +30,6 @@ const BADGE_HEIGHT: f64 = 16.0;
 pub struct Ivars {
     browser: Retained<Browser>,
     button: Retained<BarButton>,
-    /// Made when somebody opens it.
     panel: OnceCell<Panel>,
 }
 
@@ -39,7 +38,6 @@ struct Panel {
     content: Retained<NSStackView>,
 }
 
-/// An extension in the panel.
 pub struct Row {
     pub id: Id,
     pub name: String,
@@ -105,7 +103,6 @@ impl ExtensionsMenu {
         &self.ivars().button
     }
 
-    /// What the panel shows, while it is open.
     pub fn content(&self) -> Option<&NSView> {
         let panel = self.open_panel()?;
         Some(&panel.content)
@@ -139,17 +136,14 @@ impl ExtensionsMenu {
         }
     }
 
-    /// Shows how the extensions are for the tab in front.
     pub fn refresh(&self, rows: Vec<Row>, is_private: bool) {
         let button = self.button();
-        let name = NSString::from_str(DEFAULT_ICON);
-        let icon = NSImage::imageWithSystemSymbolName_accessibilityDescription(&name, None);
         let label = if is_private {
             t!("extensions.not_in_private")
         } else {
             t!("menu.extensions.title")
         };
-        button.dress(icon.as_deref(), &NSString::from_str(&label));
+        button.dress(default_icon().as_deref(), &NSString::from_str(&label));
         // It still opens the panel, which says it too.
         let ink = if is_private {
             theme::THIRD
@@ -171,22 +165,8 @@ impl ExtensionsMenu {
             bottom: MARGIN,
             right: MARGIN,
         });
-        let back = popover_background(mtm);
-        back.addSubview(&content);
-        activate(&[
-            content
-                .topAnchor()
-                .constraintEqualToAnchor(&back.topAnchor()),
-            content
-                .leadingAnchor()
-                .constraintEqualToAnchor(&back.leadingAnchor()),
-            content.widthAnchor().constraintEqualToConstant(WIDTH),
-        ]);
-        let controller = NSViewController::new(mtm);
-        controller.setView(&back);
         let popover = NSPopover::new(mtm);
-        popover.setContentViewController(Some(&controller));
-        popover.setBehavior(closes_with(&self.ivars().browser));
+        put_in(&popover, &content, WIDTH, &self.ivars().browser);
         Panel { popover, content }
     }
 

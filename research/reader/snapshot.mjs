@@ -26,5 +26,4 @@ async function save({ name, url }) {
     console.log(name, `${Math.round(html.length / 1024)} KB`);
   } catch (error) { console.log(name, 'failed:', error.message); } finally { await app.kill(); }
 }
-const queue = [...pages];
-await Promise.all(Array.from({ length: 5 }, async () => { for (let page; page = queue.shift();) await save(page); }));
+await Promise.all(Array.from({ length: 5 }, async () => { for (let page; page = pages.shift();) await save(page); }));

@@ -6,4 +6,6 @@ const [exe, ...args] = name === 'hemoglobin' ? ['/engines/hemo/bin/hemo', '--pri
 const child = spawn(exe, [...args, address], { stdio: 'ignore', env: { ...process.env, HOME: home } }), began = Date.now();
 const said = await new Promise(done => http.get('http://localhost:8765/wait?kind=speedometer&ms=400000', answer => { let text = ''; answer.on('data', part => { text += part; }).on('end', () => done(answer.statusCode === 200 ? JSON.parse(text) : null)); }));
 console.log(JSON.stringify({ engine: name, score: said?.score ?? null, seconds: (Date.now() - began) / 1000 }));
-child.kill('SIGKILL'); process.exit(0);
+child.kill('SIGKILL'); await new Promise(done => setTimeout(done, 1000));
+try { fs.rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); } catch { /* one that is still there writes again */ }
+process.exit(0);

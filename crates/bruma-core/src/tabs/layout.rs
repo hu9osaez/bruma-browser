@@ -44,7 +44,6 @@ pub struct Placed {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Layout {
     pub placed: Vec<Placed>,
-    /// Where the last item ends.
     pub end: f64,
     pub seen: f64,
     pub plus: f64,
@@ -208,11 +207,9 @@ impl Layout {
             (!self.collapsed.contains(&group)).then_some(group)
         };
         let is_inside = |slot: usize| {
-            let next = rest.get(slot);
-            left_of(slot).is_some()
-                && next.is_some_and(|next| {
-                    matches!(next.item, Item::Tab(_)) && next.group == left_of(slot)
-                })
+            let (left, next) = (left_of(slot), rest.get(slot));
+            left.is_some()
+                && next.is_some_and(|next| matches!(next.item, Item::Tab(_)) && next.group == left)
         };
         let boundary = self.pinned - usize::from(is_pinned);
         let (first, last) = if is_pinned {
@@ -251,7 +248,6 @@ impl Layout {
     }
 }
 
-/// Puts the items one after another. Returns where the last one ends.
 fn line_up(placed: &mut [Placed], margin: f64, gap: f64) -> f64 {
     let mut start = margin;
     for one in placed.iter_mut() {
@@ -358,11 +354,6 @@ mod tests {
         assert_eq!(dragged.placed[2].item, group);
     }
 
-    fn order(tabs: &Tabs<usize>) -> Vec<(usize, Option<GroupId>)> {
-        let own = (0..tabs.len()).map(|index| tabs.group_of(index));
-        tabs.pages().copied().zip(own).collect()
-    }
-
     #[test]
     fn tabs_have_a_most_and_shrink_alike() {
         let few = lay(&some(3, &[]), 1200.0);
@@ -375,7 +366,6 @@ mod tests {
         let tabs = more.placed.iter();
         let mut tabs = tabs.filter(|one| matches!(one.item, Item::Tab(_)));
         assert!(tabs.all(|one| one.len == len));
-        // They fill the strip, and leave what they must.
         assert!((more.end - more.seen).abs() < 0.001);
         assert!((more.plus + ROW.plus + ROW.free - 1200.0).abs() < 0.001);
         assert_eq!(more.furthest_scroll(), 0.0);
@@ -422,7 +412,6 @@ mod tests {
         assert_eq!(layout.at(9.0, 0.0).unwrap().item, Item::Tab(0));
         assert_eq!(layout.at(9.0, 80.0).unwrap().item, Item::Tab(1));
         assert!(layout.at(1.0, 0.0).is_none());
-        // Under the button.
         assert!(layout.at(layout.plus, 0.0).is_none());
     }
 
@@ -445,7 +434,6 @@ mod tests {
 
     #[test]
     fn the_end_of_a_group_holds_its_tabs_and_waits_for_the_others() {
-        // 0 (1 2) 3
         let tabs = some(4, &[(1, 2, false)]);
         let id = tabs.group_of(1);
         let layout = lay(&tabs, 1200.0);
@@ -492,7 +480,6 @@ mod tests {
 
     #[test]
     fn a_tab_that_no_group_takes_lands_around_the_groups() {
-        // 0 (1 2) 3
         let layout = Layout {
             loners: vec![3],
             ..lay(&some(4, &[(1, 2, false)]), 1200.0)
@@ -528,16 +515,26 @@ mod tests {
                     };
                     let what = format!("{case:?} {:?} at {at} to {:?}", moved.item, drag.place);
                     assert!(done, "{what}");
-                    let seen = drag.placed.iter().filter_map(|one| match one.item {
-                        Item::Tab(index) => Some((index, one.group)),
-                        Item::Chip(_) => None,
-                    });
-                    let mut wanted = order(&tabs);
-                    let is_in_sight = |(page, _): &(usize, Option<GroupId>)| {
-                        layout.find(Item::Tab(*page)).is_some()
+                    let pages: Vec<_> = tabs.pages().copied().collect();
+                    // The preview still has the chip of a group that lost its only tab.
+                    let is_there = |one: &&Placed| match one.item {
+                        Item::Tab(_) => true,
+                        Item::Chip(id) => tabs.group(id).is_some(),
                     };
-                    wanted.retain(is_in_sight);
-                    assert_eq!(seen.collect::<Vec<_>>(), wanted, "{what}");
+                    let seen = drag.placed.iter().filter(is_there);
+                    let seen = seen.map(|one| (one.item, one.group));
+                    let after = lay(&tabs, room)
+                        .placed
+                        .into_iter()
+                        .map(|one| match one.item {
+                            Item::Tab(index) => (Item::Tab(pages[index]), one.group),
+                            chip => (chip, one.group),
+                        });
+                    assert_eq!(
+                        seen.collect::<Vec<_>>(),
+                        after.collect::<Vec<_>>(),
+                        "{what}"
+                    );
                     at += 7.0;
                 }
             }

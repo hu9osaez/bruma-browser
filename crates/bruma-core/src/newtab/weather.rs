@@ -13,7 +13,6 @@ use crate::settings::City;
 pub const SOURCE: &str = "https://open-meteo.com/";
 /// An answer changes every 15 minutes, and nobody dresses twice in half an hour.
 pub const FRESH: i64 = 30 * 60 * 1000;
-/// How long to wait after a question without an answer.
 pub const RETRY: i64 = 60 * 1000;
 const PLACES: usize = 5;
 
@@ -77,8 +76,11 @@ pub fn read(answer: &[u8]) -> Option<Weather> {
 /// `None` for an answer that makes no sense. Without any city it has no list.
 pub fn read_places(answer: &[u8]) -> Option<Vec<Found>> {
     let answer: Value = serde_json::from_slice(answer).ok()?;
-    let places = answer.as_object()?.get("results");
-    let places = places.and_then(Value::as_array).into_iter().flatten();
+    let places = match answer.as_object()?.get("results") {
+        Some(places) => places.as_array()?,
+        None => return Some(Vec::new()),
+    };
+    let places = places.iter();
     let found = places.filter_map(|place| {
         let name = place["name"].as_str()?;
         let (latitude, longitude) = (place["latitude"].as_f64()?, place["longitude"].as_f64()?);
@@ -157,6 +159,7 @@ mod tests {
     #[test]
     fn finds_cities_and_tells_them_apart() {
         let answer = r#"{"results":[{"id":1,"name":"Valparaíso","latitude":-33.036,"longitude":-71.62963,"country":"Chile","admin1":"Región de Valparaíso"},{"name":"Roma","latitude":41.9,"longitude":12.5,"admin1":"Roma","country":"Italia"},{"name":"Nowhere"}]}"#;
+        assert_eq!(read_places(br#"{"results":7}"#), None);
         let found = read_places(answer.as_bytes()).unwrap();
         let names: Vec<_> = found.iter().map(|found| &*found.full_name).collect();
         assert_eq!(

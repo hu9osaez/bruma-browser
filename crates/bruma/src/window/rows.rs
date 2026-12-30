@@ -1,5 +1,3 @@
-//! The rows over the page: the one with the buttons of the window, and one below it when there are two.
-
 use std::cell::RefCell;
 
 use objc2::rc::Retained;

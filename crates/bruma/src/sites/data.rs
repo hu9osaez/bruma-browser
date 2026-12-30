@@ -82,26 +82,24 @@ impl Browser {
 
     /// `None` is every site.
     pub fn clear_data(&self, site: Option<String>) {
-        self.sweep_data(site, What::Everything, LATE.to_vec());
+        self.sweep_data(site, What::Everything, &LATE);
     }
 
-    /// Deletes what WebKit says that there is now, and looks again after each time of `late`.
-    fn sweep_data(&self, site: Option<String>, what: What, late: Vec<(f64, What)>) {
+    fn sweep_data(&self, site: Option<String>, what: What, late: &'static [(f64, What)]) {
         let this = self.retain();
         self.find_records(what, move |records| {
             let is_wanted = |record: &&Retained<WKWebsiteDataRecord>| {
                 site.as_ref().is_none_or(|site| name(record) == *site)
             };
             let wanted: Vec<_> = records.iter().filter(is_wanted).cloned().collect();
-            let (browser, site, late) = (this.clone(), site.clone(), late.clone());
+            let (browser, site) = (this.clone(), site.clone());
             let done = RcBlock::new(move || {
                 browser.site_data_changed();
                 let Some((&(wait, what), late)) = late.split_first() else {
                     return;
                 };
-                let (browser, site, late) = (browser.clone(), site.clone(), late.to_vec());
-                let again =
-                    RcBlock::new(move |_| browser.sweep_data(site.clone(), what, late.clone()));
+                let (browser, site) = (browser.clone(), site.clone());
+                let again = RcBlock::new(move |_| browser.sweep_data(site.clone(), what, late));
                 // SAFETY: the timer fires on this thread, where the browser lives.
                 unsafe {
                     NSTimer::scheduledTimerWithTimeInterval_repeats_block(wait, false, &again)
@@ -136,8 +134,7 @@ fn kinds(what: What, mtm: MainThreadMarker) -> Retained<NSSet<NSString>> {
 
 /// The users and passwords that the person gave to a server that asked for them, which last until Bruma ends. The name is
 /// private: a WebKit without it does not get it.
-fn credentials(mtm: MainThreadMarker) -> Option<Retained<NSString>> {
-    let _main_thread = mtm;
+fn credentials(_mtm: MainThreadMarker) -> Option<Retained<NSString>> {
     let store = WKWebsiteDataStore::class();
     store.class_method(sel!(_allWebsiteDataTypesIncludingPrivate))?;
     // SAFETY: the method takes nothing and returns a set of strings.

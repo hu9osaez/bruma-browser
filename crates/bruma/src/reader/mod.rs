@@ -12,16 +12,17 @@ use block2::{DynBlock, RcBlock};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
-use objc2_app_kit::{NSAutoresizingMaskOptions, NSBeep, NSEventModifierFlags, NSMenu};
+use objc2_app_kit::{NSBeep, NSEventModifierFlags, NSMenu};
 use objc2_foundation::*;
 use objc2_web_kit::*;
 
-use bruma_core::article::{Article, Change, Style, time_script};
+use bruma_core::article::{Article, Change, time_script};
 use bruma_core::tabs::Placement;
 
 use crate::browser::{Browser, IS_ASLEEP};
+use crate::downloads::is_web;
 use crate::page::sleep::{plays_sound, world};
-use crate::page::tab::{Page, State, Tab};
+use crate::page::tab::{Page, Tab};
 use crate::page::view;
 
 const PROBE: &str = concat!("Boolean(", include_str!("article_probe.js"), ")");
@@ -106,19 +107,16 @@ define_class!(
     }
 
     impl Reader {
-        /// The same as in the pages.
         #[unsafe(method(_webView:getContextMenuFromProposedMenu:forElement:userInfo:completionHandler:))]
         fn page_menu(&self, _view: &WKWebView, menu: &NSMenu, _element: &AnyObject, _info: Option<&AnyObject>, done: &DynBlock<dyn Fn(*mut NSMenu)>) {
             self.ivars().browser.show_page_menu(menu, done);
         }
 
-        /// The same as in the pages.
         #[unsafe(method(_webView:contextMenuDidCreateDownload:))]
         fn menu_downloads(&self, _view: &WKWebView, download: &WKDownload) {
             self.ivars().browser.person_downloads(&self.ivars().page, download);
         }
 
-        /// The same as in the pages.
         #[unsafe(method(_webView:mouseDidMoveOverElement:withFlags:userInfo:))]
         fn pointer_over(&self, view: &WKWebView, element: &AnyObject, _keys: NSEventModifierFlags, _info: Option<&AnyObject>) {
             self.ivars().browser.pointer_moved(view, element);
@@ -135,7 +133,7 @@ impl Reader {
     ) -> Retained<Self> {
         let mtm = browser.mtm();
         let view = new_view(page, mtm);
-        browser.treat_as(&view, Some(&url));
+        browser.block(&view, Some(&url));
         let this = Self::alloc(mtm).set_ivars(Ivars {
             browser: browser.retain(),
             page: page.clone(),
@@ -190,10 +188,6 @@ impl Reader {
         WKNavigationActionPolicy::Cancel
     }
 
-    fn restyle(&self, style: &Style) {
-        self.run(&style.script());
-    }
-
     fn run(&self, code: &str) {
         let code = NSString::from_str(code);
         unsafe {
@@ -215,12 +209,7 @@ impl Browser {
 
     /// The articles that are open say how long they are in the language of now.
     pub fn say_reading_times(&self) {
-        for reader in self
-            .tabs()
-            .0
-            .iter()
-            .filter_map(|tab| self.reader(tab.page()?))
-        {
+        for reader in self.tabs().0.iter().filter_map(Tab::reader) {
             reader.run(&time_script(reader.ivars().minutes));
         }
     }
@@ -229,20 +218,14 @@ impl Browser {
         self.front().reader().is_some()
     }
 
-    /// Whether the page in front has something to read.
     pub fn has_article(&self) -> bool {
         let front = self.front();
         front.as_awake().is_some_and(|awake| awake.probe.found)
     }
 
-    /// What the window shows of `page`: its article, or itself.
     pub fn view_of(&self, page: &Page) -> Page {
         let reader = self.reader(page);
         reader.map_or_else(|| page.clone(), |reader| reader.view().clone())
-    }
-
-    fn can_read(&self, page: &WKWebView) -> bool {
-        self.url_of(page).is_some_and(|url| is_web(&url))
     }
 
     pub fn toggle_reader(&self) -> Result<(), &'static str> {
@@ -275,9 +258,11 @@ impl Browser {
                 _ => (),
             }
         });
+        let language = bruma_core::language::Language::current().code();
+        let script = format!("const BRUMA_LANGUAGE = {language:?};\n{EXTRACTOR}");
         unsafe {
             page.callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler(
-                &NSString::from_str(EXTRACTOR),
+                &NSString::from_str(&script),
                 None,
                 None,
                 &world(self.mtm()),
@@ -346,6 +331,7 @@ impl Browser {
 
     /// Only in the page that somebody is looking at, once it has everything.
     fn ask_for_article(&self, page: &Page, url: Retained<NSURL>) {
+        let can_read = is_web(&url);
         let seen = Some((url, unsafe { page.title() }.unwrap_or_default()));
         let is_new = self.awake(page, |awake| {
             let is_new = awake.document.is_some() && awake.probe.seen != seen;
@@ -357,7 +343,7 @@ impl Browser {
         if is_new != Some(true) {
             return;
         }
-        if !self.can_read(page) {
+        if !can_read {
             self.awake(page, |awake| awake.probe.found = false);
             return;
         }
@@ -385,12 +371,11 @@ impl Browser {
         }
     }
 
-    /// In every article that is open, and for the next ones.
     pub fn change_reader(&self, change: Change) {
         self.settings().change(|now| now.reader.change(change));
-        let style = self.settings().now().reader;
+        let script = self.settings().now().reader.script();
         for reader in self.tabs().0.iter().filter_map(Tab::reader) {
-            reader.restyle(&style);
+            reader.run(&script);
         }
     }
 
@@ -423,13 +408,9 @@ impl Browser {
 
 impl Tab {
     pub fn reader(&self) -> Option<&Retained<Reader>> {
-        match &self.state {
-            State::Awake(awake) => awake.reader.as_ref(),
-            State::Asleep(_) => None,
-        }
+        self.as_awake()?.reader.as_ref()
     }
 
-    /// The page and what is over it.
     pub fn views(&self) -> impl Iterator<Item = &Page> {
         self.page()
             .into_iter()
@@ -441,11 +422,6 @@ impl Tab {
 fn rest(page: &WKWebView, stop: bool) {
     // SAFETY: nothing waits for the end.
     unsafe { page.setAllMediaPlaybackSuspended_completionHandler(stop, None) };
-}
-
-fn is_web(url: &NSURL) -> bool {
-    let scheme = url.scheme().map(|scheme| scheme.to_string());
-    scheme.is_some_and(|scheme| scheme == "https" || scheme == "http")
 }
 
 fn without_fragment(url: &NSURL) -> String {
@@ -462,12 +438,6 @@ fn new_view(page: &Page, mtm: MainThreadMarker) -> Page {
         let preferences = WKWebpagePreferences::new(mtm);
         preferences.setAllowsContentJavaScript(false);
         configuration.setDefaultWebpagePreferences(Some(&preferences));
-        let view = view::new(page.frame(), &configuration, mtm);
-        view.setAutoresizingMask(
-            NSAutoresizingMaskOptions::ViewWidthSizable
-                | NSAutoresizingMaskOptions::ViewHeightSizable,
-        );
-        view.setAllowsMagnification(true);
-        view
+        view::new(page.frame(), &configuration, mtm)
     }
 }

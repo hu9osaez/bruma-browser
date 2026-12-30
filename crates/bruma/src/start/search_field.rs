@@ -1,5 +1,3 @@
-//! The big box of an empty tab, which goes where the person says or looks for it.
-
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{DefinedClass, MainThreadOnly, Message, define_class, msg_send, sel};
@@ -169,8 +167,21 @@ impl SearchField {
         self.setStringValue(ns_string!(""));
     }
 
+    /// Whether its border says that what is written goes here.
+    pub fn is_lit(&self) -> bool {
+        box_around(self).is_some_and(|own| own.borderWidth() > 1.0)
+    }
+
     pub fn edit(&self) {
-        // SAFETY: it takes any sender.
-        unsafe { self.selectText(None) };
+        // SAFETY: both take any sender.
+        match self.currentEditor() {
+            // `selectText:` would end what is being written, and take the border with it.
+            Some(editor) => unsafe { editor.selectAll(None) },
+            None => {
+                // `selectText:` does not go through `becomeFirstResponder`.
+                self.show_focus(true);
+                unsafe { self.selectText(None) };
+            }
+        }
     }
 }

@@ -1,5 +1,3 @@
-//! The window with all the bookmarks, which only exists while it is open.
-
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ptr;
@@ -20,6 +18,8 @@ use crate::history::visits::command_is_down;
 use crate::ui::button::HandButton;
 use crate::ui::chosen::{Editable, Row};
 use crate::ui::layout::activate;
+use crate::ui::list::action_of;
+use crate::ui::shape::has_keyboard;
 use crate::ui::theme;
 use crate::ui::window;
 
@@ -42,7 +42,7 @@ pub struct Ivars {
     scroll: Retained<NSScrollView>,
     remove: Retained<HandButton>,
     nothing: Retained<NSTextField>,
-    /// What the outline has for each bookmark. It does not keep them, and compares them by their place in memory.
+    /// What the outline has for each bookmark: the same object each time that it asks.
     items: RefCell<HashMap<Mark, Retained<NSNumber>>>,
     found: RefCell<Option<Vec<Mark>>>,
     /// The folders that were open before the search, from the outside to the inside.
@@ -50,7 +50,6 @@ pub struct Ivars {
 }
 
 define_class!(
-    /// An outline where Return opens, Delete removes and Undo brings back.
     // SAFETY: NSOutlineView has no subclassing requirements, and `Outline` does not implement `Drop`.
     #[unsafe(super(NSOutlineView))]
     #[thread_kind = MainThreadOnly]
@@ -68,9 +67,7 @@ define_class!(
         /// The keys with Command come here and not as the others.
         #[unsafe(method(performKeyEquivalent:))]
         fn key_equivalent(&self, event: &NSEvent) -> bool {
-            let focus = self.window().and_then(|window| window.firstResponder());
-            let has_focus = focus.is_some_and(|focus| ptr::addr_eq(&*focus, self));
-            if has_focus && action_of(event) == Some(sel!(openInNewTabs:)) {
+            if has_keyboard(self) && action_of(event) == Some(sel!(openInNewTabs:)) {
                 self.act(sel!(openInNewTabs:));
                 true
             } else {
@@ -113,16 +110,6 @@ impl Outline {
     }
 }
 
-fn action_of(event: &NSEvent) -> Option<Sel> {
-    let keys = event.charactersIgnoringModifiers()?.to_string();
-    match keys.chars().next()? {
-        '\r' | '\u{3}' if command_is_down(event) => Some(sel!(openInNewTabs:)),
-        '\r' | '\u{3}' => Some(sel!(openSelected:)),
-        '\u{7f}' | '\u{f728}' => Some(sel!(removeSelected:)),
-        _ => None,
-    }
-}
-
 define_class!(
     // SAFETY: NSObject has no subclassing requirements, and `BookmarkWindow` does not implement `Drop`.
     #[unsafe(super(NSObject))]
@@ -149,7 +136,6 @@ define_class!(
             }
         }
 
-        /// A name or an address that was changed in its place.
         #[unsafe(method(controlTextDidEndEditing:))]
         fn text_ended(&self, notification: &NSNotification) {
             let field = notification.object().and_then(|field| field.downcast::<NSTextField>().ok());
@@ -182,7 +168,7 @@ define_class!(
 
         #[unsafe(method_id(outlineView:child:ofItem:))]
         fn child(&self, _outline: &NSOutlineView, index: NSInteger, item: Option<&AnyObject>) -> Retained<AnyObject> {
-            let id = self.inside(item, |inside| inside.get(index as usize).copied());
+            let id = self.inside(item, |inside| inside.nth(index as usize));
             self.item(id.unwrap_or(BAR)).into()
         }
 
@@ -245,7 +231,6 @@ define_class!(
             }
         }
 
-        /// Two clicks on a folder open it or close it, like the triangle.
         #[unsafe(method(doubleClicked:))]
         fn double_clicked(&self, outline: &NSOutlineView) {
             if outline.clickedRow() >= 0 {
@@ -289,7 +274,6 @@ define_class!(
             self.edit(Mark::from(item.tag() as u64), ADDRESS);
         }
 
-        /// In the folder that is selected, or in the one of what is selected.
         #[unsafe(method(newFolder:))]
         fn new_folder(&self, _sender: &AnyObject) {
             let iv = self.ivars();
@@ -479,7 +463,6 @@ impl BookmarkWindow {
         self.window().makeFirstResponder(Some(&self.ivars().search));
     }
 
-    /// The bookmarks are others now. What was selected or open stays so.
     pub fn refresh(&self) {
         let selected = self.selected();
         self.search();
@@ -519,6 +502,21 @@ impl BookmarkWindow {
         .collect()
     }
 
+    fn ancestors(&self, id: Mark) -> Vec<Mark> {
+        let tree = self.browser().bookmarks().kept.now();
+        let mut found = Vec::new();
+        let mut at = id;
+        while let Some((parent, _)) = tree.place(at) {
+            if parent == at {
+                break;
+            }
+            found.push(parent);
+            at = parent;
+        }
+        found.reverse();
+        found
+    }
+
     fn expand(&self, folders: &[Mark]) {
         for id in folders {
             let item = self.item(*id);
@@ -527,20 +525,18 @@ impl BookmarkWindow {
         }
     }
 
-    /// Looks at the ones that go below `item`, or at the first level.
-    fn inside<T>(&self, item: Option<&AnyObject>, look: impl FnOnce(&[Mark]) -> T) -> T {
+    fn inside<T>(
+        &self,
+        item: Option<&AnyObject>,
+        look: impl FnOnce(&mut dyn ExactSizeIterator<Item = Mark>) -> T,
+    ) -> T {
         let Some(item) = item else {
-            return look(
-                self.ivars()
-                    .found
-                    .borrow()
-                    .as_deref()
-                    .unwrap_or(&[BAR, OTHER]),
-            );
+            let found = self.ivars().found.borrow();
+            return look(&mut found.as_deref().unwrap_or(&[BAR, OTHER]).iter().copied());
         };
         let tree = self.browser().bookmarks().kept.now();
         let inside = tree.get(mark(item)).map_or(&[][..], Node::inside);
-        look(&inside.iter().map(|node| node.id).collect::<Vec<_>>())
+        look(&mut inside.iter().map(|node| node.id))
     }
 
     fn item(&self, id: Mark) -> Retained<NSNumber> {
@@ -596,7 +592,6 @@ impl BookmarkWindow {
         outline.scrollRowToVisible(row as NSInteger);
     }
 
-    /// Without new tabs it opens only the first one, in the tab in front. A folder shows what it has or hides it.
     fn open(&self, in_new_tabs: bool) {
         let iv = self.ivars();
         let selected = self.selected();
@@ -605,6 +600,16 @@ impl BookmarkWindow {
         {
             if in_new_tabs {
                 return self.run(Action::OpenAll(id));
+            }
+            if iv.found.borrow().is_some() {
+                iv.search.setStringValue(ns_string!(""));
+                self.search();
+                let mut open = self.ancestors(id);
+                open.push(id);
+                self.expand(&open);
+                self.select(&[id]);
+                iv.outline.scrollRowToVisible(iv.outline.selectedRow());
+                return;
             }
             let item = self.item(id);
             // SAFETY: the item is one of the outline.
@@ -630,7 +635,6 @@ impl BookmarkWindow {
         }
     }
 
-    /// Lets a person write in the place of a name or an address.
     fn edit(&self, id: Mark, column: &str) {
         let outline = &self.ivars().outline;
         let place = self.browser().bookmarks().kept.now().place(id);
@@ -648,7 +652,6 @@ impl BookmarkWindow {
         }
     }
 
-    /// Takes what somebody wrote in `field`. What cannot be kept goes back to what it was.
     fn keep(&self, field: &NSTextField) {
         let outline = &self.ivars().outline;
         let (row, column) = (outline.rowForView(field), outline.columnForView(field));
@@ -671,7 +674,6 @@ impl BookmarkWindow {
         }
     }
 
-    /// What the list says of a bookmark.
     fn text(&self, id: Mark, is_name: bool) -> String {
         let tree = self.browser().bookmarks().kept.now();
         let node = tree.get(id);
@@ -766,8 +768,7 @@ impl BookmarkWindow {
         cell
     }
 
-    /// For the row under the pointer, which gets selected when it was not.
-    fn menu_at(&self, row: NSInteger) -> Option<Retained<NSMenu>> {
+    pub fn menu_at(&self, row: NSInteger) -> Option<Retained<NSMenu>> {
         let row = usize::try_from(row).ok()?;
         let id = self.at_row(row)?;
         if !self.selected().contains(&id) {
@@ -777,7 +778,6 @@ impl BookmarkWindow {
         Some(menus.menu_in_window(id, self.selected(), self))
     }
 
-    /// What a drag carries: for another app, the address.
     fn dragged(&self, id: Mark) -> Option<Retained<NSPasteboardItem>> {
         if [BAR, OTHER].contains(&id) {
             return None;
@@ -824,7 +824,6 @@ impl BookmarkWindow {
     }
 }
 
-/// The bookmark of an item of the outline.
 fn mark(item: &AnyObject) -> Mark {
     let number = item.downcast_ref::<NSNumber>();
     Mark::from(number.map_or(0, NSNumber::as_u64))
@@ -835,7 +834,6 @@ impl BookmarkWindow {
     /// The name, the address and the level of each row, and whether it is selected.
     pub fn shown(&self) -> Vec<(String, String, NSInteger, bool)> {
         let outline = &self.ivars().outline;
-        let selected = self.selected();
         let rows = 0..outline.numberOfRows() as usize;
         let ids = rows.filter_map(|row| self.at_row(row).map(|id| (row, id)));
         ids.map(|(row, id)| {
@@ -843,13 +841,12 @@ impl BookmarkWindow {
                 self.text(id, true),
                 self.text(id, false),
                 outline.levelForRow(row as NSInteger),
-                selected.contains(&id),
+                outline.isRowSelected(row as NSInteger),
             )
         })
         .collect()
     }
 
-    /// As if a person typed `text` in the search.
     pub fn write(&self, text: &str) {
         self.ivars()
             .search
@@ -857,11 +854,6 @@ impl BookmarkWindow {
         self.search();
     }
 
-    pub fn menu_of_row(&self, row: NSInteger) -> Option<Retained<NSMenu>> {
-        self.menu_at(row)
-    }
-
-    /// Writes in what is being edited, and ends with Return. Returns false when nothing is.
     pub fn write_in_place(&self, text: &str) -> bool {
         let editor = self.window().firstResponder();
         let editor = editor.and_then(|editor| editor.downcast::<NSTextView>().ok());
@@ -877,7 +869,6 @@ impl BookmarkWindow {
         true
     }
 
-    /// Undo of the menu bar, while the list has the focus.
     pub fn undo(&self) {
         self.window()
             .makeFirstResponder(Some(&self.ivars().outline));

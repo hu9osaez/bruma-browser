@@ -32,7 +32,6 @@ const LONGEST: usize = 8192;
 #[derive(Default)]
 pub struct Popups(RefCell<Vec<(Retained<WebTab>, Retained<WebTab>)>>);
 
-/// The windows that a document could not open.
 #[derive(Clone, Default)]
 pub struct Blocked {
     count: usize,
@@ -71,9 +70,8 @@ impl Blocked {
 }
 
 /// `openers` has the one of each window that is open.
-fn has_room<T: PartialEq>(openers: &[T], opener: &T) -> bool {
-    let own = openers.iter().filter(|one| *one == opener);
-    openers.len() < OF_ALL && own.count() < OF_A_PAGE
+fn has_room<T: PartialEq>(openers: impl ExactSizeIterator<Item = T>, opener: T) -> bool {
+    openers.len() < OF_ALL && openers.filter(|one| *one == opener).count() < OF_A_PAGE
 }
 
 /// Somebody who does not use a mouse or a keyboard: what they press reaches the page without any event.
@@ -117,8 +115,7 @@ impl Browser {
     fn has_room_for_window(&self, opener: &Retained<WebTab>) -> bool {
         let mut open = self.popups().0.borrow_mut();
         open.retain(|(_, own)| self.index_of(own).is_some());
-        let openers: Vec<_> = open.iter().map(|(opener, _)| opener.clone()).collect();
-        has_room(&openers, opener)
+        has_room(open.iter().map(|(opener, _)| opener), opener)
     }
 
     fn block_window(&self, opener: &WKWebView, request: Retained<NSURLRequest>) {
@@ -136,14 +133,9 @@ impl Browser {
         self.show_blocked();
     }
 
-    /// What the page in front could not open.
     pub fn blocked_windows(&self) -> Blocked {
-        let blocked = self.front_page().and_then(|page| {
-            self.awake(&page, |awake| {
-                Some(awake.document.as_ref()?.blocked.clone())
-            })
-        });
-        blocked.flatten().unwrap_or_default()
+        self.change_blocked(|blocked| blocked.clone())
+            .unwrap_or_default()
     }
 
     fn change_blocked<T>(&self, change: impl FnOnce(&mut Blocked) -> T) -> Option<T> {
@@ -204,11 +196,10 @@ mod tests {
 
     #[test]
     fn a_page_and_all_of_them_have_a_limit() {
-        assert!(has_room(&[1, 1, 1], &1));
-        assert!(!has_room(&[1, 1, 1, 1], &1));
-        assert!(has_room(&[1, 1, 1, 1], &2));
-        let full: Vec<_> = (0..OF_ALL).collect();
-        assert!(!has_room(&full, &99));
+        assert!(has_room([1, 1, 1].iter(), &1));
+        assert!(!has_room([1, 1, 1, 1].iter(), &1));
+        assert!(has_room([1, 1, 1, 1].iter(), &2));
+        assert!(!has_room(0..OF_ALL, 99));
     }
 
     #[test]

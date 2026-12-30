@@ -1,6 +1,3 @@
-//! What the address bar offers while somebody types: the end of a site, and a panel below with bookmarks, pages of the
-//! history and what the engine says that others look for.
-//!
 //! The panel never gets the keyboard. The field keeps it, and what its keys do comes here first.
 
 use std::cell::{Cell, RefCell};
@@ -8,9 +5,7 @@ use std::cell::{Cell, RefCell};
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject, Sel};
-use objc2::{
-    AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel,
-};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::*;
 use objc2_foundation::*;
 
@@ -23,39 +18,36 @@ use crate::browser::Browser;
 use crate::browser::command::Command;
 use crate::ui::chosen::Row;
 use crate::ui::layout::activate;
+use crate::ui::shape;
 use crate::ui::spoken::Spoken;
 use crate::ui::theme;
 
 /// How many pages to show, and how many of them are for the history when the bookmarks have something too.
 const MOST: usize = 6;
 const VISITED: usize = 3;
-/// How many rows to show, with what to search.
 const MOST_ROWS: usize = 9;
 /// How much of the name of a server is in a row, in characters.
 const LONGEST_SITE: usize = 32;
 /// How long to wait for the next key before asking the engine, in seconds.
 const PAUSE: f64 = 0.1;
-const ROW_HEIGHT: f64 = 32.0;
-/// Between the capsule and the panel.
-const GAP: f64 = 0.0;
+pub const ROW_HEIGHT: f64 = 32.0;
 const MARGIN: f64 = 4.0;
 pub const BORDER: f64 = 1.0;
 
-/// What `Browser` keeps for the address bar.
 #[derive(Default)]
 pub struct Suggestions {
     /// `None` until a person changes the address, and after the panel closes.
     typing: RefCell<Option<Typing>>,
     /// Whether the change of the text comes from here and not from a person.
     is_filling: Cell<bool>,
+    /// The request that waits for nobody to write more.
+    timer: RefCell<Option<Retained<NSTimer>>>,
     panel: Spoken<Retained<Panel>>,
 }
 
-/// A row of the panel.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Suggested {
     Page(Page),
-    /// Something to look for.
     Search(String),
 }
 
@@ -85,7 +77,6 @@ impl Suggested {
 }
 
 impl Page {
-    /// What to call it: a page can have no title.
     fn name(&self) -> &str {
         if self.title.is_empty() {
             &self.address
@@ -98,10 +89,11 @@ impl Page {
 /// The bookmarks and then the history, each address once. The history keeps some of the place.
 fn mix(mut kept: Vec<Page>, visited: Vec<Page>) -> Vec<Page> {
     let is_in = |all: &[Page], one: &Page| all.iter().any(|a| a.address == one.address);
+    let original = kept.clone();
     let only_visited = visited.iter().filter(|one| !is_in(&kept, one)).count();
     kept.truncate(MOST - only_visited.min(VISITED));
     for one in visited {
-        if !is_in(&kept, &one) {
+        if !is_in(&kept, &one) && !is_in(&original, &one) {
             kept.push(one);
         }
     }
@@ -111,7 +103,6 @@ fn mix(mut kept: Vec<Page>, visited: Vec<Page>) -> Vec<Page> {
 
 struct Typing {
     text: String,
-    /// What the field has selected after `text`.
     completion: Option<Completion>,
     /// The pages, and after them what to search.
     rows: Vec<Suggested>,
@@ -122,7 +113,6 @@ struct Typing {
 }
 
 impl Typing {
-    /// What the field has while nothing else changes it.
     fn shown(&self) -> String {
         match (self.selected, &self.completion) {
             (Some(row), _) => self.rows[row].text().into(),
@@ -173,7 +163,6 @@ impl Typing {
 }
 
 impl Browser {
-    /// For every change that a person makes in the address bar.
     pub fn address_typed(&self) {
         let suggestions = self.suggestions();
         let Some(editor) = self.address_editor() else {
@@ -213,6 +202,7 @@ impl Browser {
         typing.set_searches(searches);
         suggestions.typing.replace(Some(typing));
         self.show_suggestions();
+        self.cancel_ask();
         if let Some(question) = question {
             self.ask_soon(question, text);
         }
@@ -226,7 +216,12 @@ impl Browser {
         can_ask.then(|| search.engine.suggestions(text))?
     }
 
-    /// Asks when nobody writes more for a moment.
+    fn cancel_ask(&self) {
+        if let Some(timer) = self.suggestions().timer.take() {
+            timer.invalidate();
+        }
+    }
+
     fn ask_soon(&self, question: String, text: String) {
         let this = self.retain();
         let ask = RcBlock::new(move |_| {
@@ -241,7 +236,9 @@ impl Browser {
             this.typing(|typing| typing.asked = Some(asked));
         });
         // SAFETY: the main thread schedules the timer and runs it.
-        unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(PAUSE, false, &ask) };
+        let timer =
+            unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(PAUSE, false, &ask) };
+        self.suggestions().timer.replace(Some(timer));
     }
 
     /// Nothing moves under somebody who is already choosing.
@@ -320,12 +317,12 @@ impl Browser {
         true
     }
 
-    /// `None` until a person changes the address, and after the panel closes.
     fn typing<T>(&self, look: impl FnOnce(&mut Typing) -> T) -> Option<T> {
         self.suggestions().typing.borrow_mut().as_mut().map(look)
     }
 
     pub fn close_suggestions(&self) {
+        self.cancel_ask();
         self.suggestions().typing.take();
         self.show_suggestions();
     }
@@ -339,13 +336,11 @@ impl Browser {
         }
     }
 
-    /// The rows of the panel, and which one is selected.
     pub fn suggested(&self) -> (Vec<Suggested>, Option<usize>) {
         self.typing(|typing| (typing.rows.clone(), typing.selected))
             .unwrap_or_default()
     }
 
-    /// `None` when nobody is writing in the address bar.
     pub fn address_editor(&self) -> Option<Retained<NSTextView>> {
         self.address_field().currentEditor()?.downcast().ok()
     }
@@ -397,20 +392,14 @@ impl List {
         // SAFETY: the signature of NSView's designated initializer.
         let this: Retained<Self> =
             unsafe { msg_send![Self::alloc(mtm), initWithFrame: NSRect::ZERO] };
-        let options = NSTrackingAreaOptions::CursorUpdate
-            | NSTrackingAreaOptions::ActiveAlways
-            | NSTrackingAreaOptions::InVisibleRect;
-        // SAFETY: the table has the area, which does not own it, and there is no other information.
-        let area = unsafe {
-            NSTrackingArea::initWithRect_options_owner_userInfo(
-                NSTrackingArea::alloc(),
-                NSRect::ZERO,
-                options,
-                Some(&this),
-                None,
-            )
-        };
-        this.addTrackingArea(&area);
+        let options = NSTrackingAreaOptions::CursorUpdate | NSTrackingAreaOptions::ActiveAlways;
+        shape::track(&this, options);
+        this.setHeaderView(None);
+        this.setStyle(NSTableViewStyle::Plain);
+        this.setBackgroundColor(&NSColor::clearColor());
+        this.setRowHeight(ROW_HEIGHT);
+        this.setIntercellSpacing(NSSize::ZERO);
+        this.setRefusesFirstResponder(true);
         this
     }
 }
@@ -451,10 +440,9 @@ define_class!(
         #[unsafe(method(clicked:))]
         fn clicked(&self, table: &NSTableView) {
             let browser = &self.ivars().browser;
-            match browser.suggested().0.into_iter().nth(table.clickedRow() as usize) {
-                Some(Suggested::Page(page)) => browser.open_visited(&page.address, false),
-                Some(Suggested::Search(text)) => browser.run_from_window(Command::Go(Address::Search(text))),
-                None => {}
+            let row = browser.suggested().0.into_iter().nth(table.clickedRow() as usize);
+            if let Some(goal) = row.and_then(|row| row.goal()) {
+                browser.run_from_window(Command::Go(goal));
             }
         }
     }
@@ -487,12 +475,6 @@ impl Panel {
         let column =
             NSTableColumn::initWithIdentifier(NSTableColumn::alloc(mtm), ns_string!("page"));
         table.addTableColumn(&column);
-        table.setHeaderView(None);
-        table.setStyle(NSTableViewStyle::Plain);
-        table.setBackgroundColor(&NSColor::clearColor());
-        table.setRowHeight(ROW_HEIGHT);
-        table.setIntercellSpacing(NSSize::ZERO);
-        table.setRefusesFirstResponder(true);
         table.setAccessibilityLabel(Some(&say!("suggestions.title")));
         back.addSubview(&table);
 
@@ -514,7 +496,6 @@ impl Panel {
         this
     }
 
-    /// Below the address bar, with what there is to suggest now.
     fn show(&self) {
         let Ivars {
             browser,
@@ -524,7 +505,7 @@ impl Panel {
         let bar = browser.address_field().capsule_on_screen();
         let rows = browser.suggested().0.len() as f64;
         let size = NSSize::new(bar.size.width, rows * ROW_HEIGHT + 2.0 * MARGIN);
-        let corner = NSPoint::new(bar.origin.x, bar.origin.y - GAP - size.height);
+        let corner = NSPoint::new(bar.origin.x, bar.origin.y - size.height);
         window.setFrame_display(NSRect::new(corner, size), false);
         let width = size.width - 2.0 * MARGIN;
         for column in table.tableColumns() {
@@ -554,7 +535,11 @@ impl Panel {
         if let Some(row) = selected {
             let text = match &rows[row] {
                 Suggested::Page(page) => {
-                    let text = format!("{}, {}", page.name(), short(&page.address));
+                    let text = if page.title.is_empty() {
+                        short(&page.address)
+                    } else {
+                        format!("{}, {}", page.name(), short(&page.address))
+                    };
                     if page.is_kept {
                         format!("{text}, {}", t!("suggestions.is_kept"))
                     } else {
@@ -647,7 +632,6 @@ pub fn cell(
     cell
 }
 
-/// At the start of a row, in the middle of its own column.
 fn add_symbol(cell: &NSTableCellView, symbol: &str, label: &str) {
     let (symbol, label) = (NSString::from_str(symbol), NSString::from_str(label));
     let Some(image) =
@@ -733,6 +717,8 @@ mod tests {
             ("a", "uvwxyz", "Auvwxy"),
             ("ab", "bcda", "ABcd"),
             ("abcdef", "fedcba", "ABCDEF"),
+            // The ones that were left out do not come back from the history.
+            ("abcdef", "defuvw", "ABCuvw"),
             ("", "ab", "ab"),
         ] {
             let mixed = mix(all(kept, true), all(visited, false)).into_iter();

@@ -3,6 +3,7 @@
 //! Nobody has to know when it fails: a visit that cannot be written is lost, and a search that cannot be made finds nothing.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
 use std::fs::{self, OpenOptions, Permissions};
 use std::io;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
@@ -57,7 +58,8 @@ const SETUP: &str = "
     CREATE TABLE IF NOT EXISTS icon (site TEXT PRIMARY KEY, picture BLOB NOT NULL) WITHOUT ROWID;
 ";
 
-/// The icon of a site tells that somebody was there, so it goes with the last page of the site.
+/// The icon of a site tells that somebody was there, so it goes with the last page of the site. When the pages go because
+/// they are old, `forget_icons` does it, which knows the sites that the person keeps.
 const FORGET_ICONS: &str = "DELETE FROM icon WHERE site NOT IN (SELECT site FROM page)";
 
 /// How much somebody uses a page: its visits, or half of them after a week and a third after two.
@@ -67,10 +69,11 @@ pub struct History {
     /// `None` for one that lives in memory.
     folder: Option<PathBuf>,
     db: RefCell<Connection>,
+    /// Since the last look at the limits, and the sites that they were to.
     visits: Cell<u32>,
+    visited: RefCell<HashSet<String>>,
 }
 
-/// Who took a page to its address.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum By {
     Person,
@@ -130,6 +133,7 @@ impl History {
             folder: folder.map(Path::to_path_buf),
             db: RefCell::new(connect(folder)),
             visits: Cell::default(),
+            visited: RefCell::default(),
         };
         this.with(|db| {
             let old = db.execute("DELETE FROM page WHERE last < ?", [now - YEAR])?;
@@ -137,13 +141,12 @@ impl History {
             if old == 0 {
                 return Ok(());
             }
-            db.execute(FORGET_ICONS, [])?;
-            empty_log(db)
+            empty_log(db)?;
+            Ok(())
         });
         this
     }
 
-    /// Runs `work`, and starts again without the file when it turns out to be broken.
     fn with<T: Default>(&self, work: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> T {
         let result = work(&self.db.borrow());
         if let Err(error) = &result
@@ -169,20 +172,20 @@ impl History {
             )
         });
         self.set_title(address, title);
-        let visits = self.visits.get() + 1;
-        self.visits.set(visits % VISITS_BETWEEN_LOOKS);
-        if visits == VISITS_BETWEEN_LOOKS {
-            self.keep_newest(site(own), MOST_PAGES_OF_A_SITE, MOST_PAGES);
+        self.visited.borrow_mut().insert(site(own).to_owned());
+        self.visits.set(self.visits.get() + 1);
+        if self.visits.get() == VISITS_BETWEEN_LOOKS {
+            self.visits.set(0);
+            self.keep_newest(&self.visited.take(), MOST_PAGES_OF_A_SITE, MOST_PAGES);
         }
     }
 
-    fn keep_newest(&self, site: &str, of_the_site: i64, of_all: i64) {
+    fn keep_newest(&self, sites: &HashSet<String>, of_a_site: i64, of_all: i64) {
         self.with(|db| {
-            let old =
-                forget_oldest(db, Some(site), of_the_site)? + forget_oldest(db, None, of_all)?;
-            if old > 0 {
-                db.execute(FORGET_ICONS, [])?;
+            for site in sites {
+                forget_oldest(db, Some(site), of_a_site)?;
             }
+            forget_oldest(db, None, of_all)?;
             Ok(())
         });
     }
@@ -333,12 +336,14 @@ impl History {
     pub fn keep_icon_if_visited(&self, site: &Lasting<String>, picture: &[u8]) -> bool {
         self.with(|db| {
             db.execute(
-                "INSERT INTO icon (site, picture) SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM page WHERE site = ?1)
+                // A site that is fixed or in a bookmark keeps its icon without a page, and it can change too.
+                "INSERT INTO icon (site, picture) SELECT ?1, ?2
+                     WHERE EXISTS (SELECT 1 FROM page WHERE site = ?1) OR EXISTS (SELECT 1 FROM icon WHERE site = ?1)
                  ON CONFLICT (site) DO UPDATE SET picture = excluded.picture WHERE picture <> excluded.picture",
                 params![site.as_str(), picture],
             )?;
-            let has_icon = "SELECT EXISTS (SELECT 1 FROM icon WHERE site = ?)";
-            db.query_row(has_icon, [site.as_str()], |row| row.get(0))
+            let has_icon = "SELECT EXISTS (SELECT 1 FROM icon WHERE site = ?1 AND picture = ?2)";
+            db.query_row(has_icon, params![site.as_str(), picture], |row| row.get(0))
         })
     }
 
@@ -361,6 +366,24 @@ impl History {
         })
     }
 
+    /// Deletes the icons of the sites without pages, except the ones that `is_kept` wants.
+    pub fn forget_icons(&self, is_kept: impl Fn(&str) -> bool) {
+        self.with(|db| {
+            let alone: Vec<String> = db
+                .prepare("SELECT site FROM icon WHERE site NOT IN (SELECT site FROM page)")?
+                .query_map([], |row| row.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+            let old: Vec<_> = alone.iter().filter(|site| !is_kept(site)).collect();
+            for site in &old {
+                db.execute("DELETE FROM icon WHERE site = ?", [site])?;
+            }
+            if !old.is_empty() {
+                empty_log(db)?;
+            }
+            Ok(())
+        });
+    }
+
     /// Deletes the pages whose last visit is not before `start`, so that nothing on the disk has them.
     pub fn forget_since(&self, start: i64) -> bool {
         self.forget(|db| db.execute("DELETE FROM page WHERE last >= ?", [start]))
@@ -372,32 +395,38 @@ impl History {
             for address in addresses {
                 all.execute("DELETE FROM page WHERE address = ?", [address])?;
             }
-            all.commit()?;
-            Ok(addresses.len())
+            all.commit()
         })
     }
 
     /// Returns whether nothing of it is on the disk any more.
-    fn forget(&self, delete: impl FnOnce(&Connection) -> rusqlite::Result<usize>) -> bool {
+    fn forget<T>(&self, delete: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> bool {
         let is_deleted = self.with(|db| {
             delete(db)?;
             db.execute(FORGET_ICONS, [])?;
-            empty_log(db)?;
+            if !empty_log(db)? {
+                return Ok(false);
+            }
             // Without its file, the history of the other times is still there.
             Ok(self.folder.is_none() || db.path().is_some_and(|path| !path.is_empty()))
         });
-        self.delete_broken_file();
-        is_deleted
+        // This goes even when the rest fails.
+        let is_gone = self.delete_broken_file();
+        is_deleted && is_gone
     }
 
-    fn delete_broken_file(&self) {
-        if let Some(folder) = &self.folder {
-            let _ = fs::remove_file(folder.join(BROKEN));
+    fn delete_broken_file(&self) -> bool {
+        let Some(folder) = &self.folder else {
+            return true;
+        };
+        match fs::remove_file(folder.join(BROKEN)) {
+            Ok(()) => true,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => true,
+            Err(_) => false,
         }
     }
 }
 
-/// Leaves the `most` newest pages of a site, or of all of them, and says how many are gone.
 fn forget_oldest(db: &Connection, site: Option<&str>, most: i64) -> rusqlite::Result<usize> {
     let of_the_site = site.map_or("", |_| "WHERE site = ?2");
     let sql = format!(
@@ -460,8 +489,9 @@ fn move_aside(folder: &Path) {
 }
 
 /// The log has the pages of the file as they were before.
-fn empty_log(db: &Connection) -> rusqlite::Result<()> {
-    db.execute_batch("PRAGMA wal_checkpoint(TRUNCATE)")
+fn empty_log(db: &Connection) -> rusqlite::Result<bool> {
+    let busy: i64 = db.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))?;
+    Ok(busy == 0)
 }
 
 fn is_broken(error: &rusqlite::Error) -> bool {
@@ -512,7 +542,6 @@ pub fn words(text: &str) -> Vec<String> {
     fold(text).split_whitespace().map(String::from).collect()
 }
 
-/// Lower case, without accents.
 fn fold(text: &str) -> String {
     if text.is_ascii() {
         return text.to_ascii_lowercase();
@@ -528,6 +557,7 @@ fn fold(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::clean_folder;
 
     fn kept(address: &str) -> Lasting<String> {
         Lasting::was_kept(address.into())
@@ -535,19 +565,11 @@ mod tests {
 
     const NOW: i64 = 1_800_000_000_000;
 
-    fn folder(name: &str) -> PathBuf {
-        let name = format!("bruma-history-{name}-{}", std::process::id());
-        let folder = std::env::temp_dir().join(name);
-        let _ = fs::remove_dir_all(&folder);
-        folder
-    }
-
     fn found(history: &History, text: &str) -> Vec<String> {
         let pages = history.find(text, None, 1000).into_iter();
         pages.map(|page| page.address).collect()
     }
 
-    /// The files of `folder` that have `text` in them.
     fn holding(folder: &Path, text: &str) -> Vec<String> {
         let files = fs::read_dir(folder).unwrap().map(|file| file.unwrap());
         let has = |bytes: Vec<u8>| {
@@ -714,7 +736,7 @@ mod tests {
 
     #[test]
     fn comes_back_and_only_for_its_owner() {
-        let folder = folder("round");
+        let folder = clean_folder("history-round");
         let history = History::open(Some(&folder), NOW);
         history.visit(&kept("https://a.test/"), "A", By::Person, NOW);
         for file in fs::read_dir(&folder).unwrap() {
@@ -722,16 +744,15 @@ mod tests {
             let mode = file.metadata().unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600, "{:?}", file.file_name());
         }
-        // As when the app dies: nothing closes the file.
-        std::mem::forget(history);
-        let history = History::open(Some(&folder), NOW);
-        assert_eq!(found(&history, ""), ["https://a.test/"]);
+        // The first one is still open, so this one reads its log.
+        let second = History::open(Some(&folder), NOW);
+        assert_eq!(found(&second, ""), ["https://a.test/"]);
         fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
     fn what_is_deleted_is_not_in_any_file() {
-        let folder = folder("forget");
+        let folder = clean_folder("history-forget");
         let history = History::open(Some(&folder), NOW);
         let fill = || {
             for index in 0..500 {
@@ -743,7 +764,7 @@ mod tests {
         fs::write(folder.join(BROKEN), "https://old.test/").unwrap();
         fill();
         assert!(!holding(&folder, "new.test").is_empty());
-        history.forget_since(an_hour_before(NOW));
+        assert!(history.forget_since(an_hour_before(NOW)));
         for text in ["new.test", "a-new-title"] {
             assert!(holding(&folder, text).is_empty(), "{text}");
         }
@@ -751,11 +772,11 @@ mod tests {
         assert_eq!(found(&history, "").len(), 500);
 
         fill();
-        history.forget_pages(&["https://old.test/7".into(), "https://new.test/".into()]);
+        assert!(history.forget_pages(&["https://old.test/7".into(), "https://new.test/".into()]));
         assert!(found(&history, "new").is_empty());
         assert_eq!(found(&history, "").len(), 499);
 
-        history.forget_since(i64::MIN);
+        assert!(history.forget_since(i64::MIN));
         for text in ["old.test", "an-old-title"] {
             assert!(holding(&folder, text).is_empty(), "{text}");
         }
@@ -764,7 +785,7 @@ mod tests {
 
     #[test]
     fn a_year_is_enough() {
-        let folder = folder("year");
+        let folder = clean_folder("history-year");
         let history = History::open(Some(&folder), NOW);
         history.visit(&kept("https://old.test/"), "", By::Person, NOW - YEAR - 1);
         history.visit(&kept("https://new.test/"), "", By::Person, NOW - YEAR + 1);
@@ -777,7 +798,7 @@ mod tests {
 
     #[test]
     fn a_broken_file_starts_a_new_history() {
-        let folder = folder("broken");
+        let folder = clean_folder("history-broken");
         let file = folder.join(FILE);
         let history = History::open(Some(&folder), NOW);
         for index in 0..500 {
@@ -811,6 +832,18 @@ mod tests {
         let history = History::open(Some(Path::new("/dev/null/folder")), NOW);
         history.visit(&kept("https://a.test/"), "", By::Person, NOW);
         assert_eq!(found(&history, ""), ["https://a.test/"]);
+        assert!(!history.forget_since(i64::MIN));
+    }
+
+    #[test]
+    fn what_a_broken_file_had_goes_even_when_the_rest_fails() {
+        let folder = clean_folder("history-broken-forget");
+        let history = History::open(Some(&folder), NOW);
+        fs::write(folder.join(BROKEN), "https://old.test/").unwrap();
+        assert!(!history.forget(|db| db.execute("DELETE FROM nothing", [])));
+        assert!(!folder.join(BROKEN).exists());
+        drop(history);
+        fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
@@ -873,22 +906,107 @@ mod tests {
 
     #[test]
     fn the_icon_of_a_site_goes_with_its_last_page() {
-        let folder = folder("icons");
+        let folder = clean_folder("history-icons");
         let history = History::open(Some(&folder), NOW);
-        history.keep_icon_if_visited(&kept("never.test"), b"nobody was there");
+        let keep = |site: &str, picture: &[u8]| history.keep_icon_if_visited(&kept(site), picture);
+        assert!(!keep("never.test", b"nobody was there"));
         assert_eq!(history.icon("never.test"), None);
+        history.put_icon("fixed.test", b"kept");
+        assert!(keep("fixed.test", b"another"));
+        assert_eq!(history.icon("fixed.test").unwrap(), b"another");
         for address in ["https://a.test/", "https://a.test/x", "https://b.test/"] {
             history.visit(&kept(address), "", By::Person, NOW);
         }
-        history.keep_icon_if_visited(&kept("a.test"), b"first picture");
-        history.keep_icon_if_visited(&kept("a.test"), b"second picture");
-        history.forget_pages(&["https://a.test/".into(), "https://b.test/".into()]);
+        for picture in ["first picture", "second picture", "second picture"] {
+            assert!(keep("a.test", picture.as_bytes()));
+        }
+        assert!(history.forget_pages(&["https://a.test/".into(), "https://b.test/".into()]));
         assert_eq!(history.icon("a.test").unwrap(), b"second picture");
-        history.forget_since(i64::MIN);
+        assert!(history.forget_since(i64::MIN));
         assert_eq!(history.icon("a.test"), None);
         assert!(holding(&folder, "second picture").is_empty());
         drop(history);
         fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn what_another_one_still_reads_is_not_said_to_be_deleted() {
+        let folder = clean_folder("history-busy");
+        let history = History::open(Some(&folder), NOW);
+        history.visit(&kept("https://secret.test/"), "", By::Person, NOW);
+        let other = Connection::open(folder.join(FILE)).unwrap();
+        other.execute_batch("BEGIN").unwrap();
+        let count = |db: &Connection| -> i64 {
+            let sql = "SELECT count(*) FROM page";
+            db.query_row(sql, [], |row| row.get(0)).unwrap()
+        };
+        assert_eq!(count(&other), 1);
+        assert!(!history.forget_since(i64::MIN));
+        assert!(!holding(&folder, "secret.test").is_empty());
+        other.execute_batch("COMMIT").unwrap();
+        assert!(history.forget_since(i64::MIN));
+        assert!(holding(&folder, "secret.test").is_empty());
+        drop((other, history));
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn an_icon_kept_for_a_bookmark_survives_automatic_expiry() {
+        let folder = clean_folder("history-icons-expire");
+        let history = History::open(Some(&folder), NOW);
+        history.put_icon("bookmark.test", b"kept");
+        history.visit(&kept("https://old.test/"), "", By::Person, NOW - 2 * YEAR);
+        drop(history);
+        let history = History::open(Some(&folder), NOW);
+        assert_eq!(history.icon("bookmark.test").unwrap(), b"kept");
+        for site in ["a.test", "b.test"] {
+            history.visit(&kept(&format!("https://{site}/")), "", By::Person, NOW);
+            history.put_icon(site, format!("icon of {site}").as_bytes());
+        }
+        history.keep_newest(&HashSet::from(["a.test".into()]), 0, MOST_PAGES);
+        history.forget_icons(|site| site == "bookmark.test");
+        assert_eq!(history.icon("bookmark.test").unwrap(), b"kept");
+        assert!(history.icon("b.test").is_some());
+        assert_eq!(history.icon("a.test"), None);
+        assert!(holding(&folder, "icon of a.test").is_empty());
+        drop(history);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn every_site_keeps_its_own_limit_when_visits_alternate() {
+        let history = History::open(None, NOW);
+        for index in 0..40_200 {
+            let host = if index % 2 == 0 { "a.test" } else { "b.test" };
+            let place = kept(&format!("https://{host}/{index}"));
+            history.visit(&place, "", By::Itself, NOW + index);
+        }
+        for host in ["a.test", "b.test"] {
+            let pages = history.find(host, None, 30_000);
+            assert!(pages.len() <= 20_000, "{host}: {}", pages.len());
+        }
+    }
+
+    #[test]
+    fn the_whole_history_keeps_its_limit_when_no_site_has_many_visits() {
+        let history = History::open(None, NOW);
+        let last = MOST_PAGES + i64::from(VISITS_BETWEEN_LOOKS);
+        history.with(|db| {
+            db.execute(
+                "WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?1)
+                 INSERT INTO page (address, title, folded, site, visits, last)
+                 SELECT 'https://old.test/' || i, '', '', i || '.test', 1, ?2 FROM n",
+                [MOST_PAGES, NOW - 1],
+            )
+        });
+        for index in MOST_PAGES..last {
+            let place = kept(&format!("https://{index}.other.test/"));
+            history.visit(&place, "", By::Itself, NOW);
+        }
+        let count: i64 =
+            history.with(|db| db.query_row("SELECT count(*) FROM page", [], |row| row.get(0)));
+        assert_eq!(MOST_PAGES, count);
+        assert!(history.visited.borrow().is_empty());
     }
 
     #[test]
@@ -931,14 +1049,14 @@ mod tests {
             history.visit(&place, "", By::Itself, NOW + index);
         }
         history.visit(&kept("https://old.test/"), "", By::Person, NOW - HOUR);
-        history.keep_newest("bad.test", 2, 100);
+        history.keep_newest(&HashSet::from(["bad.test".into()]), 2, 100);
         let left = [
             "https://bad.test/9",
             "https://bad.test/8",
             "https://old.test/",
         ];
         assert_eq!(found(&history, ""), left);
-        history.keep_newest("bad.test", 2, 1);
+        history.keep_newest(&HashSet::from(["bad.test".into()]), 2, 1);
         assert_eq!(found(&history, ""), left[..1]);
     }
 }

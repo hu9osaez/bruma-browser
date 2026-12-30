@@ -13,6 +13,8 @@ use serde_json::{Value, json};
 use crate::package::{Id, Offer, Package};
 
 const INDEX: &str = "extensions.json";
+/// The index that nobody could read, when an extension was installed after that.
+const BROKEN: &str = "extensions.broken.json";
 /// What the names of the package folders start with. Nothing else in the library is Bruma's to remove.
 const PACKAGE: &str = "package-";
 
@@ -36,10 +38,13 @@ impl Library {
 
     /// The installed extensions in the order in which they were installed. Removes the packages that nobody uses.
     pub fn open(&self) -> Vec<Record> {
-        // An index that cannot be read says nothing about what is unused.
-        let Some(records) = self.read() else {
-            return Vec::new();
-        };
+        let entries = self.entries();
+        let records: Vec<_> = entries.iter().flatten().filter_map(from_json).collect();
+        // An index that cannot be read whole says nothing about what is unused, and neither does the one that came after it.
+        let is_whole = entries.is_some_and(|entries| entries.len() == records.len());
+        if !is_whole || self.folder.join(BROKEN).exists() {
+            return records;
+        }
         let folders = fs::read_dir(&self.folder).into_iter().flatten().flatten();
         for folder in folders {
             let name = folder.file_name().to_string_lossy().into_owned();
@@ -50,18 +55,29 @@ impl Library {
         records
     }
 
-    fn read(&self) -> Option<Vec<Record>> {
+    fn entries(&self) -> Option<Vec<Value>> {
         let index: Value = serde_json::from_slice(&fs::read(self.folder.join(INDEX)).ok()?).ok()?;
-        let records = index["extensions"].as_array()?.iter();
-        Some(records.filter_map(from_json).collect())
+        index["extensions"].as_array().cloned()
     }
 
+    /// Keeps the entries that this version does not understand, unless the same extension is in `records`.
     pub fn write<'a>(&self, records: impl Iterator<Item = &'a Record>) -> io::Result<()> {
-        let records: Vec<_> = records.map(to_json).collect();
+        let mut records: Vec<_> = records.map(to_json).collect();
+        let index = self.folder.join(INDEX);
+        let entries = self.entries();
+        if entries.is_none() && index.exists() {
+            fs::rename(&index, self.folder.join(BROKEN))?;
+        }
+        for entry in entries.into_iter().flatten() {
+            let is_there = records.iter().any(|record| record["id"] == entry["id"]);
+            if from_json(&entry).is_none() && !is_there {
+                records.push(entry);
+            }
+        }
         let new = self.folder.join("extensions.new");
         fs::create_dir_all(&self.folder)?;
         fs::write(&new, json!({ "extensions": records }).to_string())?;
-        fs::rename(new, self.folder.join(INDEX))
+        fs::rename(new, index)
     }
 
     /// A name that no package has had.
@@ -187,6 +203,24 @@ mod tests {
         fs::write(folder.join(INDEX), "{").unwrap();
         assert_eq!(library.open(), []);
         assert!(folder.join("package-a").exists());
+        library.write(records[..1].iter()).unwrap();
+        assert_eq!(library.open(), records[..1]);
+        assert!(folder.join("package-a").exists());
+        assert_eq!(fs::read(folder.join(BROKEN)).unwrap(), b"{");
+        fs::remove_file(folder.join(BROKEN)).unwrap();
+
+        let mut bad = to_json(&records[0]);
+        bad.as_object_mut().unwrap().remove("on");
+        let index = json!({ "extensions": [bad, to_json(&records[1])] });
+        fs::write(folder.join(INDEX), index.to_string()).unwrap();
+        for _ in 0..2 {
+            assert_eq!(library.open(), records[1..]);
+            assert!(folder.join("package-a").exists() && folder.join("package-b").exists());
+            library.write(records[1..].iter()).unwrap();
+        }
+        // Installed again, it takes the place of the entry that nobody understood.
+        library.write(records.iter()).unwrap();
+        assert_eq!(library.open(), records);
 
         let mut old = to_json(&records[0]);
         old["offered"] = json!(["a/*"]);

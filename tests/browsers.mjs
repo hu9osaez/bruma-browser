@@ -42,5 +42,4 @@ export function safari(home, pages) {
   const list = (Title, Children) => ({ WebBookmarkType: 'WebBookmarkTypeList', Title, Children });
   const file = write(path.join(root, 'Bookmarks.plist'), JSON.stringify(list('', [list('BookmarksBar', pages.map(leaf)), list('BookmarksMenu', [])])));
   execFileSync('/usr/bin/plutil', ['-convert', 'binary1', file]);
-  return root;
 }

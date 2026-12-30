@@ -45,7 +45,7 @@ LISTS=<carpeta con las tres listas> node site.mjs <speedometer a9ba16a> <JetStre
 | Extensiones | `node extensions.mjs <chromium, ardia o ladybird> <paquetes>` |
 | Suspender antes | `node suspend.mjs <default, soon o slow> <timers, apps o news>` |
 | Lo mismo dentro de Bruma | `node suspend-bruma.mjs 3` |
-| Linux | la imagen de `linux/Dockerfile`, y dentro `linux/run.sh 3 <salida> 1,10,30` |
+| Linux | la imagen de `linux/Dockerfile`, con el repo en `/bruma` y las dos suites en `/suites`, y dentro `bash /bruma/research/engines/linux/run.sh 3 <salida> 1,10,30` |
 | Las tablas del informe | `python3 summary.py` |
 
 ## Resultados

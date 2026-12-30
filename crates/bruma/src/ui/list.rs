@@ -15,6 +15,7 @@ use objc2_foundation::*;
 use super::button::HandButton;
 use super::chosen::Inverted;
 use super::layout::{self, MARGIN, WIDTH, activate, center};
+use super::shape::{self, has_keyboard};
 use super::theme;
 
 pub const TITLE_HEIGHT: f64 = 44.0;
@@ -82,9 +83,7 @@ define_class!(
         /// The keys with Command come here and not as the others.
         #[unsafe(method(performKeyEquivalent:))]
         fn key_equivalent(&self, event: &NSEvent) -> Bool {
-            let focus = self.window().and_then(|window| window.firstResponder());
-            let has_focus = focus.is_some_and(|focus| ptr::addr_eq(&*focus, self));
-            if has_focus && action_of(event) == Some(sel!(openInNewTabs:)) {
+            if has_keyboard(self) && action_of(event) == Some(sel!(openInNewTabs:)) {
                 self.act(sel!(openInNewTabs:));
                 return Bool::YES;
             }
@@ -103,14 +102,11 @@ define_class!(
             self.ivars().held.set(self.row_under(event));
         }
 
-        /// With more or fewer rows, the one under a button that is down can be another one.
+        /// After a reload, the one under a button that is down can be another one. Whoever knows which it is calls `hold`.
         #[unsafe(method(reloadData))]
         fn reload(&self) {
-            let before = self.numberOfRows();
             let _: () = unsafe { msg_send![super(self), reloadData] };
-            if self.numberOfRows() != before {
-                self.ivars().held.take();
-            }
+            self.ivars().held.take();
         }
 
         #[unsafe(method(mouseUp:))]
@@ -138,19 +134,8 @@ define_class!(
             }
             let options = NSTrackingAreaOptions::MouseMoved
                 | NSTrackingAreaOptions::MouseEnteredAndExited
-                | NSTrackingAreaOptions::ActiveInKeyWindow
-                | NSTrackingAreaOptions::InVisibleRect;
-            // SAFETY: the owner implements the methods of the mouse, and the area goes away with it.
-            let area = unsafe {
-                NSTrackingArea::initWithRect_options_owner_userInfo(
-                    <NSTrackingArea as objc2::AnyThread>::alloc(),
-                    NSRect::ZERO,
-                    options,
-                    Some(self),
-                    None,
-                )
-            };
-            self.addTrackingArea(&area);
+                | NSTrackingAreaOptions::ActiveInKeyWindow;
+            shape::track(self, options);
         }
 
         #[unsafe(method(mouseMoved:))]
@@ -237,6 +222,15 @@ impl List {
         }
     }
 
+    /// The row where the button of the mouse went down, while it is down.
+    pub fn held(&self) -> Option<usize> {
+        self.ivars().held.get()
+    }
+
+    pub fn hold(&self, row: Option<usize>) {
+        self.ivars().held.set(row);
+    }
+
     /// What `pressRow:` is about.
     pub fn pressed(&self) -> Option<Press> {
         self.ivars().pressed.get()
@@ -279,7 +273,6 @@ impl List {
         self.scrollRowToVisible(row as NSInteger);
     }
 
-    /// For a control in a row that chooses it, or not any more.
     pub fn toggle(&self, row: usize) {
         if self.isRowSelected(row as NSInteger) {
             self.deselectRow(row as NSInteger);
@@ -291,14 +284,21 @@ impl List {
 
     /// The rows move under a mouse that does not.
     pub fn hover_again(&self) {
-        // Nobody was over it, and only the mouse can change that.
-        if self.ivars().hovered.get().is_none() {
+        let window = self.window();
+        // The mouse may be over another app, and only the window with the keyboard learns that it leaves.
+        let is_key = window.as_ref().is_some_and(|window| window.isKeyWindow());
+        if !is_key && self.ivars().hovered.get().is_none() {
             return;
         }
-        let point = self
-            .window()
-            .map(|window| window.mouseLocationOutsideOfEventStream());
-        self.hover(point.and_then(|point| self.row_at(point)));
+        let point = window.map(|window| window.mouseLocationOutsideOfEventStream());
+        let row = point.and_then(|point| {
+            let local = self.convertPoint_fromView(point, None);
+            let bounds = self.bounds();
+            let is_in = (bounds.origin.x..bounds.origin.x + bounds.size.width).contains(&local.x)
+                && (bounds.origin.y..bounds.origin.y + bounds.size.height).contains(&local.y);
+            is_in.then(|| self.row_at(point)).flatten()
+        });
+        self.hover(row);
     }
 
     fn hover(&self, row: Option<usize>) {
@@ -341,7 +341,6 @@ impl List {
         unsafe { self.sendAction_to(Some(action), self.target().as_deref()) };
     }
 
-    /// The view of a whole row, for the delegate.
     pub fn row(&self, row: usize, edge: Edge, opens: bool) -> Retained<ListRow> {
         let name = NSString::from_str(ROW);
         // SAFETY: only this function makes rows for the table.
@@ -394,7 +393,8 @@ impl List {
     }
 }
 
-fn action_of(event: &NSEvent) -> Option<Sel> {
+/// What the keys of a list do: Return, Return with Command and Delete.
+pub fn action_of(event: &NSEvent) -> Option<Sel> {
     let keys = event.charactersIgnoringModifiers()?.to_string();
     let has_command = event
         .modifierFlags()
@@ -579,7 +579,6 @@ impl ListCell {
         this
     }
 
-    /// Puts `row` in it, as wide as the card.
     pub fn hold(&self, row: &NSStackView) {
         row.setTranslatesAutoresizingMaskIntoConstraints(false);
         self.addSubview(row);

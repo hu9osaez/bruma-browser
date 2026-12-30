@@ -101,7 +101,6 @@ impl Notice {
         this
     }
 
-    /// Whether the page in front is still of the site that the menu names.
     fn is_same_site(&self) -> bool {
         let iv = self.ivars();
         iv.browser.front().site().ok() == iv.offered.borrow().0
@@ -142,7 +141,6 @@ impl Notice {
 }
 
 impl Browser {
-    /// Shows the notice when the page in front needs it, and only then.
     pub fn show_blocked(&self) {
         let count = self.blocked_windows().count();
         let is_there = self.notice().borrow().is_some();
@@ -170,7 +168,6 @@ impl Browser {
         Some(button.retain())
     }
 
-    /// What the notice says and offers.
     pub fn notice_texts(&self) -> Option<(String, Vec<String>)> {
         let notice = self.notice().borrow().clone()?;
         let mut offers = openings(&self.blocked_windows());

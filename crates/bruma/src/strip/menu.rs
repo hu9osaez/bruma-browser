@@ -1,5 +1,3 @@
-//! The menus of a tab and of the chip of a group.
-
 use objc2::rc::Retained;
 use objc2::{DefinedClass, MainThreadOnly, sel};
 use objc2_app_kit::{
@@ -195,7 +193,6 @@ impl Strip {
     }
 }
 
-/// The color of a group, for a menu.
 fn dot(group: &Group) -> Option<Retained<NSImage>> {
     let symbol = ns_string!("circle.fill");
     let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(symbol, None)?;

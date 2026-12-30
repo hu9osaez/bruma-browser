@@ -7,15 +7,14 @@ use objc2_foundation::*;
 use bruma_core::language::Language;
 
 pub fn reason(error: &NSError) -> String {
-    let domain = error.domain().to_string();
-    let is_of_the_network = domain == "NSURLErrorDomain";
-    if let Some(known) = known(error.code()).filter(|_| is_of_the_network) {
-        return known.into();
+    let (domain, code) = (error.domain().to_string(), error.code());
+    if domain == "NSURLErrorDomain" {
+        let own = known(code).map(Cow::into_owned);
+        if let Some(text) = own.or_else(|| of_the_system(code)) {
+            return text;
+        }
     }
-    let system = is_of_the_network.then(|| of_the_system(error.code()));
-    system
-        .flatten()
-        .unwrap_or_else(|| t!("error.other", domain = domain, code = error.code()).into())
+    t!("error.other", domain = domain, code = code).into()
 }
 
 fn known(code: NSInteger) -> Option<Cow<'static, str>> {
@@ -48,7 +47,6 @@ fn known(code: NSInteger) -> Option<Cow<'static, str>> {
     })
 }
 
-/// The text that macOS has for the others, in the language of Bruma.
 fn of_the_system(code: NSInteger) -> Option<String> {
     let bundle = NSBundle::bundleWithIdentifier(ns_string!("com.apple.CFNetwork"))?;
     let key = NSString::from_str(&format!("Err{code}"));
@@ -80,7 +78,6 @@ mod tests {
         // One without words of its own has the ones of macOS.
         let other = said(network, NSURLErrorDataLengthExceedsMaximum);
         assert!(other.contains("recurso"), "{other}");
-        // And the ones that nobody has a text for keep their number.
         let unknown = said(ns_string!("WebKitErrorDomain"), 101);
         assert!(unknown.contains("WebKitErrorDomain 101"), "{unknown}");
     }

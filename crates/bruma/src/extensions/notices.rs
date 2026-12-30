@@ -44,7 +44,6 @@ pub struct Notices {
     events: RefCell<Vec<Event>>,
     /// The number of the last event.
     last: Cell<u64>,
-    /// Empty until the first notice.
     system: OnceCell<System>,
     asked: Cell<bool>,
     automated: bool,
@@ -77,7 +76,6 @@ struct Notice {
     is_silent: bool,
 }
 
-/// What a person does with a notice.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Press {
     Notice,
@@ -115,10 +113,7 @@ impl Notice {
                 String::new()
             },
             body: lines.collect::<Vec<_>>().join("\n"),
-            buttons: buttons
-                .take(MOST_BUTTONS)
-                .map(|button| text(&button["title"]))
-                .collect(),
+            buttons: buttons.map(|button| text(&button["title"])).collect(),
             icon: own_file(&option("iconUrl"), &package.id).or_else(|| package.icon.clone()),
             is_silent: options.get("silent") == Some(&true.into()),
         }
@@ -150,7 +145,6 @@ fn useful(options: &Options) -> Options {
     known.collect()
 }
 
-/// The file of the package that is at `url`.
 fn own_file(url: &str, id: &Id) -> Option<String> {
     let path = url.strip_prefix(&format!("{EXTENSION_SCHEME}://{}/", id.as_str()))?;
     let path = path.split(['?', '#']).next()?;
@@ -288,7 +282,6 @@ impl Notices {
     }
 }
 
-/// What a notice gets from macOS.
 struct System {
     center: Retained<UNUserNotificationCenter>,
     /// The centre does not hold it.
@@ -463,7 +456,6 @@ impl Browser {
         Ok(Value::Null)
     }
 
-    /// Returns whether there was one to change.
     pub fn change_notice(&self, extension: &Id, id: &str, changes: &Options) -> bool {
         let Some(notices) = self.notices() else {
             return false;
@@ -500,7 +492,6 @@ impl Browser {
         system.show(self, key, request);
     }
 
-    /// With the folder of its package.
     fn read_notice(
         &self,
         notices: &Notices,
@@ -534,7 +525,6 @@ impl Browser {
         }
     }
 
-    /// Returns whether it was open.
     pub fn end_notice(&self, extension: &Id, id: &str, by_person: bool) -> bool {
         let Some(notices) = self.notices() else {
             return false;
@@ -675,7 +665,7 @@ mod tests {
     }
 
     fn read(options: Value) -> Notice {
-        Notice::new(options.as_object().unwrap(), &package())
+        Notice::new(&useful(options.as_object().unwrap()), &package())
     }
 
     #[test]

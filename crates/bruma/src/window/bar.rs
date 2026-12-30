@@ -1,5 +1,3 @@
-//! The row with the address and its buttons.
-
 use std::cell::{Cell, RefCell};
 use std::ptr::NonNull;
 use std::rc::Rc;
@@ -17,13 +15,13 @@ use objc2_foundation::{
 
 use crate::browser::Browser;
 use crate::ui::button::HandButton;
+use crate::ui::layout::{activate, popover_background};
 use crate::ui::shape::VeilCell;
 use crate::ui::theme;
 
 pub const HEIGHT: f64 = 40.0;
 const MARGIN: f64 = 8.0;
 const GAP: f64 = 4.0;
-/// How much of a popover is over the bar.
 const INTO_BAR: f64 = 8.0;
 const BUTTON: NSSize = NSSize::new(28.0, 28.0);
 const BADGE_HEIGHT: f64 = 16.0;
@@ -32,7 +30,6 @@ const LONGEST_BADGE: f64 = 44.0;
 const AROUND_BADGE: f64 = 4.0;
 /// The symbol of a button leaves room around it, and the badge takes some.
 const BADGE_OVER: f64 = 6.0;
-/// Around the symbol of a button.
 const RING_RADIUS: f64 = 8.5;
 const RING_LINE: f64 = 2.0;
 
@@ -74,10 +71,8 @@ impl Bar {
     }
 }
 
-/// How far something is, around the symbol of a button.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Ring {
-    /// Nobody knows how much there is.
     Unknown,
     /// From 0 to 1.
     Part(f64),
@@ -87,7 +82,6 @@ pub enum Ring {
 pub struct Ivars {
     badge: RefCell<String>,
     ring: Cell<Option<Ring>>,
-    /// While its popover is open.
     is_open: Cell<bool>,
     /// The color of the symbol while nothing happens to the button. `TEXT` without one.
     rest: Cell<Option<theme::Ink>>,
@@ -178,7 +172,17 @@ impl BarButton {
         self.setAccessibilityLabel(Some(label));
     }
 
-    /// Nothing for an empty text.
+    /// With a symbol of the system. Nothing changes while the label is the same.
+    pub fn dress_with(&self, symbol: &str, label: &NSString) {
+        if self.toolTip().as_deref() == Some(label) {
+            return;
+        }
+        let symbol = NSString::from_str(symbol);
+        let image =
+            NSImage::imageWithSystemSymbolName_accessibilityDescription(&symbol, Some(label));
+        self.dress(image.as_deref(), label);
+    }
+
     pub fn set_badge(&self, text: &str) {
         if self.ivars().badge.replace(text.into()) != text {
             let value = (!text.is_empty()).then(|| NSString::from_str(text));
@@ -250,7 +254,6 @@ impl BarButton {
         }
     }
 
-    /// Its text, or nothing without one.
     fn written_badge(&self) -> Option<Retained<NSAttributedString>> {
         let text = self.ivars().badge.borrow();
         let font = theme::bold(theme::NOTE);
@@ -261,13 +264,35 @@ impl BarButton {
                 &[font.as_ref(), theme::on_accent().as_ref() as &AnyObject],
             )
         };
-        let new = || {
+        if text.is_empty() {
+            return None;
+        }
+        let width = |shown: &str| {
             // SAFETY: as above.
             unsafe {
-                NSAttributedString::new_with_attributes(&NSString::from_str(&text), &attributes)
+                NSAttributedString::new_with_attributes(&NSString::from_str(shown), &attributes)
             }
+            .size()
+            .width
         };
-        (!text.is_empty()).then(new)
+        let limit = LONGEST_BADGE - 8.0;
+        let mut shown = text.clone();
+        if width(&shown) > limit {
+            let chars: Vec<char> = text.chars().collect();
+            let mut keep = chars.len().saturating_sub(1);
+            loop {
+                let candidate: String = chars[..keep].iter().collect();
+                shown = format!("{candidate}…");
+                if keep == 0 || width(&shown) <= limit {
+                    break;
+                }
+                keep -= 1;
+            }
+        }
+        // SAFETY: as above.
+        Some(unsafe {
+            NSAttributedString::new_with_attributes(&NSString::from_str(&shown), &attributes)
+        })
     }
 
     fn badge_width(&self) -> f64 {
@@ -306,6 +331,26 @@ pub fn closes_with(browser: &Browser) -> NSPopoverBehavior {
     } else {
         NSPopoverBehavior::Transient
     }
+}
+
+/// Makes `content` what `popover` shows, `width` wide.
+pub fn put_in(popover: &NSPopover, content: &NSView, width: f64, browser: &Browser) {
+    let mtm = browser.mtm();
+    let back = popover_background(mtm);
+    back.addSubview(content);
+    activate(&[
+        content
+            .topAnchor()
+            .constraintEqualToAnchor(&back.topAnchor()),
+        content
+            .leadingAnchor()
+            .constraintEqualToAnchor(&back.leadingAnchor()),
+        content.widthAnchor().constraintEqualToConstant(width),
+    ]);
+    let controller = NSViewController::new(mtm);
+    controller.setView(&back);
+    popover.setContentViewController(Some(&controller));
+    popover.setBehavior(closes_with(browser));
 }
 
 /// Opens `popover` under a button. One that has just come has no size until the window places it, and AppKit opens nothing
@@ -347,7 +392,6 @@ pub fn open_under(popover: &NSPopover, button: &NSView) {
     open_at(popover, place, button);
 }
 
-/// Opens `popover` under a place of `view`.
 pub fn open_at(popover: &NSPopover, place: NSRect, view: &NSView) {
     let edge = if view.isFlipped() {
         NSRectEdge::MaxY

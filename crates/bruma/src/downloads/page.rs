@@ -15,10 +15,10 @@ use crate::browser::Browser;
 use crate::browser::command::Command;
 use crate::downloads::Download;
 use crate::downloads::row::{self, Hands, can_open};
-use crate::inner::InnerPage;
+use crate::inner::{InnerPage, put_in_list, set_search};
 use crate::ui::button::HandButton;
 use crate::ui::dates::Dates;
-use crate::ui::layout::{Ground, Layout, activate, label};
+use crate::ui::layout::{Ground, Layout, label};
 use crate::ui::list::{Edge, List, ListCell, TITLE_HEIGHT};
 use crate::ui::theme;
 
@@ -31,7 +31,6 @@ const INSET: f64 = 16.0;
 const MANY: usize = 10;
 
 enum Line {
-    /// Its name goes above its files.
     Day(String),
     File(Box<Download>),
 }
@@ -150,6 +149,12 @@ define_class!(
             }
         }
 
+        /// A file has no new tab to open in.
+        #[unsafe(method(openInNewTabs:))]
+        fn open_in_new_tabs(&self, _sender: &AnyObject) {
+            NSBeep();
+        }
+
         #[unsafe(method(removeSelected:))]
         fn remove_selected(&self, _sender: &AnyObject) {
             let Some(row) = self.selected() else { return };
@@ -222,7 +227,7 @@ impl InnerPage for Retained<DownloadsPage> {
                 "at": iv.list.middle_of(row, &iv.ground),
             }),
         });
-        json!({ "rows": rows.collect::<Vec<_>>() })
+        json!({ "rows": rows.collect::<Vec<_>>(), "held": iv.list.held() })
     }
 }
 
@@ -262,27 +267,14 @@ impl DownloadsPage {
             iv.clear.setTarget(Some(self));
             iv.search.setDelegate(Some(ProtocolObject::from_ref(self)));
         }
-        let hint = &say!("downloads.search");
-        iv.search.setPlaceholderString(Some(hint));
-        iv.search.setAccessibilityLabel(Some(hint));
-        let width = iv.search.widthAnchor();
-        let width = width.constraintEqualToConstant(SEARCH_WIDTH);
-        width.setPriority(NSLayoutPriorityDefaultLow);
-        activate(&[width]);
+        set_search(&iv.search, &say!("downloads.search"), SEARCH_WIDTH);
         iv.list.connect(
             ProtocolObject::from_ref(self),
             ProtocolObject::from_ref(self),
             self,
         );
         iv.list.put_in(scroll, self);
-        iv.nothing
-            .setTranslatesAutoresizingMaskIntoConstraints(false);
-        iv.ground.addSubview(&iv.nothing);
-        let (across, down) = (iv.nothing.centerXAnchor(), iv.nothing.centerYAnchor());
-        activate(&[
-            across.constraintEqualToAnchor(&iv.ground.centerXAnchor()),
-            down.constraintEqualToAnchor(&scroll.centerYAnchor()),
-        ]);
+        put_in_list(&iv.nothing, &iv.ground, scroll);
     }
 
     fn run(&self, command: Command) {
@@ -315,7 +307,7 @@ impl DownloadsPage {
                 day = iv.dates.start_of_day(one.at);
                 lines.push(Line::Day(iv.dates.day(one.at)));
             }
-            lines.push(Line::File(Box::new(one)));
+            lines.push(Line::File(Box::new(one.looked_at())));
         }
         lines
     }
@@ -323,20 +315,24 @@ impl DownloadsPage {
     fn show(&self, lines: Vec<Line>) {
         let iv = self.ivars();
         let chosen = self.selected().and_then(|row| self.file(row));
+        let held = iv.list.held().and_then(|row| self.file(row));
         iv.nothing.setHidden(!lines.is_empty());
         iv.nothing.setStringValue(&*if iv.search.isHidden() {
             say!("downloads.empty")
         } else {
             say!("downloads.none_found")
         });
-        let is_chosen = |line: &Line| {
-            line.file()
-                .zip(chosen.as_ref())
-                .is_some_and(|(a, b)| a.id == b.id)
+        let row_of = |wanted: &Download| {
+            let is_it = |line: &Line| line.file().is_some_and(|file| file.id == wanted.id);
+            lines.iter().position(is_it)
         };
-        let row = lines.iter().position(is_chosen);
+        let (row, held) = (
+            chosen.as_ref().and_then(row_of),
+            held.as_ref().and_then(row_of),
+        );
         iv.lines.replace(lines);
         iv.list.reloadData();
+        iv.list.hold(held);
         if let Some(row) = row {
             iv.list.select(row);
         }
@@ -351,7 +347,6 @@ impl DownloadsPage {
         self.ivars().list.selectedRow().try_into().ok()
     }
 
-    /// The first file that is not above `row`, or the last one.
     fn select_from(&self, row: usize) {
         let count = self.ivars().lines.borrow().len();
         let mut rows = (row..count).chain((0..row.min(count)).rev());

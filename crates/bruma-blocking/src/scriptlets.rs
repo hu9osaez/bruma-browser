@@ -417,7 +417,10 @@ mod tests {
             })
             .collect();
         let all = rules(&choose(&[many.join("\n")]));
-        assert_eq!(all[..rules(&[]).len()], rules(&[]));
+        let shipped = rules(&[]);
+        assert_eq!(all[..shipped.len()], shipped);
+        assert_eq!(all.len(), shipped.len() + 62);
+        assert_eq!(all.last().unwrap()["paths"], json!([["a61"]]));
         assert!(all.iter().filter_map(cost::if_allowed).sum::<usize>() <= cost::MOST);
         let long = format!(
             "www.youtube.com,~{}.com##+js(set, a, true)",

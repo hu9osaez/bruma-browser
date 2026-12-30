@@ -1,5 +1,3 @@
-//! The tabs: opening, closing, changing and waking them.
-
 use std::mem;
 use std::ptr;
 use std::time::Instant;
@@ -18,6 +16,7 @@ use bruma_extensions::package::Id;
 
 use super::setup::new_page;
 use super::{Browser, NO_GROUP, NO_TAB, OBSERVED};
+use crate::downloads::is_web;
 use crate::history::visits::Visit;
 use crate::inner::Beginning;
 use crate::page::site_icon::{self, Icon};
@@ -27,13 +26,11 @@ use crate::page::web_tab::WebTab;
 use crate::sites::blocker;
 
 impl Browser {
-    /// All the tabs as they are now, and the position of the one in front.
     pub fn tabs(&self) -> (Vec<Tab>, usize) {
         let tabs = self.ivars().tabs.borrow();
         (tabs.pages().cloned().collect(), tabs.active_index())
     }
 
-    /// The groups as they are now, and the one of each tab.
     pub fn groups(&self) -> (Vec<Group>, Vec<Option<GroupId>>) {
         let tabs = self.ivars().tabs.borrow();
         let own = (0..tabs.len()).map(|index| tabs.group_of(index));
@@ -42,6 +39,10 @@ impl Browser {
 
     pub fn pinned_count(&self) -> usize {
         self.ivars().tabs.borrow().pinned_count()
+    }
+
+    pub fn has_private_tabs(&self) -> bool {
+        self.ivars().tabs.borrow().pages().any(Tab::is_private)
     }
 
     pub fn is_hidden(&self, index: usize) -> bool {
@@ -194,7 +195,6 @@ impl Browser {
         self.awake(page, |awake| awake.going = going);
     }
 
-    /// Changes what the tab of `page` holds. Returns false when there is none.
     pub fn replace(&self, page: &WKWebView, state: State) -> bool {
         // Outlives the borrow, because letting a page go calls WebKit.
         let _old = {
@@ -336,7 +336,6 @@ impl Browser {
         page
     }
 
-    /// The tab is as private as `page`.
     pub fn open_tab(
         &self,
         page: &Page,
@@ -391,10 +390,8 @@ impl Browser {
     /// Pages that others fill in, like `about:blank`, stay where they are.
     pub(super) fn needs_another_page(&self, page: &WKWebView, url: Option<&NSURL>) -> bool {
         let extension = extension_of(url);
-        let scheme = url.and_then(|url| url.scheme());
-        let is_web =
-            scheme.is_some_and(|scheme| ["http", "https"].contains(&scheme.to_string().as_str()));
-        (is_web || extension.is_some()) && extension != self.extension_of_page(page)
+        (url.is_some_and(is_web) || extension.is_some())
+            && extension != self.extension_of_page(page)
     }
 
     pub fn adopt(&self, page: &WKWebView) {

@@ -129,13 +129,15 @@ impl ReaderPanel {
                 read: button(sel!(read:)),
                 look: button(sel!(showLook:)),
             };
-            dress(&buttons.look, "textformat.size", &t!("reader.look"));
+            buttons
+                .look
+                .dress_with("textformat.size", &say!("reader.look"));
             buttons
         });
         if reading {
-            dress(&buttons.read, "book.fill", &t!("reader.leave"));
+            buttons.read.dress_with("book.fill", &say!("reader.leave"));
         } else {
-            dress(&buttons.read, "book", &t!("reader.enter"));
+            buttons.read.dress_with("book", &say!("reader.enter"));
         }
         let ink = if reading { theme::ACCENT } else { theme::TEXT };
         buttons.read.setContentTintColor(Some(&theme::color(ink)));
@@ -275,16 +277,4 @@ impl ReaderPanel {
             size,
         }
     }
-}
-
-fn dress(button: &BarButton, symbol: &str, label: &str) {
-    let label = NSString::from_str(label);
-    if button.toolTip().as_ref() == Some(&label) {
-        return;
-    }
-    let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
-        &NSString::from_str(symbol),
-        Some(&label),
-    );
-    button.dress(image.as_deref(), &label);
 }

@@ -7,14 +7,16 @@ use std::mem;
 
 use rust_i18n::t;
 
+use crate::article::escaped;
+pub use crate::bookmarks::import::Place;
 use crate::bookmarks::{BAR, DEEPEST, New, Node, OTHER, Tree, address_to_keep};
 
 pub const LARGEST_FILE: usize = 64 * 1024 * 1024;
 /// Where a file says what it is.
 const START: usize = 1024;
 const MARK: &str = "netscape-bookmark-file";
-/// Leaves room for the folder that gets what is imported.
-const LEVELS: usize = DEEPEST - 2;
+/// How many folders a file can have below its top, without counting the bar that holds them.
+const LEVELS: usize = DEEPEST - 1;
 /// How many things a reader looks at. Nobody has as many, and a file that says one thing many times over ends here.
 pub const MOST: usize = 100_000;
 /// How many bytes all their names and addresses have.
@@ -163,7 +165,8 @@ impl Reader {
     }
 
     fn has_room(&self) -> bool {
-        self.folders.len() < LEVELS
+        let bar = usize::from(self.folders.first().is_some_and(|folder| folder.is_bar));
+        self.folders.len() - bar < LEVELS
     }
 
     fn open_list(&mut self) {
@@ -273,7 +276,12 @@ fn text_until_a_mark(text: &str) -> (String, &str) {
         if is_mark {
             return (decode(&found), here);
         }
-        if after.starts_with(|c: char| c.is_ascii_alphabetic() || c == '/' || c == '!') {
+        if let Some(comment) = after.strip_prefix("!--") {
+            match comment.find("-->") {
+                Some(end) => rest = &comment[end + 3..],
+                None => return (decode(&found), ""),
+            }
+        } else if after.starts_with(|c: char| c.is_ascii_alphabetic() || c == '/' || c == '!') {
             match next_tag(here) {
                 Some((_, after)) => rest = after,
                 None => return (decode(&found), ""),
@@ -326,13 +334,27 @@ fn entity(name: &str) -> Option<char> {
     })
 }
 
-/// Where `put` leaves what it gets.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Place {
-    /// Where it was in the other browser.
-    Same,
-    /// In a folder of its own, so that nothing gets mixed.
-    Folder,
+/// Flattens the folders below `room` levels into the last one that fits.
+fn limited(all: Vec<New>, room: usize) -> Vec<New> {
+    fn walk(all: Vec<New>, left: usize, out: &mut Vec<New>) {
+        for new in all {
+            match new {
+                New::Page { .. } => out.push(new),
+                New::Folder { name, inside } if left > 0 => {
+                    let mut children = Vec::new();
+                    walk(inside, left - 1, &mut children);
+                    out.push(New::Folder {
+                        name,
+                        inside: children,
+                    });
+                }
+                New::Folder { inside, .. } => walk(inside, 0, out),
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(all, room, &mut out);
+    out
 }
 
 pub fn put(imported: Imported, tree: &mut Tree) -> Place {
@@ -340,10 +362,12 @@ pub fn put(imported: Imported, tree: &mut Tree) -> Place {
     let (roots, place) = if tree.is_empty() {
         ([(BAR, bar), (OTHER, other)], Place::Same)
     } else {
+        let bar = limited(bar, DEEPEST - 3);
         if !bar.is_empty() {
             let name = tree.roots()[0].name.clone();
             other.insert(0, New::Folder { name, inside: bar });
         }
+        let other = limited(other, DEEPEST - 2);
         let folder = New::Folder {
             name: t!("bookmarks.imported").into(),
             inside: other,
@@ -351,7 +375,7 @@ pub fn put(imported: Imported, tree: &mut Tree) -> Place {
         ([(BAR, Vec::new()), (OTHER, vec![folder])], Place::Folder)
     };
     for (folder, all) in roots {
-        // `LEVELS` leaves room for all of them.
+        // `LEVELS` leaves room for all of them in an empty tree, and `limited` inside of the new folder.
         tree.add_all(folder, all);
     }
     place
@@ -373,11 +397,11 @@ pub fn write(tree: &Tree) -> String {
 
 fn write_node(node: &Node, level: usize, out: &mut String) {
     let space = "    ".repeat(level);
-    let name = escape(&node.name);
+    let name = escaped(&node.name);
     if let Some(address) = node.address() {
         out.push_str(&format!(
             "{space}<DT><A HREF=\"{}\">{name}</A>\n",
-            escape(address)
+            escaped(address)
         ));
         return;
     }
@@ -395,26 +419,12 @@ fn write_node(node: &Node, level: usize, out: &mut String) {
     out.push_str(&format!("{space}</DL><p>\n"));
 }
 
-fn escape(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for letter in text.chars() {
-        match letter {
-            '&' => out.push_str("&amp;"),
-            '<' => out.push_str("&lt;"),
-            '>' => out.push_str("&gt;"),
-            '"' => out.push_str("&quot;"),
-            '\'' => out.push_str("&#39;"),
-            _ => out.push(letter),
-        }
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use std::time::Instant;
 
     use super::*;
+    use crate::bookmarks::tests::{folder, page};
 
     const HEAD: &str = "<!DOCTYPE NETSCAPE-Bookmark-file-1>\n";
 
@@ -461,6 +471,50 @@ mod tests {
         assert_eq!(drawn(&read.bar), bar);
         assert_eq!(drawn(&read.other), "C <https://c.test/>");
         assert_eq!((read.pages, read.skipped), (3, 0));
+    }
+
+    #[test]
+    fn a_comment_inside_a_title_keeps_its_text_and_the_next_page() {
+        assert_eq!(
+            other("<DT><A HREF=https://a.test/>a<!-- n -->b</A>"),
+            "ab <https://a.test/>"
+        );
+        assert_eq!(
+            other("<DT><A HREF=https://a.test/>a<!-- n --><DT><A HREF=https://b.test/>b</A>"),
+            "a <https://a.test/>, b <https://b.test/>"
+        );
+        assert_eq!(
+            other("<DT><A HREF=https://a.test/>a<!-- n --></A><DT><A HREF=https://b.test/>b</A>"),
+            "a <https://a.test/>, b <https://b.test/>"
+        );
+    }
+
+    #[test]
+    fn the_deepest_tree_comes_back_whole() {
+        let depth = DEEPEST - 1;
+        let mut text = String::new();
+        for _ in 0..depth {
+            text.push_str("<DT><H3>f</H3><DL>");
+        }
+        text.push_str("<DT><A HREF=https://a.test/>a</A>");
+        for _ in 0..depth {
+            text.push_str("</DL>");
+        }
+        let mut tree = Tree::default();
+        put(body(&text), &mut tree);
+        let mut node = &tree.roots()[1].inside()[0];
+        for _ in 0..depth {
+            node = &node.inside()[0];
+        }
+        assert_eq!(node.address(), Some("https://a.test/"));
+
+        let deep = |node| (0..LEVELS).fold(node, |inside, _| folder("f", vec![inside]));
+        let mut tree = Tree::default();
+        tree.add_all(BAR, vec![deep(page("a"))]);
+        let mut again = Tree::default();
+        put(super::read(write(&tree).as_bytes()).unwrap(), &mut again);
+        assert_eq!(write(&again), write(&tree));
+        assert!(write(&tree).contains("https://a.test/"));
     }
 
     #[test]
@@ -577,15 +631,17 @@ mod tests {
             "<H3>".repeat(many),
         ] {
             let read = body(&text);
+            let pages = usize::from(text.starts_with("<A HREF=https://a.test/>"));
+            assert_eq!(read.pages, pages);
             let mut tree = Tree::default();
             let count = |tree: &Tree| tree.find("").len();
             // First where it was, and then in a folder.
-            for _ in 0..2 {
+            for round in 1..=2 {
                 let before = count(&tree);
                 let new = read.other.len();
                 put(body(&text), &mut tree);
                 assert!(count(&tree) >= before + new.min(1));
-                assert_eq!(tree.find("a.test").len() % read.pages.max(1), 0);
+                assert_eq!(tree.find("a.test").len(), round * pages);
             }
         }
         assert!(start.elapsed().as_secs() < 20, "{:?}", start.elapsed());

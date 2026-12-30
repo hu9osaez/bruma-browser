@@ -68,20 +68,29 @@ fn read_file(file: &Path) -> rusqlite::Result<Option<Imported>> {
     let mut table = Table::new();
     let mut roots = HashMap::new();
     let (mut rows, mut text) = (0, 0);
+    // The labels are folders too, with one row more for each page that has them.
     let mut query = db.prepare(
-        "SELECT own.id, own.type, own.parent, own.guid, substr(own.title, 1, 500), place.url
+        "WITH label (id) AS (SELECT id FROM moz_bookmarks WHERE guid = 'tags________')
+         SELECT own.id, own.type, own.parent, own.guid, substr(own.title, 1, 500), place.url
          FROM moz_bookmarks AS own LEFT JOIN moz_places AS place
              ON place.id = own.fk AND length(place.url) <= 32768
-         WHERE own.type IN (1, 2) ORDER BY own.parent, own.position LIMIT ?",
+         WHERE own.type IN (1, 2) AND own.parent NOT IN label
+             AND own.parent NOT IN (SELECT id FROM moz_bookmarks WHERE parent IN label)
+         ORDER BY own.parent, own.position LIMIT ?",
     )?;
-    let mut found = query.query([MOST as i64])?;
+    let mut found = query.query([(MOST + 1) as i64])?;
+    let mut is_more = false;
     while let Some(row) = found.next()? {
+        if rows == MOST {
+            is_more = true;
+            break;
+        }
         let (id, kind, parent): (i64, i64, i64) = (row.get(0)?, row.get(1)?, row.get(2)?);
         let (guid, name, url) = (word(row, 3)?, word(row, 4)?, word(row, 5)?);
         rows += 1;
         text += name.len() + url.len();
         if text > TEXT {
-            rows = MOST;
+            is_more = true;
             break;
         }
         match kind {
@@ -96,7 +105,6 @@ fn read_file(file: &Path) -> rusqlite::Result<Option<Imported>> {
         }
     }
     let mut gathering = Gathering::new();
-    // The labels are folders too, in a root that is not here.
     let [bar, mut other, rest, phone] = [
         "toolbar_____",
         "menu________",
@@ -109,7 +117,7 @@ fn read_file(file: &Path) -> rusqlite::Result<Option<Imported>> {
     });
     other.extend(rest);
     add_folder(&mut other, &t!(PHONE), phone);
-    let is_cut = gathering.all.is_cut || rows == MOST;
+    let is_cut = gathering.all.is_cut || is_more;
     Ok(Some(Imported {
         bar,
         other,
@@ -118,7 +126,6 @@ fn read_file(file: &Path) -> rusqlite::Result<Option<Imported>> {
     }))
 }
 
-/// Whatever the column has, as text.
 fn word(row: &Row, index: usize) -> rusqlite::Result<String> {
     let bytes = row.get_ref(index)?.as_bytes_or_null();
     let bytes = bytes.ok().flatten().unwrap_or_default();
@@ -185,13 +192,15 @@ mod tests {
             "{TABLES}
             INSERT INTO moz_places VALUES (1, x'ff00');
             INSERT INTO moz_bookmarks VALUES (10, 2, NULL, 3, 0, 'f', 'x1'), (11, 2, NULL, 10, 0, 'g', 'x2'),
-                (3, 1, 1, 3, 0, x'fe', 'x3') ON CONFLICT DO NOTHING;
+                (12, 1, 1, 3, 1, x'fe', 'x3');
             UPDATE moz_bookmarks SET parent = 11 WHERE id = 3;"
         );
         let read_one = |name, sql: &str| with_db(name, sql, read);
-        assert_eq!(read_one("circle", &circle).unwrap().pages, 0);
+        let circle = read_one("circle", &circle).unwrap();
+        assert_eq!((circle.pages, circle.skipped), (0, 1));
         let views = "CREATE VIEW moz_places AS SELECT 1 AS id, 'https://a.test/' AS url;
-            CREATE VIEW moz_bookmarks AS WITH RECURSIVE n(id) AS (SELECT 1 UNION ALL SELECT id + 1 FROM n) SELECT id FROM n;";
+            CREATE VIEW moz_bookmarks AS SELECT 3 AS id, 2 AS type, NULL AS fk, 1 AS parent, 1 AS position, '' AS title, 'toolbar_____' AS guid
+                UNION ALL SELECT 4, 1, 1, 3, 0, 'a', 'x';";
         assert_eq!(read_one("views", views), None);
         assert_eq!(read_one("empty", ""), None);
         let many = format!(
@@ -203,6 +212,27 @@ mod tests {
         let many = read_one("many", &many).unwrap();
         assert!(many.is_cut);
         assert!(many.pages > 100 && many.pages * 32_000 <= TEXT);
+    }
+
+    #[test]
+    fn only_what_is_a_bookmark_counts_for_the_limit() {
+        let read = |parent: i64, count: i64| {
+            let last = 100 + count;
+            let sql = format!(
+                "{TABLES}
+                INSERT INTO moz_places VALUES (1, 'https://a.test/');
+                INSERT INTO moz_bookmarks VALUES (20, 2, NULL, 4, 0, 'label', 'x1'), (21, 1, 1, 3, 0, 'own', 'x2');
+                WITH RECURSIVE n(id) AS (SELECT 101 UNION ALL SELECT id + 1 FROM n WHERE id < {last})
+                    INSERT INTO moz_bookmarks SELECT id, 1, 1, {parent}, id, 'a', 'x' FROM n;"
+            );
+            let read = with_db(&format!("limit-{parent}-{count}"), &sql, read).unwrap();
+            (read.pages, read.is_cut)
+        };
+        // Six rows are the folders that every profile has, and one is the page of its own.
+        let most = MOST as i64 - 7;
+        assert_eq!(read(5, most), (MOST - 6, false));
+        assert_eq!(read(5, most + 1), (MOST - 6, true));
+        assert_eq!(read(20, MOST as i64 + 1), (1, false));
     }
 
     #[test]

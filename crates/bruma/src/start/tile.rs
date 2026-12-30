@@ -1,5 +1,3 @@
-//! A site in the new tab: its icon or its letter, and its name.
-
 use std::cell::{Cell, OnceCell, RefCell};
 
 use block2::RcBlock;
@@ -17,7 +15,7 @@ use crate::browser::Browser;
 use crate::browser::command::Command;
 use crate::history::visits::command_is_down;
 use crate::ui::button::HandButton;
-use crate::ui::shape::{draw_ring, has_keyboard};
+use crate::ui::shape::{draw_ring, has_keyboard, track};
 use crate::ui::theme;
 
 pub const WIDTH: f64 = 104.0;
@@ -48,7 +46,8 @@ define_class!(
         #[unsafe(method(mouseEntered:))]
         fn mouse_entered(&self, _event: &NSEvent) {
             self.hover(true);
-            if self.ivars().tile.is_some() {
+            let iv = self.ivars();
+            if iv.tile.is_some() || iv.browser.has_hidden_sites() {
                 self.more().setHidden(false);
             }
         }
@@ -88,7 +87,24 @@ define_class!(
 
         #[unsafe(method_id(menu))]
         fn right_menu(&self) -> Option<Retained<NSMenu>> {
-            self.ivars().tile.as_ref().map(|tile| self.new_menu(tile))
+            let iv = self.ivars();
+            let commands = match &iv.tile {
+                Some(tile) => Some(self.commands_of(tile)),
+                // Without any tile, the button that adds one is the only place to bring them back from.
+                None if iv.browser.has_hidden_sites() => {
+                    Some(vec![Some(("menu.tile.restore", Action::Restore))])
+                }
+                None => None,
+            };
+            commands.map(|commands| self.new_menu(iv.tile.as_ref(), commands))
+        }
+
+        #[unsafe(method(setFrameSize:))]
+        fn resized(&self, size: NSSize) {
+            let _: () = unsafe { msg_send![super(self), setFrameSize: size] };
+            if let Some(more) = self.ivars().more.get() {
+                self.place_more(more);
+            }
         }
 
         #[unsafe(method(open:))]
@@ -103,7 +119,7 @@ define_class!(
 
         #[unsafe(method(showMenu:))]
         fn show_menu(&self, button: &NSView) {
-            if let Some(menu) = self.ivars().tile.as_ref().map(|tile| self.new_menu(tile)) {
+            if let Some(menu) = self.menu() {
                 let below = NSPoint::new(0.0, button.bounds().size.height + 4.0);
                 menu.popUpMenuPositioningItem_atLocation_inView(None, below, Some(button));
             }
@@ -144,19 +160,10 @@ impl TileButton {
         if let Some(tile) = tile {
             this.setToolTip(Some(&NSString::from_str(&tile.address)));
         }
-        // SAFETY: the owner is the view that has the area, and it takes the events of the mouse.
-        let area = unsafe {
-            NSTrackingArea::initWithRect_options_owner_userInfo(
-                NSTrackingArea::alloc(),
-                NSRect::ZERO,
-                NSTrackingAreaOptions::MouseEnteredAndExited
-                    | NSTrackingAreaOptions::ActiveInKeyWindow
-                    | NSTrackingAreaOptions::InVisibleRect,
-                Some(&this),
-                None,
-            )
-        };
-        this.addTrackingArea(&area);
+        track(
+            &this,
+            NSTrackingAreaOptions::MouseEnteredAndExited | NSTrackingAreaOptions::ActiveInKeyWindow,
+        );
         // SAFETY: `TileButton` implements the action.
         unsafe {
             this.setTarget(Some(&this));
@@ -178,26 +185,33 @@ impl TileButton {
 
     fn more(&self) -> &HandButton {
         self.ivars().more.get_or_init(|| {
-            const SIDE: f64 = 22.0;
-            let label = t!("start.options_of", name = self.title());
+            let label = match &self.ivars().tile {
+                Some(tile) => t!("start.options_of", name = tile.name),
+                None => t!("menu.tile.restore"),
+            };
             let action = sel!(showMenu:);
             let more = HandButton::symbol("ellipsis", &label, self, action, self.mtm());
             more.setBezelStyle(NSBezelStyle::Circular);
             more.setControlSize(NSControlSize::Mini);
             more.setShowsBorderOnlyWhileMouseInside(false);
-            // At the corner of the plate.
-            let left = (self.bounds().size.width + PLATE) / 2.0 - SIDE / 2.0;
-            let left = left.min(self.bounds().size.width - SIDE);
-            more.setFrame(NSRect::new(
-                NSPoint::new(left, 0.0),
-                NSSize::new(SIDE, SIDE),
-            ));
+            self.place_more(&more);
             self.addSubview(&more);
             more
         })
     }
 
-    fn new_menu(&self, tile: &Tile) -> Retained<NSMenu> {
+    fn place_more(&self, more: &HandButton) {
+        const SIDE: f64 = 22.0;
+        let left = (self.bounds().size.width + PLATE) / 2.0 - SIDE / 2.0;
+        let left = left.min(self.bounds().size.width - SIDE);
+        more.setFrame(NSRect::new(
+            NSPoint::new(left, 0.0),
+            NSSize::new(SIDE, SIDE),
+        ));
+    }
+
+    /// `None` is a line between two of them.
+    fn commands_of(&self, tile: &Tile) -> Vec<Option<(&'static str, Action)>> {
         let address = || tile.address.clone();
         let fix = if tile.is_fixed {
             ("menu.tile.release", Action::Release { address: address() })
@@ -208,18 +222,24 @@ impl TileButton {
         };
         let mut offered = vec![
             Some(fix),
-            Some(("menu.tile.edit", Action::Edit(Some(address())))),
-        ];
-        offered.extend([
-            Some(("menu.tile.remove", Action::Remove { address: address() })),
+            Some(("menu.edit_item", Action::Edit(Some(address())))),
+            Some(("common.remove", Action::Remove { address: address() })),
             None,
-        ]);
+        ];
         if self.ivars().browser.has_room_for_sites() {
             offered.push(Some(("menu.tile.add", Action::Edit(None))));
         }
         if self.ivars().browser.has_hidden_sites() {
             offered.push(Some(("menu.tile.restore", Action::Restore)));
         }
+        offered
+    }
+
+    fn new_menu(
+        &self,
+        tile: Option<&Tile>,
+        offered: Vec<Option<(&'static str, Action)>>,
+    ) -> Retained<NSMenu> {
         let mut commands = Vec::new();
         let menu = NSMenu::new(self.mtm());
         let add = |title: &str, command: Command, commands: &mut Vec<Command>| {
@@ -234,9 +254,9 @@ impl TileButton {
             menu.addItem(&item);
             commands.push(command);
         };
-        if let Some(address) = Address::from_typed(&tile.address) {
+        if let Some(address) = tile.and_then(|tile| Address::from_typed(&tile.address)) {
             let open = Command::NewTab(Some(address));
-            add("menu.tile.open", open, &mut commands);
+            add("menu.open_new_tab", open, &mut commands);
             menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
         }
         for item in offered {
@@ -259,7 +279,6 @@ pub fn drawing(size: NSSize, draw: impl Fn(NSRect) + 'static) -> Retained<NSImag
     NSImage::imageWithSize_flipped_drawingHandler(size, false, &draw)
 }
 
-/// The icon, or a letter, as big as the plate under it and the room that goes below.
 fn picture(tile: Option<&Tile>, icon: Option<&[u8]>) -> Retained<NSImage> {
     let icon =
         icon.and_then(|icon| NSImage::initWithData(NSImage::alloc(), &NSData::with_bytes(icon)));
@@ -276,7 +295,6 @@ fn picture(tile: Option<&Tile>, icon: Option<&[u8]>) -> Retained<NSImage> {
     })
 }
 
-/// In the middle of `square`.
 fn write_in(text: &str, size: f64, color: &NSColor, square: NSRect) {
     // SAFETY: the weight is a constant of AppKit, and the names go with a font and a color.
     unsafe {

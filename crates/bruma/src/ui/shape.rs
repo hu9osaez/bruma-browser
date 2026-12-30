@@ -1,5 +1,3 @@
-//! The shapes of the buttons that are not of the system.
-
 use std::cell::Cell;
 use std::ptr;
 
@@ -40,6 +38,22 @@ pub fn draw_ring(rect: NSRect, radius: f64) {
 pub fn has_keyboard(view: &NSView) -> bool {
     let first = view.window().and_then(|window| window.firstResponder());
     first.is_some_and(|first| ptr::addr_eq(&*first, view))
+}
+
+/// `view` hears the mouse over the part of it that is in sight, and implements what `options` send.
+pub fn track(view: &NSView, options: NSTrackingAreaOptions) {
+    let options = options | NSTrackingAreaOptions::InVisibleRect;
+    // SAFETY: the view is the owner and has the area, so it lives as long. There is no other information.
+    let area = unsafe {
+        NSTrackingArea::initWithRect_options_owner_userInfo(
+            NSTrackingArea::alloc(),
+            NSRect::ZERO,
+            options,
+            Some(view),
+            None,
+        )
+    };
+    view.addTrackingArea(&area);
 }
 
 define_class!(

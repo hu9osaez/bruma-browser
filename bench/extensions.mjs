@@ -6,6 +6,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { launch, sleep, temporary, until } from './app.mjs';
+import { sum } from './frames.mjs';
 import { listen } from './server.mjs';
 
 const [packages, vaultFile] = process.argv.slice(2);
@@ -19,7 +20,6 @@ let failed = 0;
 const check = async (name, body) => {
   try { say(`ok    ${name}: ${await body()}`); } catch (error) { failed++; say(`FAIL  ${name}: ${error.message}`); }
 };
-const median = list => [...list].sort((a, b) => a - b)[list.length >> 1];
 
 const app = await launch({ extensions: temporary('extensions') }, 'about:blank');
 const visit = async url => { await app.send(`do new-tab ${url}`); await app.loaded(); };
@@ -41,6 +41,18 @@ const open = async name => { await app.send('close-popup'); await app.send(`do p
 
 // WebKit takes what loads in its first seconds for something that was there before, and nobody installs that soon.
 await sleep(6000);
+const ask = async (url, what) => {
+  await app.js(`window.got = ""; delete window.google_tag_data; (() => { const s = document.createElement("script"); s.src = "${url}?" + Math.random(); s.onload = () => window.got = ${what}; s.onerror = () => window.got = "blocked"; document.head.append(s); })(); 0`);
+  return until(`an answer of ${url}`, () => app.js('window.got'));
+};
+const clarity = () => ask('https://www.clarity.ms/tag/abc', '"loaded"');
+// uBlock gives this one a harmless copy, because sites break without it.
+const analytics = () => ask('https://www.google-analytics.com/analytics.js', 'window.google_tag_data ? "loaded" : "replaced"');
+await check('trackers load without extensions', async () => {
+  await visit('https://example.com/'); const got = [await clarity(), await analytics()].join(', ');
+  if (got !== 'loaded, loaded') throw Error(`the network or the trackers fail on their own: ${got}`);
+  return got;
+});
 await check('the four install', async () => {
   const times = [];
   for (const file of ['ubol', 'darkreader', 'sponsorblock', 'bitwarden']) {
@@ -48,16 +60,17 @@ await check('the four install', async () => {
     await app.send(`do install-extension ${path.resolve(packages, `${file}.zip`)}`);
     await until('the question', async () => (await app.state()).dialog?.buttons.includes('Instalar'));
     await app.send('answer Instalar');
-    await until(`${file} installed`, async () => (await app.state()).extensions.length === times.length + 1);
+    await until(`${file} installed`, async () => (await app.state()).extensions.filter(one => one.on).length === times.length + 1);
     times.push(Date.now() - before);
   }
-  return `${median(times)} ms each (${Math.min(...times)}-${Math.max(...times)}): ${(await app.state()).extensions.map(e => `${e.name} ${e.version}`).join(', ')}`;
+  return `${sum(times).median} ms each (${Math.min(...times)}-${Math.max(...times)}): ${(await app.state()).extensions.map(e => `${e.name} ${e.version}`).join(', ')}`;
 });
 
 // Three of them open a page to say hello.
 await sleep(3000);
 await check('Dark Reader darkens a page', async () => {
-  await visit('https://example.com/');
+  // example.com is dark on its own.
+  const white = await listen((_, answer) => answer.setHeader('content-type', 'text/html').end('<style>html { background: #fff; color: #000 }</style><title>white</title><p>Hello')); await visit(`http://localhost:${white.port}/`);
   return until('a dark page', async () => {
     const color = await app.js('getComputedStyle(document.documentElement).backgroundColor');
     const [r, g, b] = color.match(/\d+/g).map(Number);
@@ -67,13 +80,7 @@ await check('Dark Reader darkens a page', async () => {
 
 await check('uBlock Origin Lite stops trackers', async () => {
   // Bruma blocks nothing in this run. The rules of the extension take some seconds to compile.
-  const ask = async (url, what) => {
-    await app.js(`window.got = ""; delete window.google_tag_data; (() => { const s = document.createElement("script"); s.src = "${url}?" + Math.random(); s.onload = () => window.got = ${what}; s.onerror = () => window.got = "blocked"; document.head.append(s); })(); 0`);
-    return until(`an answer of ${url}`, () => app.js('window.got'));
-  };
-  const clarity = () => ask('https://www.clarity.ms/tag/abc', '"loaded"');
-  // It gives this one a harmless copy, because sites break without it.
-  const analytics = () => ask('https://www.google-analytics.com/analytics.js', 'window.google_tag_data ? "loaded" : "replaced"');
+  await visit('https://example.com/');
   const before = [await clarity(), await analytics()];
   await until('the rules', async () => await clarity() === 'blocked' && await analytics() === 'replaced', 40_000);
   return `clarity.ms ${before[0]} and then blocked, analytics.js ${before[1]} and then replaced`;
@@ -116,12 +123,12 @@ await check('SponsorBlock skips a sponsor', async () => {
     const video = code => app.js(`(() => { const v = document.querySelector("video"); if (!(v?.duration > 0) || document.querySelector(".ad-showing")) return 0; ${code} })()`);
     // YouTube goes back to the start when it has just loaded.
     const goThere = `if (v.currentTime < ${from - 5}) { v.muted = true; v.play().catch(() => 0); v.currentTime = ${from - 2}; }`;
-    let last = 0;
-    // Played to the end, the sponsor would pass a little at a time.
+    let last = 0, read = Date.now();
+    // A skip crosses the end of the sponsor, and goes further than the video plays in the same time.
     const at = await until('the skip', async () => {
-      const [now, before] = [Number(await video(`${goThere} return v.currentTime`)), last];
-      last = now;
-      return before > from - 3 && now - before > (to - from) / 2 && now;
+      const [now, before, played] = [Number(await video(`${goThere} return v.currentTime`)), last, (Date.now() - read) / 1000];
+      last = now; read = Date.now();
+      return before > from - 3 && before < to && now > to - 1 && now - before > played + 1 && now;
     }, 45_000);
     return `the sponsor goes from ${from.toFixed(1)} s to ${to.toFixed(1)} s, and the video jumped to ${at.toFixed(1)} s`;
   }

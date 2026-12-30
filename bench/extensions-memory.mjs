@@ -1,7 +1,7 @@
 // Memory of the four real extensions right after using each one, and how long they take to rest.
 //   node bench/extensions-memory.mjs <folder with ubol.zip, darkreader.zip, sponsorblock.zip and bitwarden.zip> [reps=3]
 // Each repetition also measures the same tabs without extensions. Needs bench/setup.sh, bundle.sh and the network.
-import { launch, sleep, temporary, until, usage } from './app.mjs';
+import { install, launch, sleep, temporary, usage } from './app.mjs';
 
 const [packages, reps = 3] = process.argv.slice(2);
 const PACKAGES = ['ubol', 'darkreader', 'sponsorblock', 'bitwarden'];
@@ -9,22 +9,12 @@ const PACKAGES = ['ubol', 'darkreader', 'sponsorblock', 'bitwarden'];
 const LONGEST_REST = 170_000;
 
 const samples = {};
-const add = (name, value) => (samples[name] ??= []).push(value);
+const add = (name, value) => value == null ? console.log(`no reading: ${name}`) : (samples[name] ??= []).push(value);
 
 async function run(names) {
   const app = await launch({ front: true, extensions: temporary('extensions') }, 'about:blank');
   const extensions = async () => (await app.state()).extensions;
-  for (const [i, name] of names.entries()) {
-    await app.send(`do install-extension ${packages}/${name}.zip`);
-    await until('the question', async () => (await app.state()).dialog);
-    await app.send('answer Instalar');
-    await until(`${name} installed`, async () => (await extensions()).length > i);
-  }
-  await sleep(3000); // their welcome pages
-  while ((await app.state()).tabs.length > 1) await app.send('do close-tab');
-  await app.send('do new-tab https://example.com/');
-  await app.loaded();
-  await sleep(8000);
+  await install(app, packages, names);
 
   const all = await extensions();
   for (const { id } of all) {

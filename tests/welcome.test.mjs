@@ -26,9 +26,9 @@ test('Who sees the welcome', { concurrency: 4 }, async t => {
       await run({ profile, welcome: true }, [], async app => { await never(app); assert.equal((await app.state()).tabs.some(x => x.url === WELCOME), false); });
     }),
     t.test('nobody who closed Bruma with it open', async () => {
-      const profile = temporary('profile'), first = await launch({ profile, welcome: true }); await until('welcome', async () => await shown(first) === WELCOME);
-      await first.send(`do new-tab`); await first.send(`do go ${at('/a')}`); await first.loaded(at('/a')); await first.quit();
-      await run({ profile, welcome: true }, [], async app => assert.deepEqual((await app.state()).tabs.map(x => x.url), [at('/a')]));
+      const profile = temporary('profile');
+      await run({ profile, welcome: true }, [], async app => { await until('welcome', async () => await shown(app) === WELCOME); await app.send('do new-tab'); await app.send(`do go ${at('/a')}`); await app.loaded(at('/a')); await app.quit(); });
+      await run({ profile, welcome: true }, [], async app => { await app.loaded(at('/a')); await never(app); assert.deepEqual((await app.state()).tabs.map(x => x.url), [at('/a')]); });
     }),
     t.test('nobody who asks for a page', async () => { const profile = temporary('profile'); await run({ profile, welcome: true }, [at('/a')], async app => { await app.loaded(at('/a')); await never(app); assert.equal((await app.state()).tabs.length, 1); }); }),
     t.test('no automated run that does not ask for it, and none without a profile', async () => { await run({ profile: temporary('profile') }, [], never); await run({ welcome: true }, [], never); }),

@@ -14,9 +14,9 @@ use crate::browser::command::Command;
 use crate::sites::blocker::Status;
 use crate::sites::rules::{is_on, title};
 use crate::ui::button::{HandButton, HandSwitch};
-use crate::ui::layout::{activate, popover_background};
+use crate::ui::layout::column;
 use crate::ui::theme;
-use crate::window::bar::{closes_with, open_under};
+use crate::window::bar::{open_under, put_in};
 
 const WIDTH: f64 = 320.0;
 const MARGIN: f64 = 16.0;
@@ -71,7 +71,7 @@ impl SitePanel {
         let this = Self::alloc(mtm).set_ivars(Ivars {
             browser: browser.retain(),
             popover: NSPopover::new(mtm),
-            content: NSStackView::new(mtm),
+            content: column(12.0, mtm),
             site: theme::label(ns_string!(""), mtm),
             reason: small_text(WIDTH - 2.0 * MARGIN, mtm),
             lines: Rule::SWITCHES.iter().map(line).collect(),
@@ -85,10 +85,6 @@ impl SitePanel {
     fn fill(&self) {
         let iv = self.ivars();
         let mtm = self.mtm();
-        iv.content
-            .setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
-        iv.content.setAlignment(NSLayoutAttribute::Leading);
-        iv.content.setSpacing(12.0);
         iv.content.setEdgeInsets(NSEdgeInsets {
             top: MARGIN,
             left: MARGIN,
@@ -128,26 +124,9 @@ impl SitePanel {
         let all = HandButton::link(&t!("sites.all"), self, sel!(showAll:), mtm);
         iv.content.addArrangedSubview(&all);
 
-        let back = popover_background(mtm);
-        iv.content
-            .setTranslatesAutoresizingMaskIntoConstraints(false);
-        back.addSubview(&iv.content);
-        activate(&[
-            iv.content
-                .topAnchor()
-                .constraintEqualToAnchor(&back.topAnchor()),
-            iv.content
-                .leadingAnchor()
-                .constraintEqualToAnchor(&back.leadingAnchor()),
-            iv.content.widthAnchor().constraintEqualToConstant(WIDTH),
-        ]);
-        let controller = NSViewController::new(mtm);
-        controller.setView(&back);
-        iv.popover.setContentViewController(Some(&controller));
-        iv.popover.setBehavior(closes_with(self.browser()));
+        put_in(&iv.popover, &iv.content, WIDTH, self.browser());
     }
 
-    /// As wide as the panel.
     fn add(&self, view: &NSView) {
         let content = &self.ivars().content;
         content.addArrangedSubview(view);
@@ -180,7 +159,6 @@ impl SitePanel {
         }
     }
 
-    /// Shows the site that is in front now.
     pub fn refresh(&self) {
         if self.ivars().popover.isShown() {
             self.show_site();
@@ -233,7 +211,6 @@ pub fn state(on: bool) -> NSControlStateValue {
     }
 }
 
-/// A text of any number of lines that explains something else.
 pub fn small_text(width: f64, mtm: MainThreadMarker) -> Retained<NSTextField> {
     let label = NSTextField::wrappingLabelWithString(ns_string!(""), mtm);
     label.setFont(Some(&NSFont::systemFontOfSize(theme::NOTE)));

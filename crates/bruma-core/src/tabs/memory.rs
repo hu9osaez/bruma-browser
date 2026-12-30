@@ -82,7 +82,6 @@ mod tests {
         Duration::from_secs(count)
     }
 
-    /// The tabs are named by their letter and were last used that many seconds ago.
     fn asleep(idle: u64, behind: &[(char, u64)]) -> String {
         let now = Instant::now() + seconds(10_000);
         let behind = behind.iter().map(|(tab, ago)| (*tab, now - seconds(*ago)));
@@ -108,8 +107,8 @@ mod tests {
     }
 
     #[test]
-    fn with_fifteen_tabs_unused_only_the_one_in_front_stays() {
-        let behind: Vec<_> = ('a'..='n').zip(300..).collect();
+    fn five_minutes_is_enough_for_any_number_of_tabs() {
+        let behind: Vec<_> = ('a'..='o').zip(299..).collect();
         assert_eq!(asleep(IDLE.as_secs(), &behind).len(), 14);
     }
 
@@ -117,7 +116,6 @@ mod tests {
     fn it_looks_again_when_the_first_one_is_due() {
         assert_eq!(next(300, &[10, 100, 40]), Some(seconds(200)));
         assert_eq!(next(300, &[]), None);
-        // One that is late, and one that almost is.
         assert_eq!(next(300, &[4000]), Some(seconds(60)));
         assert_eq!(next(300, &[299]), Some(seconds(60)));
     }

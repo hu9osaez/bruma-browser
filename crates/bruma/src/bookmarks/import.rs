@@ -9,7 +9,6 @@ use std::env;
 use std::path::{Path, PathBuf};
 use std::ptr;
 
-use block2::RcBlock;
 use objc2::rc::{Retained, Weak};
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{DefinedClass, MainThreadOnly, Message, define_class, msg_send, sel};
@@ -23,6 +22,7 @@ use bruma_core::bookmarks::import::{self, Outcome, Place};
 use crate::bookmarks::Action;
 use crate::browser::Browser;
 use crate::browser::command::Command;
+use crate::page::dialogs::choose_file;
 use crate::ui::button::HandButton;
 use crate::ui::layout::{activate, card, column, line, note, row, small};
 use crate::ui::theme;
@@ -32,7 +32,6 @@ const WIDTH: f64 = 480.0;
 const MARGIN: f64 = 20.0;
 const ICON: f64 = 20.0;
 
-/// What `Browser` keeps for the import.
 #[derive(Default)]
 pub struct Import {
     pub window: RefCell<Option<Retained<ImportWindow>>>,
@@ -95,10 +94,12 @@ impl Browser {
                 bar,
                 other,
                 skipped,
+                is_cut,
                 is_partial,
                 ..
             }) if bar.is_empty() && other.is_empty() => Outcome::Empty {
                 skipped,
+                is_cut,
                 is_partial,
             },
             Ok(imported) => {
@@ -138,7 +139,6 @@ impl Browser {
 pub struct ChooserIvars {
     browser: Retained<Browser>,
     view: Retained<NSStackView>,
-    /// What the last import did, or how to begin.
     said: Retained<NSTextField>,
     /// The browsers in the list. The tag of a control is a position here.
     sources: RefCell<Vec<Source>>,
@@ -146,12 +146,10 @@ pub struct ChooserIvars {
     /// Why the last folder that the person chose was of no use, and for which browser.
     refused: RefCell<Option<(&'static Other, String)>>,
     import: RefCell<Option<Retained<HandButton>>>,
-    /// Whether Return imports.
     is_main: Cell<bool>,
 }
 
 define_class!(
-    /// The list of the other browsers, with a box for each one.
     // SAFETY: NSObject has no subclassing requirements, and `Chooser` does not implement `Drop`.
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
@@ -188,8 +186,8 @@ define_class!(
             if !sources.is_empty() {
                 let said = iv.browser.import_from(&sources);
                 self.say(&said);
-                self.refresh();
             }
+            self.refresh();
         }
 
         #[unsafe(method(chooseFile:))]
@@ -216,14 +214,12 @@ impl Chooser {
         });
         // SAFETY: the signature of NSObject's initializer.
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
-        this.refresh();
-        let sources = this.ivars().sources.borrow().clone();
-        if let [only] = &sources[..]
+        if let [only] = &browser.other_browsers()[..]
             && !only.is_closed()
         {
             this.ivars().wanted.borrow_mut().insert(only.label.clone());
-            this.refresh();
         }
+        this.refresh();
         let last = &browser.bookmarks().import.chooser;
         last.replace(Weak::from_retained(&this));
         this
@@ -241,7 +237,6 @@ impl Chooser {
     fn say(&self, text: &str) {
         let said = &self.ivars().said;
         said.setStringValue(&NSString::from_str(text));
-        said.setHidden(text.is_empty());
     }
 
     pub fn refresh(&self) {
@@ -309,13 +304,25 @@ impl Chooser {
         ]);
         iv.said.setHidden(iv.said.stringValue().length() == 0);
         iv.import.replace(Some(import));
+        let can_import = |source: &Source| !source.is_closed();
+        iv.wanted.borrow_mut().retain(|label| {
+            sources
+                .iter()
+                .any(|source| &source.label == label && can_import(source))
+        });
         iv.sources.replace(sources);
         self.show_whether_it_can();
     }
 
     fn show_whether_it_can(&self) {
         let iv = self.ivars();
-        let is_something = !iv.wanted.borrow().is_empty();
+        let sources = iv.sources.borrow();
+        let wanted = iv.wanted.borrow();
+        let is_something = wanted.iter().any(|label| {
+            sources
+                .iter()
+                .any(|source| &source.label == label && !source.is_closed())
+        });
         if let Some(import) = &*iv.import.borrow() {
             import.setEnabled(is_something);
         }
@@ -336,19 +343,14 @@ impl Chooser {
         let message = t!("import.choose_folder", browser = other.name, folder = name);
         panel.setMessage(Some(&NSString::from_str(&message)));
         panel.setPrompt(Some(&say!("common.allow")));
-        let (this, chosen) = (self.retain(), panel.clone());
-        let done = RcBlock::new(move |response| {
-            let folder = chosen.URL().and_then(|url| url.to_file_path());
-            if let Some(folder) = folder.filter(|_| response == NSModalResponseOK) {
-                this.allow_folder(other, &folder);
-            }
-        });
+        let this = self.retain();
         if let Some(window) = iv.view.window() {
-            panel.beginSheetModalForWindow_completionHandler(&window, &done);
+            choose_file(&panel, &window, move |folder| {
+                this.allow_folder(other, &folder)
+            });
         }
     }
 
-    /// After the person chose where that browser is.
     pub fn allow_folder(&self, other: &'static Other, folder: &Path) {
         let iv = self.ivars();
         let found = files::look_in(other, folder);
@@ -374,7 +376,6 @@ impl Chooser {
     }
 }
 
-/// As `row`, with all of `why` in as many lines as it needs.
 fn refused_row(
     icon: &NSImageView,
     name: &str,
@@ -440,7 +441,6 @@ pub struct WindowIvars {
 }
 
 define_class!(
-    /// The list in a window of its own, which only exists while it is open.
     // SAFETY: NSObject has no subclassing requirements, and `ImportWindow` does not implement `Drop`.
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
@@ -484,7 +484,6 @@ impl ImportWindow {
         let content = theme::filled(theme::PAPER, 0.0, mtm);
         content.addSubview(&all);
         window.setContentView(Some(&content));
-        // The window is as tall as what it has.
         activate(&[
             all.topAnchor()
                 .constraintEqualToAnchor_constant(&content.topAnchor(), MARGIN),

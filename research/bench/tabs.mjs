@@ -4,7 +4,7 @@
 import { spawn, execFileSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
-import { url } from '../../bench/pages.mjs';
+import { spent } from '../../bench/app.mjs'; import { url } from '../../bench/pages.mjs';
 const [, , name, counts = '1,10,30', settle = '10', win = '10'] = process.argv;
 const B = process.env.BIN, sleep = ms => new Promise(r => setTimeout(r, ms));
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bruma-bench-'));
@@ -16,7 +16,7 @@ async function webkit() {
   const p = start(process.env.SHELL_BIN, []); const q = [];
   createInterface({ input: p.stdout }).on('line', l => q.shift()?.(l));
   const next = () => new Promise(r => q.push(r)); await next();
-  const send = async s => { const r = next(); p.stdin.write(s + '\n'); return r; };
+  const send = async s => { const r = next(); p.stdin.write(s + '\n'); const said = await r; if (said.startsWith('error')) throw Error(`${s}: ${said}`); return said; };
   return { p, send, open: u => send(`open ${u}`) };
 }
 async function chromium(exe, extra = []) {
@@ -32,14 +32,15 @@ async function chromium(exe, extra = []) {
   return { p, version: v.Browser, open: async u => {
     const t = (await cmd('Target.createTarget', { url: u })).result.targetId;
     const s = (await cmd('Target.attachToTarget', { targetId: t, flatten: true })).result.sessionId;
-    await until(async () => (await cmd('Runtime.evaluate', { expression: 'location.href!="about:blank"&&document.readyState=="complete"' }, s)).result?.result?.value);
+    // The page that says that there is no server has another protocol.
+    await until(async () => (await cmd('Runtime.evaluate', { expression: 'location.protocol=="http:"&&document.readyState=="complete"' }, s)).result?.result?.value);
     await cmd('Target.detachFromTarget', { sessionId: s });
     if (first) { await cmd('Target.closeTarget', { targetId: first }); first = null; }
   } };
 }
 async function servo() {
   const p = start(process.env.SERVO, [`--webdriver=${port}`, '--temporary-storage', '--window-size=1280x800', 'about:blank']); p.stdout.resume();
-  const rq = async (m, u, b) => (await (await fetch(`http://127.0.0.1:${port}${u}`, { method: m, body: b && JSON.stringify(b), headers: { 'content-type': 'application/json' } })).json()).value;
+  const rq = async (m, u, b) => { const { value } = await (await fetch(`http://127.0.0.1:${port}${u}`, { method: m, body: b && JSON.stringify(b), headers: { 'content-type': 'application/json' } })).json(); if (value?.error) throw Error(`${u}: ${value.error}`); return value; };
   const s = await until(async () => (await rq('POST', '/session', { capabilities: {} })).sessionId); let first = true;
   return { p, open: async u => {
     if (!first) { const h = await rq('POST', `/session/${s}/window/new`, { type: 'tab' }); await rq('POST', `/session/${s}/window`, { handle: h.handle }); }
@@ -53,9 +54,9 @@ const b = await go[name](); let n = 0;
 try {
   for (const c of counts.split(',').map(Number)) {
     while (n < c) { await b.open(url(n++)); await sleep(1000); }
-    await sleep(settle * 1000); const x = read(b.p.pid); await sleep(win * 1000); const y = read(b.p.pid);
+    await sleep(settle * 1000); const x = read(b.p.pid); await sleep(win * 1000); const y = read(b.p.pid), idle = spent(x, y, win);
     const by = {}; for (const q of y.procs) { const k = q.name.replace(/^com\.apple\./, ''); (by[k] ??= [0, 0]); by[k][0]++; by[k][1] = +(by[k][1] + q.mb).toFixed(1); }
-    console.log(JSON.stringify({ browser: name, version: b.version, tabs: c, mb: y.mb, procs: y.count, cpu_pct: +(100 * (y.cpu_s - x.cpu_s) / win).toFixed(2), mw: +(1000 * (y.energy_j - x.energy_j) / win).toFixed(1), by }));
+    console.log(JSON.stringify({ browser: name, version: b.version, tabs: c, mb: y.mb, procs: y.count, cpu_pct: +idle.cpu_pct.toFixed(2), mw: +idle.mw.toFixed(1), by }));
   }
 } finally { b.p.kill('SIGTERM'); await sleep(1500); b.p.kill('SIGKILL'); fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); }
 process.exit(0);

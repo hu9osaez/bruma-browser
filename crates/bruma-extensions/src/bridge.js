@@ -16,7 +16,7 @@ if (globalThis.chrome?.runtime?.sendNativeMessage) {
     // WebKit lets nobody else write `runtime.lastError`.
     answer(await act(...given).catch(error => console.error(error)));
   };
-  const names = (...all) => Object.freeze(Object.fromEntries(all.map(name => [name.toUpperCase().replaceAll('-', '_'), name])));
+  const names = (...all) => Object.freeze(Object.fromEntries(all.map(name => [name.toUpperCase(), name])));
 
   if (has('notifications')) {
     const events = {};
@@ -71,9 +71,8 @@ if (globalThis.chrome?.runtime?.sendNativeMessage) {
 
   if (has('offscreen')) {
     chrome.offscreen = {
-      Reason: Object.freeze(Object.fromEntries(['TESTING', 'AUDIO_PLAYBACK', 'IFRAME_SCRIPTING', 'DOM_SCRAPING', 'BLOBS',
-        'DOM_PARSER', 'USER_MEDIA', 'DISPLAY_MEDIA', 'WEB_RTC', 'CLIPBOARD', 'LOCAL_STORAGE', 'WORKERS', 'BATTERY_STATUS',
-        'MATCH_MEDIA', 'GEOLOCATION'].map(name => [name, name]))),
+      Reason: names('TESTING', 'AUDIO_PLAYBACK', 'IFRAME_SCRIPTING', 'DOM_SCRAPING', 'BLOBS', 'DOM_PARSER', 'USER_MEDIA',
+        'DISPLAY_MEDIA', 'WEB_RTC', 'CLIPBOARD', 'LOCAL_STORAGE', 'WORKERS', 'BATTERY_STATUS', 'MATCH_MEDIA', 'GEOLOCATION'),
       createDocument: callable(({ url }) => ask('offscreen.createDocument', { url: new URL(url, runtime.getURL('/')).href })),
       closeDocument: callable(() => ask('offscreen.closeDocument')),
       hasDocument: callable(() => ask('offscreen.hasDocument')),
@@ -91,6 +90,5 @@ if (globalThis.chrome?.runtime?.sendNativeMessage) {
       return all.filter(one => fits(filter.contextTypes, one.contextType) && fits(filter.documentUrls, one.documentUrl)
         && fits(filter.tabIds, one.tabId) && fits(filter.windowIds, one.windowId));
     });
-    kept.push(runtime);
   }
 }

@@ -172,7 +172,6 @@ impl Hands {
             icon: Some(icon),
             bar,
             quiet,
-            check: None,
             ..Parts::default()
         };
         update(&parts, one);
@@ -189,7 +188,6 @@ pub fn has_bar(one: &Download) -> bool {
     one.is_running() && one.total().is_some()
 }
 
-/// Puts in a cell what changes while the download runs.
 pub fn update(parts: &Parts, one: &Download) {
     if let [_, line] = &parts.texts[..] {
         let text = describe(one);
@@ -212,7 +210,6 @@ pub fn update(parts: &Parts, one: &Download) {
     }
 }
 
-/// Whether a press on its row opens its file.
 pub fn can_open(one: &Download) -> bool {
     matches!(one.state, State::Done) && one.is_there()
 }
@@ -225,6 +222,7 @@ pub fn is_same_row(one: &Download, other: &Download) -> bool {
             mem::discriminant(&one.state),
             one.can_go_on(),
             has_bar(one),
+            one.had_file,
         )
     };
     kind(one) == kind(other) && one.name == other.name
@@ -243,7 +241,6 @@ fn part_of(received: &str, total: u64) -> String {
     t!("downloads.part", received = received, total = size(total)).into()
 }
 
-/// The line under the name.
 pub fn describe(one: &Download) -> String {
     match &one.state {
         State::Stopped(Reason::Cancelled, _) => t!("downloads.cancelled").into(),

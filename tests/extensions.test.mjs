@@ -13,18 +13,19 @@ const manifest = version => ({
 });
 const files = version => ({
   'manifest.json': JSON.stringify(manifest(version)),
-  '_locales/en/messages.json': JSON.stringify({ name: { message: 'Control' } }),
+  '_locales/en/messages.json': JSON.stringify({ name: { message: version === '3.0' ? 'Mando' : 'Control' } }),
   'rules.json': JSON.stringify([{ id: 1, priority: 1, action: { type: 'block' }, condition: { urlFilter: '||rules.test^', resourceTypes: ['script'] } }, { id: 2, priority: 1, action: { type: 'redirect', redirect: { extensionPath: '/offered/stop.html' } }, condition: { urlFilter: '||stopped.test^', resourceTypes: ['main_frame'] } }]),
   'content.js': 'document.documentElement.dataset.control = chrome.runtime.getManifest().version;',
   'popup.html': '<!doctype html><title>pop-up</title><body style="width:200px;height:120px">hola', 'page.html': '<!doctype html><title>Control page</title><body><script src=page.js></script>', 'page.js': 'document.body.append("page " + typeof Symbol.dispose)',
   'offered/stop.html': '<!doctype html><title>Offered page</title><body>offered',
   'worker.js': `
-    const events = [], socket = new Promise(ok => { const s = new WebSocket('ws://localhost:9'); s.onclose = e => ok(e.code); });
+    const own = 'w' + Math.random(), events = [], socket = new Promise(ok => { const s = new WebSocket('ws://localhost:9'); s.onclose = e => ok(e.code); });
     // Holding the windows of its own pages is what makes WebKit crash when a page is announced too early.
     const look = () => chrome.extension.getViews().map(w => { try { return w.location.href; } catch { return ''; } });
     for (const name of ['onCreated', 'onActivated', 'onRemoved', 'onUpdated']) chrome.tabs[name].addListener(() => { events.push(name); look(); });
     chrome.runtime.onInstalled.addListener(async () => { const { installs = 0 } = await chrome.storage.local.get('installs'); chrome.storage.local.set({ installs: installs + 1 }); });
     chrome.runtime.onMessage.addListener((m, from, answer) => { (async () => {
+      if (m === 'who') return answer(own);
       if (m.addRules) return answer(await chrome.declarativeNetRequest.updateSessionRules(m).then(() => chrome.declarativeNetRequest.getSessionRules()));
       let garbage; for (let i = 0; i < 3e6; i++) garbage = { i };
       await new Promise(r => setTimeout(r, 300));
@@ -62,10 +63,16 @@ const dialog = app => until('dialog', async () => (await app.state()).dialog);
 const install = async (app, file) => { await app.send(`do install-extension ${file}`); await dialog(app); await app.send('answer Instalar'); await until('installed', async () => (await app.state()).extensions.some(e => e.on)); return only(app); };
 const popup = async (app, code) => (await app.send(`popup ${code}`)).js;
 const press = async (app, id) => { await app.send(`do press-extension ${id}`); await until('pop-up', async () => { try { return await popup(app, 'return document.readyState') === 'complete'; } catch { return false; } }); };
+/** The name that the worker gave itself, another one each time that it starts. */
+const who = app => popup(app, 'return Promise.race([chrome.runtime.sendMessage("who"), new Promise(r => setTimeout(r, 2000, "nobody"))])');
+const restart = async (app, id) => {
+  // The pop-up may go before it answers.
+  const was = await who(app); assert.match(was, /^w/); await popup(app, 'chrome.runtime.reload(); return 1').catch(() => 0);
+  await until('another worker', async () => { await sleep(500); try { await app.send('close-popup'); await press(app, id); const now = await who(app); return /^w/.test(now) && now !== was; } catch { return false; } });
+};
 const mark = app => app.js('document.documentElement.dataset.control ?? "none"');
 const visit = async (app, host) => { await app.send(`do new-tab http://${host}/`); await app.loaded(`http://${host}/`); };
 
-/** An extension with these permissions, and with `worker` as its background. Its pop-up can use everything. */
 const make = (name, permissions, worker, more = {}) => {
   const d = fs.mkdtempSync(path.join(work, `${name}-`)), all = { 'worker.js': worker, 'popup.html': '<!doctype html><title>pop-up</title><body>hola', 'hidden.html': '<!doctype html><title>Hidden</title><body><script src=hidden.js></script>', 'hidden.js': 'localStorage.hidden = "was here";' };
   all['manifest.json'] = JSON.stringify({ manifest_version: 3, name, version: '1.0', permissions, background: { service_worker: 'worker.js' }, action: { default_popup: 'popup.html' }, ...more });
@@ -79,7 +86,6 @@ const heard = app => popup(app, 'return (await chrome.storage.local.get({ heard:
 const notify = (app, id, options) => popup(app, `return chrome.notifications.create("${id}", ${JSON.stringify({ type: 'basic', title: 'Hola', message: 'Llegó algo', iconUrl: 'icon.png', ...options })})`);
 const bar = app => app.send('extensions-menu');
 const buttons = panel => panel.controls.map(c => c.button);
-/** Presses something in the page of the extensions, or in the panel of their button. */
 const pick = (app, name) => app.send(`inner press ${name}`), choose = (app, name) => app.send(`extensions-menu ${name}`);
 const add = async (app, name, more = {}) => { const { length } = (await app.state()).extensions; await app.send(`do install-extension ${make(name, ['tabs'], '', more)}`); await dialog(app); await app.send('answer Instalar'); await until(name, async () => (await app.state()).extensions.length > length); return (await app.state()).extensions.at(-1).id; };
 const notices = async app => (await app.state()).notices;
@@ -194,7 +200,7 @@ test('Extensions', { concurrency: 3 }, async t => {
       assert.deepEqual([r.socket, r.dispose, r.world], [1006, 'symbol', 'MAIN']); assert.match(r.agent, /Chrome\/\d+/);
       assert.deepEqual(JSON.parse(await popup(app, 'return JSON.stringify([typeof Symbol.dispose, chrome.scripting.ExecutionWorld?.MAIN])')), ['symbol', 'MAIN']);
       assert.ok((await only(app)).memory_mb > 1); assert.doesNotMatch(await app.js('navigator.userAgent'), /Chrome/, 'only extensions say Chrome');
-      await app.send('close-popup'); await assert.rejects(popup(app, 'return 1')); await press(app, id);
+      await app.send('close-popup'); await assert.rejects(popup(app, 'return 1'), /no pop-up is open/); await press(app, id);
     }),
     check('it neither runs in a private tab nor knows that there is one', async app => {
       const { id } = await install(app, zip('1.0')); await visit(app, 'b.test'); await until('it runs', async () => await mark(app) === '1.0');
@@ -232,7 +238,7 @@ test('Extensions', { concurrency: 3 }, async t => {
     check('opens one hidden page of its own, which counts in its memory', async app => {
       const { id } = await install(app, make('Taller', ['offscreen'], '')); await press(app, id); const open = url => popup(app, `return Promise.race([chrome.offscreen.createDocument({ url: ${JSON.stringify(url)}, reasons: ["DOM_PARSER"], justification: "x" }).then(() => "open", e => e.message), new Promise(r => setTimeout(r, 5000, "no answer"))])`);
       const has = () => popup(app, 'return String(await chrome.offscreen.hasDocument())'); assert.equal(await has(), 'false');
-      for (const foreign of ['http://b.test/', `webkit-extension://${'a'.repeat(32)}/hidden.html`]) { assert.notEqual(await open(foreign), 'open'); assert.equal(await has(), 'false', foreign); }
+      for (const foreign of ['http://b.test/', `webkit-extension://${'a'.repeat(32)}/hidden.html`]) { assert.match(await open(foreign), /has to be a page of the extension/); assert.equal(await has(), 'false', foreign); }
       assert.equal(await open('hidden.html'), 'open'); assert.match(await open('hidden.html'), /single offscreen/); assert.equal(await has(), 'true'); assert.equal(await popup(app, 'return localStorage.hidden'), 'was here', 'it has the storage of the extension');
       assert.equal(await popup(app, 'return (await chrome.runtime.getContexts({ contextTypes: ["OFFSCREEN_DOCUMENT"] })).map(c => c.documentUrl).join()'), `webkit-extension://${id}/hidden.html`); assert.equal((await app.state()).tabs.length, 1, 'nobody sees it');
       await app.send('close-popup'); await sleep(65_000); assert.ok((await only(app)).memory_mb > 1, 'also while the worker rests');
@@ -253,13 +259,35 @@ test('Extensions', { concurrency: 3 }, async t => {
       assert.equal(await popup(app, `return [await chrome.permissions.contains(${messages}), await chrome.permissions.request(${messages}), (await chrome.permissions.getAll()).permissions.includes("nativeMessaging")].join()`), 'false,false,false');
       assert.equal(await popup(app, 'return chrome.runtime.sendNativeMessage("com.other", {}).then(() => "found", () => "none")'), 'none');
     }),
+    check('without a worker there is no background, also with its hidden page open', async app => {
+      const { id } = await install(app, make('Quieta', ['offscreen'], '', { background: undefined })); await press(app, id);
+      await popup(app, 'return chrome.offscreen.createDocument({ url: "hidden.html", reasons: ["DOM_PARSER"], justification: "x" })');
+      const contexts = () => popup(app, 'return (await chrome.runtime.getContexts({})).map(c => c.contextType).sort().join()'); await until('the hidden page', async () => (await contexts()).includes('OFFSCREEN_DOCUMENT')); await sleep(1000); assert.doesNotMatch(await contexts(), /BACKGROUND/);
+    }),
+    check('what Bruma does not offer yet stays in its details after a new permission', async app => {
+      const { id } = await install(app, make('Historia', ['storage', 'history'], '', { optional_permissions: ['cookies'] })), says = async () => (await app.send('inner')).texts.some(text => /todavía no ofrece:.*historial/s.test(text));
+      await app.send('do manage-extensions'); await app.send('inner press Detalles de Historia'); assert.ok(await says()); await press(app, id);
+      await popup(app, 'chrome.permissions.request({ permissions: ["cookies"] }); return 1'); await dialog(app); await app.send('answer Permitir');
+      // The question may close the pop-up, and a press closes one that is open.
+      await until('cookies', async () => { try { return await popup(app, 'return chrome.permissions.contains({ permissions: ["cookies"] })'); } catch { await app.send(`do press-extension ${id}`); await sleep(500); } });
+      await app.send('close-popup').catch(() => 0); assert.ok(await says());
+    }),
+    check('an extension that cannot be taken off the list stays as it was', async (app, { store, again }) => {
+      const { id } = await install(app, zip('1.0')), wall = path.join(store, 'extensions.new'); fs.mkdirSync(wall); await app.send(`do remove-extension ${id}`); await dialog(app); await app.send('answer Quitar'); await sleep(1000);
+      const { on } = await only(app); assert.equal(on, true); assert.ok(fs.readdirSync(store, { recursive: true }).some(f => /^package-.*worker\.js$/.test(f)));
+      fs.rmdirSync(wall); app = await again(); await app.loaded('http://a.test/'); assert.equal((await only(app)).id, id); assert.equal(await mark(app), '1.0');
+    }),
+    check('one that was updated while it was off opens at once', async app => {
+      const { id } = await install(app, crx('1.0')); await app.send(`do toggle-extension ${id}`); await app.send(`do install-extension ${crx('2.0')}`); await dialog(app); await app.send('answer Actualizar');
+      await until('the new version', async () => (await only(app)).version === '2.0'); const then = Date.now(); await app.send(`do toggle-extension ${id}`); await press(app, id); assert.ok(Date.now() - then < 2500, `${Date.now() - then} ms`);
+    }),
     check('its button also closes its pop-up', async app => {
-      const { id } = await install(app, zip('1.0')); const isOpen = () => popup(app, 'return 1').then(() => true, () => false);
+      const { id } = await install(app, zip('1.0')); const isOpen = () => popup(app, 'return 1').then(() => true, e => /no pop-up is open/.test(e.message) ? false : e);
       for (const open of [true, false, true]) { await app.send(`do press-extension ${id}`); await until(`open: ${open}`, async () => await isOpen() === open); }
     }),
     check('keeps its data when it restarts itself and when Bruma restarts', async (app, { again }) => {
       const { id } = await install(app, zip('1.0')); await press(app, id); await popup(app, 'return chrome.storage.local.set({ mark: "kept" })');
-      await popup(app, 'setTimeout(() => chrome.runtime.reload(), 50); return 1'); await sleep(1500); await app.send('close-popup'); await press(app, id); assert.equal(await popup(app, 'return (await chrome.storage.local.get("mark")).mark'), 'kept');
+      await restart(app, id); assert.equal(await popup(app, 'return (await chrome.storage.local.get("mark")).mark'), 'kept');
       app = await again(); await app.loaded('http://a.test/'); assert.equal((await app.state()).dialog, null); assert.equal((await only(app)).id, id); assert.equal(await mark(app), '1.0', 'it is there for the first page');
       await press(app, id); assert.equal(await popup(app, 'return (await chrome.storage.local.get("mark")).mark'), 'kept');
     }),
@@ -305,7 +333,7 @@ test('Extensions', { concurrency: 3 }, async t => {
     check('hears only once that it was installed', async app => {
       // WebKit takes what loads in its first seconds for something that was there before.
       await sleep(6000); const { id } = await install(app, zip('1.0')); const installs = async () => { await until('pop-up', async () => { await app.send('close-popup'); await press(app, id); return await popup(app, 'return 1').catch(() => ''); }); await sleep(500); return popup(app, 'return (await chrome.storage.local.get("installs")).installs'); };
-      assert.equal(await installs(), '1'); await popup(app, 'chrome.runtime.reload(); return 1').catch(() => 0); await sleep(1500); assert.equal(await installs(), '1', 'after it started again');
+      assert.equal(await installs(), '1'); await restart(app, id); await sleep(1500); assert.equal(await installs(), '1', 'after it started again');
       await app.send('close-popup'); await app.send(`do toggle-extension ${id}`); await app.send(`do toggle-extension ${id}`); await sleep(1500); assert.equal(await installs(), '1', 'after it was turned on');
     }),
     check('off means off, on brings its data back, and removing leaves nothing', async (app, { store, again }) => {
@@ -319,12 +347,13 @@ test('Extensions', { concurrency: 3 }, async t => {
       await until(`nothing left: ${left()}`, () => !left().length);
     }),
     check('sees and moves the tabs, asleep ones too', async app => {
-      const { id } = await install(app, zip('1.0')); await visit(app, 'b.test'); await visit(app, 'c.test'); await until('a.test asleep', async () => (await app.state()).tabs[0].asleep); await press(app, id);
+      const { id } = await install(app, zip('1.0')); await app.send('do zoom-in'); const { zoom } = await app.state(); assert.ok(zoom > 1); await visit(app, 'b.test'); await visit(app, 'c.test'); await until('a.test asleep', async () => (await app.state()).tabs[0].asleep); await press(app, id);
       const tabs = async () => JSON.parse(await popup(app, 'return JSON.stringify((await chrome.tabs.query({})).map(t => [t.id, t.url, t.active, t.title]))'));
       const all = await tabs(); assert.deepEqual(all.map(t => t.slice(1)), [['http://a.test/', false, 'a.test'], ['http://b.test/', false, 'b.test'], ['http://c.test/', true, 'c.test']]);
+      assert.equal(+await popup(app, `return String(await chrome.tabs.getZoom(${all[0][0]}))`), zoom, 'the zoom of one that sleeps');
       await popup(app, `await chrome.tabs.update(${all[0][0]}, { active: true }); return 1`); await until('a.test in front', async () => (await app.state()).active === 0); assert.ok((await app.state()).tabs[0].asleep, 'an extension wakes nothing by showing it');
       await app.wake(0); await app.loaded('http://a.test/'); assert.equal((await tabs())[0][0], all[0][0], 'a tab is the same one after waking up');
-      await popup(app, `await chrome.tabs.remove(${all[1][0]}); return 1`); await until('b.test closed', async () => (await app.state()).tabs.length === 2);
+      await popup(app, `await chrome.tabs.remove(${all[1][0]}); return 1`); await until('b.test closed', async () => (await app.state()).tabs.length === 2); assert.deepEqual((await tabs()).map(t => t[0]), [all[0][0], all[2][0]]);
       await popup(app, 'await chrome.tabs.create({ url: "http://d.test/" }); return 1'); await until('d.test', async () => (await app.state()).tabs.some(t => t.url === 'http://d.test/'));
       const { events } = JSON.parse(await popup(app, 'return JSON.stringify(await chrome.runtime.sendMessage(1))')); for (const name of ['onCreated', 'onActivated', 'onRemoved', 'onUpdated']) assert.ok(events.includes(name), name);
     }, { memory: { idle_ms: 400 } }),
@@ -400,7 +429,12 @@ test('Extensions', { concurrency: 3 }, async t => {
     }),
     check('its page does not show the name of what another one has in its place', async app => {
       await app.send('do manage-extensions'); const texts = async () => (await app.send('inner')).texts.join('|');
-      await install(app, crx('1.0')); await until('1.0', async () => /Control\|1\.0/.test(await texts())); await app.send(`do install-extension ${crx('2.0')}`); await dialog(app); await app.send('answer Actualizar'); await until('2.0', async () => /Control\|2\.0/.test(await texts()));
+      await install(app, crx('1.0')); await until('1.0', async () => /Control\|1\.0/.test(await texts())); await app.send(`do install-extension ${crx('3.0')}`); await dialog(app); await app.send('answer Reemplazar'); await until('3.0', async () => /Mando\|3\.0/.test(await texts())); assert.doesNotMatch(await texts(), /Control/);
+    }),
+    check('its page says the new description of the same version', async app => {
+      await app.send('do manage-extensions'); const texts = async () => (await app.send('inner')).texts.join('|'), d = make('Lupa', [], '', { description: 'La primera' }); await install(app, d); await until('the first', async () => (await texts()).includes('La primera'));
+      const file = path.join(d, 'manifest.json'); fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('La primera', 'La segunda')); await app.send(`do install-extension ${d}`); const { buttons } = await dialog(app); await app.send(`answer ${buttons.find(name => name !== 'Cancelar')}`);
+      await until('the second', async () => (await texts()).includes('La segunda')); assert.equal((await app.state()).extensions.length, 1);
     }),
     check('the button of all of them is there while there is one', async app => {
       assert.deepEqual((await bar(app)).bar, []); await assert.rejects(app.send('do show-extensions'));

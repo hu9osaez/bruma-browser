@@ -1,5 +1,3 @@
-//! What happens in the browser when the person decides something for a site.
-
 use std::borrow::Cow;
 use std::rc::Rc;
 
@@ -60,12 +58,10 @@ impl Browser {
         site_at(self.url_of(page).as_deref(), is_error == Some(true))
     }
 
-    /// Whether the site of `page` has `rule`.
     pub fn site_has(&self, page: &WKWebView, rule: Rule) -> bool {
         self.rule_at(self.url_of(page).as_deref(), self.privacy_of(page), rule)
     }
 
-    /// Whether the site of `url` has `rule` in the tabs of that kind.
     pub fn rule_at(&self, url: Option<&NSURL>, privacy: Privacy, rule: Rule) -> bool {
         let site = blocker::site(url);
         site.is_some_and(|site| self.with_sites(privacy, |sites| sites.has(&site, rule)))
@@ -96,7 +92,6 @@ impl Browser {
         }
     }
 
-    /// For the tabs like the one where the person decides it.
     fn change_zooms(&self, privacy: Privacy, change: &dyn Fn(&mut Zooms)) {
         self.decide_zoom(privacy, change);
         for page in self.tabs().0.iter().filter_map(Tab::page) {
@@ -147,12 +142,10 @@ impl Browser {
         self.settings_changed();
     }
 
-    /// Asks first when that would lose what somebody wrote.
     fn load_again(&self, page: &Page) {
-        let (this, page) = (self.retain(), page.clone());
-        let asked = page.clone();
+        let (this, asked) = (self.retain(), page.clone());
         let answer = move |unsent| {
-            let page = page.clone();
+            let page = asked.clone();
             if !unsent {
                 unsafe { page.reload() };
                 return;
@@ -170,6 +163,6 @@ impl Browser {
                 }
             });
         };
-        self.find_unsent(&asked, Rc::new(answer));
+        self.find_unsent(page, Rc::new(answer));
     }
 }

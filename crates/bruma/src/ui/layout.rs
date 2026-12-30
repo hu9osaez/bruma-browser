@@ -1,5 +1,3 @@
-//! How a page of Bruma is laid out: its title and its tools on top, and what it has in a column below.
-
 use crate::ui::theme;
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
@@ -46,7 +44,6 @@ impl Ground {
         this
     }
 
-    /// As big as the page, with its color.
     pub fn fill(&self) {
         theme::fill(self, theme::PAPER);
         self.setAutoresizingMask(
@@ -112,27 +109,10 @@ impl Layout {
     /// `tools` are at the end of the row with the title. What `set` puts below scrolls.
     pub fn new(title: &str, tools: &[&NSView], mtm: MainThreadMarker) -> Self {
         let column = column(12.0, mtm);
-        // SAFETY: the signature of NSView's designated initializer.
-        let inside: Retained<Flipped> =
-            unsafe { msg_send![Flipped::alloc(mtm), initWithFrame: NSRect::ZERO] };
-        inside.setTranslatesAutoresizingMaskIntoConstraints(false);
-        inside.addSubview(&column);
-        let scroll = NSScrollView::new(mtm);
+        let (scroll, inside) = scroll_over(&column, mtm);
         scroll.setHasVerticalScroller(true);
         scroll.setAutohidesScrollers(true);
-        scroll.setDrawsBackground(false);
-        scroll.setDocumentView(Some(&inside));
-        let clip = scroll.contentView();
         activate(&[
-            inside
-                .topAnchor()
-                .constraintEqualToAnchor(&clip.topAnchor()),
-            inside
-                .leadingAnchor()
-                .constraintEqualToAnchor(&clip.leadingAnchor()),
-            inside
-                .widthAnchor()
-                .constraintEqualToAnchor(&clip.widthAnchor()),
             column
                 .topAnchor()
                 .constraintEqualToAnchor_constant(&inside.topAnchor(), 8.0),
@@ -142,22 +122,13 @@ impl Layout {
         ]);
         center(&column, &inside);
         Self {
-            ground: Self::around(title, tools, &scroll, mtm),
+            ground: Self::with_list(title, tools, &scroll, mtm),
             column,
         }
     }
 
     /// For a list that scrolls on its own and only makes the rows that are in sight.
     pub fn with_list(
-        title: &str,
-        tools: &[&NSView],
-        list: &NSScrollView,
-        mtm: MainThreadMarker,
-    ) -> Retained<Ground> {
-        Self::around(title, tools, list, mtm)
-    }
-
-    fn around(
         title: &str,
         tools: &[&NSView],
         below: &NSScrollView,
@@ -230,17 +201,9 @@ pub fn center(view: &NSView, ground: &NSView) {
 
 /// `content` in the middle of the page, `width` wide when there is room for it. It scrolls when the page is not as tall.
 pub fn middle(content: &NSView, width: f64, mtm: MainThreadMarker) -> Retained<NSScrollView> {
-    // SAFETY: the signature of NSView's designated initializer.
-    let inside: Retained<Flipped> =
-        unsafe { msg_send![Flipped::alloc(mtm), initWithFrame: NSRect::ZERO] };
-    inside.setTranslatesAutoresizingMaskIntoConstraints(false);
-    inside.addSubview(content);
-    let scroll = NSScrollView::new(mtm);
+    let (scroll, inside) = scroll_over(content, mtm);
     // Its bar would take a column of the page, which would not be in the middle any more.
     scroll.setHasVerticalScroller(false);
-    scroll.setDrawsBackground(false);
-    scroll.setDocumentView(Some(&inside));
-    let clip = scroll.contentView();
     let own = content.widthAnchor().constraintEqualToConstant(width);
     own.setPriority(WISH);
     activate(&[
@@ -258,6 +221,28 @@ pub fn middle(content: &NSView, width: f64, mtm: MainThreadMarker) -> Retained<N
             .topAnchor()
             .constraintGreaterThanOrEqualToAnchor_constant(&inside.topAnchor(), 2.0 * MARGIN),
         inside
+            .heightAnchor()
+            .constraintGreaterThanOrEqualToAnchor(&scroll.contentView().heightAnchor()),
+    ]);
+    scroll
+}
+
+/// A scroll view, and the view inside it that holds `content`: as wide as it, and from the top.
+pub fn scroll_over(
+    content: &NSView,
+    mtm: MainThreadMarker,
+) -> (Retained<NSScrollView>, Retained<Flipped>) {
+    // SAFETY: the signature of NSView's designated initializer.
+    let inside: Retained<Flipped> =
+        unsafe { msg_send![Flipped::alloc(mtm), initWithFrame: NSRect::ZERO] };
+    inside.setTranslatesAutoresizingMaskIntoConstraints(false);
+    inside.addSubview(content);
+    let scroll = NSScrollView::new(mtm);
+    scroll.setDrawsBackground(false);
+    scroll.setDocumentView(Some(&inside));
+    let clip = scroll.contentView();
+    activate(&[
+        inside
             .topAnchor()
             .constraintEqualToAnchor(&clip.topAnchor()),
         inside
@@ -266,18 +251,14 @@ pub fn middle(content: &NSView, width: f64, mtm: MainThreadMarker) -> Retained<N
         inside
             .widthAnchor()
             .constraintEqualToAnchor(&clip.widthAnchor()),
-        inside
-            .heightAnchor()
-            .constraintGreaterThanOrEqualToAnchor(&clip.heightAnchor()),
     ]);
-    scroll
+    (scroll, inside)
 }
 
 pub fn activate(constraints: &[Retained<NSLayoutConstraint>]) {
     NSLayoutConstraint::activateConstraints(&NSArray::from_retained_slice(constraints));
 }
 
-/// One view under the other, all from the same side.
 pub fn column(spacing: f64, mtm: MainThreadMarker) -> Retained<NSStackView> {
     let column = NSStackView::new(mtm);
     column.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
@@ -287,7 +268,6 @@ pub fn column(spacing: f64, mtm: MainThreadMarker) -> Retained<NSStackView> {
     column
 }
 
-/// One line, which ends with an ellipsis where it does not fit.
 pub fn label(text: &str, font: &NSFont, mtm: MainThreadMarker) -> Retained<NSTextField> {
     let label = theme::label(&NSString::from_str(text), mtm);
     label.setFont(Some(font));
@@ -299,7 +279,6 @@ pub fn label(text: &str, font: &NSFont, mtm: MainThreadMarker) -> Retained<NSTex
     label
 }
 
-/// Text that goes on in the next line.
 pub fn note(text: &str, mtm: MainThreadMarker) -> Retained<NSTextField> {
     let note = NSTextField::wrappingLabelWithString(&NSString::from_str(text), mtm);
     note.setSelectable(false);
@@ -315,7 +294,6 @@ pub fn small(note: &NSTextField) {
     note.setFont(Some(&NSFont::systemFontOfSize(theme::NOTE)));
 }
 
-/// The name of a group of cards.
 pub fn heading(text: &str, mtm: MainThreadMarker) -> Retained<NSTextField> {
     let size = NSFont::systemFontSize();
     label(text, &theme::bold(size), mtm)
@@ -363,7 +341,6 @@ pub fn line(first: &[&NSView], tools: &[&NSView], mtm: MainThreadMarker) -> Reta
     row
 }
 
-/// A box with round corners around `rows`, and a line between them.
 pub fn card(rows: &[&NSView], mtm: MainThreadMarker) -> Retained<NSBox> {
     let card = theme::filled(theme::CARD, theme::CARD_RADIUS, mtm);
     card.setBorderWidth(1.0);

@@ -1,5 +1,3 @@
-//! A tab, and what it holds in each of its two states.
-
 use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -103,7 +101,6 @@ pub struct Awake {
     /// How many times the main frame got a yes to go somewhere, and neither arrived nor failed.
     pub leaving: usize,
     pub titles: Titles,
-    /// What the lists of the page do now.
     pub blocks: Option<Status>,
     pub gesture: Gesture,
     pub dialogs: Row,
@@ -126,7 +123,6 @@ pub struct Awake {
     pub coming: Option<String>,
 }
 
-/// How many titles a page had in the last second.
 #[derive(Clone, Default)]
 pub struct Titles {
     since: Option<Instant>,
@@ -159,7 +155,6 @@ pub const MOST_EDITED: usize = 200;
 pub struct Document {
     /// Whether its address is enough to load it again. The answer to a form would send the form again.
     pub can_return: bool,
-    /// Whether it only says why the page of its address is not there.
     pub is_error: bool,
     pub since: Instant,
     /// The frames where something was edited, up to `MOST_EDITED`.
@@ -188,7 +183,6 @@ pub struct Asleep {
     pub slept: Option<Slept>,
 }
 
-/// How a tab went to sleep.
 #[derive(Clone)]
 pub struct Slept {
     /// By the clock of the wall, because the other one stops while the Mac sleeps.
@@ -247,12 +241,10 @@ impl Awake {
         url_on_screen(&self.page).or_else(|| next().filter(|_| !self.is_written_by_opener))
     }
 
-    /// Whether somebody gave its document a file.
     pub fn has_files(&self) -> bool {
         self.document.as_ref().is_some_and(|d| d.has_files)
     }
 
-    /// Whether `navigation` brings the page of an error.
     pub fn is_failure(&self, navigation: &WKNavigation) -> bool {
         let failure = self.failure.as_deref();
         failure.is_some_and(|failure| std::ptr::eq(failure, navigation))
@@ -280,7 +272,6 @@ fn title_of(inner: Inner) -> Retained<NSString> {
     }
 }
 
-/// The page of Bruma that is at `url`.
 pub fn inner_at(url: Option<&NSURL>) -> Option<Inner> {
     Inner::from_address(&text(url).to_string())
 }
@@ -319,6 +310,14 @@ impl Tab {
 
     pub fn is_loading(&self) -> bool {
         self.page().is_some_and(|page| unsafe { page.isLoading() })
+    }
+
+    /// The zoom that a sleeping tab keeps for when it wakes.
+    pub fn zoom(&self) -> Option<f64> {
+        match &self.state {
+            State::Asleep(asleep) => Some(asleep.zoom),
+            State::Awake(_) => None,
+        }
     }
 
     /// What the tab holds, or would hold, asleep.
@@ -360,7 +359,6 @@ impl Tab {
         text(self.address().as_deref())
     }
 
-    /// Whether it shows why a page did not load.
     pub fn is_error(&self) -> bool {
         let document = self.as_awake().and_then(|awake| awake.document.as_ref());
         document.is_some_and(|document| document.is_error)
@@ -393,7 +391,6 @@ impl Tab {
         }
     }
 
-    /// What goes before its title.
     pub fn mark(&self) -> Mark {
         let url = self.address();
         if let Some(inner) = inner_at(url.as_deref()) {
@@ -406,7 +403,6 @@ impl Tab {
         }
     }
 
-    /// What to call the tab in the window.
     pub fn label(&self) -> Retained<NSString> {
         let title = self.title();
         if title.length() > LONGEST_LABEL {
@@ -444,7 +440,6 @@ impl Asleep {
             return Self {
                 title: title_of(inner),
                 beginning,
-                slept: None,
                 ..Self::at(address_of(inner))
             };
         }
@@ -545,7 +540,6 @@ impl Asleep {
         })
     }
 
-    /// Brings everything back in a new page.
     pub fn restore(&self, page: &WKWebView) {
         if inner_at(self.url.as_deref()).is_some() {
             return;
@@ -566,7 +560,6 @@ impl Asleep {
     }
 }
 
-/// The extension that `url` is a page of.
 pub fn extension_of(url: Option<&NSURL>) -> Option<Id> {
     let is_page = |url: &&NSURL| {
         url.scheme()
@@ -621,8 +614,9 @@ mod tests {
     #[test]
     fn a_page_has_a_few_titles_in_a_second() {
         let (mut titles, start) = (Titles::default(), Instant::now());
-        let shown = (0..1000).filter(|_| titles.next(start)).count();
-        assert_eq!(shown, Titles::MOST);
+        assert!((0..Titles::MOST).all(|_| titles.next(start)));
+        assert!(!titles.next(start));
+        assert!(!titles.next(start + Duration::from_millis(999)));
         assert!(titles.next(start + Duration::from_secs(1)));
     }
 }

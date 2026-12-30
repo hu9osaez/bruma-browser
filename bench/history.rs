@@ -22,7 +22,7 @@ fn main() {
         .map_or(100_000, |n| n.parse().expect("a number"));
     let folder = Path::new(folder);
     let now = history::now();
-    if !folder.exists() {
+    if !folder.join("history.db").exists() {
         fill(folder, pages, now);
     }
 
@@ -30,6 +30,7 @@ fn main() {
     let history = History::open(Some(folder), now);
     measure("first page of the window", || history.find("", None, 200));
     let first = history.find("", None, 200);
+    assert!(!first.is_empty(), "the database has no pages");
     measure("next page", || history.find("", first.last(), 200));
     for text in [
         "a",
@@ -59,8 +60,8 @@ fn main() {
     history.forget_pages(&["https://new.test/".into()]);
     drop(history);
 
-    let copy = folder.join("copy");
-    std::fs::create_dir_all(&copy).expect("a folder for a copy");
+    let copy = std::env::temp_dir().join(format!("bruma-history-copy-{}", std::process::id()));
+    std::fs::create_dir(&copy).expect("a new folder for a copy");
     std::fs::copy(folder.join("history.db"), copy.join("history.db")).expect("a copy");
     let history = History::open(Some(&copy), now);
     let started = Instant::now();
@@ -92,7 +93,8 @@ fn fill(folder: &Path, pages: usize, now: i64) {
             words[2],
             random(usize::MAX)
         );
-        let before = random(300 * 24 * 3_600_000) as i64;
+        // 300 days are more milliseconds than `random` reaches.
+        let before = (random(300 * 24) * 3_600_000 + random(3_600_000)) as i64;
         history.visit(
             &Lasting::was_kept(address),
             &words.join(" "),

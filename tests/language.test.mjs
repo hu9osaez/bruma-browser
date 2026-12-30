@@ -30,7 +30,6 @@ const shapes = Object.fromEntries(['es', 'en'].map(one => [one, texts.map(t => t
 const says = (language, text) => shapes[language].some(one => one.test(text));
 /** The name of a language is in the language itself. The glass of a field that searches is of macOS, in the language that it gave to this run. */
 const others = ['Español', 'English', 'Search'];
-/** What is only a text of the other language, or has a letter that English does not have. */
 const foreign = (all, language) => [...new Set(all)].filter(text => !others.includes(text)).filter(text => language === 'en' && /[áéíóúñ¿¡]/i.test(text) || says(language === 'en' ? 'es' : 'en', text) && !says(language, text));
 
 const article = 'The fog comes in through the valley before the sun is up and stays until noon. '.repeat(30);
@@ -85,7 +84,7 @@ async function visit(app) {
   await app.send('do new-private-tab'); await look('private');
   await app.send(`do new-tab ${at('/article')}`); await app.loaded(at('/article')); await app.send('do toggle-reader'); await until('article', async () => (await app.state()).reading); await sleep(300);
   await app.send('do show-reader-look'); await look('reader', await app.send('reader document.querySelector("header p").innerText').then(r => r.js));
-  await app.send(`do new-tab ${at('/broken')}`); await until('error', async () => (await app.state()).tabs.at(-1).title && await app.js('!!document.querySelector("button")')); await look('error', ...(await app.js('document.body.innerText')).split('\n'), await app.js('document.title'));
+  await app.send(`do new-tab ${at('/broken')}`); await until('error', async () => (await app.state()).tabs.at(-1).title && await app.js('!!document.querySelector("button")') === '1'); await look('error', ...(await app.js('document.body.innerText')).split('\n'), await app.js('document.title'));
   await app.send('do show-settings'); await look('settings'); await app.send('do show-import'); await look('import'); await app.send('do show-usage'); await sleep(300); await look('usage');
   return places;
 }
@@ -107,11 +106,11 @@ test('Every place speaks one language', { concurrency: 2 }, async t => {
   })));
 });
 
-test('It changes with everything open, and stays the next time', async () => {
-  const profile = temporary('profile'), app = await launch({ profile }, at('/a'));
+test('It changes with everything open, and stays the next time', async t => {
+  const profile = temporary('profile'), app = await launch({ profile }, at('/a')); t.after(() => app.kill());
   await app.loaded(at('/a'));
   await app.send('do keep-page'); await app.send('bookmarks done'); await app.send('do toggle-bookmark-bar');
-  await app.send(`do new-tab ${at('/broken')}`); await until('error', () => app.js('!!document.querySelector("button")').catch(() => false));
+  await app.send(`do new-tab ${at('/broken')}`); await until('error', () => app.js('!!document.querySelector("button")').then(has => has === '1', () => false));
   await app.send(`do new-tab ${at('/article')}`); await app.loaded(at('/article')); await app.send('do toggle-reader'); await until('article', async () => (await app.state()).reading); await sleep(300);
   for (const page of ['downloads', 'history']) await app.send(`do go bruma://${page}`);
   await app.send('do new-private-tab'); await app.send('do new-tab');
@@ -122,12 +121,13 @@ test('It changes with everything open, and stays the next time', async () => {
     const { windows } = await app.send('texts'); assert.equal(windows.length, open, 'the same windows');
     // The page that did not open says it again once it fails again. The window with the usage does not read while another one covers it.
     let strange; await until('everything', async () => await app.send('do show-usage') && !(strange = foreign(await all(app), language)).length, 5000).catch(() => assert.deepEqual(strange, []));
-    const now = await app.state(); const said = await all(app); for (const title of tabs) assert.ok(said.includes(title), title);
+    const now = await app.state(); const said = await all(app); for (const title of tabs) assert.ok(said.includes(title), title); const met = [];
     for (let index = 0; index < now.tabs.length; index++) {
       await app.send(`do select-tab ${index}`); assert.deepEqual(foreign(await all(app), language), [], `tab ${index}`);
-      if (now.tabs[index].url === at('/broken')) await until('error again', async () => foreign([await app.js('document.title'), ...(await app.js('document.body.innerText')).split('\n')], language).length === 0 && (await app.js('document.body.innerText')).length > 20);
-      if ((await app.state()).reading) assert.match((await app.send('reader document.querySelector("header p").innerText')).js, language === 'en' ? /min read/ : /minutos de lectura/);
+      if (now.tabs[index].url === at('/broken')) met.push('broken') && await until('error again', async () => foreign([await app.js('document.title'), ...(await app.js('document.body.innerText')).split('\n')], language).length === 0 && (await app.js('document.body.innerText')).length > 20);
+      if ((await app.state()).reading) met.push('reader') && await until('the reader', async () => (language === 'en' ? /min read/ : /minutos de lectura/).test((await app.send('reader document.querySelector("header p").innerText')).js));
     }
+    assert.deepEqual(met, ['broken', 'reader']);
     await app.send(`do select-tab ${now.tabs.length - 1}`);
   };
   await app.send('texts press English'); await sleep(200); await check('en', ['History', 'Downloads', 'New tab']);
@@ -139,21 +139,22 @@ test('It changes with everything open, and stays the next time', async () => {
 });
 
 test('Sites hear the languages of the system, whatever Bruma speaks', async () => {
-  // With another name its preferences are not the ones of the person. The language is one that nobody has here.
+  // With another name its preferences are not the ones of the person. The language is one that this Mac does not have.
   const name = 'app.bruma.language-test', folder = temporary('app'), app = path.join(folder, 'Bruma.app');
   execFileSync('/bin/cp', ['-R', EXE.replace(/\/Contents\/.*/, ''), app]);
   execFileSync('/usr/bin/plutil', ['-replace', 'CFBundleIdentifier', '-string', name, path.join(app, 'Contents/Info.plist')]);
   execFileSync('/usr/bin/codesign', ['--force', '--sign', '-', app], { stdio: 'ignore' });
   const exe = path.join(app, 'Contents/MacOS/bruma'), { CFFIXED_USER_HOME, ...env } = process.env;
-  const system = JSON.parse(execFileSync('/bin/sh', ['-c', 'defaults export -g - | plutil -extract AppleLanguages json -o - -'], { env }));
+  const system = JSON.parse(execFileSync('/bin/sh', ['-c', 'defaults export -g - | plutil -extract AppleLanguages json -o - -'], { env })), base = tag => tag.trim().split(/[-;]/)[0];
+  const other = ['fr-FR', 'it-IT', 'de-DE', 'pt-BR', 'ja-JP', 'ko-KR'].find(tag => !system.some(own => base(own) === base(tag)));
   const ask = async config => {
-    delete process.env.CFFIXED_USER_HOME; const run = await launch(config); process.env.CFFIXED_USER_HOME = home;
+    delete process.env.CFFIXED_USER_HOME; const starts = launch(config); process.env.CFFIXED_USER_HOME = home; const run = await starts;
     try { await go(run, '/heard'); return { header: heard, own: await run.js('navigator.language'), all: await run.js('navigator.languages.join()') }; } finally { await run.kill(); }
   };
-  execFileSync('/usr/bin/defaults', ['write', name, 'AppleLanguages', '-array', 'fr-FR'], { env });
+  execFileSync('/usr/bin/defaults', ['write', name, 'AppleLanguages', '-array', other], { env });
   try {
     const [spanish, english] = [await ask({ exe, language: 'es' }), await ask({ exe, language: 'en' })];
-    assert.deepEqual(spanish, english); assert.ok(!JSON.stringify(spanish).includes('fr'), JSON.stringify(spanish));
+    assert.deepEqual(spanish, english); assert.ok(!Object.values(spanish).join().split(',').map(base).includes(base(other)), JSON.stringify(spanish));
     assert.equal(spanish.own.split('-')[0], system[0].split('-')[0]); assert.ok(spanish.header.startsWith(spanish.own.split('-')[0]), spanish.header);
   } finally { execFileSync('/usr/bin/defaults', ['delete', name], { env }); }
 });

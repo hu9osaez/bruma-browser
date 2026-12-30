@@ -14,9 +14,7 @@ use std::ptr;
 
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2::{
-    AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel,
-};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::*;
 use objc2_foundation::*;
 
@@ -34,7 +32,7 @@ use crate::strip::picture::{
     Colors, Face, Line, Look, Mark, Picture, Plus, Sound, Symbols, Thing, Touch,
 };
 use crate::ui::spoken::Spoken;
-use crate::ui::theme;
+use crate::ui::{shape, theme};
 
 const HEIGHT: f64 = 36.0;
 const TAB: f64 = 28.0;
@@ -54,16 +52,14 @@ const ROW: Measures = Measures {
     free: 40.0,
 };
 const COLUMN_TAB: f64 = 28.0;
-fn column() -> Measures {
-    Measures {
-        margin: 8.0,
-        gap: 2.0,
-        tab: (COLUMN_TAB, COLUMN_TAB),
-        pinned: 24.0,
-        plus: COLUMN_TAB,
-        free: 8.0,
-    }
-}
+const COLUMN: Measures = Measures {
+    margin: 8.0,
+    gap: 2.0,
+    tab: (COLUMN_TAB, COLUMN_TAB),
+    pinned: 24.0,
+    plus: COLUMN_TAB,
+    free: 8.0,
+};
 /// From the sides of the column to what is in it.
 const SIDE: f64 = 8.0;
 /// The tabs of a group leave room for its line.
@@ -130,7 +126,6 @@ pub struct Ivars {
 }
 
 define_class!(
-    /// The part of the strip with the tabs.
     // SAFETY: NSView has no subclassing requirements, and `Lane` does not implement `Drop`.
     #[unsafe(super(NSView))]
     #[thread_kind = MainThreadOnly]
@@ -370,19 +365,8 @@ impl Strip {
         this.setAccessibilityElement(true);
         let options = NSTrackingAreaOptions::MouseEnteredAndExited
             | NSTrackingAreaOptions::MouseMoved
-            | NSTrackingAreaOptions::ActiveInActiveApp
-            | NSTrackingAreaOptions::InVisibleRect;
-        // SAFETY: the strip handles these events.
-        let area = unsafe {
-            NSTrackingArea::initWithRect_options_owner_userInfo(
-                NSTrackingArea::alloc(),
-                NSRect::ZERO,
-                options,
-                Some(&this),
-                None,
-            )
-        };
-        this.addTrackingArea(&area);
+            | NSTrackingAreaOptions::ActiveInActiveApp;
+        shape::track(&this, options);
         this
     }
 
@@ -399,7 +383,6 @@ impl Strip {
         self.browser().run_from_window(command);
     }
 
-    /// Opens the name and the color of a group under its chip.
     pub fn edit_group(&self, id: GroupId) {
         let group = self.group(id);
         let cell = self.cell(Key::Chip(id));
@@ -443,15 +426,15 @@ impl Strip {
         let old = iv.shown.replace(shown.clone());
         if !shown.has_the_order_of(&old) {
             // What moves is not where it was any more, and neither is the tab of an open menu.
-            self.forget_press();
+            self.end_press();
             iv.offered.take();
         }
+        self.measure();
         self.keep_cells(&shown);
         for (key, cell) in self.cells() {
             let (label, help) = shown.explain(key);
             cell.explain(&label, &help);
         }
-        self.measure();
         if was_in_sight || shown.front() != old.front() {
             self.aim(Item::Tab(shown.active));
         } else {
@@ -463,7 +446,6 @@ impl Strip {
         }
     }
 
-    /// One cell per tab and per group, and no others.
     fn keep_cells(&self, shown: &Shown) {
         let iv = self.ivars();
         let tabs = shown.tabs.iter().map(|title| Key::Tab(title.key));
@@ -484,7 +466,7 @@ impl Strip {
         }
         iv.cells.replace(cells);
 
-        let order = shown.order().into_iter();
+        let order = self.order().into_iter();
         let mut children: Vec<Retained<AnyObject>> = order
             .filter_map(|key| self.cell(key))
             .map(|cell| {
@@ -531,7 +513,7 @@ impl Strip {
     fn focus_next_to(&self, cell: &Cell, is_after: bool) {
         let item = self.item_of(cell);
         let shown = self.shown();
-        let order = shown.order();
+        let order = self.order();
         let place = item.and_then(|item| {
             let key = shown.key(item)?;
             order.iter().position(|own| *own == key)
@@ -547,6 +529,13 @@ impl Strip {
         }
     }
 
+    /// The chips and the tabs as a person finds them.
+    fn order(&self) -> Vec<Key> {
+        let (shown, layout) = (self.ivars().shown.borrow(), self.ivars().layout.borrow());
+        let keys = layout.placed.iter().map(|one| shown.key(one.item));
+        keys.flatten().collect()
+    }
+
     fn item_of(&self, cell: &Cell) -> Option<Item> {
         let cells = self.ivars().cells.borrow();
         let (key, _) = cells.iter().find(|(_, own)| ptr::eq(&**own, cell))?;
@@ -554,8 +543,7 @@ impl Strip {
     }
 
     pub fn group(&self, id: GroupId) -> Option<Group> {
-        let shown = self.ivars().shown.borrow();
-        shown.groups.iter().find(|group| group.id == id).cloned()
+        self.ivars().shown.borrow().group(id).cloned()
     }
 
     pub fn close_at(&self, point: f64) {
@@ -604,7 +592,7 @@ impl Strip {
     pub fn plus_frame(&self) -> NSRect {
         let start = self.layout_now().plus;
         if self.is_column() {
-            self.across(start, column().plus, SIDE, self.width_from(SIDE))
+            self.across(start, COLUMN.plus, SIDE, self.width_from(SIDE))
         } else {
             self.across(start, PLUS, TOP, TAB)
         }
@@ -619,7 +607,7 @@ impl Strip {
         if self.ivars().is_column.replace(is_column) == is_column {
             return;
         }
-        self.forget_press();
+        self.end_press();
         self.ivars().held.take();
         self.ivars().scroll.set(0.0);
         if !is_column {
@@ -630,7 +618,7 @@ impl Strip {
 
     fn measures(&self) -> Measures {
         if self.is_column() {
-            return column();
+            return COLUMN;
         }
         let (least, most) = ROW.tab;
         let most = self.ivars().held.get().unwrap_or(most);
@@ -657,7 +645,6 @@ impl Strip {
         }
     }
 
-    /// What is left of the width of a column.
     fn width_from(&self, left: f64) -> f64 {
         (self.bounds().size.width - left - SIDE).max(0.0)
     }
@@ -689,7 +676,6 @@ impl Strip {
         self.ivars().scroll.get()
     }
 
-    /// Where an event is, along the strip.
     fn along(&self, event: &NSEvent) -> f64 {
         self.along_point(self.convertPoint_fromView(event.locationInWindow(), None))
     }
@@ -710,17 +696,12 @@ impl Strip {
     }
 
     /// How an item looks now.
-    fn face(&self, shown: &Shown, item: Item) -> Face {
+    fn face(&self, shown: &Shown, item: Item, lifted: bool) -> Face {
         let hovered = self.ivars().hovered.get();
-        let (lifted, pressed) = (self.lifted(), self.pressed());
         let touch = Touch {
-            hovered: hovered == Some(item) && lifted.is_none(),
-            pressed: pressed == Some(item),
+            hovered: hovered == Some(item) && self.lifted().is_none(),
+            pressed: self.pressed() == Some(item),
             focused: self.cell_of(item).is_some_and(|cell| cell.has_keyboard()),
-        };
-        let is_lifted = match (item, lifted) {
-            (Item::Tab(index), Some(Item::Chip(id))) => shown.own[index] == Some(id),
-            _ => lifted == Some(item),
         };
         match item {
             Item::Tab(index) => Face {
@@ -735,14 +716,14 @@ impl Strip {
                 sound: shown.tabs[index].sound,
                 loading: shown.tabs[index].loading,
                 touch,
-                lifted: is_lifted,
+                lifted,
                 close: None,
             },
             Item::Chip(id) => Face {
                 text: shown.chip_text(id).into(),
                 color: shown.group(id).map(|group| group.look.color),
                 touch,
-                lifted: is_lifted,
+                lifted,
                 asks: shown.hides_question(id),
                 ..Face::default()
             },
@@ -863,7 +844,7 @@ impl Strip {
             *self.start_of(&mut frame) += away.unwrap_or_default();
             cell.setFrame(frame);
             cell.setHidden(false);
-            let mut face = self.face(&shown, one.item);
+            let mut face = self.face(&shown, one.item, away.is_some());
             cell.set_state(
                 face.active,
                 !face.pinned && (face.active || face.touch.hovered),
@@ -915,7 +896,8 @@ impl Strip {
                 } else {
                     TOP + TAB + 2.0
                 };
-                let start = start + away.unwrap_or_default();
+                let offset = away.unwrap_or_default();
+                let (start, end) = (start + offset, end + offset);
                 Some(Line {
                     group: id,
                     place: self.across(start, end - start, side, LINE).into(),
@@ -1031,15 +1013,13 @@ impl Shown {
     }
 
     fn has_the_order_of(&self, other: &Self) -> bool {
-        let is_collapsed = |shown: &Self| {
-            let groups = shown.groups.iter();
-            groups.map(|g| g.look.collapsed).collect::<Vec<_>>()
-        };
-        let keys = |shown: &Self| shown.tabs.iter().map(|t| t.key).collect::<Vec<_>>();
+        let key = |title: &Title| title.key;
+        let is_collapsed = |group: &Group| group.look.collapsed;
+        let (own, old) = (self.groups.iter(), other.groups.iter());
         self.pinned == other.pinned
             && self.own == other.own
-            && keys(self) == keys(other)
-            && is_collapsed(self) == is_collapsed(other)
+            && self.tabs.iter().map(key).eq(other.tabs.iter().map(key))
+            && own.map(is_collapsed).eq(old.map(is_collapsed))
     }
 
     fn key(&self, item: Item) -> Option<Key> {
@@ -1059,39 +1039,19 @@ impl Shown {
         }
     }
 
-    /// The chips and the tabs as a person finds them.
-    fn order(&self) -> Vec<Key> {
-        let mut order = Vec::new();
-        for (index, title) in self.tabs.iter().enumerate() {
-            let own = self.own[index];
-            if let Some(id) = own
-                && (index == 0 || self.own[index - 1] != own)
-            {
-                order.push(Key::Chip(id));
-            }
-            let is_hidden = own.and_then(|id| self.group(id));
-            if is_hidden.is_none_or(|group| !group.look.collapsed) {
-                order.push(Key::Tab(title.key));
-            }
-        }
-        order
-    }
-
     /// The name, and how many tabs there are when nobody can see them.
     pub fn chip_text(&self, id: GroupId) -> String {
         let Some(group) = self.group(id) else {
             return String::new();
         };
         let name = group.look.name.trim();
-        let count = self.count(id);
         match (group.look.collapsed, name) {
             (false, name) => name.into(),
-            (true, "") => count.to_string(),
-            (true, name) => format!("{name} · {count}"),
+            (true, "") => self.count(id).to_string(),
+            (true, name) => format!("{name} · {}", self.count(id)),
         }
     }
 
-    /// Whether one of its tabs has a question and nobody can see that tab.
     fn hides_question(&self, id: GroupId) -> bool {
         let is_hidden = self.group(id).is_some_and(|group| group.look.collapsed);
         let mut own = self.tabs.iter().zip(&self.own);
@@ -1125,7 +1085,7 @@ impl Shown {
                 let is_hidden = group.look.collapsed;
                 let mut label = vec![called(group).into(), many!("strip.tabs", self.count(id))];
                 label.push(if is_hidden {
-                    t!("strip.hidden").into()
+                    many!("strip.hidden", self.count(id))
                 } else {
                     t!("strip.in_sight").into()
                 });

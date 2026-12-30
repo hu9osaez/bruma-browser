@@ -64,7 +64,6 @@ pub const TITLE: f64 = 22.0;
 pub const LARGE: f64 = 34.0;
 pub const CLOCK: f64 = 72.0;
 
-/// How round the corners are.
 pub const SMALL_RADIUS: f64 = 4.0;
 pub const RADIUS: f64 = 8.0;
 pub const CARD_RADIUS: f64 = 12.0;
@@ -111,7 +110,6 @@ pub const fn group(color: Color) -> Ink {
     }
 }
 
-/// What the pages that Bruma writes call each color.
 const IN_CSS: [(&str, Ink); 11] = [
     ("paper", PAPER),
     ("card", CARD),
@@ -286,7 +284,9 @@ mod tests {
                     check("the line of a group", fill, name, of(FRAME), SHAPES);
                 }
                 for background in Background::DRAWN {
-                    for ground in background.colors(dark).into_iter().flatten() {
+                    let colors = background.colors(dark);
+                    assert_eq!(colors.is_none(), background == Background::None);
+                    for ground in colors.into_iter().flatten() {
                         let ground = ground << 8 | 0xff;
                         check("text", of(TEXT), background.name(), ground, TEXTS);
                         check("second", of(SECOND), background.name(), ground, TEXTS);
@@ -320,14 +320,17 @@ mod tests {
     fn the_catalog_has_the_same_accent() {
         let catalog = include_str!("../../../Colors.xcassets/AccentColor.colorset/Contents.json");
         let catalog: serde_json::Value = serde_json::from_str(catalog).unwrap();
-        let of = |index: usize| {
-            let parts = &catalog["colors"][index]["color"]["components"];
+        let of = |dark: bool| {
+            let mut colors = catalog["colors"].as_array().unwrap().iter();
+            let own = colors.find(|one| (one["appearances"][0]["value"] == "dark") == dark);
+            let parts = &own.unwrap()["color"]["components"];
+            assert_eq!(parts["alpha"], "1.000");
             ["red", "green", "blue"].iter().fold(0, |all, name| {
                 let part = parts[name].as_str().unwrap().trim_start_matches("0x");
                 all << 8 | u32::from_str_radix(part, 16).unwrap()
             }) << 8
                 | 0xff
         };
-        assert_eq!(ink(of(0), of(1)), ACCENT);
+        assert_eq!(ink(of(false), of(true)), ACCENT);
     }
 }

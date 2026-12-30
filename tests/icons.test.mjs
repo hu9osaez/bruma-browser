@@ -1,4 +1,3 @@
-// The icon of a site in its tab, in the real app.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import fs from 'node:fs'; import path from 'node:path';

@@ -200,7 +200,6 @@ define_class!(
     }
 );
 
-/// An error for the script of an extension.
 fn refusal(why: &str) -> Retained<NSError> {
     let why = NSString::from_str(why);
     let why: &AnyObject = &why;
@@ -289,13 +288,18 @@ define_class!(
 
         #[unsafe(method(zoomFactorForWebExtensionContext:))]
         fn zoom(&self, _context: &WKWebExtensionContext) -> f64 {
-            let page = self.browser().tab(self).and_then(|tab| tab.page().cloned());
-            page.map_or(1.0, |page| unsafe { page.pageZoom() })
+            let Some(tab) = self.browser().tab(self) else {
+                return 1.0;
+            };
+            if let Some(page) = tab.page() {
+                return unsafe { page.pageZoom() };
+            }
+            tab.zoom().unwrap_or(1.0)
         }
 
         #[unsafe(method(sizeForWebExtensionContext:))]
         fn size(&self, _context: &WKWebExtensionContext) -> NSSize {
-            self.browser().page_size()
+            self.browser().content().bounds().size
         }
 
         #[unsafe(method(setZoomFactor:forWebExtensionContext:completionHandler:))]
@@ -371,7 +375,6 @@ impl WebTab {
         self.ivars().browser()
     }
 
-    /// Wakes the tab up if it was asleep.
     fn with_page(&self, done: &Done, act: impl FnOnce(&WKWebView)) {
         let browser = self.browser();
         if let Some(index) = browser.index_of(self) {

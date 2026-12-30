@@ -1,5 +1,3 @@
-//! Presses on the strip: a click, or a tab or a whole group that follows the pointer to another place.
-
 use std::ptr;
 
 use block2::RcBlock;
@@ -45,7 +43,6 @@ impl Press {
 }
 
 impl Strip {
-    /// What a person drags now.
     pub fn lifted(&self) -> Option<Item> {
         let press = self.ivars().press.borrow();
         let press = press.as_ref()?;
@@ -61,7 +58,7 @@ impl Strip {
 
     /// A tab goes to the front with the press, and a chip waits to know what the press is. Returns false when there is none.
     pub fn press(&self, point: f64) -> bool {
-        self.forget_press();
+        self.end_press();
         let layout = self.layout_now();
         let Some(one) = layout.at(point, self.scroll()) else {
             return false;
@@ -120,18 +117,12 @@ impl Strip {
         true
     }
 
-    /// Everything goes back to its place.
     pub fn cancel_drag(&self) {
         self.end_press();
         self.place(true);
     }
 
-    /// For when what was pressed is not where it was.
-    pub fn forget_press(&self) {
-        self.end_press();
-    }
-
-    fn end_press(&self) -> Option<Press> {
+    pub fn end_press(&self) -> Option<Press> {
         let mut press = self.ivars().press.take()?;
         if let Some(timer) = press.timer.take() {
             timer.invalidate();
@@ -143,7 +134,6 @@ impl Strip {
         Some(press)
     }
 
-    /// The pointer or the scroll changed.
     fn drag_on(&self) {
         let layout = self.layout_now();
         let has_new_place = {
@@ -180,7 +170,6 @@ impl Strip {
         }
     }
 
-    /// Without a timer when there is nothing to scroll.
     fn scroll_at_the_edge(&self) {
         let seen = self.layout_now().seen;
         let step = {

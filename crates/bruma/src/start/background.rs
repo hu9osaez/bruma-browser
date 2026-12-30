@@ -5,9 +5,9 @@ use std::rc::Rc;
 
 use block2::RcBlock;
 use objc2::rc::Retained;
+use objc2::runtime::AnyObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::*;
-use objc2_core_graphics::CGColor;
 use objc2_foundation::*;
 use objc2_quartz_core::{CAGradientLayer, CALayer, kCAGravityResizeAspectFill};
 
@@ -79,7 +79,8 @@ impl Backdrop {
             return;
         };
         let picture = self.ivars().picture.borrow();
-        let colors = self.ivars().background.get().colors(is_dark(self));
+        let is_dark = theme::is_dark(&self.effectiveAppearance());
+        let colors = self.ivars().background.get().colors(is_dark);
         // SAFETY: a layer takes an image, and a gradient takes colors.
         unsafe {
             layer.setContentsGravity(kCAGravityResizeAspectFill);
@@ -87,13 +88,10 @@ impl Backdrop {
             if let Some(layer) = layer.downcast_ref::<CAGradientLayer>() {
                 let colors = colors.map(|colors| {
                     let colors = colors.map(|color| own_color(color).CGColor());
-                    let colors = colors.each_ref().map(|color| {
-                        let color: *const CGColor = &raw const **color;
-                        &*color.cast::<objc2::runtime::AnyObject>()
-                    });
-                    NSArray::from_slice(&colors)
+                    let colors = colors.each_ref().map(|color| (**color).as_ref());
+                    NSArray::<AnyObject>::from_slice(&colors)
                 });
-                layer.setColors(colors.as_deref().map(|colors| colors.cast_unchecked()));
+                layer.setColors(colors.as_deref());
             }
         }
         // What a layer has is not dynamic, so it takes the color of the look that the view has now.
@@ -105,21 +103,11 @@ impl Backdrop {
     }
 }
 
-pub fn is_dark(view: &NSView) -> bool {
-    // SAFETY: constants of AppKit.
-    let names = unsafe { [NSAppearanceNameAqua, NSAppearanceNameDarkAqua] };
-    let best = view
-        .effectiveAppearance()
-        .bestMatchFromAppearancesWithNames(&NSArray::from_slice(&names));
-    best.is_some_and(|best| *best == *names[1])
-}
-
 fn own_color(color: u32) -> Retained<NSColor> {
     let part = |shift: u32| f64::from(color >> shift & 0xff) / 255.0;
     NSColor::colorWithSRGBRed_green_blue_alpha(part(16), part(8), part(0), 1.0)
 }
 
-/// How a background looks, for the list to choose from.
 pub fn swatch(colors: Colors) -> Retained<NSImage> {
     const SIDE: f64 = 14.0;
     super::tile::drawing(NSSize::new(SIDE, SIDE), move |rect| {

@@ -1,5 +1,3 @@
-//! Chrome and the browsers that are made from it.
-
 use std::collections::HashSet;
 
 use serde_json::Value;
@@ -37,7 +35,6 @@ pub(super) fn is_folder_name(folder: &str) -> bool {
     !folder.is_empty() && !folder.starts_with('.') && !folder.contains(['/', '\0'])
 }
 
-/// `None` when it is not a file with bookmarks.
 pub(super) fn read(files: &[Vec<u8>]) -> Option<Imported> {
     let mut gathering = Gathering::new();
     let (mut bar, mut other, mut phone) = (Vec::new(), Vec::new(), Vec::new());

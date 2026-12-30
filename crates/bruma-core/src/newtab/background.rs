@@ -1,5 +1,3 @@
-//! What is behind the new tab.
-
 use std::borrow::Cow;
 
 use rust_i18n::t;
@@ -65,12 +63,18 @@ impl Background {
     }
 }
 
-/// How much black goes over a picture whose lightest part has this lightness, from 0 to 1, so that white text has a contrast
-/// of 4.5 with it, as the guides ask for.
+/// How much black goes over a picture whose lightest part has this relative luminance, from 0 to 1, so that white text has
+/// a contrast of 4.5 with it, as the guides ask for.
 pub fn shade(lightest: f64) -> f64 {
-    /// The lightest gray with that contrast.
-    const LIGHTEST: f64 = 0.466;
-    let enough = 1.0 - LIGHTEST / lightest.max(LIGHTEST);
+    /// The lightest gray of a screen with that contrast against white.
+    const LIGHTEST: f64 = 118.0 / 255.0;
+    // The black goes over the values of the screen, which are not linear.
+    let gray = if lightest <= 0.0031308 {
+        lightest * 12.92
+    } else {
+        1.055 * lightest.powf(1.0 / 2.4) - 0.055
+    };
+    let enough = 1.0 - LIGHTEST / gray.max(LIGHTEST);
     // The text has thin lines, so a dark picture gets a little too.
     enough.max(0.15)
 }
@@ -89,10 +93,24 @@ mod tests {
 
     #[test]
     fn a_light_picture_gets_dark_enough_for_white_text() {
-        for lightest in [0.0, 0.3, 0.6, 1.0] {
-            let gray = (lightest * (1.0 - shade(lightest)) * 255.0) as u32;
-            let color = gray << 24 | gray << 16 | gray << 8 | 0xff;
-            assert!(contrast(color, 0xffffffff) >= 4.5, "{lightest}");
+        for color in [
+            0xffffffff_u32,
+            0xccccccff,
+            0x00ff00ff,
+            0x00ffffff,
+            0xffff00ff,
+            0x7fff00ff,
+            0xff0000ff,
+        ] {
+            let lightest = crate::theme::luminance(color);
+            let keep = 1.0 - shade(lightest);
+            let part =
+                |shift: u32| ((f64::from(color >> shift & 0xff) * keep).round() as u32) << shift;
+            let under = part(24) | part(16) | part(8) | 0xff;
+            let contrast = contrast(under, 0xffffffff);
+            assert!(contrast >= 4.5, "{color:08x}: {contrast}");
+            // No darker than it has to be, except for the little that every picture gets.
+            assert!(contrast < 4.7 || keep == 0.85, "{color:08x}: {contrast}");
         }
     }
 }

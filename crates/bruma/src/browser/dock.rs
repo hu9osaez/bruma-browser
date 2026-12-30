@@ -19,7 +19,6 @@ use crate::ui::theme;
 /// Seconds between two looks at the downloads, which do not say when they grow.
 const REFRESH_EVERY: f64 = 1.0;
 
-/// What the icon says.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Shown {
     pub running: usize,
@@ -57,7 +56,6 @@ fn sum(running: &[(u64, Option<u64>)]) -> Option<Shown> {
 }
 
 define_class!(
-    /// The icon with a bar over it.
     // SAFETY: NSView has no subclassing requirements, and `Icon` does not implement `Drop`.
     #[unsafe(super(NSView))]
     #[thread_kind = MainThreadOnly]
@@ -121,7 +119,6 @@ impl Browser {
         }
     }
 
-    /// How far the downloads are.
     pub fn running_now(&self) -> Option<Shown> {
         let running = self.downloads().of_this_run().into_iter();
         let running = running.filter(|one| one.is_running());

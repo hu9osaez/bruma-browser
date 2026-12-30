@@ -15,5 +15,6 @@ for (const [i, name] of names.split(',').entries()) {
 }
 await sleep(6000); look(app, 'installed'); await app.quit();
 app = await launch(config, 'about:blank'); await until('loaded', async () => (await app.state()).extensions.length === names.split(',').length);
-for (const s of [2, 8, 20]) { await sleep(s * 1000); if (s < 20) console.log('  reopened, after', s, usage(app.pid).procs.find(p => p.pid === app.pid).mb); }
+const opened = Date.now();
+for (const s of [2, 8, 20]) { await sleep(s * 1000); if (s < 20) console.log('  reopened, after', Math.round((Date.now() - opened) / 1000), usage(app.pid).procs.find(p => p.pid === app.pid).mb); }
 look(app, 'reopened'); await app.kill(); process.exit();

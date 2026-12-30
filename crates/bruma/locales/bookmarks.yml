@@ -43,12 +43,8 @@ bookmarks:
     es: "Dirección"
     en: "Address"
   open_many:
-    one:
-      es: "¿Abrir %{count} pestaña?"
-      en: "Open %{count} tab?"
-    other:
-      es: "¿Abrir %{count} pestañas?"
-      en: "Open %{count} tabs?"
+    es: "¿Abrir %{count} pestañas?"
+    en: "Open %{count} tabs?"
   imported:
     one:
       es: "Se importó %{count} marcador"

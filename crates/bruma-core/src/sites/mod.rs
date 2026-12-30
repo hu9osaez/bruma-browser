@@ -1,5 +1,3 @@
-//! What the person decided for some sites.
-
 pub mod zooms;
 
 use std::collections::BTreeSet;
@@ -19,22 +17,18 @@ pub enum Rule {
 }
 
 impl Rule {
-    const NAMES: [(Self, &str); 3] = [
-        (Self::ShowsAds, "shows-ads"),
-        (Self::StaysAwake, "stays-awake"),
-        (Self::OpensWindows, "opens-windows"),
-    ];
-    /// The ones that a person turns on and off.
     pub const SWITCHES: [Self; 3] = [Self::ShowsAds, Self::StaysAwake, Self::OpensWindows];
 
     pub fn name(self) -> &'static str {
-        let found = Self::NAMES.iter().find(|(rule, _)| *rule == self);
-        found.expect("every rule has a name").1
+        match self {
+            Self::ShowsAds => "shows-ads",
+            Self::StaysAwake => "stays-awake",
+            Self::OpensWindows => "opens-windows",
+        }
     }
 
     pub fn named(name: &str) -> Option<Self> {
-        let found = Self::NAMES.iter().find(|(_, own)| *own == name);
-        found.map(|(rule, _)| *rule)
+        Self::SWITCHES.into_iter().find(|rule| rule.name() == name)
     }
 }
 
@@ -52,12 +46,12 @@ impl Sites {
         own.any(|(site, _)| covers(site, host))
     }
 
-    pub fn toggle(&mut self, host: &str, rule: Rule) {
-        if self.has(host, rule) {
+    pub fn toggle(&mut self, site: &str, rule: Rule) {
+        if self.has(site, rule) {
             self.0
-                .retain(|(site, own)| *own != rule || !covers(site, host));
+                .retain(|(own, own_rule)| *own_rule != rule || !covers(own, site));
         } else {
-            self.0.push((name(host).into(), rule));
+            self.0.push((site.into(), rule));
         }
     }
 
@@ -66,7 +60,6 @@ impl Sites {
         self.0.retain(|(own, _)| own != site);
     }
 
-    /// Whether both say the same about `site`.
     pub fn agree(&self, other: &Self, site: &str) -> bool {
         let about = |sites: &Self| -> Vec<_> {
             let own = sites.0.iter().filter(|(own, _)| covers(own, site));
@@ -100,7 +93,9 @@ mod tests {
 
     fn off(hosts: &[&str]) -> Sites {
         let mut sites = Sites::default();
-        hosts.iter().for_each(|host| sites.toggle(host, ShowsAds));
+        hosts
+            .iter()
+            .for_each(|host| sites.toggle(name(host), ShowsAds));
         sites
     }
 
@@ -120,6 +115,14 @@ mod tests {
         let sites = off(&["m.news.test"]);
         assert!(sites.has("m.news.test", ShowsAds));
         assert!(!sites.has("news.test", ShowsAds));
+    }
+
+    #[test]
+    fn only_one_www_is_taken_off() {
+        assert_eq!(name("www.www.example.com"), "www.example.com");
+        let sites = off(&["www.www.example.com"]);
+        assert!(sites.has("www.www.example.com", ShowsAds));
+        assert!(!sites.has("shop.example.com", ShowsAds));
     }
 
     #[test]

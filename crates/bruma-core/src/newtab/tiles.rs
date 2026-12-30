@@ -1,6 +1,8 @@
 //! The sites that the new tab offers: first the ones that the person fixed, then the ones that they visit the most.
 
+use crate::address::without_password;
 use crate::history::{Used, site};
+use crate::language::capital;
 
 use super::NewTab;
 
@@ -14,7 +16,6 @@ pub struct Tile {
     pub is_fixed: bool,
 }
 
-/// A tile that stays where it is.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Fixed {
     pub address: String,
@@ -24,14 +25,12 @@ pub struct Fixed {
 impl Fixed {
     /// An empty `name` becomes the name of the site.
     pub fn new(address: &str, name: &str) -> Self {
+        let address = without_password(address);
         let name = match name.trim() {
-            "" => name_of(site(address), ""),
+            "" => name_of(site(&address), ""),
             name => name.into(),
         };
-        Self {
-            address: address.into(),
-            name,
-        }
+        Self { address, name }
     }
 }
 
@@ -120,7 +119,7 @@ impl NewTab {
 
 /// What people call `site`, written as in `title` when it is there: "GitHub" and not "Github". A site inside another
 /// keeps its whole name, because its first word alone says little.
-fn name_of(site: &str, title: &str) -> String {
+pub(super) fn name_of(site: &str, title: &str) -> String {
     let labels: Vec<&str> = site.split('.').collect();
     let word = match labels[..] {
         [name, _] => name,
@@ -138,9 +137,7 @@ fn name_of(site: &str, title: &str) -> String {
     if let Some(written) = written {
         return written.into();
     }
-    let mut letters = word.chars();
-    let first = letters.next().into_iter().flat_map(char::to_uppercase);
-    first.chain(letters).collect()
+    capital(word)
 }
 
 /// What to draw for a site without an icon.
@@ -240,7 +237,6 @@ mod tests {
             assert!(new_tab.fix(None, new));
         }
         assert!(!new_tab.fix(None, Fixed::new("https://more.test/", "")));
-        // One that is there can still change.
         let changed = Fixed::new("https://other.test/", "Other");
         assert!(new_tab.fix(Some("https://f3.test/"), changed));
         assert_eq!(shown(&new_tab, &visited)[3], "other.test");
@@ -259,5 +255,15 @@ mod tests {
             assert_eq!(name_of(site, title), name);
         }
         assert_eq!((letter("éxito"), letter("…")), ("É".into(), "·".into()));
+    }
+
+    #[test]
+    fn a_password_in_a_fixed_site_is_never_kept() {
+        let fixed = Fixed::new("https://ana:pw123@a.test/mine", "");
+        assert_eq!(fixed.address, "https://a.test/mine");
+        assert_eq!(fixed.name, "A");
+        let named = Fixed::new("https://ana:pw123@a.test/", "Mine");
+        assert_eq!(named.address, "https://a.test/");
+        assert_eq!(named.name, "Mine");
     }
 }

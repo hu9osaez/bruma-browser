@@ -1,8 +1,8 @@
 //! Files that only their owner can read and that are never half written.
 
-use std::fs::{self, OpenOptions};
+use std::fs::{self, OpenOptions, Permissions};
 use std::io::{self, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 
 pub const OWNER_ONLY: u32 = 0o600;
@@ -18,6 +18,7 @@ pub fn replace(file: &Path, what: impl AsRef<[u8]>) -> io::Result<()> {
         .truncate(true)
         .mode(OWNER_ONLY);
     let mut open = options.open(&new)?;
+    open.set_permissions(Permissions::from_mode(OWNER_ONLY))?;
     open.write_all(what.as_ref())?;
     // Without it a power cut can leave the new name with nothing inside.
     open.sync_all()?;
@@ -40,4 +41,24 @@ pub fn read<T>(
         fs::rename(file, file.with_extension("broken"))?;
     }
     Ok(read)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::clean_folder;
+
+    #[test]
+    fn what_a_run_left_half_written_does_not_make_the_file_public() {
+        let folder = clean_folder("disk-left");
+        fs::create_dir_all(&folder).unwrap();
+        let (file, left) = (folder.join("a.json"), folder.join("a.new"));
+        fs::write(&left, "half").unwrap();
+        fs::set_permissions(&left, Permissions::from_mode(0o644)).unwrap();
+        replace(&file, "whole").unwrap();
+        let mode = fs::metadata(&file).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, OWNER_ONLY);
+        assert_eq!(fs::read(&file).unwrap(), b"whole");
+        fs::remove_dir_all(folder).unwrap();
+    }
 }

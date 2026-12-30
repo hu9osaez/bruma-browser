@@ -1,5 +1,3 @@
-//! Whether a signature is good, with the Security framework of macOS.
-
 use std::ptr::null_mut;
 
 use objc2_core_foundation::{CFData, CFDictionary, CFRetained};

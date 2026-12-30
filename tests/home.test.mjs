@@ -27,10 +27,8 @@ test('The home', { concurrency: 4 }, async t => {
       const app = await start(at('/a')); await app.loaded(at('/a')); await go(app, '/b');
       await app.send('do go-home'); let s = await app.state(); assert.deepEqual([s.tabs.map(tab => tab.url), s.canGoBack, s.canGoForward], [[''], true, false]); assert.equal((await app.send('inner')).page, 'bruma://newtab');
       await app.send('do back'); await app.loaded(at('/b')); assert.equal((await app.state()).canGoBack, true); await app.send('do back'); await app.loaded(at('/a'));
-      // From home to a page, and all the way back.
       await app.send('do go-home'); await go(app, '/c'); await app.send('do back'); await reaches(app, ''); s = await app.state(); assert.deepEqual([s.canGoBack, s.canGoForward], [true, true]);
       await app.send('do back'); await reaches(app, '/a');
-      // Twice at home is the same as once.
       await app.send('do go-home'); await app.send('do go-home'); await app.send('do back'); await reaches(app, '/a');
     }),
     check('an address can be the home, and what is not one changes nothing', async start => {

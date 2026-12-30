@@ -10,7 +10,6 @@ before(async () => { web = await listen((q, s) => s.writeHead(200, { 'content-ty
 after(() => web.close());
 const at = p => `http://localhost:${web.port}/${p}`;
 const open = async (app, ...pages) => { for (const p of pages) { await app.send(`do new-tab ${at(p)}`); await app.loaded(at(p)); } };
-/** The titles in the panel, with a star for the one selected. */
 const list = async app => { const { switcher } = await app.state(); return switcher && switcher.tabs.map((t, i) => t.title + (i === switcher.row ? '*' : '')).join(', '); };
 const front = async app => { const s = await app.state(); return s.tabs[s.active].title; };
 

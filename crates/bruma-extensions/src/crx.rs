@@ -33,10 +33,6 @@ pub fn proven_id(header: &[u8], mut archive: impl Read) -> io::Result<Option<Id>
     Ok(header.is_proven(&signed.finish()).then_some(header.id))
 }
 
-fn read_id(bytes: &[u8]) -> Option<Id> {
-    Some(Id::from_bytes(bytes.try_into().ok()?))
-}
-
 // The numbers of the fields, as in `crx3.proto` of Chromium.
 const RSA: u64 = 2;
 const ELLIPTIC: u64 = 3;
@@ -75,8 +71,9 @@ impl<'a> Header<'a> {
                 })
             })
         });
+        let id: [u8; 16] = only(&all_fields(signed)?, ID)?.try_into().ok()?;
         Some(Self {
-            id: read_id(only(&all_fields(signed)?, ID)?)?,
+            id: Id::from_bytes(id),
             signed,
             proofs: proofs.collect::<Option<_>>()?,
         })
@@ -110,13 +107,9 @@ fn only<'a>(fields: &[Field<'a>], wanted: u64) -> Option<&'a [u8]> {
     found.next().is_none().then_some(data)
 }
 
-fn all_fields(message: &[u8]) -> Option<Vec<Field<'_>>> {
-    fields(message).collect()
-}
-
-/// The fields of a protobuf message, which have to hold bytes. Everything in this header does. The first `None` inside
-/// is where it stops making sense.
-fn fields(mut message: &[u8]) -> impl Iterator<Item = Option<Field<'_>>> {
+/// The fields of a protobuf message, which have to hold bytes. Everything in this header does. `None` when one of them
+/// makes no sense.
+fn all_fields(mut message: &[u8]) -> Option<Vec<Field<'_>>> {
     fn number(message: &mut &[u8]) -> Option<u64> {
         let mut value = 0;
         for shift in (0..64).step_by(7) {
@@ -139,7 +132,7 @@ fn fields(mut message: &[u8]) -> impl Iterator<Item = Option<Field<'_>>> {
         *message = rest;
         Some((tag >> 3, data))
     }
-    iter::from_fn(move || (!message.is_empty()).then(|| field(&mut message)))
+    iter::from_fn(|| (!message.is_empty()).then(|| field(&mut message))).collect()
 }
 
 #[cfg(test)]

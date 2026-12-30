@@ -39,7 +39,6 @@ pub struct Manifest {
     pub lists: Vec<String>,
     /// Lines of the filter lists that `scriptlets` follows.
     pub scriptlets: Vec<String>,
-    /// Where the filter lists came from.
     urls: Vec<String>,
     /// The `filters::VERSION` that converted them.
     version: u64,
@@ -114,12 +113,10 @@ pub fn run(folder: &Path, urls: &[&str], mtm: MainThreadMarker) -> Result<()> {
     );
     let store = store(folder, mtm);
     remove_unused(&store, folder);
+    let converted = require_rules(filters::convert(texts, filters::MAX_RULES))?;
     let time = now();
     let mut lists = Vec::new();
-    for (index, rules) in filters::convert(texts, filters::MAX_RULES)
-        .iter()
-        .enumerate()
-    {
+    for (index, rules) in converted.iter().enumerate() {
         let name = format!("{}-{index}", time.as_nanos());
         compile(&store, &name, rules)?;
         lists.push(name);
@@ -134,6 +131,16 @@ pub fn run(folder: &Path, urls: &[&str], mtm: MainThreadMarker) -> Result<()> {
     .write(folder)?;
     remove_unused(&store, folder);
     Ok(())
+}
+
+/// A list with no blocking rule at all would replace the ones in use with nothing.
+fn require_rules(converted: Vec<String>) -> Result<Vec<String>> {
+    // A quote inside of a text has a `\` before it, so this is only found where a rule says what it does.
+    let blocks = |list: &String| list.contains(r#""type":"block""#);
+    if !converted.iter().any(blocks) {
+        return Err("the lists have no usable rule".into());
+    }
+    Ok(converted)
 }
 
 fn now() -> Duration {
@@ -236,5 +243,19 @@ pub fn wait<T: 'static>(start: impl FnOnce(Box<dyn Fn(T)>)) -> T {
         }
         let (mode, end) = (unsafe { NSDefaultRunLoopMode }, NSDate::distantFuture());
         NSRunLoop::mainRunLoop().runMode_beforeDate(mode, &end);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lists_without_a_usable_rule_are_not_accepted() {
+        for text in ["[Adblock Plus]", "[Adblock Plus]\n##.banner", "@@||a.test^"] {
+            assert!(require_rules(filters::convert(vec![text.into()], 10)).is_err());
+        }
+        let rules = filters::convert(vec!["||a.test^".into()], 10);
+        assert!(require_rules(rules).is_ok());
     }
 }

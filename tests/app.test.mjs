@@ -7,6 +7,7 @@ const pages = {
   '/b': '<title>B</title>b',
   '/late': '<title>one</title><script>onclick = () => { history.pushState(0, "", "/pushed"); document.title = "two" }</script>',
   '/words': '<!doctype html><title>Words</title><p>Niebla<p style="margin:4000px 0">otra cosa<p>Niebla',
+  '/words?again': '<title>Again</title><p>ausente',
   '/locked': '<title>In</title>',
   '/borrower': `<title>Borrower</title><script>const i = new Image; i.onerror = () => document.title = 'No image'; i.src = location.origin.replace('localhost', '127.0.0.1') + '/locked'</script>`,
   '/receipt': '<title>Receipt</title><h1>Receipt</h1><iframe src=/b></iframe><script>const ask = who => setTimeout(() => { who.print(); document.title += "!"; })</script>',
@@ -24,7 +25,6 @@ const titles = async app => (await app.state()).tabs.map(t => t.title);
 const active = async app => { const s = await app.state(); return s.tabs[s.active]; };
 
 test('Bruma', { concurrency: 4 }, async t => {
-  // Each check gets a fresh app, so they can run at the same time.
   const check = (name, first, body) => t.test(name, async () => { const app = await launch({}, at(first)); try { await app.loaded(at(first)); await body(app); } finally { await app.kill(); } });
   await Promise.all([
     check('a new tab opens in front, after all the others', '/a', async app => {
@@ -55,7 +55,7 @@ test('Bruma', { concurrency: 4 }, async t => {
       assert.equal((await app.state()).address, at('/pushed'));
     }),
     check('a page that closes the only tab leaves an empty one', '/a', async app => {
-      await app.js('window.close(); 0'); await until('empty', async () => (await app.state()).tabs[0].url !== at('/a')); const { tabs } = await app.state(); assert.equal(tabs.length, 1); await app.send(`do go ${at('/b')}`); await app.loaded(at('/b'));
+      await app.js('window.close(); 0'); await until('empty', async () => !(await app.state()).tabs[0].url); const { tabs } = await app.state(); assert.equal(tabs.length, 1); await app.send(`do go ${at('/b')}`); await app.loaded(at('/b'));
     }),
     check('a link to a new window opens a tab that knows its opener and can close itself', '/a', async app => {
       await app.click('#own'); await app.loaded(at('/b'));
@@ -101,13 +101,17 @@ test('Bruma', { concurrency: 4 }, async t => {
       await app.send('find ausente'); await until('nothing', async () => (await app.state()).foundNothing); await app.send('find niebla'); await until('something', async () => !(await app.state()).foundNothing);
       await app.send(`do new-tab ${at('/b')}`); await app.loaded(at('/b')); assert.equal(await finding(), false); 
       await app.send('do close-tab'); await until('all the room', async () => +await app.js('innerHeight') >= height); await app.send('do new-tab'); await assert.rejects(app.send('do find-next'), /no page/);
-      for (const page of ['newtab', 'settings', 'downloads']) { await app.send(`do go bruma://${page}`); await app.send('do find').catch(() => {}); assert.equal(await finding(), false, `no bar over ${page}`); }
+      for (const page of ['newtab', 'downloads', 'extensions']) {
+        await app.send(`do go bruma://${page}`); assert.equal((await app.send('inner')).page, `bruma://${page}`);
+        const find = app.send('do find'); await (page === 'extensions' ? assert.rejects(find, /no page to look in/) : find); assert.equal(await finding(), false, `no bar over ${page}`);
+      }
     }),
     check('the arrows of the find bar work as soon as there is something to look for', '/words', async app => {
       const can = async () => (await app.state()).canStep; await app.send('do find'); assert.equal(await can(), false, 'nothing written');
       await app.send('find niebla'); await until('a match', can); await app.send(`do new-tab ${at('/b')}`); await app.loaded(at('/b')); await app.send('do close-tab');
       await app.send('do find'); assert.equal(await can(), true, 'the text of the last time'); await app.send('find ausente'); await until('nothing', async () => !(await can()));
-      await app.send(`do go ${at('/words')}?again`); await until('another page can have it', can);
+      await app.send(`do go ${at('/words?again')}`); await app.loaded(at('/words?again')); await until('another page can have it', can);
+      await app.send('do find-next'); await until('it has it', async () => await app.js('String(getSelection())') === 'ausente');
     }),
     check('the address says which pages Bruma wrote, and where the keys go', '/a', async app => {
       const label = async () => (await app.state()).addressLabel, ring = async () => (await app.state()).addressRing;

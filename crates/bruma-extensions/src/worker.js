@@ -37,17 +37,16 @@ globalThis.WebSocket = class WebSocket extends EventTarget {
   constructor(url) {
     super();
     this.url = String(url);
-    setTimeout(() => this.#end(true));
+    setTimeout(() => this.#end());
   }
 
-  #end(failed) {
-    if (this.readyState === 3) return;
+  #end() {
     this.readyState = 3;
     const tell = event => {
       this[`on${event.type}`]?.(event);
       this.dispatchEvent(event);
     };
-    if (failed) tell(new Event('error'));
+    tell(new Event('error'));
     tell(Object.assign(new Event('close'), { code: 1006, reason: '', wasClean: false }));
   }
 
@@ -55,7 +54,5 @@ globalThis.WebSocket = class WebSocket extends EventTarget {
     if (this.readyState === 0) throw new DOMException('Still connecting', 'InvalidStateError');
   }
 
-  close() {
-    setTimeout(() => this.#end(false));
-  }
+  close() {}
 };

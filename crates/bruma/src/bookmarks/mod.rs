@@ -1,5 +1,3 @@
-//! What a person does with bookmarks. What shows them is made the first time that somebody needs it, and goes away after.
-
 pub mod bar;
 pub mod editor;
 pub mod import;
@@ -12,7 +10,6 @@ use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
-use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::{MainThreadOnly, Message};
 use objc2_app_kit::*;
@@ -32,7 +29,7 @@ use crate::bookmarks::star::Star;
 use crate::bookmarks::window::BookmarkWindow;
 use crate::browser::Browser;
 use crate::browser::command::Command;
-use crate::page::dialogs::Question;
+use crate::page::dialogs::{Question, choose_file};
 use crate::page::tab::{Asleep, State};
 
 const MANY: usize = 20;
@@ -42,11 +39,9 @@ const NO_MARK: &str = "no such bookmark";
 pub enum Action {
     /// Keeps the page in front, unless it is kept already, and opens its name and its folder.
     KeepPage,
-    /// In the tab in front, or in one behind it.
     Open(Mark, Behind),
     /// All the pages of a folder, but not the ones of the folders inside. Asks first when they are many.
     OpenAll(Mark),
-    /// Opens its name and its folder.
     Edit(Mark),
     Rename(Mark, String),
     /// Gives a page another address.
@@ -139,14 +134,12 @@ impl Bookmarks {
         }
     }
 
-    /// Everything that a menu or a button of the bookmarks does goes through it.
     pub fn menus(&self) -> &Menus {
         self.menus.get().expect("the browser is open")
     }
 }
 
 impl Browser {
-    /// Puts the star in the address, and the bookmarks in the menu bar.
     pub fn connect_bookmarks(&self, app: &NSApplication) {
         let marks = self.bookmarks();
         let menus = marks.menus.get_or_init(|| Menus::new(self));
@@ -156,7 +149,6 @@ impl Browser {
             .get_or_init(|| Star::new(self.address_field(), menus));
     }
 
-    /// How a bookmark writes the address of the page in front.
     fn address_in_front(&self) -> Option<String> {
         let url = self.front().address()?;
         address_to_keep(&url.absoluteString()?.to_string())
@@ -209,7 +201,7 @@ impl Browser {
                 return Ok(());
             }
             Action::Export(file) => return self.export_bookmarks(&file),
-            Action::Import(file) => self.import_bookmarks(&file)?,
+            Action::Import(file) => self.import_bookmarks(&file),
             Action::Rename(id, name) => {
                 exists(id)?;
                 kept.change(|tree| tree.rename(id, &name));
@@ -218,7 +210,10 @@ impl Browser {
                 exists(id)?;
                 // As in the address bar, but a search is not a bookmark.
                 let address = Address::is_host(&text)
-                    .then(|| Address::from_typed(&text))
+                    .then(|| {
+                        let text = text.trim().replace(char::is_whitespace, "%20");
+                        Address::from_typed(&text)
+                    })
                     .flatten();
                 let address = address.map_or(text, |address| address.url(Engine::default()));
                 let address = address_to_keep(&address).ok_or("not an address for a bookmark")?;
@@ -263,7 +258,7 @@ impl Browser {
         self.show_star();
         let is_unsaved = marks.kept.is_unsaved();
         if is_unsaved && !marks.said_unsaved.get() {
-            self.say_about_bookmarks(
+            self.say_so(
                 &t!("bookmarks.cannot_save"),
                 &t!("bookmarks.cannot_save_detail"),
             );
@@ -273,25 +268,13 @@ impl Browser {
 
     pub fn say_when_bookmarks_broke(&self) {
         if self.bookmarks().kept.was_broken {
-            self.say_about_bookmarks(
+            self.say_so(
                 &t!("bookmarks.cannot_read"),
                 &t!("bookmarks.cannot_read_detail"),
             );
         }
     }
 
-    fn say_about_bookmarks(&self, title: &str, detail: &str) {
-        let question = Question {
-            title: title.into(),
-            detail: &NSString::from_str(detail),
-            accept: &t!("common.accept"),
-            can_refuse: false,
-            field: None,
-        };
-        self.show_sheet(question, |_| ());
-    }
-
-    /// Fills the star when the page in front is kept.
     pub fn show_star(&self) {
         let marks = self.bookmarks();
         let Some(star) = marks.star.get() else {
@@ -315,8 +298,7 @@ impl Browser {
         if let Some(id) = own {
             return self.edit_bookmark(id, false, false);
         }
-        let (tabs, active) = self.tabs();
-        let name = tabs[active].title().to_string();
+        let name = self.front().title().to_string();
         let mut added = None;
         marks.kept.change(|tree| {
             // The last folder may be gone.
@@ -330,7 +312,6 @@ impl Browser {
         self.edit_bookmark(added.ok_or("the page does not fit")?, false, true)
     }
 
-    /// Below its place `in_bar` when it has one, or below the star, which is about the page in front.
     fn edit_bookmark(&self, id: Mark, in_bar: bool, is_new: bool) -> Result<(), &'static str> {
         let marks = self.bookmarks();
         let old = marks.editor.borrow().clone();
@@ -394,7 +375,7 @@ impl Browser {
             return Ok(());
         }
         let question = Question {
-            title: many!("bookmarks.open_many", pages.len()),
+            title: t!("bookmarks.open_many", count = pages.len()).into(),
             detail: &say!("bookmarks.open_many_detail"),
             accept: &t!("common.open"),
             can_refuse: true,
@@ -410,7 +391,6 @@ impl Browser {
         Ok(())
     }
 
-    /// The first one in front, and the others asleep until somebody looks at them.
     fn open_all(&self, pages: &[(String, String)]) {
         let privacy = self.front().privacy;
         let url = |address: &str| NSURL::URLWithString(&NSString::from_str(address));
@@ -429,7 +409,6 @@ impl Browser {
         }
     }
 
-    /// Returns the new one, for whoever wants to give it another name.
     pub fn new_bookmark_folder(&self, name: &str, folder: Mark) -> Option<Mark> {
         let unnamed = t!("bookmarks.unnamed_folder");
         let name = match name.trim() {
@@ -461,55 +440,49 @@ impl Browser {
         let panel = NSOpenPanel::openPanel(self.mtm());
         panel.setMessage(Some(&say!("bookmarks.choose_file")));
         panel.setPrompt(Some(&say!("bookmarks.import")));
-        self.choose_file(&panel, Action::Import);
+        let this = self.retain();
+        choose_file(&panel, &self.window_in_use(), move |file| {
+            this.run_from_window(Command::Bookmarks(Action::Import(file)));
+        });
     }
 
     fn choose_where_to_export_bookmarks(&self) {
         let panel = NSSavePanel::savePanel(self.mtm());
         panel.setNameFieldStringValue(&say!("bookmarks.file_name"));
         panel.setPrompt(Some(&say!("bookmarks.export")));
-        self.choose_file(&panel, Action::Export);
-    }
-
-    fn choose_file(&self, panel: &NSSavePanel, action: fn(PathBuf) -> Action) {
-        let (this, chosen) = (self.retain(), panel.retain());
-        let done = RcBlock::new(move |response| {
-            let file = chosen.URL().and_then(|url| url.to_file_path());
-            if let Some(file) = file.filter(|_| response == NSModalResponseOK) {
-                this.run_from_window(Command::Bookmarks(action(file)));
-            }
+        let this = self.retain();
+        choose_file(&panel, &self.window_in_use(), move |file| {
+            this.run_from_window(Command::Bookmarks(Action::Export(file)));
         });
-        let window = self.other_window_in_use();
-        let window = window.unwrap_or_else(|| self.window().retain());
-        panel.beginSheetModalForWindow_completionHandler(&window, &done);
     }
 
-    fn import_bookmarks(&self, file: &Path) -> Result<(), &'static str> {
+    fn import_bookmarks(&self, file: &Path) {
         let Ok(bytes) = read_start(file) else {
-            self.say_about_bookmarks(&t!("bookmarks.cannot_open"), &t!("bookmarks.unchanged"));
-            return Ok(());
+            self.say_so(&t!("bookmarks.cannot_open"), &t!("bookmarks.unchanged"));
+            return;
         };
         let imported = file::read(&bytes);
+        let is_cut = imported.as_ref().is_some_and(|one| one.is_cut);
         let Some(imported) = imported.filter(|one| !one.bar.is_empty() || !one.other.is_empty())
         else {
-            self.say_about_bookmarks(
-                &t!("bookmarks.no_bookmarks"),
-                &t!("bookmarks.no_bookmarks_detail"),
-            );
-            return Ok(());
+            let detail = if is_cut {
+                t!("bookmarks.cut")
+            } else {
+                t!("bookmarks.no_bookmarks_detail")
+            };
+            self.say_so(&t!("bookmarks.no_bookmarks"), &detail);
+            return;
         };
-        let (pages, skipped, is_cut) = (imported.pages, imported.skipped, imported.is_cut);
+        let (pages, skipped) = (imported.pages, imported.skipped);
         let mut place = None;
         self.bookmarks().kept.change(|tree| {
             place = Some(file::put(imported, tree));
             true
         });
         let title = many!("bookmarks.imported", pages);
-        let place = match place {
-            Some(file::Place::Folder) => {
-                t!("bookmarks.in_folder")
-            }
-            _ => t!("bookmarks.in_same_folders"),
+        let place = match place.expect("the change was made") {
+            file::Place::Folder => t!("bookmarks.in_folder"),
+            file::Place::Same => t!("bookmarks.in_same_folders"),
         };
         let mut detail = place.into_owned();
         if skipped > 0 {
@@ -518,8 +491,7 @@ impl Browser {
         if is_cut {
             detail = format!("{detail} {}", t!("bookmarks.cut"));
         }
-        self.say_about_bookmarks(&title, &detail);
-        Ok(())
+        self.say_so(&title, &detail);
     }
 
     fn export_bookmarks(&self, file: &Path) -> Result<(), &'static str> {
@@ -528,7 +500,7 @@ impl Browser {
         let written = NSData::with_bytes(text.as_bytes())
             .writeToURL_options_error(&url, NSDataWritingOptions::Atomic);
         if written.is_err() {
-            self.say_about_bookmarks(
+            self.say_so(
                 &t!("bookmarks.cannot_export"),
                 &t!("bookmarks.cannot_export_detail"),
             );

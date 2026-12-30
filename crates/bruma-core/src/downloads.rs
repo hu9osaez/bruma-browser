@@ -1,5 +1,3 @@
-//! The files that were downloaded, for the list of the next runs, and how the lists say how big they are.
-
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -39,7 +37,6 @@ pub fn write(folder: &Path, files: &[Lasting<Finished>]) -> io::Result<()> {
     disk::replace(&folder.join(FILE), files.to_string())
 }
 
-/// `{"path": "/Users/ana/Downloads/a.zip", "from": "https://a.test/a.zip", "size": 5, "at": 1800000000000}`
 fn to_json(one: &Finished) -> Value {
     json!({ "path": one.path.to_string_lossy(), "from": one.from, "size": one.size, "at": one.at })
 }
@@ -111,7 +108,13 @@ mod tests {
         assert_eq!(read(&folder).unwrap(), wanted);
         let some = r#"{"files": [{"path": 1}, 7, {"path": "/a", "size": 1, "at": 2, "new": 3}]}"#;
         fs::write(folder.join(FILE), some).unwrap();
-        assert_eq!(read(&folder).unwrap().len(), 1);
+        let left = Finished {
+            path: "/a".into(),
+            from: None,
+            size: 1,
+            at: 2,
+        };
+        assert_eq!(read(&folder).unwrap(), [left]);
         fs::write(folder.join(FILE), "nothing").unwrap();
         assert_eq!(read(&folder).unwrap(), []);
         assert!(folder.join("downloads.broken").exists());

@@ -1,5 +1,3 @@
-//! The sections about what Bruma opens with and how it searches.
-
 use objc2::MainThreadOnly;
 use objc2::rc::Retained;
 use objc2::sel;

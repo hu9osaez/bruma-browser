@@ -5,7 +5,6 @@ use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Gesture {
-    /// When somebody pressed something in the page, until the page spends it.
     pressed: Option<Instant>,
     /// Whether the page may ask to open another app. It has no time: a page made for that asks once it has loaded.
     can_leave: bool,
@@ -104,7 +103,6 @@ mod tests {
         for _ in 0..2 {
             assert!((0..PLACES).all(|_| gesture.take_place()));
             assert!(!gesture.take_place());
-            // The next document of the same page does not have more.
             gesture.leave();
             assert!(!gesture.take_place());
             gesture.act();

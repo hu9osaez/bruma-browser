@@ -1,5 +1,3 @@
-//! What an extension is before WebKit sees it: Bruma's own copy of the package, who it is and what it asks for.
-
 use std::borrow::Cow;
 use std::ffi::OsStr;
 use std::fs::{self, File};
@@ -267,7 +265,6 @@ fn is_locale(name: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
 }
 
-/// `None` when `text` is not a `__MSG_name__` or that locale does not have it.
 fn translate(text: &str, folder: &Path, locale: &str) -> Option<String> {
     let name = text.strip_prefix("__MSG_")?.strip_suffix("__")?;
     let locale = Some(locale).filter(|locale| is_locale(locale))?;
@@ -542,6 +539,35 @@ fn wrap(shim: &str, original: &str, is_module: bool) -> String {
     start + "globalThis[Symbol.for('bruma.ready')]?.();\n"
 }
 
+/// The strings written as JavaScript literals, with their escapes undone.
+fn quoted_strings(text: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut chars = text.char_indices().peekable();
+    while let Some((start, letter)) = chars.next() {
+        if letter != '"' {
+            continue;
+        }
+        let mut escaped = false;
+        for (end, next) in chars.by_ref() {
+            if escaped {
+                escaped = false;
+                continue;
+            }
+            match next {
+                '\\' => escaped = true,
+                '"' => {
+                    if let Ok(one) = serde_json::from_str::<String>(&text[start..=end]) {
+                        found.push(one);
+                    }
+                    break;
+                }
+                _ => (),
+            }
+        }
+    }
+    found
+}
+
 /// Gives a package that another version of Bruma installed the scripts of this one.
 pub fn refresh(folder: &Path) -> Option<()> {
     let manifest = read_json(&folder.join(MANIFEST))?;
@@ -552,16 +578,17 @@ pub fn refresh(folder: &Path) -> Option<()> {
     }
     let wrapper = folder.join(wrapper);
     let old = fs::read_to_string(&wrapper).ok()?;
-    let mut names = old.split('"').skip(1).step_by(2);
-    let mut name = || names.next()?.strip_prefix("./");
+    let names = quoted_strings(&old);
+    let mut names = names.iter();
+    let mut name = || names.next()?.strip_prefix("./").map(String::from);
     let (shim, original) = (name()?, name()?);
     let is_ours = |name: &str| name.starts_with("bruma-") && !name.contains('/');
-    if !is_ours(shim) || !is_ours(wrapper.file_name()?.to_str()?) {
+    if !is_ours(&shim) || !is_ours(wrapper.file_name()?.to_str()?) {
         return None;
     }
-    let source = wrap(shim, original, background["type"] == "module");
+    let source = wrap(&shim, &original, background["type"] == "module");
     for (file, text) in [
-        (wrapper.with_file_name(shim), SHIMS_FOR_WORKER),
+        (wrapper.with_file_name(&shim), SHIMS_FOR_WORKER),
         (wrapper, &source),
     ] {
         if fs::read(&file).ok()? != text.as_bytes() {
@@ -571,12 +598,10 @@ pub fn refresh(folder: &Path) -> Option<()> {
     Some(())
 }
 
-/// What a permission means for a person, as the name of a text.
 enum Meaning {
     Can(&'static str),
     /// Not worth a line: alone it lets the extension do nothing that a person would notice.
     Nothing,
-    /// Bruma or WebKit do not have it.
     Missing(&'static str),
 }
 use Meaning::{Can, Missing, Nothing};
@@ -619,7 +644,6 @@ const MEANINGS: &[(&str, Meaning)] = &[
     ("webRequestAuthProvider", Missing("powers.missing.sign_in")),
 ];
 
-/// What these permissions and sites will let an extension do, in plain Spanish.
 pub fn explain(permissions: &[String], sites: &[String]) -> String {
     tell("powers.will", permissions, sites)
 }
@@ -628,7 +652,6 @@ pub fn explain_granted(permissions: &[String], sites: &[String]) -> String {
     tell("powers.has", permissions, sites)
 }
 
-/// `title` is a text with a place for the list.
 fn tell(title: &str, permissions: &[String], sites: &[String]) -> String {
     let mut can = about_sites(sites);
     let (mut missing, mut unknown) = (Vec::new(), 0);
@@ -937,6 +960,18 @@ mod tests {
             assert_eq!(folder.read(wrapper), source);
             assert_eq!(folder.read(shim), SHIMS_FOR_WORKER);
         }
+        for (worker, kind) in [("a\"b.js", "classic"), ("a\\b.js", "module")] {
+            let manifest = json!({ "manifest_version": 3, "name": "a", "version": "1",
+                "background": { "service_worker": worker, "type": kind } });
+            let files = [("manifest.json", &*manifest.to_string()), (worker, "1")];
+            let folder = Folder::new("worker-signs", &files);
+            folder.unpack(&[]).unwrap();
+            let adapted: Value = serde_json::from_str(&folder.read("manifest.json")).unwrap();
+            let wrapper = adapted["background"]["service_worker"].as_str().unwrap();
+            let source = folder.read(wrapper);
+            refresh(&folder.0.join("out")).unwrap();
+            assert_eq!(folder.read(wrapper), source);
+        }
         let own = [
             (
                 "manifest.json",
@@ -991,22 +1026,31 @@ mod tests {
 
     #[test]
     fn refuses_what_is_not_an_extension() {
-        for manifest in [
-            "",
-            "[]",
-            r#"{ "manifest_version": 3, "name": " ", "version": "1" }"#,
-            r#"{ "manifest_version": 3, "name": "a" }"#,
-            r#"{ "manifest_version": 1, "name": "a", "version": "1" }"#,
-            r#"{ "name": "a", "version": "1" }"#,
+        for (manifest, why) in [
+            ("", "refused.bad_manifest"),
+            ("[]", "refused.strange_version"),
+            (
+                r#"{ "manifest_version": 3, "name": " ", "version": "1" }"#,
+                "refused.no_name",
+            ),
+            (
+                r#"{ "manifest_version": 3, "name": "a" }"#,
+                "refused.no_name",
+            ),
+            (
+                r#"{ "manifest_version": 1, "name": "a", "version": "1" }"#,
+                "refused.strange_version",
+            ),
+            (
+                r#"{ "name": "a", "version": "1" }"#,
+                "refused.strange_version",
+            ),
         ] {
             let folder = Folder::new("bad", &[("manifest.json", manifest)]);
-            assert!(folder.unpack(&[]).is_err(), "{manifest}");
+            assert_eq!(folder.unpack(&[]), Err(why), "{manifest}");
         }
-        assert!(
-            Folder::new("bad", &[("readme.txt", "")])
-                .unpack(&[])
-                .is_err()
-        );
+        let folder = Folder::new("bad", &[("readme.txt", "")]);
+        assert_eq!(folder.unpack(&[]), Err("refused.no_manifest"));
         let folder = Folder::new(
             "bad",
             &[(

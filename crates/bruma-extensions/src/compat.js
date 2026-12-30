@@ -87,7 +87,7 @@ if (globalThis.chrome?.runtime) {
     ContextType: constants('all', 'page', 'frame', 'selection', 'link', 'editable', 'image', 'video', 'audio', 'launcher', 'browser_action', 'page_action', 'action'),
   });
 
-  // Bruma has no groups. Without a number OneTab thinks that every tab is in one, and leaves them alone.
+  // Extensions do not see the groups of Bruma. Without a number OneTab thinks that every tab is in one, and leaves them alone.
   const alone = found => (Array.isArray(found) ? found.forEach(alone) : found && (found.groupId ??= -1), found);
   for (const name of ['query', 'get', 'getCurrent', 'create', 'update', 'duplicate']) {
     replace(tabs, name, call => (...given) => {
@@ -155,9 +155,15 @@ if (globalThis.chrome?.runtime) {
     };
   });
   let news;
-  replace(runtime.onInstalled, 'addListener', listen => listener => listen(async details => {
-    if (await (news ??= isNew()) || details.reason !== 'install') listener(details);
-  }));
+  const told = new WeakMap(), wrapped = listener => {
+    if (!told.has(listener)) told.set(listener, async details => {
+      if (await (news ??= isNew()) || details.reason !== 'install') listener(details);
+    });
+    return told.get(listener);
+  };
+  for (const name of ['addListener', 'removeListener', 'hasListener']) {
+    replace(runtime.onInstalled, name, call => listener => call(wrapped(listener)));
+  }
 
   // `fit_rule` in package.rs does the same for the rules in the package, and says why.
   const fit = rule => {

@@ -1,0 +1,630 @@
+# Auditoría de slop: registro
+
+Una línea por ID, con su estado y el motivo. Los datos son de `c86ec35`. Los cambios están en el árbol de `main`, sin commit. Fuera de la lista se corrigió otro fallo, que ya hacía fallar `sleep.test.mjs`: el velo de una pestaña que despierta se quitaba con el primer acomodo de la página, todavía vacía.
+
+## Fase 1. Privacidad y pérdida de datos
+
+- bench4: hecho — la copia de history.rs va a una carpeta temporal propia
+- paintblock8: hecho — una actualización sin ninguna regla que bloquee conserva las anteriores, también cuando solo trae reglas que ocultan
+- core44: hecho — las claves y usuarios se quitan de los sitios fijos, de su nombre automático y de los sitios escondidos; un nombre puesto a mano se conserva
+- core36: hecho — is_like_an_address mira # y hosts como localhost
+- core43: hecho — las claves se quitan al guardar y al leer settings.json
+- packages6: hecho — un índice incompleto o roto no borra carpetas; el roto se aparta y, mientras esté, nada se borra
+- transfers19: hecho — la descarga solo borra el parcial que ella escribió
+- bench41: hecho — run.sh solo borra sus propios .json y .err
+
+## Fase 2. Fallos de la app
+
+- paintblock9: hecho — la resta con demasiadas excepciones da un error claro
+- paintblock10: hecho — solo se cambia la clave seguida de dos puntos, no un texto igual; prueba en scripts.test.mjs
+- paintblock12: hecho — reproducido: la petición de copia lleva también las opciones; prueba en scripts.test.mjs
+- core5: hecho — un host con ruta y espacio se guarda como dirección, no como búsqueda
+- core8: hecho — el tiempo de lectura suma palabras y signos CJK
+- records2: hecho — exportar e importar conserva las carpetas más profundas
+- records4: hecho — un comentario dentro del título no se lleva el resto
+- records11: descartado — refutado: nadie lee ese número en ese camino
+- records14: hecho — un archivo negado hace que la importación se diga incompleta
+- records18: hecho — se lee una fila más que el límite para saber si sobra algo, y las etiquetas de Firefox no cuentan
+- records27: hecho — una importación cortada antes de la primera página lo dice, desde otro navegador y desde un archivo
+- records31: hecho — un número cerca del último exacto en JavaScript se renumera, con espacio para los siguientes
+- records36: hecho — mover una lista con un id desconocido no mueve ninguno
+- records38: hecho — una carpeta sin nombre visible recibe el de siempre, al importar, al volver a importar y al leer el archivo
+- records39: hecho — el límite de la dirección se mira después de completarla
+- core10: hecho — el archivo temporal siempre queda solo para su dueño
+- core17: hecho — los iconos de marcadores y sitios fijos se conservan al caducar páginas, y los demás se borran una vez en cada arranque; prueba en history.rs
+- core14: hecho — el límite total se mira cada 100 visitas y el de cada sitio, en los que tuvieron alguna; pruebas en history.rs
+- core18: hecho — el icono nuevo de un sitio que ya tenía uno se guarda aunque su historial se haya borrado
+- core15: hecho — borrar avisa si el WAL no se pudo vaciar
+- core16: hecho — borrar avisa si history.broken sigue ahí, y lo borra aunque falle el resto; prueba en history.rs
+- core27: hecho — la sombra mide el color y da un contraste entre 4,5 y 4,7, sin oscurecer de más; prueba en background.rs
+- core33: hecho — una respuesta de otro tipo es un fallo, no «ninguna ciudad»
+- core39: descartado — el arreglo impediría abrir Bruma con un perfil de solo lectura, y ningún camino normal crea el problema
+- core46: hecho — www. se quita una sola vez
+- records48: hecho — un número de grupo imposible deja la pestaña sin grupo
+- packages3: hecho — cada oyente de onInstalled se envuelve una vez y se puede quitar; prueba en scripts.test.mjs
+- packages9: descartado — refutado: una carpeta ya ocupa su sitio en el disco
+- packages20: hecho — el nombre del script se lee como JSON
+- paintblock13: descartado — refutado: GPUI no usa ese dato con estas imágenes
+- resources23: hecho — texto propio para una sola pestaña oculta; revisado por lectura, sin VoiceOver
+- library10: hecho — se olvida la marca de un navegador que ya no está
+- library24: hecho — una carpeta encontrada se abre en el árbol, aunque su raíz estuviera cerrada; prueba en corners.test.mjs
+- browser17: hecho — Buscar solo se ofrece donde hay algo que buscar; prueba en corners.test.mjs
+- browser25: hecho — una página de Bruma en privado abre la pestaña privada vacía; prueba en corners.test.mjs
+- browser21: hecho — las pestañas nuevas abiertas dicen el buscador recién elegido; prueba en corners.test.mjs
+- transfers3: descartado — plausible; se siguió el código sin provocar el caso, que pide dos descargas de la misma página en dos segundos y un fallo a medias
+- transfers4: hecho — vuelve la pestaña fijada que pidió el archivo; prueba en corners.test.mjs
+- transfers59: hecho — una fila que no se puede abrir no pide abrirse; revisado por lectura, el único efecto era un pitido
+- transfers57: hecho — una descarga anterior pierde su archivo solo si ya no está o si es el que acaba de llegar; prueba en corners.test.mjs
+- transfers58: hecho — un enlace roto no es un archivo que se pueda abrir; prueba en corners.test.mjs
+- transfers33: hecho — la fila se rehace cuando su archivo deja de estar, también con la lista abierta; lo prueba corners.test.mjs
+- extension9: descartado — plausible; se siguió el código sin provocar el caso, que pide que WebKit falle al borrar los datos
+- extension5: descartado — plausible; se siguió el código sin provocar el caso, que pide dos instalaciones cruzadas de la misma extensión
+- extension8: hecho — una extensión apagada no espera a su worker
+- extension4: hecho — si la lista no se guarda, la extensión sigue como estaba y la tienda oye que no se quitó
+- extension7: descartado — plausible; se siguió el código sin provocar el caso, que pide dos actualizaciones de la misma extensión en tres segundos
+- extension2: hecho — los permisos que WebKit no conoce siguen en Detalles
+- extension3: hecho — solo hay BACKGROUND si WebKit lo tiene; prueba en extensions.test.mjs
+- extension6: hecho — la tarjeta cambia su icono y su descripción; prueba en extensions.test.mjs
+- extension1: hecho — reason null es éxito; prueba en scripts.test.mjs
+- entry11: hecho — el error nombra las opciones que faltaban
+- page2: hecho — una pregunta que esperaba también se detiene; prueba en corners.test.mjs
+- page14: hecho — los saltos de Windows no cuentan como texto cortado
+- page1: hecho — queda al frente el primero de varios enlaces; prueba en corners.test.mjs, con open de varias direcciones
+- page6: descartado — plausible; se siguió el código sin encontrar qué haría que WebKit respondiera con un error
+- page4: hecho — lo editado se guarda sin retener el elemento; prueba en scripts.test.mjs
+- page5: hecho — los espacios del borde cuentan; prueba en corners.test.mjs
+- page3: hecho — el zoom de una pestaña dormida es el que tendrá; prueba en extensions.test.mjs
+- library35: hecho — un párrafo dentro de un bloque cuenta una vez, y uno anterior no quita el bloque; pruebas en corners.test.mjs
+- library50: hecho — visibility:hidden no se lee; prueba en corners.test.mjs
+- library51: hecho — una fecha sin hora se escribe sin pasar a la hora local; prueba en corners.test.mjs
+- library53: hecho — fecha y videos en el idioma de Bruma; prueba en corners.test.mjs
+- transfers39: hecho — el aviso de que no hay datos no es un sitio; prueba en corners.test.mjs
+- window5: descartado — plausible; se siguió el código sin provocar el caso, que pide dos iconos listos antes de contar sus visitas
+- window8: hecho — fijar un sitio marca la lista como vieja; prueba en corners.test.mjs
+- window14: hecho — la nueva pestaña usa el calendario gregoriano
+- window19: hecho — buscar y pinchar el borde dan el foco como siempre, también la segunda vez
+- window22: hecho — el botón de opciones se coloca al cambiar el tamaño; revisado por lectura
+- window23: hecho — el botón de agregar ofrece volver a mostrar los quitados, con el clic derecho y con el botón de opciones; prueba en corners.test.mjs
+- window28: hecho — solo vale la última pregunta, por ciudad o por ubicación
+- ui20: hecho — el fin de la línea se mueve con el grupo; prueba en strip.test.mjs
+- ui24: hecho — la bienvenida fijada tiene un globo; prueba en corners.test.mjs
+- ui25: ya corregido — origin/main ya pinta los bordes y tiene su prueba; revisado en pixels.rs
+- ui39: hecho — Comando-Retorno avisa con el pitido de siempre; revisado por lectura
+- ui37: hecho — recargar ya no abre otra página: la pulsación sigue a la misma dirección aunque cambie de fila
+- ui40: hecho — al desplazar se mira de nuevo qué fila está bajo el puntero, solo en la ventana con el teclado; revisado leyendo
+- transfers43: descartado — refutado: la página y su lector no comparten proceso
+- window29: descartado — plausible; no se probó, porque pide cambiar el navegador por omisión de este Mac
+- window34: hecho — duplicado de browser21, corregido una vez
+- window39: hecho — editar da la dirección entera; prueba en corners.test.mjs
+- window44: hecho — la insignia larga se corta dentro de su fondo; revisado por lectura
+- window46: hecho — el aviso del enlace no pasa de la mitad de la página
+- window49: hecho — una página sin título dice su dirección una vez; revisado por lectura
+- window50: hecho — los marcadores cortados no vuelven como historial; caso en su prueba de Rust
+- window51: hecho — el temporizador anterior se cancela; prueba en search.test.mjs
+
+## Fase 3. Pruebas débiles
+
+- bench6: hecho — mira history.db y exige una primera página con filas; no ejecutado, solo revisión de tipos con rustc
+- bench14: hecho — fuera el sleep-tab que Bruma rechaza; no ejecutado, node --check
+- bench15: hecho — espera blocking on en las copias con bloqueo; no ejecutado, node --check
+- bench18: hecho — control de los dos rastreadores antes de instalar; no ejecutado (usa la red), node --check
+- bench19: hecho — el salto debe cruzar el final del patrocinio y superar lo reproducido; probé la condición con casos inventados: rechaza los falsos y acepta el real
+- bench21: hecho — next lanza el último error; no ejecutado, node --check
+- bench28: hecho — Dark Reader se prueba en una página local blanca; no ejecutado, node --check
+- bench29: hecho — cuenta solo las extensiones encendidas; no ejecutado en extensions.mjs, node --check
+- bench37: hecho — una carga que falla ya no cuenta; con un WebKit falso que rechaza una pestaña ahora lanza. Ramas de Chromium y Servo no ejecutadas
+- bench38: hecho — nuevo opened y respuestas revisadas; con un WebKit falso da 5 de 6. Rama de Chrome no ejecutada
+- bench43: hecho — corrí memory.sh con una sonda muerta: antes 0 MB y salida 0, ahora mensaje y salida 1
+- bench54: hecho — página sin cargar o sin texto se nombra y se salta, y un extractor que falla lo dice; no ejecutado, node --check
+- bench57: hecho — una página que no carga se nombra y no se mide; esa rama no se ejecutó, solo vi "is not saved" con un Bruma falso
+- bench62: hecho — espera hasta 15 s y sale con 1 si no hay respuesta; no ejecutado, solo revisión de tipos con rustc
+- bench71: hecho — corrí measure.mjs con un programa que muere: ahora sale 0/2 "no data" y salida 1
+- bench75: hecho — las muestras que no estaban congeladas no entran en los tiempos; no ejecutado, node --check
+- bench76: hecho — nuevo contador by_host para lo decidido solo por el host; no ejecutado, node --check
+- bench79: hecho — un error al compilar reglas lanza; corrí judge.mjs con un WebKit falso: antes lo ignoraba
+- bench82: hecho — summary.py nombra las celdas que faltan; corrí con datos incompletos: antes traceback, y con datos completos la salida es idéntica
+- bench88: hecho — un error al compilar reglas lanza; corrí idle.mjs con un WebKit falso: antes lo ignoraba
+- core13: hecho — compara el Finished completo, con from vacío
+- core20: hecho — exige true en los cinco borrados y false donde no se puede escribir
+- core21: hecho — sin mem::forget: la primera conexión sigue viva y el comentario dice lo que se prueba; no cubre una caída real
+- core35: hecho — exige el rechazo exacto del 404
+- core38: hecho — compara la lista y no el texto unido por comas
+- core48: hecho — solo Background::None puede no tener colores
+- core49: hecho — busca la entrada oscura por su apariencia y comprueba el alpha guardado
+- core52: hecho — cada texto de uso va con su clave en Info.plist, y ninguno está vacío en los dos idiomas
+- core53: hecho — read falla si hay código después del primer módulo de tests; un port en Python no encontró ninguno en los 173 archivos
+- core55: hecho — false sin visita y con un ícono huérfano distinto; true con uno primero, nuevo e idéntico
+- core57: hecho — REFUSED entra en la revisión de excepciones sin uso; según el port en Python, las 15 se usan
+- experiments12: hecho — background dice tipo e id de la extensión; no ejecutado, node --check
+- experiments20: hecho — probe.html dice failed en vez de blocked y manda cada resultado en said; no ejecutado, solo leído
+- experiments40: hecho — lanza si la última alarma tiene más de 70 s; solo probé esa comparación de tiempo, el script no se ejecutó
+- experiments44: hecho — back, gpu, relief, weight y trace dicen "still loading"; el mensaje nunca apareció en las pruebas, node --check
+- experiments55: hecho — sin procesos de página lanza, y nombra los que no dejaron archivo; no ejecutado, node --check
+- packages13: hecho — cada manifest exige su rechazo, también el paquete sin manifest
+- page40: hecho — la prueba pide las primeras MOST seguidas, dos rechazos (al instante y a los 999 ms) y el permiso al segundo exacto
+- paintblock3: hecho — exige 62 reglas añadidas y que la última sea a61
+- paintblock7: hecho — desaloja una letra Glyph, comprueba el aviso una sola vez y que la que queda sale de la caché; los símbolos Svg siguen en el test
+- records8: hecho — exige las páginas leídas en cada texto y ronda × páginas en el árbol
+- records16: hecho — compara la barra exacta de cada perfil
+- records17: hecho — exige la página a en la barra
+- records20: hecho — la página mala usa el id 12, así que entra en la tabla: 0 páginas y 1 omitida
+- records21: hecho — vistas finitas con todas las columnas y una página válida; solo el control de tablas explica el None
+- records30: hecho — una página corta y un ciclo: MOST / 2 páginas y corte; las páginas largas tienen su propio test. Sin control aparte: sin el ciclo habría 1 página
+- records41: hecho — compara el árbol releído completo; vale por SIMPLIFY y WEAK TEST
+- records45: hecho — compara chips y pestañas con una disposición nueva; omite el chip de un grupo que quedó vacío
+- records46: hecho — renombrado, con una pestaña a 299 s que debe quedarse
+- tests1: hecho — cada intento pide una ruta propia y espera esa ruta exacta
+- tests2: hecho — sin try/catch; espera el texto escrito en la ventana y revisa la dirección con esa pestaña al frente
+- tests3: hecho — exige el título pedido, con el plazo normal de 30 s y sin catch
+- tests5: hecho — exige una pestaña vacía, no solo otra dirección
+- tests6: hecho — la página nueva sí tiene el texto, y buscar lo encuentra
+- tests7: hecho — comprueba que cada página abrió; newtab y downloads aceptan buscar y extensions lo rechaza con su mensaje
+- tests9: hecho — espera la última respuesta del servidor y revisa que no se guardó ningún manifiesto
+- tests15: hecho — exige para esa descarga una sola petición, desde el byte 1000000
+- tests16: hecho — exige que la descarga reanudada termine, con su nombre y su contenido
+- tests17: hecho — espera que termine antes de leer el PDF; no usa are('done') porque un segundo clic puede dejar dos descargas
+- tests20: hecho — solo vale el error de que no hay una ventana abierta
+- tests21: hecho — exige el mensaje que rechaza un documento ajeno
+- tests22: hecho — el worker lleva un nombre al azar, y tras reload se espera otro distinto
+- tests24: hecho — compara los id de las pestañas que quedan
+- tests25: hecho — la versión 3.0 se llama Mando; exige que Control desaparezca
+- tests29: hecho — revisa el segundo día solo si se ve, y busca una página de hace 24 h para exigir Ayer
+- tests33: hecho — título acortado a lo que comprueba; sin mutación porque solo cambia el nombre
+- tests35: hecho — la redirección usa una ruta propia y se espera su petición; sin catch
+- tests36: hecho — app.js da '0' o '1', que siempre son verdaderos; ahora compara con '1'
+- tests37: hecho — anota la pestaña con error y el lector, y exige haber visto los dos
+- tests38: hecho — elige un idioma que este Mac no tiene y compara códigos enteros, no trozos de texto
+- tests41: hecho — espera que el sonido mudo avance antes de cambiar de pestaña
+- tests42: hecho — espera la pregunta de reenvío antes de contar los envíos
+- tests44: hecho — prueba nueva: buscar desde la nueva pestaña con DuckDuckGo, con un proxy muerto para no salir a la red
+- tests45: hecho — las dos pruebas del clima quedan en la lista principal, con la configuración escrita donde se usa
+- tests49: hecho — comprueba que el campo tiene lo escrito antes de enviar
+- tests51: hecho — exige el rechazo «no such tab»
+- tests54: hecho — exige actividad al frente antes de medir la de atrás
+- tests58: hecho — reinicia con el mismo perfil y busca sin volver a elegir el buscador
+- tests61: hecho — comprueba que la contraseña quedó escrita
+- tests62: hecho — espera con una consulta que no cambia nada y crea la pestaña una sola vez
+- tests63: hecho — exige al menos una petición del archivo
+- tests67: hecho — espera un latido nuevo antes de cada paso al fondo y cuenta antes y después del segundo en silencio
+- tests70: hecho — espera que la pestaña duerma antes de despertarla
+- tests75: hecho — el servidor cuenta los bytes y exige 12 millones
+- tests76: hecho — espera que las dos páginas se detengan antes de que alguna duerma; el plazo sube de 9 a 15 s para un Mac ocupado
+- tests80: hecho — solo el fin del plazo termina la cuenta; cualquier otro error falla
+- tests82: hecho — comentario corregido; sin mutación porque no cambia ninguna comprobación
+- tests83: hecho — parseFloat: un texto vacío ya no vale 0
+- tests84: hecho — espera la página restaurada y el margen de la bienvenida antes de comparar las direcciones
+- tests87: hecho — exige que el botón de zoom no se pueda presionar en una página interna
+- tests116: hecho — la primera ejecución se cierra también si algo falla; sin mutación porque es limpieza
+- tests117: hecho — la app se cierra también si algo falla; sin mutación porque es limpieza
+- tests118: hecho — el entorno vuelve a su valor apenas arranca el proceso; sin mutación porque es limpieza
+- tests119: hecho — la primera ejecución usa run, que siempre cierra la app; sin mutación porque es limpieza
+- tests120: hecho — espera /a antes del primer dibujo
+- transfers45: hecho — la prueba compara con clock() del proceso por abajo y por arriba, con 5 ms de margen
+
+## Fase 4. Herramientas, pruebas y documentos
+
+- resources12: hecho — README pide Xcode completo por actool; no ejecutado, leí bundle.sh
+- resources13: hecho — README dice ⌃⌘R para el lector; no ejecutado, leí browser/menu.rs
+- bench3: hecho — until y cada respuesta tienen límite; con un Bruma falso mudo until quedaba pendiente y ahora vence. El de 60 s lo probé con 2 s
+- bench1: hecho — disclaim termina con el código del programa o 128+señal; ejecutado: SIGKILL 0 antes y 137 ahora, SIGTERM 143, salida 7 da 7
+- bench16: hecho — un null dice "no reading"; reproduje el 0 con un null puesto a mano, nunca vi uno real
+- bench17: hecho — usa sum().median; ejecutado con 1,2,9,10: da 5.5 y no el valor central alto
+- bench12: hecho — min es el primer valor; ejecuté sum con más de 10000 muestras: antes 1, ahora 0
+- bench11: hecho — el último lote pide solo lo que falta; repetí el bucle con WAKES 1 y 51: antes 50 y 100, ahora 1 y 51
+- bench2: hecho — cierra la entrada y espera el fin; con un programa falso que tarda 800 ms en cerrar quedaba 1 vivo, ahora 0
+- bench5: hecho — 300 días de verdad; ejecuté el cálculo: antes 24.85 días, ahora 300.00
+- bench20: hecho — usa el id real del grupo y ya no calla el error; no ejecutado, node --check
+- bench22: hecho — sin ventana es un fallo y sale con 1; corrí looks.mjs con un Bruma falso: antes ✔ y salida 0
+- bench87: hecho — memtree escapa los nombres; medí un proceso llamado a"b\c: antes SyntaxError, ahora se lee
+- bench7: hecho — el error llega al que llama; corrí pairs.mjs con programas que fallan: antes mediana 0 y salida 0, ahora el error y salida 1
+- bench27: hecho — 403 para la carpeta vecina y 400 para una dirección mal escrita; pedidos reales al servidor: antes 200 y caída
+- bench73: hecho — solo cambia el prefijo https://, en verdicts.rs y en research/adblock; probé antes y después en un programa pequeño de rustc
+- paintblock11: hecho — paint fuera de la tira ya no lee otro píxel
+- entry15: hecho — sin a quién preguntar, la búsqueda termina
+- entry14: hecho — una orden de marcadores desconocida es un error
+- entry12: hecho — una opción de otro tipo es un error
+- entry16: descartado — refutado: macOS 26 tiene esos interruptores
+- entry13: hecho — fill falla si los campos y las palabras no coinciden
+- browser2: hecho — page-menu con un punto malo da error
+- browser4: hecho — la ayuda nombra todos los valores
+- bench30: hecho — la página que no termina se salta; corrí judge.mjs con una página colgada: antes contaba como bloqueada
+- bench33: hecho — el reloj para antes de llamar a memtree; no ejecutado, solo revisión de tipos con rustc
+- bench34: hecho — run.sh ya no cambia de carpeta y sale con 1 si algo falla; corrí el comando con un node falso: antes 0 filas, ahora 4
+- bench35: hecho — spent compara por proceso en tabs, web e idle; ejecuté spent con un proceso inventado que sale: antes -90 % de CPU, ahora 10 %
+- experiments37: hecho — la guía llama a run.sh con sh/bash; no ejecutado, leí el modo 100644
+- experiments2: hecho — lo incompleto va a .partial.json y sale con 1; corrí api.mjs con un motor simulado: el archivo bueno queda intacto
+- experiments6: hecho — error rechaza la orden; con un WebKit falso antes se daba por abierta
+- experiments7: hecho — onclose rechaza lo pendiente; con un devtools falso que se cierra antes quedaba pendiente
+- experiments8: hecho — orStop cierra el motor si no conecta; con un motor falso quedaban 1 proceso y 1 carpeta, ahora 0 y 0. No probé cada motor
+- experiments9: hecho — la captura se separa de la pestaña; no ejecutado, node --check
+- experiments10: hecho — stop borra la carpeta de las listas; con un Bruma falso quedaba 1 carpeta, ahora 0
+- experiments14: hecho — corrí fill.sh con motores falsos: completo en la pasada 12 salía con 1 y ahora con 0; si falta, sale con 1
+- experiments13: hecho — cuenta filas con espacio tras los dos puntos; sobre copias de los resultados las corridas de más bajan de 5 a 0
+- experiments16: descartado — refutado: el servidor que queda es idéntico
+- experiments17: hecho — speed y tabs de Linux borran su perfil; no ejecutado (pide Linux), node --check
+- experiments18: descartado — refutado: no aparece en la corrida guardada
+- experiments23: hecho — el que se va deja la cola; reproducido con el site.mjs real: la espera siguiente daba 408 y ahora 200
+- experiments25: hecho — el límite cubre también open; reproducido con un motor simulado que no contesta: antes no terminaba, ahora sí
+- experiments24: hecho — speed.mjs guarda tests; probado con una forma de JetStream inventada, la real la conozco solo de memoria
+- experiments27: hecho — summary.py omite y nombra las filas no válidas; con filas malas añadidas las tablas no cambian, y el archivo guardado da lo mismo
+- experiments28: hecho — las tablas de una vuelta y de Linux saltan lo incompleto; ejecutado: antes KeyError
+- experiments29: hecho — título corregido y se omiten las corridas con páginas perdidas; ejecutado. results/summary.md guarda el título viejo
+- experiments33: hecho — nuevo campo whole con las páginas cargadas; no ejecutado, node --check
+- experiments34: hecho — spent por proceso, también en speed, suspend y suspend-bruma; ejecuté solo spent con un proceso inventado que sale: antes -90 %, ahora 10 %
+- experiments35: hecho — reproducido con un motor simulado que no abre la pestaña: ahora dice "it is still the page before"
+- bench42: hecho — guarda sus propios PID; ejecutado con sondas que fallan: antes salida 0, ahora 1
+- experiments38: hecho — la guía da las rutas desde la raíz; no ejecutado, solo leído
+- experiments39: hecho — wakeups_s usa interrupts y idle_wakeups_s guarda lo anterior; no ejecutado, node --check. Los resultados viejos no se tocan
+- experiments46: hecho — bursts.py compara por proceso; ejecutado sobre packages.jsonl: una mediana pasa de 0.54 a 0.60
+- experiments47: hecho — mediana real con número par; ejecutado sobre media-media.jsonl: 0.18 pasa a 0.15
+- experiments50: hecho — el bucle llega hasta NEWS.length y deja la de delante; no ejecutado, mi límite de 25 s lo cortó antes del bucle
+- experiments51: hecho — exitCode 1 en el catch; ejecuté aparte el mismo try/catch/finally: sale con 1. gpu.mjs completo no
+- experiments52: hecho — imprime los segundos medidos; no ejecutado, node --check
+- experiments53: hecho — phases.py cuenta lo gastado antes de la primera muestra; ejecutado sobre packages: 37.88 pasa a 119.00 mW en 40-60
+- experiments54: descartado — refutado: el margen absorbe la demora
+- experiments65: hecho — un tipo sin off dice "sin off"; ejecutado: antes traceback, y la tabla completa de malloc es idéntica
+- experiments66: hecho — una pestaña que no se duerme no lleva ms; corrí weight.mjs con un Bruma falso
+- bench48: descartado — refutado: footprint no escribe GB
+- bench49: hecho — nombra el sitio solo si su página está; corrí back.mjs con un Bruma falso: antes github.com como cargado, ahora "not loaded"
+- bench51: hecho — cierra la entrada y espera el fin; con un programa falso que tarda 800 ms en cerrar quedaba 1 vivo, ahora 0
+- bench52: hecho — la ruta de readability sale del propio archivo; calculada desde otra carpeta: antes no era absoluta, ahora apunta a vendor/readability
+- bench53: hecho — una página que falta responde 404 y se nombra; pedí una que no existe a los dos servidores: antes ENOENT y caída
+- bench61: hecho — un manifiesto que falla sale con 1; no ejecutado, solo revisión de tipos con rustc
+- bench63: hecho — cada orden tiene una respuesta, error u ok; no ejecutado, swiftc -typecheck
+- cross25: hecho — html con NATIVE sale en la primera ventana, sin el índice forzado; no ejecutado, swiftc -typecheck (mismo arreglo que bench65)
+- bench65: hecho — mismo arreglo que cross25; no ejecutado, swiftc -typecheck
+- cross26: hecho — la vista restaurada entra en su ventana si no tiene una; no ejecutado, swiftc -typecheck (mismo arreglo que bench66)
+- bench66: hecho — mismo arreglo que cross26; no ejecutado, swiftc -typecheck
+- bench70: hecho — la memoria se toma a los 4 s; corrí measure.mjs con programas falsos
+- bench69: hecho — acepta BIN para memtree; corrí measure.mjs con él
+- vendor8: hecho — un texto que acaba en espacio o salto de línea también cuenta, y la entradilla no se pierde; prueba en reader.test.mjs
+- vendor10: hecho — el tipo tiene que ser el nombre completo, también escrito como dirección de schema.org; prueba en reader.test.mjs
+- vendor9: hecho — el tipo puede venir como lista, solo, en un arreglo o en un @graph; prueba en reader.test.mjs
+
+## Fase 5. Borrado directo
+
+- comments14: hecho — 1 línea borrada
+- comments22: hecho — 1 línea borrada
+- comments27: hecho — 2 líneas borradas
+- comments30: hecho — 1 línea borrada
+- comments38: hecho — 1 línea borrada
+- comments43: hecho — 1 línea borrada
+- comments44: hecho — 2 líneas borradas
+- comments47: hecho — 1 línea borrada
+- records9: hecho — 1 línea borrada
+- comments50: hecho — 1 línea borrada
+- records10: hecho — 1 línea borrada
+- comments52: hecho — 1 línea borrada
+- comments53: hecho — 1 línea borrada
+- comments54: hecho — 9 líneas borradas
+- comments57: hecho — 4 líneas borradas
+- comments59: hecho — 3 líneas borradas
+- comments61: hecho — 2 líneas borradas
+- comments63: hecho — 2 líneas borradas
+- comments64: hecho — 5 líneas borradas
+- comments66: hecho — 2 líneas borradas
+- comments69: hecho — 1 línea borrada
+- comments70: hecho — 3 líneas borradas
+- comments71: hecho — 1 línea borrada
+- comments72: hecho — 2 líneas borradas
+- comments73: hecho — 1 línea borrada
+- comments75: hecho — 4 líneas borradas
+- comments76: hecho — 1 línea borrada
+- comments78: hecho — 1 línea borrada
+- core41: hecho — 1 línea borrada
+- comments79: hecho — 9 líneas borradas
+- comments81: hecho — 3 líneas borradas
+- comments82: hecho — 1 línea borrada
+- comments84: hecho — 6 líneas borradas
+- comments86: hecho — 2 líneas borradas
+- comments87: hecho — 7 líneas borradas
+- records51: hecho — 3 líneas borradas
+- comments89: hecho — 3 líneas borradas
+- comments90: hecho — 2 líneas borradas
+- comments91: hecho — 7 líneas borradas
+- packages1: hecho — 1 línea borrada
+- comments98: hecho — 1 línea borrada
+- comments101: hecho — 6 líneas borradas
+- comments105: hecho — 1 línea borrada
+- comments106: hecho — 1 línea borrada
+- comments108: hecho — 1 línea borrada
+- paintblock1: hecho — 1 línea borrada
+- comments112: hecho — 2 líneas borradas
+- comments115: hecho — 2 líneas borradas
+- comments117: hecho — 2 líneas borradas
+- comments119: hecho — 3 líneas borradas
+- comments120: hecho — 7 líneas borradas
+- comments122: hecho — 2 líneas borradas
+- comments125: hecho — 1 línea borrada
+- comments126: hecho — 3 líneas borradas
+- comments128: hecho — 2 líneas borradas
+- comments131: hecho — 7 líneas borradas
+- comments133: hecho — 5 líneas borradas
+- comments135: hecho — 8 líneas borradas
+- library12: hecho — 1 línea borrada
+- comments136: hecho — 4 líneas borradas
+- comments139: hecho — 10 líneas borradas
+- comments140: hecho — 3 líneas borradas
+- comments141: hecho — 17 líneas borradas
+- comments145: hecho — 25 líneas borradas
+- comments146: hecho — 3 líneas borradas
+- comments147: hecho — 5 líneas borradas
+- comments149: hecho — 10 líneas borradas
+- comments152: hecho — 2 líneas borradas
+- comments153: hecho — 6 líneas borradas
+- comments155: hecho — 2 líneas borradas
+- comments157: hecho — 5 líneas borradas
+- comments158: hecho — 1 línea borrada
+- comments159: hecho — 5 líneas borradas
+- comments161: hecho — 1 línea borrada
+- comments162: hecho — 3 líneas borradas
+- transfers11: hecho — 1 línea borrada
+- comments165: hecho — 3 líneas borradas
+- comments166: hecho — 9 líneas borradas
+- comments169: hecho — 2 líneas borradas
+- transfers32: hecho — 1 línea borrada
+- comments170: hecho — 3 líneas borradas
+- comments172: hecho — 3 líneas borradas
+- comments175: hecho — 1 línea borrada
+- comments177: hecho — 4 líneas borradas
+- comments178: hecho — 12 líneas borradas
+- comments181: hecho — 7 líneas borradas
+- comments183: hecho — 3 líneas borradas
+- comments186: hecho — 1 línea borrada
+- comments189: hecho — 7 líneas borradas
+- comments192: hecho — 5 líneas borradas
+- comments193: hecho — 7 líneas borradas
+- comments195: hecho — 1 línea borrada
+- comments198: hecho — 4 líneas borradas
+- comments199: hecho — 2 líneas borradas
+- comments202: hecho — 4 líneas borradas
+- comments204: hecho — 2 líneas borradas
+- comments205: hecho — 2 líneas borradas
+- comments208: hecho — 4 líneas borradas
+- comments212: hecho — 1 línea borrada
+- comments213: hecho — 2 líneas borradas
+- comments219: hecho — 1 línea borrada
+- comments221: hecho — 1 línea borrada
+- comments222: hecho — 3 líneas borradas
+- comments224: hecho — 2 líneas borradas
+- comments225: hecho — 1 línea borrada
+- comments227: hecho — 1 línea borrada
+- comments228: hecho — 3 líneas borradas
+- comments231: hecho — 2 líneas borradas
+- comments234: hecho — 3 líneas borradas
+- comments238: hecho — 13 líneas borradas
+- page26: hecho — 1 línea borrada
+- comments241: hecho — 1 línea borrada
+- comments242: hecho — 4 líneas borradas
+- comments244: hecho — 1 línea borrada
+- comments245: hecho — 2 líneas borradas
+- comments246: hecho — 3 líneas borradas
+- comments248: hecho — 1 línea borrada
+- browser38: hecho — 1 línea borrada
+- comments250: hecho — 7 líneas borradas
+- comments254: hecho — 1 línea borrada
+- comments255: hecho — 7 líneas borradas
+- comments256: hecho — 1 línea borrada
+- comments257: hecho — 3 líneas borradas
+- comments261: hecho — 1 línea borrada
+- comments262: hecho — 3 líneas borradas
+- comments263: hecho — 5 líneas borradas
+- comments264: hecho — 1 línea borrada
+- comments266: hecho — 5 líneas borradas
+- comments267: hecho — 3 líneas borradas
+- comments269: hecho — 3 líneas borradas
+- comments270: hecho — 1 línea borrada
+- comments271: hecho — 4 líneas borradas
+- comments273: hecho — 5 líneas borradas
+- window26: hecho — 1 línea borrada
+- comments275: hecho — 4 líneas borradas
+- ui1: hecho — 1 línea borrada
+- comments277: hecho — 5 líneas borradas
+- comments278: hecho — 1 línea borrada
+- comments279: hecho — 2 líneas borradas
+- comments280: hecho — 6 líneas borradas
+- comments282: hecho — 11 líneas borradas
+- comments283: hecho — 2 líneas borradas
+- comments285: hecho — 1 línea borrada
+- comments288: hecho — 2 líneas borradas
+- comments289: hecho — 7 líneas borradas
+- comments292: hecho — 3 líneas borradas
+- comments294: hecho — 1 línea borrada
+- comments295: hecho — 1 línea borrada
+- comments300: hecho — 3 líneas borradas
+- comments301: hecho — 1 línea borrada
+- comments302: hecho — 7 líneas borradas
+- comments304: hecho — 2 líneas borradas
+- comments306: hecho — 3 líneas borradas
+- comments307: hecho — 7 líneas borradas
+- comments309: hecho — 17 líneas borradas
+- comments311: hecho — 9 líneas borradas
+- comments313: hecho — 4 líneas borradas
+- comments314: hecho — 2 líneas borradas
+- comments316: hecho — 1 línea borrada
+- comments317: hecho — 1 línea borrada
+- comments318: hecho — 18 líneas borradas
+- comments319: hecho — 15 líneas borradas
+- comments324: hecho — 1 línea borrada
+- comments332: hecho — 1 línea borrada
+- comments340: hecho — 1 línea borrada
+- comments345: hecho — 1 línea borrada
+- comments357: hecho — 1 línea borrada
+- comments359: hecho — 1 línea borrada
+- comments368: hecho — 1 línea borrada
+- comments369: hecho — 1 línea borrada
+- comments370: hecho — 6 líneas borradas
+- tests12: hecho — 1 línea borrada
+- comments373: hecho — 6 líneas borradas
+- comments375: hecho — 2 líneas borradas
+- comments378: hecho — 1 línea borrada
+- comments379: hecho — 10 líneas borradas
+- comments381: hecho — 2 líneas borradas
+- comments382: hecho — 1 línea borrada
+- comments385: hecho — 1 línea borrada
+- comments386: hecho — 2 líneas borradas
+- comments388: hecho — 1 línea borrada
+- comments390: hecho — 1 línea borrada
+- comments391: hecho — 4 líneas borradas
+- comments394: hecho — 2 líneas borradas
+- comments395: hecho — 4 líneas borradas
+- comments397: hecho — 3 líneas borradas
+- comments399: hecho — 1 línea borrada
+- comments402: hecho — 3 líneas borradas
+- tests72: hecho — 1 línea borrada
+- comments404: hecho — 1 línea borrada
+- comments405: hecho — 1 línea borrada
+- comments410: hecho — 3 líneas borradas
+- comments411: hecho — 1 línea borrada
+
+## Fase 6. Simplificaciones
+
+- cross3: hecho — shape::track hace el área de seguimiento de siete vistas
+- entry2: hecho — mouse_event(ventana, tipo, lugar, teclas) reemplaza los ocho constructores; está en browser/mod.rs y no en ui/window.rs, que es de otro agente. pointer.rs queda igual
+- bench64: descartado — la huella del proceso puede cambiar al compartir Swift y hoy no se puede medir en este Mac; ventana y pestañas quedan separadas
+- ui33: hecho — scroll_over en ui/layout.rs lo usan Layout::new, middle y Welcome::arrange; barras, alturas y centrado siguen en cada sitio
+- resources27: hecho — claves de texto compartidas
+- core7: hecho — file.rs usa article::escaped (pub(crate)); escape borrada
+- core22: hecho — clean_folder en lib.rs bajo cfg(test); conserva módulo, caso y PID en el nombre
+- ui29: hecho — aim pasa al impl que genera with_hand y lo usan los cuatro constructores; HandButton::aim sigue público
+- cross13: hecho — import::tests usa page y folder de bookmarks::tests; las dos copias de drawn quedan como estaban
+- cross11: hecho — say_so en page/dialogs.rs
+- cross6: hecho — action_of y has_keyboard son compartidos
+- cross7: hecho — set_search y put_in_list en inner/mod.rs (ui/layout.rs es de otro agente); anchos 220 y 260 y lo propio de cada página quedan donde estaban
+- ui14: hecho — Strip::order sale de layout.placed con Shown::key, y measure va antes de keep_cells
+- resources5: hecho — claves de texto compartidas
+- resources8: hecho — los tres sitios usan address.private y address.asleep; se borran los tres textos repetidos
+- browser11: hecho — privacy_of_store compara con self.store() y se fue web_configuration, sin más usos
+- cross5: hecho — BarButton::dress_with
+- ui32: hecho — el cuerpo de around pasa a llamarse with_list y Layout::new lo llama
+- window55: hecho — usage llama a suggestions::say después de comprobar que la ventana se ve y de escribir
+- records5: hecho — file.rs reexporta import::Place; file::Place sigue existiendo
+- browser27: hecho — name_progress se unió a show_progress, con la pestaña de sync y una sola lectura de estimatedProgress
+- extension36: hecho — Extensions::running copia solo la extensión de ese contexto; keep_grants conserva su búsqueda mutable
+- entry5: hecho — return_to_inner usa self.front() si su página es la dada; se conservan canGoBack, Behind y beginning
+- window3: hecho — se borra is_dark de start/background.rs y los dos sitios usan theme::is_dark
+- tests73: hecho — order pasa a tests/shared.mjs con la marca de dormida opcional; lo usan strip y groups
+- extension27: hecho — put_in en window/bar.rs monta el contenido de los dos paneles; márgenes y foco siguen en cada uno
+- tests59: hecho — files y holding pasan a tests/shared.mjs; private conserva su holding, que además mira xattr y archivos que duran un momento
+- records26: hecho — total y agregados salen del mismo walk; count borrada
+- packages16: hecho — la automatización usa store::read_hash
+- resources6: hecho — claves de texto compartidas
+- entry8: hecho — leave_inner saca el Place entero del préstamo; front_inner_has_keys y erase reciben un Place; before no se toca
+- page8: hecho — duplicate_tab y stop_sound leen lista y frente de una sola copia; NO_TAB igual
+- cross15: hecho — choose_file en page/dialogs.rs
+- library44: hecho — las dos preferencias de la vista se ponen en page/view.rs
+- extension26: hecho — content se crea con column(12.0, mtm); la pila de textos de cada línea no cambia
+- window31: hecho — un cierre local dibuja cada pestaña con su origen y su ancho; cada lado conserva su bucle
+- window42: hecho — AddressField::set comprueba la presencia y crea la marca solo si hace falta; quedan los cuatro métodos públicos
+- window54: hecho — List::new pone los seis ajustes comunes y switcher usa ROW_HEIGHT; el resto sigue separado
+- tests60: hecho — el lanzador con perfil pasa a tests/shared.mjs como checks(t); lo usan history, private y session; bookmarks tiene otro y se queda igual
+- core54: hecho — with_texts devuelve también el nombre del crate
+- browser3: hecho — parse_point para page-menu, size, hover, mouse, side y paint; un page-menu mal escrito sigue dando None
+- browser15: hecho — treat_as sobraba y block es público
+- extension16: hecho — stop_extension ignora el resultado de close_document y se borra el envoltorio
+- page9: hecho — run.rs usa front.asleep().has_address() y se fue can_duplicate
+- library39: hecho — el bucle usa filter_map(Tab::reader) sobre la copia de las pestañas
+- window4: hecho — el manager se crea antes de los ivars y es un Retained; el delegado se pone al final. Falta probarlo con CoreLocation real
+- ui5: hecho — se borra forget_press y los tres sitios llaman a end_press, ahora pública
+- experiments59: hecho — install() en bench/app.mjs sirve a extensions-memory y trace, y espera a que cada extensión esté encendida; corrí trace (packages) con un Bruma falso
+- tests52: hecho — los dos casos sin artículo que elegir comparten un solo cuerpo
+- records50: hecho — open y reopen llaman a slots.insert; insert borrada
+- packages5: hecho — un solo all_fields, que termina en el primer campo malo
+- resources3: hecho — claves de texto compartidas
+- entry3: hecho — privateNotice se calcula con el front que state ya tiene
+- library29: hecho — menu_at es pública y se fue menu_of_row
+- browser9: hecho — page_closed busca la pestaña y llama a close_but_not_the_window; una página desconocida sigue sin hacer nada. Se quitó el import Placement, que quedaba sin uso
+- browser18: hecho — SelectTab y SelectLastTab pasan por change con NO_TAB; name.clone queda, como dice la fila
+- browser29: hecho — sizeForWebExtensionContext lee content().bounds().size
+- transfers15: hecho — los tres usos llaman a browser().run_from_window
+- transfers23: hecho — el lector importa is_web de downloads
+- extension15: hecho — offscreen.rs lee el campo hidden directamente
+- page20: hecho — blocked_windows clona con change_blocked
+- library38: hecho — change_reader forma el script una vez y se borra restyle
+- extension44: hecho — Blocker::new y reload leen el manifiesto una vez y pasan los nombres a look_up; los scriptlets se conservan aunque WebKit no encuentre listas
+- ui18: hecho — face recibe si el elemento está levantado, con away.is_some()
+- experiments1: hecho — hear sale de drive.mjs y lo usan api y speed; corrí los dos con un hear simulado, el de drive.mjs solo pasó node --check
+- core45: hecho — name con match exhaustivo y named sobre SWITCHES; mismos nombres y orden
+- packages4: hecho — conversión a [u8; 16] dentro de Header::read; read_id borrada
+- resources4: hecho — claves de texto compartidas
+- library4: hecho — el botón del medio se atiende una vez, antes de mirar si es página; More sigue dando true
+- library14: hecho — new_item recibe el destino; el segundo setTarget se fue
+- transfers1: ya corregido — las tres líneas de documentación ya no están en el árbol; la de abrir con la app de la persona tampoco estaba ya
+- transfers6: hecho — page_to_save da la página y can_return en una consulta para run.rs, save_page y export_pdf
+- transfers20: hecho — un solo let-else con can_go_on y Stopped; queda solo el error it cannot go on
+- extension11: hecho — se quita el segundo límite y el ayudante de las pruebas pasa por useful, que mantiene dos botones de tres
+- page30: hecho — show_look recibe la imagen y su vista juntas; write_note sigue para cuando no hay imagen
+- browser35: hecho — privacy_of usa privacy_of_tab con la tienda como respaldo; compara por puntero, como awake y replace (ni WKWebView ni view.rs redefinen isEqual: aquí)
+- library40: hecho — se comprueba is_web con la dirección recibida antes de moverla
+- library42: hecho — Tab::reader usa as_awake y se quita el import de State
+- window2: hecho — as_ref a AnyObject y setColors sin conversiones sin comprobar
+- window17: hecho — lightest recibe &pixels sin crear un slice a mano
+- ui2: hecho — los dos ajustes de accesibilidad van en la rama que añade el botón de cerrar
+- ui15: hecho — dos iteradores comparados con eq en vez de cuatro vectores
+- window37: hecho — usa sites::panel::state para el interruptor
+- experiments41: hecho — lifecycle/news.mjs trae NEWS, blocking y la preparación; corrí weight, relief y trace con un Bruma falso
+- bench47: hecho — appmem y behind importan launch una vez y pasan exe; corrí ambos con dos variantes falsas, viejo y nuevo dan lo mismo
+- packages18: hecho — close() vacío y #end sin parámetro; también sobra su guarda de readyState, porque ya hay una sola llamada
+- entry18: hecho — shown lee el Inner de front().as_awake() después del layout
+- entry17: hecho — press_address usa texts::window_view
+- library11: hecho — la única fuente legible se marca antes de un solo refresh; el retain nuevo de refresh la conserva
+- library21: hecho — expect del lugar y match exhaustivo de Folder y Same
+- browser28: hecho — is_in acepta cualquier NSView como padre y lo usan show y clear_page_area; la excepción de pantalla completa queda
+- extension22: hecho — usa default_icon del módulo padre
+- page10: hecho — is_strict usa sites::covers(nombre, host), el mismo límite de punto
+- page19: hecho — has_room recibe un ExactSizeIterator y no clona los que abrieron; la prueba tiene los mismos cuatro casos
+- page32: hecho — wait va dentro del chequeo is_waking que ya había; su única llamada es esa
+- window24: hecho — las cuatro entradas fijas van en el primer vec
+- ui8: hecho — paint: recibe el Swatch y usa su color; mark también, y se quita el tag
+- ui11: hecho — column() pasa a ser la constante COLUMN
+- ui28: hecho — dos llamadas directas con la prioridad y el eje en variables cortas
+- window48: hecho — se borra GAP, que era cero, y su término
+- cross22: hecho — asking() en bench/server.mjs; comparé el HTML: igual al de blocking.mjs, y al de judge.mjs salvo espacios
+- tests53: hecho — el Command-clic se revisa dentro del caso del enlace, y ahora exige la dirección de la pestaña de atrás
+- records15: hecho — un solo match sobre kind; las copias de Firefox viven hasta el final de su lectura
+- core19: hecho — forget es genérica en el resultado; forget_pages devuelve all.commit()
+- core31: hecho — language::capital
+- records43: hecho — left_of(slot) se calcula una vez
+- records52: hecho — sin la comprobación de límites redundante en el formateador del test
+- core50: hecho — sin "not a filter list"; el arreglo tiene 15
+- packages2: hecho — Reason usa names(); sin replaceAll, porque ningún nombre lleva guion
+- packages19: descartado — DEFENSE prohíbe quitar el seek sin comprobar antes el largo leído, y con esa comprobación no se ahorran líneas
+- paintblock6: hecho — sin los dos max(0.0) que ya cubre la conversión; right.max(left) se queda
+- entry4: hecho — Middle sale en el primer match, antes de buscar la ventana
+- library18: hecho — keep_page lee self.front().title()
+- library20: hecho — import_bookmarks no devuelve Result; los avisos y bookmarks_changed quedan
+- library23: hecho — inside pasa un ExactSizeIterator: count usa len y child usa nth, sin Vec por consulta
+- library28: hecho — shown pregunta isRowSelected por fila, como history/page.rs
+- browser5: hecho — cadena bookmarks, start y error perezoso, con la misma precedencia
+- browser23: hecho — open_finder toma una copia del frente y pide sin página de Bruma y has_web; se fue la rama IS_ASLEEP inalcanzable
+- browser34: hecho — needs_another_page usa downloads::is_web
+- transfers18: hecho — los nombres tomados se guardan en minúsculas una vez; finish no se toca, tiene un arreglo nuevo
+- transfers21: hecho — Nobody recorre la copia ya filtrada que usa Yes, sin clonar toda la lista
+- extension20: hecho — front_known_tab usa self.front()
+- extension23: hecho — unzip directo sobre el iterador
+- library31: hecho — openSelected pasa self.selected() a open(.., false)
+- library34: hecho — cut cuenta los caracteres y usa take y skip, sin Vec<char>
+- page16: hecho — un solo chequeo del dominio para las dos búsquedas y el texto general al final
+- page44: hecho — to_png recibe el ancho que ya calculó quien la llama
+- page27: hecho — take_look usa el this de afuera y la copia de adentro se llama browser
+- page33: descartado — no ahorra líneas: cada selector baja de 6 a 2, pero el ayudante genérico con su firma ocupa unas 13
+- browser36: hecho — has_private_tabs pasó a browser/tabs.rs y mira las pestañas prestadas, sin clonar
+- extension28: hecho — la lista de esperas se pasa como slice estático
+- extension29: hecho — el parámetro se llama _mtm y se quita la variable sin uso
+- extension30: hecho — una sola copia de la página para el cierre y find_unsent recibe la original
+- window16: hecho — map_err(|_|) y se quita el import de io
+- ui6: descartado — no ahorra líneas: la cadena con self.scroll() pasa del ancho de rustfmt y necesita otra variable, así que quedan las mismas
+- ui13: hecho — Strip::group delega en Shown::group
+- ui16: hecho — count solo se llama en los dos casos de grupo cerrado
+- ui27: hecho — se quitan los atributos sin uso de with_hand
+- transfers50: hecho — compara iteradores prestados y busca la fila en las líneas nuevas
+- transfers52: hecho — sleep_tab recibe la pestaña
+- window35: hecho — un índice sin selección se ignora, como en los ajustes
+- window53: hecho — clicked usa goal() y un solo Command::Go
+- experiments5: descartado — ahorra una línea y cambia qué pasa ante una opción no aceptada; no se puede comprobar sin Servo ni los otros drivers
+- cross23: hecho — site.mjs usa la T de server.mjs más wasm y gif; con el site.mjs real un html sigue saliendo como text/html
+- experiments42: hecho — PAINT sale de frames.mjs; el md5 del texto es el mismo que en las copias de back y start. Esos dos scripts no los ejecuté
+- bench58: hecho — sin queue, los cinco trabajadores toman de pages; no ejecutado (usa la red), node --check
+- bench67: hecho — sin la primera fila sin uso; no ejecutado, clang -fsyntax-only
+- bench72: hecho — los null se ignoran al leer; corrí compare.py: antes TypeError con null, ahora sigue, y con datos limpios la salida es idéntica
+- tests47: descartado — no ahorra líneas: el módulo compartido y sus import cuestan lo mismo que la constante repetida

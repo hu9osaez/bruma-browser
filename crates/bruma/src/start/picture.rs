@@ -2,7 +2,6 @@
 //! text over it, and only has it in memory while some new tab shows it.
 
 use std::fs;
-use std::io;
 use std::path::{Path, PathBuf};
 use std::ptr::{self, NonNull};
 use std::rc::Rc;
@@ -60,7 +59,6 @@ unsafe extern "C" {
     ) -> *mut CGImage;
 }
 
-/// Makes `panel` offer only pictures.
 pub fn only_pictures(panel: &NSOpenPanel) {
     // SAFETY: both methods exist since macOS 11, with these types.
     unsafe {
@@ -121,7 +119,6 @@ fn reduced(file: &Path, screen: NSSize) -> Option<CFRetained<CGImage>> {
     }
 }
 
-/// `file` as it goes behind the new tab: with the shape of the screen, and dark.
 fn prepare(file: &Path, screen: NSSize) -> Option<Retained<NSData>> {
     let image = reduced(file, screen)?;
     let (width, height) = (
@@ -156,10 +153,7 @@ fn prepare(file: &Path, screen: NSSize) -> Option<Retained<NSData>> {
         )?;
         CGContext::set_interpolation_quality(Some(&context), CGInterpolationQuality::High);
         CGContext::draw_image(Some(&context), NSRect::new(corner, whole), Some(&image));
-        let black = shade(lightest(
-            std::slice::from_raw_parts(pixels.as_ptr(), pixels.len()),
-            columns,
-        ));
+        let black = shade(lightest(&pixels, columns));
         CGContext::set_rgb_fill_color(Some(&context), 0.0, 0.0, 0.0, black);
         CGContext::fill_rect(Some(&context), NSRect::new(NSPoint::ZERO, part));
         CGBitmapContextCreateImage(Some(&context))?
@@ -176,20 +170,29 @@ fn prepare(file: &Path, screen: NSSize) -> Option<Retained<NSData>> {
     }
 }
 
-/// How light the lightest part of a picture is, from 0 to 1.
+/// How light the lightest part of a picture is, as relative luminance from 0 to 1.
 fn lightest(pixels: &[u8], columns: usize) -> f64 {
     let rows = pixels.len() / 4 / columns;
     let mut parts = [(0_u64, 0_u64); PARTS * PARTS];
+    let linear = |part: u8| {
+        let part = f64::from(part) / 255.0;
+        if part <= 0.04045 {
+            part / 12.92
+        } else {
+            ((part + 0.055) / 1.055).powf(2.4)
+        }
+    };
     for (index, pixel) in pixels.as_chunks::<4>().0.iter().enumerate() {
         let (row, column) = (index / columns, index % columns);
         let (sum, count) = &mut parts[row * PARTS / rows * PARTS + column * PARTS / columns];
-        let [red, green, blue, _] = pixel.map(u64::from);
-        *sum += 213 * red + 715 * green + 72 * blue;
+        let [red, green, blue, _] = *pixel;
+        let luminance = 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue);
+        *sum += (luminance * 1_000_000.0) as u64;
         *count += 1;
     }
     let light = parts.iter().filter(|(_, count)| *count > 0);
     light
-        .map(|(sum, count)| *sum as f64 / *count as f64 / 255_000.0)
+        .map(|(sum, count)| *sum as f64 / *count as f64 / 1_000_000.0)
         .fold(0.0, f64::max)
 }
 
@@ -218,7 +221,7 @@ impl Browser {
             biggest_screen(self.window(), objc2::MainThreadOnly::mtm(self)),
         );
         let picture = picture.ok_or("not a picture")?;
-        disk::replace(&own, picture.to_vec()).map_err(|_: io::Error| "it could not be kept")?;
+        disk::replace(&own, picture.to_vec()).map_err(|_| "it could not be kept")?;
         self.start().picture.take();
         self.start()
             .kept()
@@ -226,7 +229,6 @@ impl Browser {
         Ok(())
     }
 
-    /// Nobody needs the copy any more.
     pub(super) fn forget_picture(&self) {
         self.start().picture.take();
         if let Some(file) = self.picture_file() {
