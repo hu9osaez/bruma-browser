@@ -3,6 +3,7 @@
 pub mod bookmarks;
 pub mod inner;
 mod pointer;
+mod sites;
 pub mod strip;
 pub mod texts;
 
@@ -321,6 +322,7 @@ fn answer_line(browser: &Browser, line: &str, reply: mpsc::Sender<Value>) {
             Some(Err(error)) => json!({ "error": error }),
             _ => texts::shown(browser),
         },
+        Ok(Request::Sites(text)) => sites::answer(browser, &text),
         Ok(Request::PageMenu(point)) => {
             if let Some((x, y)) = point {
                 browser.last_page_menu().take();

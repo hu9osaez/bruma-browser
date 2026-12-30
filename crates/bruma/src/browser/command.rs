@@ -163,6 +163,8 @@ pub enum Request {
     Inner(Act),
     /// All the texts of the menu bar and of the open windows, after pressing something in one of them.
     Texts(Option<String>),
+    /// The list of sites in the settings.
+    Sites(String),
     /// What the menu of a right click has at a point of the page, in CSS pixels. Without one, what the last had.
     PageMenu(Option<(f64, f64)>),
     /// What the bar and the panel have of the extensions, after pressing something in the panel.
@@ -316,6 +318,7 @@ impl Request {
                     .into(),
             ),
             "texts" => Ok(Self::Texts(rest.strip_prefix("press ").map(Into::into))),
+            "sites" => Ok(Self::Sites(rest.into())),
             "page-menu" if rest.is_empty() => Ok(Self::PageMenu(None)),
             "page-menu" => parse_point(rest)
                 .map(|point| Self::PageMenu(Some(point)))
