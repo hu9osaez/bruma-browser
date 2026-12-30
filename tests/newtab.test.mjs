@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
@@ -73,6 +74,15 @@ test('The new tab', { concurrency: 4 }, async t => {
       await settle('the tiles again', async () => (await seen(next)).length, 2); assert.ok((await seen(next)).every(tile => tile.icon));
       await next.send('do clear-history all'); await settle('no tiles', () => seen(next), []);
     }, {}, [at('one')]),
+    check('a site that is deleted while Bruma looks for the most used does not come back', async (app, { profile, again }) => {
+      const pages = 100_000, title = 'old site'; await app.quit();
+      execFileSync('sqlite3', [path.join(profile, 'history.db'), `WITH RECURSIVE n (i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ${pages}) INSERT INTO page (address, title, folded, site, visits, last)
+        SELECT 'https://old' || (i % 1000) || '.test/' || i, '${title}', '${title}', 'old' || (i % 1000) || '.test', 1, ${Date.now()} - i * 1000 FROM n`]);
+      const next = await again(); await next.send('do clear-history all');
+      for (let i = 0; i < 20; i++, await sleep(50)) assert.deepEqual(await names(next), []);
+      for (const name of fs.readdirSync(profile)) if (name.startsWith('history')) assert.ok(!fs.readFileSync(path.join(profile, name)).includes(title), name);
+      const last = await again(); await sleep(300); assert.deepEqual(await names(last), []);
+    }),
     check('a private tab says what it is, and has neither tiles nor weather', async app => {
       await app.send(`do fix-tile ${at('one')} Uno`); await app.send(`do new-private-tab ${at('hidden')}`); await app.loaded(at('hidden'));
       await app.send('do new-private-tab'); const { texts, controls } = await inner(app);
