@@ -54,6 +54,7 @@
 			<array>
 				<string>public.html</string>
 				<string>public.xhtml</string>
+				<string>com.adobe.pdf</string>
 			</array>
 		</dict>
 	</array>

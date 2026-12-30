@@ -459,6 +459,12 @@ fn answer_line(browser: &Browser, line: &str, reply: mpsc::Sender<Value>) {
             click(browser, NSPoint::new(x, y), command);
             json!({ "ok": true })
         }
+        Ok(Request::ClickDownload { row, on_button }) => {
+            match inner::click_download(browser, row, on_button) {
+                Ok(()) => json!({ "ok": true }),
+                Err(error) => json!({ "error": error }),
+            }
+        }
         Ok(Request::Hover(point)) => {
             match pointer::hover(browser, point.map(|(x, y)| NSPoint::new(x, y))) {
                 Ok(()) => json!({ "ok": true }),

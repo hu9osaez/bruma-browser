@@ -13,12 +13,13 @@ use objc2_foundation::*;
 use objc2_web_kit::*;
 
 use bruma_core::address::inner::Inner;
+use bruma_core::tabs::Placement;
 
 use crate::browser::Browser;
 use crate::downloads::{Answer, Leaving, State, is_web};
 use crate::page::actions::NOTHING_TO_SAVE;
 use crate::page::dialogs::{Question, site};
-use crate::page::tab::{Awake, Page};
+use crate::page::tab::{self, Awake, Page};
 
 /// What a page may download without asking.
 #[derive(Clone, Debug, PartialEq)]
@@ -372,11 +373,18 @@ impl Browser {
         }
     }
 
-    /// The page in front when it has something to save, and whether its address is enough to load it again.
+    /// The page in front when it has something to save, and whether its address is enough to load it again. A PDF of the
+    /// disk is saved already.
     pub fn page_to_save(&self) -> Option<(Page, bool)> {
         let front = self.front();
         let can = self.downloads().are_possible();
         let awake = front.as_awake().filter(|_| can)?;
+        if self
+            .url_of(&awake.page)
+            .is_some_and(|url| tab::is_pdf_file(&url))
+        {
+            return None;
+        }
         Some((awake.page.clone(), awake.document.as_ref()?.can_return))
     }
 
@@ -433,10 +441,33 @@ impl Browser {
         self.downloads().resume(id, &page)
     }
 
+    /// A PDF in a tab, as private as the one that it came from, and any other file in its app.
     pub fn open_download(&self, id: usize) -> Result<(), &'static str> {
-        let url = self.finished_file(id)?;
-        let opened = NSWorkspace::sharedWorkspace().openURL(&url);
-        opened.then_some(()).ok_or("nothing can open it")
+        let one = self.downloads().find(id)?;
+        let Ok(url) = self.finished_file(id) else {
+            // Its row still offers it.
+            self.downloads_changed();
+            self.say_not_opened(&one.name, &t!("downloads.gone"));
+            return Ok(());
+        };
+        if !tab::is_pdf_file(&url) {
+            // When there is no app for it macOS says so, and lets the person choose one.
+            let opened = NSWorkspace::sharedWorkspace().openURL(&url);
+            return opened.then_some(()).ok_or("nothing can open it");
+        }
+        if tab::is_broken_pdf(&url) {
+            self.say_not_opened(&one.name, &t!("downloads.broken_pdf"));
+            return Ok(());
+        }
+        let request = NSURLRequest::requestWithURL(&url);
+        self.load_in_new_page(&request, Placement::Front, one.privacy);
+        self.sync();
+        self.focus_page();
+        Ok(())
+    }
+
+    pub fn say_not_opened(&self, name: &str, why: &str) {
+        self.say_so(&t!("downloads.not_opened", name = name), why);
     }
 
     pub fn reveal_download(&self, id: usize) -> Result<(), &'static str> {

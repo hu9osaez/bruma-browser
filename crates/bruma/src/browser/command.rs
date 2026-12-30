@@ -204,6 +204,12 @@ pub enum Request {
         y: f64,
         command: bool,
     },
+    /// A click on a row of the short list of the downloads, which has to be open. It goes through its window, as the one of
+    /// a real mouse does, and no window of a hidden run has the keyboard. `on_button` is the last button of the row.
+    ClickDownload {
+        row: usize,
+        on_button: bool,
+    },
     /// A real mouse that moves to there without any button, in CSS pixels of the page in front, or out of the page.
     Hover(Option<(f64, f64)>),
     /// A real mouse that goes down at `x` and up at `to`, in points of the capsule of the address, from its left and its bottom.
@@ -340,6 +346,15 @@ impl Request {
             "fill" => Ok(Self::Fill(rest.split(' ').map(Into::into).collect())),
             "close-sheet" => Ok(Self::CloseSheet),
             "click" => parse_click(rest).ok_or("click <x> <y> [command]".into()),
+            "click-download" => rest
+                .strip_suffix(" button")
+                .unwrap_or(rest)
+                .parse()
+                .map(|row| Self::ClickDownload {
+                    row,
+                    on_button: rest.ends_with(" button"),
+                })
+                .map_err(|_| "click-download <row> [button]".into()),
             "hover" => parse_hover(rest).ok_or("hover <x> <y>|out".into()),
             "press-address" => {
                 parse_press_address(rest).ok_or("press-address <x> <y> [to x]".into())

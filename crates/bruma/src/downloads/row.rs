@@ -210,8 +210,9 @@ pub fn update(parts: &Parts, one: &Download) {
     }
 }
 
+/// As the row says it. A file that somebody deletes after that has to say so when it is opened.
 pub fn can_open(one: &Download) -> bool {
-    matches!(one.state, State::Done) && one.is_there()
+    matches!(one.state, State::Done) && one.had_file
 }
 
 /// Whether `one` still looks like the row that somebody made for `other`, once it is updated.

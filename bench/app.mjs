@@ -8,6 +8,8 @@ export const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 /** Kernel footprint, CPU, wakeups and energy of the app and every WebKit helper macOS attributes to it. */
 export const usage = pid => JSON.parse(execFileSync(`${build}memtree`, [String(pid)]));
+/** How many processes with pages may read the file at `path`, of the app with that `pid`. The sandbox always allows the temporary folder. */
+export const readers = (pid, path) => usage(pid).procs.filter(p => p.name.includes('WebContent') && execFileSync(`${build}reads`, [String(p.pid), path], { encoding: 'utf8' }) === 'yes\n').length;
 
 /** What every process spent between two `usage`, by second. One that came or went in between has no two numbers to compare, and counts from its start or not at all. */
 export function spent(was, is, seconds) {

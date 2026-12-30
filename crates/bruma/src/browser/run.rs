@@ -16,7 +16,7 @@ use super::{Browser, IS_ASLEEP, NO_GROUP, NO_TAB, SHIELD};
 use crate::browser::command::Command;
 use crate::page::find::Step;
 use crate::page::inspector;
-use crate::page::tab::{Awake, Page, Tab, url_on_screen};
+use crate::page::tab::{self, Awake, Page, Tab, url_on_screen};
 use crate::sites::blocker::Status;
 
 impl Browser {
@@ -244,7 +244,7 @@ impl Browser {
                 let request = self.request(&address)?;
                 // Its history comes back first, and the address goes after it.
                 let page = self.wake_front();
-                let navigation = unsafe { page.loadRequest(&request) };
+                let navigation = tab::load(&page, &request);
                 self.go(&page, navigation, Some(request));
                 self.focus_page();
             }
