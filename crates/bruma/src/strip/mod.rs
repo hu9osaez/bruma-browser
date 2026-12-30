@@ -868,7 +868,10 @@ impl Strip {
                     let (Item::Tab(a), Item::Tab(b)) = (before.item, after.item) else {
                         return None;
                     };
-                    if shown.is_pinned(a) || shown.is_pinned(b) {
+                    if [a, b]
+                        .into_iter()
+                        .any(|i| i == shown.active || shown.is_pinned(i))
+                    {
                         return None;
                     }
                     let middle = (before.end() + after.start) / 2.0;
