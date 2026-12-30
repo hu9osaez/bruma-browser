@@ -151,7 +151,7 @@ pub fn half_click(browser: &Browser, point: NSPoint, is_down: bool) -> Result<()
     Ok(())
 }
 
-pub fn click_download(browser: &Browser, row: usize) -> Result<(), &'static str> {
+pub fn click_download(browser: &Browser, row: usize, on_button: bool) -> Result<(), &'static str> {
     let list = browser.download_list().open_view();
     let list = list.ok_or("the list is closed")?;
     let views = in_sight(&list);
@@ -160,17 +160,30 @@ pub fn click_download(browser: &Browser, row: usize) -> Result<(), &'static str>
         .filter_map(|view| view.downcast_ref::<NSTableView>());
     let table = tables.next().ok_or("no list")?;
     let window = table.window().ok_or("no window")?;
-    let rect = table.rectOfRow(row as NSInteger);
-    if rect.size.height == 0.0 {
+    if row as NSInteger >= table.numberOfRows() {
         return Err("no such row");
     }
-    let place = NSPoint::new(rect.mid().x, rect.mid().y);
-    let place = table.convertPoint_toView(place, None);
+    let cell = table.viewAtColumn_row_makeIfNecessary(0, row as NSInteger, true);
+    let mut target = cell.ok_or("no such row")?;
+    if on_button {
+        let inside = in_sight(&target).into_iter();
+        let button = inside.filter(|view| view.downcast_ref::<NSButton>().is_some());
+        target = button.last().ok_or("no button")?;
+    }
+    let bounds = target.bounds();
+    let place = NSPoint::new(bounds.mid().x, bounds.mid().y);
+    let place = target.convertPoint_toView(place, None);
     let event = |kind| mouse_event(&window, kind, place, NSEventModifierFlags::empty());
     let app = NSApplication::sharedApplication(browser.mtm());
-    // AppKit may wait for the second half inside the first one.
-    app.postEvent_atStart(&event(NSEventType::LeftMouseUp), false);
+    let up = event(NSEventType::LeftMouseUp);
+    // A button waits for the second half inside the first one. In the queue it may lose its window while that one opens.
+    if on_button {
+        app.postEvent_atStart(&up, false);
+    }
     app.sendEvent(&event(NSEventType::LeftMouseDown));
+    if !on_button {
+        app.sendEvent(&up);
+    }
     Ok(())
 }
 

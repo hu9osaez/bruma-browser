@@ -55,38 +55,96 @@ pub struct Ivars {
     returns: Cell<Option<Duration>>,
 }
 
+#[derive(Default)]
+struct TableIvars {
+    /// Which rows open something.
+    opens: RefCell<Vec<bool>>,
+    /// The button of the mouse went down in the chosen row, and is still down.
+    is_held: Cell<bool>,
+}
+
 define_class!(
-    /// A table where Return does the same as a click.
+    /// A table where Return does the same as a click. It takes its clicks itself, because AppKit only makes an action of
+    /// them while the window has the keyboard, and else they are lost without a word.
     // SAFETY: NSTableView has no subclassing requirements, and `Table` does not implement `Drop`.
     #[unsafe(super(NSTableView))]
     #[thread_kind = MainThreadOnly]
-    #[ivars = RefCell<Vec<bool>>]
+    #[ivars = TableIvars]
     struct Table;
 
     impl Table {
+        #[unsafe(method(acceptsFirstMouse:))]
+        fn accepts_first_mouse(&self, _event: Option<&NSEvent>) -> bool {
+            true
+        }
+
+        /// AppKit asks the view under the mouse whether it takes the first click. The buttons keep theirs.
+        #[unsafe(method_id(hitTest:))]
+        fn hit_test(&self, point: NSPoint) -> Option<Retained<NSView>> {
+            let hit: Option<Retained<NSView>> = unsafe { msg_send![super(self), hitTest: point] };
+            if hit.as_ref().is_none_or(|view| view.downcast_ref::<HandButton>().is_some()) {
+                hit
+            } else {
+                Some(Retained::into_super(Retained::into_super(Retained::into_super(self.retain()))))
+            }
+        }
+
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, event: &NSEvent) {
+            if let Some(window) = self.window() {
+                window.makeFirstResponder(Some(self));
+            }
+            let row = self.row_under(event);
+            if let Some(row) = row {
+                let only = NSIndexSet::indexSetWithIndex(row as usize);
+                self.selectRowIndexes_byExtendingSelection(&only, false);
+            }
+            self.ivars().is_held.set(row.is_some());
+        }
+
+        /// The chosen row moves when a file comes meanwhile, and then the one under the mouse is another.
+        #[unsafe(method(mouseUp:))]
+        fn mouse_up(&self, event: &NSEvent) {
+            let is_held = self.ivars().is_held.take();
+            if is_held && self.row_under(event) == Some(self.selectedRow()) {
+                self.open_selected();
+            }
+        }
+
         #[unsafe(method(keyDown:))]
         fn key_down(&self, event: &NSEvent) {
             let key = event.charactersIgnoringModifiers().unwrap_or_default().to_string();
             // Return, and the one of the numbers.
             if ["\r", "\u{3}"].contains(&key.as_str()) {
-                // SAFETY: the target of the table implements the action.
-                unsafe { self.sendAction_to(Some(sel!(openSelected:)), self.target().as_deref()) };
+                self.open_selected();
             } else {
                 // SAFETY: the signature of the same method of NSTableView.
                 let _: () = unsafe { msg_send![super(self), keyDown: event] };
             }
         }
 
-        /// Its ivars say which rows open something.
         #[unsafe(method(resetCursorRects))]
         fn hand(&self) {
-            for (row, _) in self.ivars().borrow().iter().enumerate().filter(|(_, opens)| **opens) {
+            for (row, _) in self.ivars().opens.borrow().iter().enumerate().filter(|(_, opens)| **opens) {
                 let rect = self.rectOfRow(row as NSInteger);
                 self.addCursorRect_cursor(rect, &NSCursor::pointingHandCursor());
             }
         }
     }
 );
+
+impl Table {
+    /// `None` below the last one.
+    fn row_under(&self, event: &NSEvent) -> Option<NSInteger> {
+        let point = self.convertPoint_fromView(event.locationInWindow(), None);
+        Some(self.rowAtPoint(point)).filter(|row| *row >= 0)
+    }
+
+    fn open_selected(&self) {
+        // SAFETY: the target of the table implements the action.
+        unsafe { self.sendAction_to(Some(sel!(openSelected:)), self.target().as_deref()) };
+    }
+}
 
 define_class!(
     // SAFETY: NSObject has no subclassing requirements, and `DownloadList` does not implement `Drop`.
@@ -128,6 +186,9 @@ define_class!(
         fn popover_closed(&self, _notification: &NSNotification) {
             self.ivars().is_closing.set(false);
             self.stop_clock();
+            // The next time another file is in the row that somebody chose.
+            // SAFETY: the table takes any sender.
+            unsafe { self.ivars().table.deselectAll(None) };
             self.refresh();
             if let Some(time) = self.ivars().returns.take() {
                 self.show_briefly(time);
@@ -147,12 +208,6 @@ define_class!(
             self.browser().run_from_window(Command::ShowDownloads);
         }
 
-        #[unsafe(method(open:))]
-        fn open(&self, table: &NSTableView) {
-            // Below the last row there is none.
-            self.open_row(table.clickedRow());
-        }
-
         #[unsafe(method(openSelected:))]
         fn open_selected(&self, table: &NSTableView) {
             self.open_row(table.selectedRow());
@@ -164,8 +219,12 @@ impl DownloadList {
     pub fn new(browser: &Browser) -> Retained<Self> {
         let mtm = browser.mtm();
         // SAFETY: the signature of NSView's initializer.
-        let table: Retained<Table> =
-            unsafe { msg_send![super(Table::alloc(mtm).set_ivars(RefCell::default())), init] };
+        let table: Retained<Table> = unsafe {
+            msg_send![
+                super(Table::alloc(mtm).set_ivars(TableIvars::default())),
+                init
+            ]
+        };
         let this = Self::alloc(mtm).set_ivars(Ivars {
             browser: browser.retain(),
             // Its action needs the list, which does not exist yet.
@@ -205,7 +264,6 @@ impl DownloadList {
             iv.table.setDataSource(Some(ProtocolObject::from_ref(self)));
             iv.table.setDelegate(Some(ProtocolObject::from_ref(self)));
             iv.table.setTarget(Some(self));
-            iv.table.setAction(Some(sel!(open:)));
             iv.button.setTarget(Some(self));
         }
 
@@ -388,7 +446,7 @@ impl DownloadList {
             }
             return;
         }
-        iv.table.ivars().replace(opens);
+        iv.table.ivars().opens.replace(opens);
         iv.cells.take();
         iv.table.reloadData();
         if let Some(place) = place {
@@ -502,6 +560,8 @@ impl DownloadList {
             .and_then(|row| self.ivars().rows.borrow().get(row).cloned())
             .is_some_and(|one| can_open(&one));
         if can && let Some(id) = self.id_at(row) {
+            // What opens is under it, or in another app.
+            self.close();
             self.browser().run_from_window(Command::OpenDownload(id));
         }
     }

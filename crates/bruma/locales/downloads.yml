@@ -83,6 +83,12 @@ downloads:
   gone:
     es: "Ya no está en la carpeta donde se guardó"
     en: "No longer in the folder where it was saved"
+  not_opened:
+    es: "No se pudo abrir «%{name}»"
+    en: "Could not open “%{name}”"
+  broken_pdf:
+    es: "Está dañado o no es un PDF"
+    en: "It is damaged or it is not a PDF"
   connecting:
     es: "Conectando…"
     en: "Connecting…"

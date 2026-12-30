@@ -18,7 +18,7 @@ use bruma_core::tabs::{Group, Location, Placement};
 use crate::browser::Browser;
 use crate::browser::command::Command;
 use crate::page::site_icon::Icon;
-use crate::page::tab::{Asleep, State, Tab, inner_at};
+use crate::page::tab::{Asleep, State, Tab, inner_at, is_broken_pdf};
 
 /// Seconds that a change waits for others, so that all of them go to the disk at once.
 const DELAY: f64 = 5.0;
@@ -56,6 +56,7 @@ impl Browser {
         if let Some(waiting) = &mut *self.kept().waiting.borrow_mut() {
             return waiting.extend(urls);
         }
+        self.leave_broken(&mut urls);
         let mut urls = urls.as_slice();
         let (tabs, front) = self.tabs();
         let reused = if let [first, rest @ ..] = urls
@@ -78,6 +79,14 @@ impl Browser {
         self.sync();
     }
 
+    /// Takes away the PDFs that would be an empty tab, and says it.
+    fn leave_broken(&self, urls: &mut Vec<Retained<NSURL>>) {
+        for url in urls.extract_if(.., |url| is_broken_pdf(url)) {
+            let name = url.lastPathComponent().unwrap_or_default().to_string();
+            self.say_not_opened(&name, &t!("downloads.broken_pdf"));
+        }
+    }
+
     /// Whether nobody asked for anything yet, neither a person nor another app.
     pub fn has_only_an_empty_tab(&self) -> bool {
         let waiting = self.kept().waiting.borrow();
@@ -89,7 +98,8 @@ impl Browser {
     /// Opens the tabs of the last time, asleep, and after them one per address that waits. `profile` is where they are kept.
     /// Nothing is saved before, or a quit in the middle of the start would lose them.
     pub fn open_first_tabs(&self, profile: Option<&Path>) {
-        let urls = self.kept().waiting.take().unwrap_or_default();
+        let mut urls = self.kept().waiting.take().unwrap_or_default();
+        self.leave_broken(&mut urls);
         let session = profile.map(Session::new);
         // The tabs of a file that cannot be read are still there, so this run does not write over them.
         let read = session.map(|session| session.read().map(|saved| (session, saved)));

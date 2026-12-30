@@ -4,6 +4,7 @@ use std::time::{Duration, Instant, SystemTime};
 use objc2::rc::{Retained, Weak};
 use objc2::runtime::AnyObject;
 use objc2::{msg_send, sel};
+use objc2_core_graphics::CGPDFDocument;
 use objc2_foundation::*;
 use objc2_web_kit::{WKFrameInfo, WKNavigation, WKWebView};
 
@@ -448,7 +449,9 @@ impl Asleep {
                 url: page.URL(),
                 title: title(page),
                 zoom: page.pageZoom(),
-                state: page.interactionState(),
+                // It does not say what a page could read, and WebKit gives the whole disk to a file that comes back with it.
+                // With a PDF in it the tab loses the pages around it instead.
+                state: page.interactionState().filter(|_| !has_pdf_file(page)),
                 secret_in_history: awake.secret_in_history || awake.form_on_its_way,
                 was_visited: awake.document.is_some(),
                 beginning,
@@ -478,13 +481,16 @@ impl Asleep {
     }
 
     pub fn from_saved(saved: &SavedTab) -> Option<Self> {
-        let state = saved.state.as_ref().map(|state| NSData::with_bytes(state));
+        let url = NSURL::URLWithString(&NSString::from_str(&saved.url))?;
+        // Older versions kept the state of a PDF too. `Asleep::new` says why it has to go.
+        let state = saved.state.as_ref().filter(|_| !is_pdf_file(&url));
+        let state = state.map(|state| NSData::with_bytes(state));
         Some(Self {
             title: NSString::from_str(&saved.title),
             zoom: saved.zoom,
             state: state.map(Into::into),
             was_visited: true,
-            ..Self::at(Some(NSURL::URLWithString(&NSString::from_str(&saved.url))?))
+            ..Self::at(Some(url))
         })
     }
 
@@ -554,7 +560,7 @@ impl Asleep {
             if let Some(url) = &self.url
                 && page.URL().as_ref() != Some(url)
             {
-                page.loadRequest(&NSURLRequest::requestWithURL(url));
+                load(page, &NSURLRequest::requestWithURL(url));
             }
         }
     }
@@ -572,6 +578,42 @@ pub fn extension_of(url: Option<&NSURL>) -> Option<Id> {
 pub fn is_written_by_another(url: Option<&NSURL>) -> bool {
     url.and_then(|url| url.scheme())
         .is_some_and(|scheme| ["about", "blob"].contains(&scheme.to_string().as_str()))
+}
+
+/// Every load that can be a file goes through here. For one WebKit lets a page read the whole disk, and a PDF only needs
+/// itself. A page may have its pictures anywhere, and after a PDF in the same tab WebKit takes its folder for allowed
+/// unless it is asked.
+pub fn load(page: &WKWebView, request: &NSURLRequest) -> Option<Retained<WKNavigation>> {
+    match request.URL().filter(|url| url.isFileURL()) {
+        Some(file) => {
+            let disk = NSURL::fileURLWithPath(ns_string!("/"));
+            let allowed = if is_pdf_file(&file) { &file } else { &disk };
+            unsafe { page.loadFileURL_allowingReadAccessToURL(&file, allowed) }
+        }
+        None => unsafe { page.loadRequest(request) },
+    }
+}
+
+pub fn is_pdf_file(url: &NSURL) -> bool {
+    let kind = url.pathExtension().unwrap_or_default().to_string();
+    url.isFileURL() && kind.eq_ignore_ascii_case("pdf")
+}
+
+/// WebKit shows nothing for one that is damaged, or for the page of an error that a site sends with the name of a PDF.
+pub fn is_broken_pdf(url: &NSURL) -> bool {
+    let is_there = || url.to_file_path().is_some_and(|path| path.exists());
+    is_pdf_file(url) && is_there() && CGPDFDocument::with_url(Some(url.as_ref())).is_none()
+}
+
+/// In the page or in the ones before and after it.
+fn has_pdf_file(page: &WKWebView) -> bool {
+    // SAFETY: plain getters.
+    unsafe {
+        let list = page.backForwardList();
+        let around = list.backList().into_iter().chain(list.forwardList());
+        let urls = around.chain(list.currentItem()).map(|item| item.URL());
+        urls.chain(page.URL()).any(|url| is_pdf_file(&url))
+    }
 }
 
 /// Whether the address has a whole PDF in it, as `data:application/pdf;base64,…`.
@@ -598,6 +640,10 @@ fn title(page: &WKWebView) -> Retained<NSString> {
         let title = page.title().unwrap_or_default();
         if !title.is_empty() {
             return title;
+        }
+        // WebKit gives it no title, and its address begins with the folders, which hide the name in a tab.
+        if let Some(file) = page.URL().filter(|url| is_pdf_file(url)) {
+            return file.lastPathComponent().unwrap_or_default();
         }
         page.backForwardList()
             .currentItem()
