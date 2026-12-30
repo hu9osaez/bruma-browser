@@ -7,7 +7,7 @@ const big = Buffer.alloc(2_000_000, 'Bruma downloads this. ');
 const pdf = Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R>>\n');
 const inside = `data:application/pdf;base64,${pdf.toString('base64')}`;
 const links = [
-  '<a id=file href=/a.zip>file</a>', '<a id=attached href=/attached>attached</a>', '<a id=named download="named.txt" href=/plain>named</a>', '<a id=data download="data.txt" href="data:text/plain,some%20data">data</a>', '<a id=blob>blob</a>',
+  '<a id=file href=/a.zip>file</a>', '<a id=attached href=/attached>attached</a>', '<a id=named download="named.txt" href=/plain>named</a>', '<a id=data download="data.txt" href="data:text/plain,some%20data">data</a>', '<a id=blob>blob</a>', `<a id=pdf download="Contrato.PDF" href="${inside}">pdf</a>`, '<a id=odd download="odd.brumatest" href="data:text/plain,x">odd</a>',
   '<a id=blank target=_blank href=/a.zip>blank</a>', '<a id=missing download href=/missing.zip>missing</a>', '<a id=plain href=/plain>plain</a>', '<a id=moved href=/moved>moved</a>',
 ].join('<br>');
 const pages = {
@@ -127,6 +127,25 @@ test('Downloads', { concurrency: 4 }, async t => {
       await app.send('do toggle-download-list'); await app.click('#file'); await are('done', ...done); await sleep(1500); assert.equal(await open(), true);
       await app.send('do show-downloads'); await app.send('do select-tab 0'); await shown(false); await app.click('#missing'); await are('failed', 'done', ...done); await sleep(300); assert.equal(await open(), false);
     }, { downloads: { shows_ms: 700 } }),
+    check('a click on a PDF that came opens it in a tab, which comes back', '/links', async ({ app, again, are, files }) => {
+      const shows = async () => until('the PDF', async () => { const s = await app.state(), { url, loading } = s.tabs[s.active]; return !loading && url?.startsWith('file:') && url.endsWith('/Contrato.PDF') && await app.js('document.contentType') === 'application/pdf' && s; });
+      const open = async () => (await app.state()).downloadButton?.open, list = () => until('the list', open), closed = () => until('closed', async () => !await open());
+      await app.click('#pdf'); await are('done'); await list(); await app.send('click-download 0'); const { tabs, active } = await shows(); assert.deepEqual([tabs.length, active], [2, 1]); await closed();
+      // The ones that somebody opens, the list and the page, do the same.
+      await app.send('do select-tab 0'); await app.send('do toggle-download-list'); await app.send('click-download 0'); await until('another tab', async () => (await app.state()).tabs.length === 3); await shows(); await closed();
+      await app.send('do show-downloads'); const { at } = (await app.send('inner')).state.rows.find(r => r.name); await app.send(`click ${at.join(' ')}`); await until('one more', async () => (await app.state()).tabs.length === 5); await shows();
+      await app.send('do reload'); await shows(); assert.deepEqual(files(), ['Contrato.PDF']);
+      const { active: last } = await app.state(); await until('saved', async () => (await sleep(2500), true)); app = await again(); await app.wake(last); await shows();
+    }, { downloads: { shows_ms: 3000 } }),
+    check('a PDF of a private tab opens in another one', '/links', async ({ app, are }) => {
+      await app.send(`do new-private-tab ${at('/links')}`); await app.loaded(at('/links')); await app.click('#pdf'); await are('done'); await until('the list', async () => (await app.state()).downloadButton?.open); await app.send('click-download 0');
+      await until('the PDF', async () => { const s = await app.state(), t = s.tabs[s.active]; return s.tabs.length === 3 && t.private && t.url?.endsWith('/Contrato.PDF'); });
+    }, { downloads: { shows_ms: 3000 } }),
+    check('a file that nothing can open says so', '/links', async ({ app, are, folder }) => {
+      const list = () => until('the list', async () => (await app.state()).downloadButton?.open), says = async title => { await until('the notice', async () => (await app.state()).dialog?.title === title); await app.send('answer Aceptar'); };
+      await app.click('#odd'); await are('done'); await list(); await app.send('click-download 0'); await says('No se pudo abrir «odd.brumatest»');
+      await app.click('#pdf'); await are('done', 'done'); await list(); fs.rmSync(path.join(folder, 'Contrato.PDF')); await app.send('click-download 0'); await says('No se pudo abrir «Contrato.PDF»'); assert.equal((await app.state()).tabs.length, 1);
+    }, { downloads: { shows_ms: 3000 } }),
     check('the list shows itself for what somebody allows', '/many', async ({ app, are }) => {
       await app.click('#go'); await until('question', async () => (await app.state()).dialog); await until('4 files', async () => await app.js('String(n)') === '4'); await sleep(900); assert.equal((await app.state()).downloadButton.open, false);
       await app.send('answer Permitir'); await are('done', 'done', 'done', 'done'); await until('the list', async () => (await app.state()).downloadButton.open, 3000);

@@ -1,5 +1,5 @@
 use objc2::rc::Retained;
-use objc2::sel;
+use objc2::{MainThreadOnly, sel};
 use objc2_app_kit::*;
 use objc2_foundation::*;
 use serde_json::{Value, json};
@@ -148,6 +148,29 @@ pub fn half_click(browser: &Browser, point: NSPoint, is_down: bool) -> Result<()
     } else {
         hit.mouseUp(&event(NSEventType::LeftMouseUp));
     }
+    Ok(())
+}
+
+pub fn click_download(browser: &Browser, row: usize) -> Result<(), &'static str> {
+    let list = browser.download_list().open_view();
+    let list = list.ok_or("the list is closed")?;
+    let views = in_sight(&list);
+    let mut tables = views
+        .iter()
+        .filter_map(|view| view.downcast_ref::<NSTableView>());
+    let table = tables.next().ok_or("no list")?;
+    let window = table.window().ok_or("no window")?;
+    let rect = table.rectOfRow(row as NSInteger);
+    if rect.size.height == 0.0 {
+        return Err("no such row");
+    }
+    let place = NSPoint::new(rect.mid().x, rect.mid().y);
+    let place = table.convertPoint_toView(place, None);
+    let event = |kind| mouse_event(&window, kind, place, NSEventModifierFlags::empty());
+    let app = NSApplication::sharedApplication(browser.mtm());
+    // AppKit may wait for the second half inside the first one.
+    app.postEvent_atStart(&event(NSEventType::LeftMouseUp), false);
+    app.sendEvent(&event(NSEventType::LeftMouseDown));
     Ok(())
 }
 
