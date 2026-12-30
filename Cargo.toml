@@ -22,6 +22,7 @@ futures-channel = "0.3"
 image = { version = "0.25", default-features = false }
 gpui = { version = "0.3", default-features = false }
 gpui_platform_apple = { version = "0.3", features = ["font-kit", "runtime_shaders"] }
+memchr = "2"
 objc2 = "0.6"
 objc2-app-kit = "0.3"
 objc2-core-foundation = "0.3"
@@ -49,7 +50,7 @@ psl = "2.1.284"
 raw-window-handle = "0.6"
 regex-syntax = "0.8"
 rust-i18n = "4.2"
-rusqlite = { version = "0.44", default-features = false }
+rusqlite = { version = "0.44", default-features = false, features = ["functions"] }
 serde_json = { version = "1", features = ["unbounded_depth"] }
 
 [profile.release]

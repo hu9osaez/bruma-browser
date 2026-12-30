@@ -340,6 +340,7 @@ version = "0.1.0"
 dependencies = [
  "base64",
  "block2",
+ "memchr",
  "objc2",
  "objc2-foundation",
  "psl",
