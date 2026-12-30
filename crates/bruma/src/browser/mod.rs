@@ -371,6 +371,12 @@ define_class!(
             self.hide_link();
         }
 
+        /// Minimized, behind other windows, or in sight again.
+        #[unsafe(method(windowDidChangeOcclusionState:))]
+        fn window_sight_changed(&self, _notification: &NSNotification) {
+            self.strip().refresh_grid();
+        }
+
         #[unsafe(method(windowDidEndSheet:))]
         fn sheet_ended(&self, _notification: &NSNotification) {
             self.ask_held_soon();

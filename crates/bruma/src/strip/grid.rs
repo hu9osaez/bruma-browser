@@ -6,8 +6,8 @@ use objc2::runtime::AnyObject;
 use objc2_app_kit::{NSColor, NSView};
 use objc2_foundation::{NSArray, NSNumber, NSPoint, NSRect, NSSize, ns_string};
 use objc2_quartz_core::{
-    CAGradientLayer, CAKeyframeAnimation, CALayer, CAMediaTiming, CAMediaTimingFunction,
-    CATransaction, kCAMediaTimingFunctionEaseInEaseOut,
+    CAFrameRateRange, CAGradientLayer, CAKeyframeAnimation, CALayer, CAMediaTiming,
+    CAMediaTimingFunction, CATransaction, kCAMediaTimingFunctionEaseInEaseOut,
 };
 
 use bruma_paint::{gpui_port::rasterize, pixels::Stamps};
@@ -19,6 +19,9 @@ const ROWS: u32 = 6;
 const HEIGHT: u32 = (ROWS - 1) * PITCH + SQUARE;
 const SAMPLE_SIZE: NSSize = NSSize::new(WIDTH as f64, HEIGHT as f64);
 const CELL_ALPHA: f32 = 0.15;
+/// Each step of a fade makes macOS compose the screen again, and at the pace of the screen that takes a third of a core
+/// for as long as the grid moves. The squares are so faint that fewer steps are enough.
+const STEPS_PER_SECOND: f32 = 15.0;
 
 const OPACITY_PAIRS: [(f64, [f32; 7]); 3] = [
     (4.1, [0.12, 1.00, 0.28, 0.86, 0.00, 0.73, 0.12]),
@@ -47,6 +50,10 @@ impl Grid {
             layers
         });
         layers.show(frame, ink, !still);
+    }
+
+    pub(super) fn is_moving(&self) -> bool {
+        self.0.as_ref().is_some_and(|layers| layers.moving)
     }
 }
 
@@ -175,6 +182,11 @@ impl Layers {
                 animation.setDuration(duration);
                 animation.setBeginTime(layer.convertTime_fromLayer(shared_start, None));
                 animation.setRepeatCount(f32::INFINITY);
+                animation.setPreferredFrameRateRange(CAFrameRateRange {
+                    minimum: STEPS_PER_SECOND,
+                    maximum: STEPS_PER_SECOND,
+                    preferred: STEPS_PER_SECOND,
+                });
                 layer.addAnimation_forKey(&animation, Some(key));
             }
         }
@@ -249,7 +261,12 @@ mod tests {
         let animating =
             |layer: &CALayer| layer.animationKeys().is_some_and(|keys| !keys.is_empty());
         layers.show(frame, ink, true);
-        assert!(layers.samples.iter().all(|layer| animating(layer)));
+        for layer in &layers.samples {
+            // SAFETY: nobody changes the animation that this gives.
+            let fade = unsafe { layer.animationForKey(ns_string!("opacity")) };
+            let rate = fade.expect("it moves").preferredFrameRateRange();
+            assert_eq!(rate.maximum, STEPS_PER_SECOND, "not the pace of the screen");
+        }
         layers.show(frame, ink, false);
         assert!(!layers.field.isHidden());
         for layer in &layers.samples {

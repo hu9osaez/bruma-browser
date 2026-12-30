@@ -659,6 +659,10 @@ impl Strip {
         self.ivars().picture.canvas.painted()
     }
 
+    pub fn grid_moves(&self) -> bool {
+        self.ivars().grid.borrow().is_moving()
+    }
+
     /// Red, green, blue and opacity of what is painted there.
     pub fn color_at(&self, point: NSPoint) -> Option<[u8; 4]> {
         self.ivars().picture.canvas.color_at(point)
@@ -927,12 +931,15 @@ impl Strip {
 
     fn place_grid(&self, still: bool) {
         let iv = self.ivars();
+        // macOS may go on composing what moves in a window that others cover.
+        let sight = self.browser().window().occlusionState();
+        let still = still || !sight.contains(NSWindowOcclusionState::Visible);
         iv.grid
             .borrow_mut()
             .place(&iv.free, self.is_column(), iv.colors.get().dark, still);
     }
 
-    fn refresh_grid(&self) {
+    pub fn refresh_grid(&self) {
         self.place_grid(NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion());
     }
 
