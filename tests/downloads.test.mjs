@@ -5,6 +5,7 @@ import { launch, sleep, temporary, until } from '../bench/app.mjs'; import { lis
 process.env.CFFIXED_USER_HOME = temporary('home');
 const big = Buffer.alloc(2_000_000, 'Bruma downloads this. ');
 const pdf = Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R>>\n');
+const inside = `data:application/pdf;base64,${pdf.toString('base64')}`;
 const links = [
   '<a id=file href=/a.zip>file</a>', '<a id=attached href=/attached>attached</a>', '<a id=named download="named.txt" href=/plain>named</a>', '<a id=data download="data.txt" href="data:text/plain,some%20data">data</a>', '<a id=blob>blob</a>',
   '<a id=blank target=_blank href=/a.zip>blank</a>', '<a id=missing download href=/missing.zip>missing</a>', '<a id=plain href=/plain>plain</a>', '<a id=moved href=/moved>moved</a>',
@@ -16,6 +17,8 @@ const pages = {
   // Three files with one click, but late enough to look like the page's own idea.
   '/batch': `<title>Batch</title><button id=go>go</button><script>go.onclick = () => ['/a.zip?1', '/a.zip?2', '/dies'].forEach((href, i) => setTimeout(() => { const a = document.createElement('a'); a.download = ''; a.href = href; a.click(); }, 400 * i))</script>`,
   '/opener': `<title>Opener</title><button id=go>go</button><script>go.onclick = () => { const w = open(''); w.document.write('<title>Filled</title><a id=file href=/a.zip>file</a>'); w.document.close(); }</script>`,
+  // What some sites do with a PDF that came inside an answer. WebKit shows no `data:` page that another one asks for.
+  '/inside': `<title>Inside</title><a id=link href="${inside}">link</a> <a id=blank target=_blank href="${inside}">blank</a> <button id=window onclick="window.open('${inside}')">window</button> <button id=place onclick="location.href = '${inside}'">place</button> <a id=page target=_blank href="data:text/html,<title>Trap</title>">page</a><iframe id=frame src="${inside}"></iframe>`,
   '/buy': '<title>Buy</title><form id=f method=post action=/bought></form>',
 };
 const served = { '/plain': ['text/plain', 'plain text'], '/a.zip': ['application/zip', 'a zip'], '/doc.pdf': ['application/pdf', pdf] };
@@ -120,6 +123,20 @@ test('Downloads', { concurrency: 4 }, async t => {
       await app.send('do toggle-download-list'); assert.deepEqual(await button(), { label: 'Descargas', failed: false, open: true }); await app.send('inner press Ver todas'); await until('page', async () => (await app.state()).address === 'bruma://downloads'); await until('gone', async () => await button() === null);
       await app.send('do select-tab 0'); await app.click('#missing'); await are('failed', 'failed'); assert.equal((await button()).failed, true); await app.send('do show-downloads'); await until('seen', async () => !(await button())?.failed);
     }, { downloads: { stays_ms: 300 } }),
+    check('the list shows itself for a while with every file, and stays for who opened it', '/links', async ({ app, are }) => {
+      const open = async () => (await app.state()).downloadButton?.open ?? false, shown = async is => until(`list open: ${is}`, async () => await open() === is, 5000); assert.equal(await open(), false);
+      await app.js("addEventListener('blur', () => document.title = 'lost the keys'); 0");
+      const done = []; for (const id of ['data', 'blob']) { await app.click(`#${id}`); done.push('done'); await are(...done); await shown(true); await shown(false); }
+      assert.equal((await app.state()).tabs[0].title, 'Links');
+      // It is still fading away when the next one comes.
+      await app.send('do toggle-download-list'); await app.send('do toggle-download-list'); await app.click('#data'); done.push('done'); await are(...done); await sleep(600); assert.equal(await open(), true); await shown(false);
+      await app.send('do toggle-download-list'); await app.click('#file'); await are('done', ...done); await sleep(1500); assert.equal(await open(), true);
+      await app.send('do show-downloads'); await app.send('do select-tab 0'); await shown(false); await app.click('#missing'); await are('failed', 'done', ...done); await sleep(300); assert.equal(await open(), false);
+    }, { downloads: { shows_ms: 700 } }),
+    check('the list shows itself for what somebody allows', '/many', async ({ app, are }) => {
+      await app.click('#go'); await until('question', async () => (await app.state()).dialog); await until('4 files', async () => await app.js('String(n)') === '4'); await sleep(900); assert.equal((await app.state()).downloadButton.open, false);
+      await app.send('answer Permitir'); await are('done', 'done', 'done', 'done'); await until('the list', async () => (await app.state()).downloadButton.open, 3000);
+    }, { downloads: { shows_ms: 700 } }),
   ];
   await Promise.all(slowly);
   await Promise.all([
@@ -127,6 +144,15 @@ test('Downloads', { concurrency: 4 }, async t => {
       const wanted = { file: ['a.zip', 'a zip'], attached: ['attached.txt', 'attached text'], named: ['named.txt', 'plain text'], data: ['data.txt', 'some data'], blob: ['blob.txt', 'a blob'] }, done = [];
       for (const [id, [name, text]] of Object.entries(wanted)) { await app.click(`#${id}`); done.push('done'); const [one] = await are(...done); assert.equal(one.name, name); assert.equal(read(name).toString(), text); }
       assert.equal(files().length, 5); const { tabs, address, dialog } = await app.state(); assert.deepEqual([tabs.length, tabs[0].title, address, dialog], [1, 'Links', at('/links'), null]);
+    }),
+    check('a PDF inside an address shows in its tab when a page opens it, and is in no file of Bruma', '/inside', async ({ app, files, again, profile }) => {
+      const shows = () => until('the PDF', async () => { const s = await app.state(), { url, loading } = s.tabs[s.active]; return !loading && url?.startsWith('data:application/pdf') && await app.js('document.contentType') === 'application/pdf' && s; });
+      for (const id of ['blank', 'window']) { await app.click(`#${id}`); const { tabs, active } = await shows(); assert.deepEqual([tabs.length, active], [2, 1]); await app.send('do close-tab'); }
+      await app.click('#link', 'command'); await until('a tab', async () => (await app.state()).tabs.length === 2); await app.send('do select-tab 1'); await shows(); await app.send('do reload'); await shows(); await app.send('do close-tab');
+      for (const id of ['link', 'place']) { await app.click(`#${id}`); await shows(); await app.send('do back'); await app.loaded(at('/inside')); await app.send('do forward'); await shows(); await app.send('do back'); await app.loaded(at('/inside')); }
+      await app.click('#page'); await sleep(500); const { tabs, downloads } = await app.state(); assert.ok(tabs.every(t => t.title !== 'Trap')); assert.deepEqual([downloads, files()], [[], []]);
+      await app.send('do select-tab 0'); await app.click('#window'); await shows(); await sleep(5500); app = await again(); assert.ok((await app.state()).tabs.every(t => !t.url?.startsWith('data:')));
+      const kept = fs.readdirSync(profile, { recursive: true }).map(f => path.join(profile, f)).filter(f => fs.statSync(f).isFile()); for (const f of kept) assert.ok(!fs.readFileSync(f).includes(pdf.toString('base64').slice(0, 60)), f);
     }),
     check('a file never takes the place of another', '/links', async ({ app, folder, files, read, are }) => {
       fs.mkdirSync(folder, { recursive: true }); fs.writeFileSync(path.join(folder, 'a.zip'), 'mine');
