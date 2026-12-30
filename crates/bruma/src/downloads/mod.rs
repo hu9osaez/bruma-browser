@@ -25,6 +25,7 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_clas
 use objc2_foundation::*;
 use objc2_web_kit::*;
 
+use bruma_core::address::inner::Inner;
 use bruma_core::address::without_password;
 use bruma_core::downloads::{self as kept, Finished};
 use bruma_core::file_name::{self, UNFINISHED};
@@ -39,6 +40,8 @@ const NOT_ASKED_FOR: Why = Why::Known("downloads.not_asked_for");
 const CANNOT_SAVE: Why = Why::Known("downloads.cannot_save");
 /// How long the button of the bar stays after the last one ends.
 pub const STAYS: Duration = Duration::from_secs(5 * 60);
+/// How long the list shows itself when a file comes.
+pub const SHOWS: Duration = Duration::from_secs(5);
 
 #[derive(Clone)]
 pub struct Download {
@@ -146,6 +149,8 @@ pub struct Ivars {
     earlier: Cell<Earlier>,
     /// `STAYS`, but in a test.
     stays: Duration,
+    /// `SHOWS`. `None` in a test that does not ask for it.
+    shows: Option<Duration>,
     /// Runs after the last one ends. While it does the button is in the bar.
     clock: RefCell<Option<Retained<NSTimer>>>,
     /// Whether one failed and nobody has seen the list since.
@@ -208,6 +213,7 @@ impl Downloads {
         folder: Option<PathBuf>,
         profile: Option<PathBuf>,
         stays: Duration,
+        shows: Option<Duration>,
         mtm: MainThreadMarker,
     ) -> Retained<Self> {
         let this = Self::alloc(mtm).set_ivars(Ivars {
@@ -215,6 +221,7 @@ impl Downloads {
             profile,
             earlier: Cell::new(Earlier::Unread),
             stays,
+            shows,
             clock: RefCell::default(),
             has_failed: Cell::default(),
             browser: OnceCell::new(),
@@ -384,6 +391,18 @@ impl Downloads {
         }
     }
 
+    /// A small file is there before anybody sees the button move. The page of the downloads says it on its own.
+    fn announce(&self) {
+        let iv = self.ivars();
+        let Some((browser, time)) = iv.browser.get().zip(iv.shows) else {
+            return;
+        };
+        let front = browser.front_page();
+        if front.and_then(|page| browser.inner_of(&page)) != Some(Inner::Downloads) {
+            browser.download_list().show_briefly(time);
+        }
+    }
+
     fn add(&self, new: Download) {
         self.ivars().list.borrow_mut().push(new);
         self.changed();
@@ -456,6 +475,7 @@ impl Downloads {
                 destination
                     .answer
                     .call((Retained::as_ptr(&url).cast_mut(),));
+                self.announce();
             }
             Err(reason) => {
                 self.stop(one.id, Reason::Failed(reason), None);
@@ -725,6 +745,7 @@ impl Downloads {
         self.change(one.id, |new| new.path = one.path.clone());
         if let Some(Ok(())) = written {
             self.finish(&one);
+            self.announce();
         } else {
             self.stop(one.id, Reason::Failed(CANNOT_SAVE), None);
         }

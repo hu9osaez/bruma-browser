@@ -1,5 +1,6 @@
 //! What a page asks of the browser: where it may go, which windows it may open, and what shows when it cannot load.
 
+use std::mem;
 use std::time::Instant;
 
 use block2::DynBlock;
@@ -18,7 +19,7 @@ use crate::page::certificate::{self};
 use crate::page::dialogs::Question;
 use crate::page::error_page;
 use crate::page::failure;
-use crate::page::tab::{EXTENSION_SCHEME, Going, Page, extension_of, url_on_screen};
+use crate::page::tab::{self, EXTENSION_SCHEME, Going, Page, extension_of, url_on_screen};
 
 impl Browser {
     pub fn navigation_ended(&self, page: &WKWebView, navigation: Option<&WKNavigation>) {
@@ -158,6 +159,22 @@ impl Browser {
             // Without a frame a new tab opens, which asks here on its own.
             let in_main_frame = frame.map(|frame| unsafe { frame.isMainFrame() });
             if in_main_frame == Some(true) {
+                // WebKit shows the PDF inside an address when Bruma asks for it, and says nothing when a page does.
+                // Nothing in the action tells one from the other, so Bruma asks once more and remembers it.
+                let is_new =
+                    kind != WKNavigationType::BackForward && kind != WKNavigationType::Reload;
+                if is_new && tab::is_pdf_inside(&url) {
+                    let asked =
+                        self.awake(page, |awake| mem::replace(&mut awake.asked_for_pdf, true));
+                    if asked == Some(false) {
+                        self.load_in(page, &request);
+                        return WKNavigationActionPolicy::Cancel;
+                    }
+                    self.awake(page, |awake| {
+                        awake.asked_for_pdf = false;
+                        awake.secret_in_history = true;
+                    });
+                }
                 if self.needs_another_page(page, Some(&url)) {
                     self.load_in(page, &request);
                     self.sync();

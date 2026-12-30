@@ -339,7 +339,10 @@ impl Browser {
             Command::Start(action) => self.act_on_start(action)?,
             Command::SavePage => self.save_page()?,
             Command::ExportPdf => self.export_pdf()?,
-            Command::ShowDownloads => self.open_inner(Inner::Downloads),
+            Command::ShowDownloads => {
+                self.download_list().close();
+                self.open_inner(Inner::Downloads);
+            }
             Command::ToggleDownloadList => self.download_list().toggle()?,
             Command::CancelDownload(id) => self.downloads().cancel(id)?,
             Command::ResumeDownload(id) => self.resume_download(id)?,

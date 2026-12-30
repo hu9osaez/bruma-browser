@@ -1,9 +1,11 @@
 //! The button of the downloads and the short list under it, which has the ones of this run. It only shows them: what its
 //! controls do are commands of the browser.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::time::Duration;
 
+use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{DefinedClass, MainThreadOnly, Message, define_class, msg_send, sel};
@@ -45,6 +47,12 @@ pub struct Ivars {
     /// What changes in each row while it runs, by the number of its download.
     cells: RefCell<HashMap<usize, Parts>>,
     label: RefCell<String>,
+    /// Closes it when it opened on its own. Without one, somebody opened it.
+    clock: RefCell<Option<Retained<NSTimer>>>,
+    /// While it fades away AppKit says that it is still there.
+    is_closing: Cell<bool>,
+    /// A file came meanwhile, and it has to come back for this long.
+    returns: Cell<Option<Duration>>,
 }
 
 define_class!(
@@ -111,9 +119,19 @@ define_class!(
     }
 
     unsafe impl NSPopoverDelegate for DownloadList {
+        #[unsafe(method(popoverWillClose:))]
+        fn popover_closes(&self, _notification: &NSNotification) {
+            self.ivars().is_closing.set(true);
+        }
+
         #[unsafe(method(popoverDidClose:))]
         fn popover_closed(&self, _notification: &NSNotification) {
+            self.ivars().is_closing.set(false);
+            self.stop_clock();
             self.refresh();
+            if let Some(time) = self.ivars().returns.take() {
+                self.show_briefly(time);
+            }
         }
     }
 
@@ -158,6 +176,9 @@ impl DownloadList {
             rows: RefCell::default(),
             cells: RefCell::default(),
             label: RefCell::default(),
+            clock: RefCell::default(),
+            is_closing: Cell::default(),
+            returns: Cell::default(),
         });
         // SAFETY: the signature of NSObject's initializer.
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
@@ -218,7 +239,6 @@ impl DownloadList {
         let controller = NSViewController::new(mtm);
         controller.setView(&content);
         iv.popover.setContentViewController(Some(&controller));
-        iv.popover.setBehavior(closes_with(self.browser()));
         iv.popover.setDelegate(Some(ProtocolObject::from_ref(self)));
     }
 
@@ -240,16 +260,92 @@ impl DownloadList {
             return Ok(());
         }
         let button = self.button().ok_or("no recent downloads")?;
-        self.resize();
-        if self.browser().is_automated() {
-            self.browser().window().orderFrontRegardless();
-        }
-        open_under(&iv.popover, &button);
+        self.open_from(&button, closes_with(self.browser()));
         self.refresh();
         if let Some(window) = iv.table.window() {
             window.makeFirstResponder(Some(&iv.table));
         }
         Ok(())
+    }
+
+    fn open_from(&self, button: &BarButton, behavior: NSPopoverBehavior) {
+        let popover = &self.ivars().popover;
+        self.resize();
+        if self.browser().is_automated() {
+            self.browser().window().orderFrontRegardless();
+        }
+        popover.setBehavior(behavior);
+        open_under(popover, button);
+    }
+
+    /// For a file that comes. It takes neither the keys nor a click from the page, and goes away on its own.
+    /// Not at once: whoever says yes to a question still has its sheet, and the button of a list that closes is not done.
+    pub fn show_briefly(&self, time: Duration) {
+        let this = self.retain();
+        let show = RcBlock::new(move |_| this.show_now(time));
+        // SAFETY: the main thread schedules the timer and runs it.
+        unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(0.0, false, &show) };
+    }
+
+    fn show_now(&self, time: Duration) {
+        let iv = self.ivars();
+        if iv.is_closing.get() {
+            return iv.returns.set(Some(time));
+        }
+        let is_open = iv.popover.isShown();
+        let is_brief = iv.clock.borrow().is_some();
+        if is_open && !is_brief {
+            return;
+        }
+        if !is_open {
+            let window = self.browser().window();
+            let is_there = window.isVisible() && window.attachedSheet().is_none();
+            let button = self.button().filter(|button| button.window().is_some());
+            let Some(button) = button.filter(|_| is_there) else {
+                return;
+            };
+            // Else AppKit takes the keys from the page, or from the address, to give them to the list.
+            iv.table.setRefusesFirstResponder(true);
+            self.open_from(&button, NSPopoverBehavior::ApplicationDefined);
+            iv.table.setRefusesFirstResponder(false);
+        }
+        self.start_clock(time);
+        self.refresh();
+    }
+
+    fn start_clock(&self, time: Duration) {
+        self.stop_clock();
+        let this = self.retain();
+        let end = RcBlock::new(move |_| {
+            if this.has_pointer() {
+                this.start_clock(time);
+            } else {
+                this.close();
+            }
+        });
+        // SAFETY: the main thread schedules the timer and runs it.
+        let clock = unsafe {
+            NSTimer::scheduledTimerWithTimeInterval_repeats_block(time.as_secs_f64(), false, &end)
+        };
+        self.ivars().clock.replace(Some(clock));
+    }
+
+    fn stop_clock(&self) {
+        if let Some(clock) = self.ivars().clock.take() {
+            clock.invalidate();
+        }
+    }
+
+    /// Somebody is about to press something in it. The pointer of who runs a test is not in the test.
+    fn has_pointer(&self) -> bool {
+        let window = self.ivars().table.window();
+        !self.browser().is_automated()
+            && window.is_some_and(|window| {
+                let frame = window.frame();
+                let at = NSEvent::mouseLocation();
+                (frame.min().x..frame.max().x).contains(&at.x)
+                    && (frame.min().y..frame.max().y).contains(&at.y)
+            })
     }
 
     pub fn close(&self) {
@@ -266,7 +362,8 @@ impl DownloadList {
             iv.rows.take();
             return iv.popover.close();
         }
-        if is_open {
+        // Nobody asked to see it when it opens on its own.
+        if is_open && iv.clock.borrow().is_none() {
             self.browser().downloads().were_seen();
         }
         self.show_button();
