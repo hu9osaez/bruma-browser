@@ -8,6 +8,8 @@ const pages = {
   '/late': '<title>one</title><script>onclick = () => { history.pushState(0, "", "/pushed"); document.title = "two" }</script>',
   '/words': '<!doctype html><title>Words</title><p>Niebla<p style="margin:4000px 0">otra cosa<p>Niebla',
   '/words?again': '<title>Again</title><p>ausente',
+  '/clouds': '<!doctype html><title>Clouds</title><p>la nube<p>la niebla uno<p>la niebla dos<p>la niebla tres',
+  '/log': `<!doctype html><title>Log</title><script>class Node {}</script><pre>${`${'una línea sin nada que ver '.repeat(5)}\n`.repeat(40_000)}la última aguja</pre>`,
   '/locked': '<title>In</title>',
   '/borrower': `<title>Borrower</title><script>const i = new Image; i.onerror = () => document.title = 'No image'; i.src = location.origin.replace('localhost', '127.0.0.1') + '/locked'</script>`,
   '/receipt': '<title>Receipt</title><h1>Receipt</h1><iframe src=/b></iframe><script>const ask = who => setTimeout(() => { who.print(); document.title += "!"; })</script>',
@@ -22,6 +24,10 @@ before(async () => {
 after(() => server.close());
 
 const titles = async app => (await app.state()).tabs.map(t => t.title);
+/** What the find bar painted. Only its own world sees that for sure. */
+const painted = async app => (await app.send('own-world return [...CSS.highlights.get("bruma-found") ?? []].join()')).js;
+/** The page answers nobody for a while. */
+const busy = (app, ms = 600) => app.js(`setTimeout(() => { for (const end = Date.now() + ${ms}; Date.now() < end;); }), 0`);
 const active = async app => { const s = await app.state(); return s.tabs[s.active]; };
 
 test('Bruma', { concurrency: 4 }, async t => {
@@ -112,6 +118,32 @@ test('Bruma', { concurrency: 4 }, async t => {
       await app.send('do find'); assert.equal(await can(), true, 'the text of the last time'); await app.send('find ausente'); await until('nothing', async () => !(await can()));
       await app.send(`do go ${at('/words?again')}`); await app.loaded(at('/words?again')); await until('another page can have it', can);
       await app.send('do find-next'); await until('it has it', async () => await app.js('String(getSelection())') === 'ausente');
+    }),
+    check('letters that wait for a busy page end at the last text, and a step goes on from its match', '/clouds', async app => {
+      const at = 'getSelection().rangeCount ? getSelection() + " in " + getSelection().getRangeAt(0).startContainer.data : ""', ends = where => until(where, async () => await app.js(at) === where);
+      await app.send('do find');
+      const write = async (...commands) => { await busy(app); for (const command of commands) await app.send(command); };
+      await write('find n', 'find ni', 'find nie', 'find nieb', 'find niebla'); await ends('niebla in la niebla uno');
+      await app.send('find nube'); await ends('nube in la nube'); await write('find n', 'find ni', 'find niebla', 'do find-next'); await ends('niebla in la niebla dos'); await until('painted', async () => await painted(app) === 'niebla'); assert.equal((await app.state()).canStep, true);
+      await write('find nieb', 'find niebl', 'do find-previous', 'find niebla'); await ends('niebla in la niebla uno'); await write('find n', 'find nada'); await until('nothing', async () => (await app.state()).foundNothing);
+      await write('find n', 'find ni', 'find niebla', 'key escape'); await ends('niebla in la niebla uno'); assert.equal((await app.state()).finding, false); assert.equal(await painted(app), ''); await app.send('do find');
+      await app.send('find niebla'); await until('something', async () => await painted(app) === 'niebla'); await write('find n', 'find'); await until('nothing painted', async () => await painted(app) === ''); assert.equal(await app.js('`${getSelection()}`'), ''); assert.equal((await app.state()).foundNothing, false);
+    }),
+    check('letters do not wait for a search that nobody will answer', '/clouds', async app => {
+      const finds = () => until('painted', async () => await painted(app) === 'niebla', 10_000), search = async ms => { await app.send('do find'); await busy(app, ms); await app.send('find nie'); await app.send('find niebl'); };
+      // Only the process of this page: if it dies twice in a row, Bruma does not load the page again.
+      await search(20_000); await sleep(1000); const [web] = usage(app.pid).procs.filter(p => p.name.includes('WebContent')).sort((a, b) => b.cpu_s - a.cpu_s); execFileSync('kill', ['-9', String(web.pid)]);
+      await until('page alive', () => Promise.race([app.js('document.title').then(x => x === 'Clouds', () => false), sleep(1000)])); await app.send('find niebla'); await finds();
+      await search(600); await app.send(`do new-tab ${at('/b')}`); await app.send('do close-tab'); await app.send('do find'); await app.send('find niebla'); await finds();
+      await search(20_000); const there = at('/clouds').replace('localhost', '127.0.0.1'); await app.send(`do go ${there}`); await app.loaded(there); await app.send('find niebla'); await finds();
+    }),
+    check('a very long page is not read again for every letter', '/log', async app => {
+      // The processor that the page spends, and not the time: a slow computer answers late. The letters go at once, or it could end each search before the next one comes.
+      const spent = () => Math.max(...usage(app.pid).procs.filter(p => p.name.includes('WebContent')).map(p => p.cpu_s));
+      const nothing = async () => (await app.state()).foundNothing, cost = async (done, ...texts) => { const before = spent(); await Promise.all(texts.map(text => app.send(`find ${text}`))); await until(texts.at(-1), done, 60_000); return spent() - before; };
+      const absent = async (...texts) => { await app.send('find'); await until('nothing to look for', async () => !await nothing()); return cost(nothing, ...texts); }, selected = text => async () => await app.js('`${getSelection()}`') === text;
+      await app.send('do find'); const one = Math.min(await absent('ausente'), await absent('ausente')), burst = await absent(...Array.from({ length: 12 }, (_, i) => `ausente${i}`)); assert.ok(burst < one * 6, `12 texts at once: ${burst} s, and one: ${one} s`);
+      await cost(selected('agu'), 'agu'); const more = Math.min(await cost(selected('aguj'), 'aguj'), await cost(selected('aguja'), 'aguja')); assert.ok(more < one / 2, `one letter more: ${more} s, and the whole page: ${one} s`);
     }),
     check('the address says which pages Bruma wrote, and where the keys go', '/a', async app => {
       const label = async () => (await app.state()).addressLabel, ring = async () => (await app.state()).addressRing;
