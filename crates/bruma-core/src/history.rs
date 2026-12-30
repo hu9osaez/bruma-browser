@@ -10,7 +10,9 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use memchr::memmem::Finder;
 use objc2_foundation::{NSString, NSStringCompareOptions};
+use rusqlite::functions::{Context, FunctionFlags};
 use rusqlite::{Connection, ErrorCode, Row, ToSql, params, params_from_iter};
 
 use crate::address::without_password;
@@ -64,6 +66,9 @@ const FORGET_ICONS: &str = "DELETE FROM icon WHERE site NOT IN (SELECT site FROM
 
 /// How much somebody uses a page: its visits, or half of them after a week and a third after two.
 const WORTH: &str = "visits / (1.0 + max(0, ?1 - last) / 604800000.0)";
+
+/// The index of the sites finds these pages, and it also has what `WORTH` needs.
+const SITE_STARTS: &str = "site >= ?2 AND site < ?2 || char(0x10ffff)";
 
 pub struct History {
     /// `None` for one that lives in memory.
@@ -211,7 +216,7 @@ impl History {
         let last = if words.is_empty() { "last" } else { "+last" };
         let sql = format!(
             "SELECT * FROM page WHERE ({last}, id) < (?, ?) {} ORDER BY {last} DESC, id DESC LIMIT ?",
-            "AND instr(folded, ?)".repeat(words.len())
+            "AND place(folded, ?)".repeat(words.len())
         );
         let (last, id) = after.map_or((i64::MAX, i64::MAX), |after| (after.last, after.id));
         let limit = limit as i64;
@@ -232,20 +237,34 @@ impl History {
         if words.is_empty() {
             return Vec::new();
         }
+        // The pages that go first are those of these sites. WebKit writes a site in lower case and without accents, spaces or `%`,
+        // so it starts like the folded address, and a text that it starts with is one word.
+        let of_the_sites =
+            format!("SELECT id FROM page WHERE {SITE_STARTS} ORDER BY {WORTH} DESC, id LIMIT ?3");
         let has_words: String = (0..words.len())
-            .map(|index| format!("AND instr(folded, ?{}) ", index + 4))
+            .map(|index| format!("AND place(folded, ?{}) ", index + 4))
             .collect();
-        let sql = format!(
-            "SELECT * FROM page WHERE true {has_words}
-             ORDER BY instr(folded, ?2) = 1 DESC, {WORTH} DESC LIMIT ?3"
+        let of_all = format!(
+            "SELECT id FROM page WHERE true {has_words}
+             ORDER BY place(folded, ?2) = 1 DESC, {WORTH} DESC, id LIMIT ?3"
         );
-        let limit = limit as i64;
-        let mut values: Vec<&dyn ToSql> = vec![&now, &start, &limit];
+        let most = limit as i64;
+        let mut values: Vec<&dyn ToSql> = vec![&now, &start, &most];
         values.extend(words.iter().map(|word| word as &dyn ToSql));
         self.with(|db| {
-            db.prepare(&sql)?
-                .query_map(params_from_iter(values), Visited::from_row)?
-                .collect()
+            let best = |sql: &str, values: &[&dyn ToSql]| {
+                let mut best = db.prepare(sql)?;
+                let ids = best.query_map(values, |row| row.get(0))?;
+                ids.collect::<rusqlite::Result<Vec<i64>>>()
+            };
+            let mut ids = best(&of_the_sites, &values[..3])?;
+            if ids.len() < limit {
+                ids = best(&of_all, &values)?;
+            }
+            // Only the pages to show are read whole.
+            let mut page = db.prepare("SELECT * FROM page WHERE id = ?")?;
+            let pages = ids.iter().map(|id| page.query_row([id], Visited::from_row));
+            pages.collect()
         })
     }
 
@@ -257,11 +276,13 @@ impl History {
             return None;
         }
         let best_site = format!(
-            "SELECT site FROM page WHERE site >= ?2 AND site < ?2 || char(0x10ffff)
+            "SELECT site FROM page WHERE {SITE_STARTS}
              GROUP BY site ORDER BY sum({WORTH}) DESC LIMIT 1"
         );
+        // Only the best page of the site is read whole.
         let sql = format!(
-            "SELECT address FROM page WHERE site = ({best_site}) ORDER BY {WORTH} DESC LIMIT 1"
+            "SELECT address FROM page WHERE id =
+             (SELECT id FROM page WHERE site = ({best_site}) ORDER BY {WORTH} DESC LIMIT 1)"
         );
         let address: String = self.with(|db| {
             db.prepare(&sql)?
@@ -278,9 +299,8 @@ impl History {
         };
         // Somebody in the network can answer without the S as often as they want.
         let safe = format!("https://{host}/");
-        let is_safe =
-            "SELECT EXISTS (SELECT 1 FROM page WHERE site = ?1 AND instr(address, ?2) = 1)";
-        if self.with(|db| db.query_row(is_safe, [site(&address), &safe], |row| row.get(0))) {
+        let is_safe = "SELECT EXISTS (SELECT 1 FROM page WHERE address >= ?1 AND address < ?1 || char(0x10ffff))";
+        if self.with(|db| db.query_row(is_safe, [&safe], |row| row.get(0))) {
             scheme = "https";
         }
         let typed = whole.get(..text.len())?;
@@ -453,6 +473,7 @@ fn connect(folder: Option<&Path>) -> Connection {
         .unwrap_or_else(|| {
             let db = Connection::open_in_memory().expect("memory for an empty database");
             db.execute_batch(SETUP).expect("a table in memory");
+            add_place(&db).expect("a function in memory");
             db
         })
 }
@@ -463,7 +484,22 @@ fn open_file(folder: &Path) -> rusqlite::Result<Connection> {
     let db = Connection::open(file)?;
     db.busy_timeout(LONGEST_WAIT)?;
     db.execute_batch(SETUP)?;
+    add_place(&db)?;
     Ok(db)
+}
+
+/// `place(text, part)` is a faster `instr` that counts bytes and not letters.
+fn add_place(db: &Connection) -> rusqlite::Result<()> {
+    let flags = FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC;
+    db.create_scalar_function("place", 2, flags, |values: &mut Context| {
+        // It stays from row to row.
+        let part = values.get_or_create_aux(1, |part| {
+            part.as_bytes().map(|part| Finder::new(part).into_owned())
+        })?;
+        // Only a damaged file has a page without text, and it must not hide the others.
+        let text = values.get_raw(0).as_bytes_or_null()?.unwrap_or_default();
+        Ok(part.find(text).map_or(0, |place| place as i64 + 1))
+    })
 }
 
 fn make_private(file: &Path) -> io::Result<()> {
@@ -667,6 +703,60 @@ mod tests {
         for text in ["", " ", "www.", "https://", "nothing", "%"] {
             assert!(suggested(text).is_empty(), "{text}");
         }
+    }
+
+    #[test]
+    fn suggests_the_same_as_a_search_in_every_page() {
+        let history = History::open(None, NOW);
+        let sites =
+            "bruma.test www.bruma.test br.test a.test www.a.test:81 [::1]:3000 xn--cancin-0ta.test";
+        let sites: Vec<_> = sites.split(' ').collect();
+        let paths = ["", "bruma", "canci%C3%B3n", "a'b\"c", "%", "?q=br+a"];
+        let titles = ["", "Bruma", "La canción de «Ana»", "a.test", "ＢＲ 100%"];
+        for index in 0..1500 {
+            let site = sites[index % sites.len()];
+            let path = paths[index / 3 % paths.len()];
+            let address = format!("https://{site}/{path}{}", index % 400);
+            // Many are worth the same.
+            let last = NOW - index as i64 % 5 * 100 * HOUR;
+            let title = titles[index / 7 % titles.len()];
+            history.visit(&kept(&address), title, By::Person, last);
+        }
+        let in_every_page = |text: &str, limit: usize| {
+            let text = without_scheme_and_www(text.trim_start());
+            let start = fold(text);
+            let has_words = words(text).into_iter().map(|word| {
+                let word = word.replace('\'', "''");
+                format!("AND instr(folded, '{word}') ")
+            });
+            let sql = format!(
+                "SELECT * FROM page WHERE true {}
+                 ORDER BY instr(folded, ?2) = 1 DESC, {WORTH} DESC, id LIMIT ?3",
+                has_words.collect::<String>()
+            );
+            let db = history.db.borrow();
+            let mut all = db.prepare(&sql).unwrap();
+            let pages = all.query_map(params![NOW, start, limit as i64], Visited::from_row);
+            pages.unwrap().map(Result::unwrap).collect::<Vec<_>>()
+        };
+        let texts = "b|br|BRU|bruma.test|bruma.test/|https://www.b|a|a.test:81/b|cá|canción bruma|xn--c|[::1]:3|br | br\
+                     |br a|a'b|a'b\"c|\"|%|100%|«ana|ｂｒ|bruma.test/1|nothing";
+        for text in texts.split('|') {
+            for limit in [1, 6, 200, 2000] {
+                let suggested = history.suggest(text, limit, NOW);
+                assert_eq!(suggested, in_every_page(text, limit), "{text} {limit}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_page_without_text_does_not_hide_the_others() {
+        let db = Connection::open_in_memory().unwrap();
+        add_place(&db).unwrap();
+        let places = "SELECT group_concat(place(text, 'b'))
+                      FROM (SELECT 'ab' AS text UNION ALL SELECT NULL UNION ALL SELECT 'c')";
+        let places: String = db.query_row(places, [], |row| row.get(0)).unwrap();
+        assert_eq!(places, "2,0,0");
     }
 
     #[test]
@@ -1034,7 +1124,8 @@ mod tests {
         }
         let opens = |text| history.complete(text, NOW).unwrap().address;
         assert_eq!(opens("ba"), "https://bank.test/");
-        // Nobody knows whether this host has it.
+        // Nobody knows whether this host has it, whatever one with a longer name does.
+        visit("https://plain.testing/");
         for _ in 0..3 {
             visit("http://plain.test/");
         }
