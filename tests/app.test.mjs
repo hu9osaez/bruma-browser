@@ -138,10 +138,12 @@ test('Bruma', { concurrency: 4 }, async t => {
       await search(20_000); const there = at('/clouds').replace('localhost', '127.0.0.1'); await app.send(`do go ${there}`); await app.loaded(there); await app.send('find niebla'); await finds();
     }),
     check('a very long page is not read again for every letter', '/log', async app => {
-      const nothing = async () => (await app.state()).foundNothing, time = async (done, ...texts) => { const start = performance.now(); for (const text of texts) await app.send(`find ${text}`); await until(texts.at(-1), done, 60_000); return performance.now() - start; };
-      const absent = async (...texts) => { await app.send('find'); await until('nothing to look for', async () => !await nothing()); return time(nothing, ...texts); }, selected = text => async () => await app.js('`${getSelection()}`') === text;
-      await app.send('do find'); const one = Math.min(await absent('ausente'), await absent('ausente')), burst = await absent(...Array.from({ length: 12 }, (_, i) => `ausente${i}`)); assert.ok(burst < one * 6, `12 texts at once: ${burst} ms, and one: ${one} ms`);
-      await time(selected('agu'), 'agu'); const more = Math.min(await time(selected('aguj'), 'aguj'), await time(selected('aguja'), 'aguja')); assert.ok(more < one / 2, `one letter more: ${more} ms, and the whole page: ${one} ms`);
+      // The processor that the page spends, and not the time: a slow computer answers late. The letters go at once, or it could end each search before the next one comes.
+      const spent = () => Math.max(...usage(app.pid).procs.filter(p => p.name.includes('WebContent')).map(p => p.cpu_s));
+      const nothing = async () => (await app.state()).foundNothing, cost = async (done, ...texts) => { const before = spent(); await Promise.all(texts.map(text => app.send(`find ${text}`))); await until(texts.at(-1), done, 60_000); return spent() - before; };
+      const absent = async (...texts) => { await app.send('find'); await until('nothing to look for', async () => !await nothing()); return cost(nothing, ...texts); }, selected = text => async () => await app.js('`${getSelection()}`') === text;
+      await app.send('do find'); const one = Math.min(await absent('ausente'), await absent('ausente')), burst = await absent(...Array.from({ length: 12 }, (_, i) => `ausente${i}`)); assert.ok(burst < one * 6, `12 texts at once: ${burst} s, and one: ${one} s`);
+      await cost(selected('agu'), 'agu'); const more = Math.min(await cost(selected('aguj'), 'aguj'), await cost(selected('aguja'), 'aguja')); assert.ok(more < one / 2, `one letter more: ${more} s, and the whole page: ${one} s`);
     }),
     check('the address says which pages Bruma wrote, and where the keys go', '/a', async app => {
       const label = async () => (await app.state()).addressLabel, ring = async () => (await app.state()).addressRing;
