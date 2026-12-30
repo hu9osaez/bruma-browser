@@ -137,7 +137,7 @@ El artículo se muestra sin JavaScript y sin nada que la página pueda ejecutar.
 
 ## Bloqueo de anuncios
 
-Bruma baja EasyList, EasyPrivacy y EasyList Spanish la primera vez que se abre y las renueva cada 4 días. Hasta que termina esa primera descarga los anuncios se ven. Tarda unos 10 segundos, y hasta un minuto con el equipo ocupado. El escudo que está junto a la dirección lo apaga en el sitio que estás viendo.
+Bruma baja EasyList, EasyPrivacy y EasyList Spanish la primera vez que se abre y las renueva cada 4 días. Hasta que termina esa primera descarga los anuncios se ven. Tarda unos 10 segundos, y hasta un minuto con el equipo ocupado. Si una lista falla en esa primera vez, Bruma bloquea con las que llegaron y vuelve a pedirlas todas a los 10 minutos, y espera el doble cada vez que siga faltando alguna. Si no llega ninguna, reintenta a los 2 segundos y espera el doble cada vez, hasta 10 minutos. El escudo que está junto a la dirección lo apaga en el sitio que estás viendo.
 
 Los anuncios de YouTube vienen dentro de la respuesta que dice cómo ver el video, así que ninguna regla por dirección los detiene. Bruma los saca de esa respuesta en la propia página (`crates/bruma-blocking/src/scriptlets.js`), desde la primera visita y sin esperar a las listas. Si un video venía con anuncios, lo pide otra vez como una vista previa: sin eso YouTube deja la pantalla en espera varios segundos. Las reglas propias están en `crates/bruma-blocking/src/scriptlets.txt`, y las listas de uBlock Origin agregan las más nuevas. Una lista solo elige entre lo que Bruma ya sabe hacer y solo para YouTube; nunca trae código.
 
