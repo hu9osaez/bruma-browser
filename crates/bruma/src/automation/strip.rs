@@ -42,6 +42,7 @@ pub fn state(strip: &Strip) -> Value {
         "dragging": strip.lifted().is_some(),
         "editing": strip.edited_name(),
         "painted": strip.painted(),
+        "gridMoves": strip.grid_moves(),
     })
 }
 

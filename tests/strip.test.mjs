@@ -247,6 +247,9 @@ test('The strip', { concurrency: 4 }, async t => {
       const soft = [148, 177, 220, 255]; await app.send('look dark'); await until('a softer blue in the dark', async () => same(await color('x', 10, 12), soft), 10_000); await app.send('do toggle-column'); await sleep(300); const { strip } = await app.state(), chip = strip.items.find(i => i.text === 'x');
       assert.ok(same((await app.send(`paint ${chip.x + 10} ${chip.y + 2}`)).paint, soft), 'the same group in the column');
     }),
+    check('the squares beside the tabs do not move while nobody sees the window', async app => {
+      await app.send('hide-app'); await until('they stop', async () => (await app.state()).strip.gridMoves === false, 10_000);
+    }),
     ...['top', 'left'].map(side => check(`nothing runs while nobody does anything, with the tabs at the ${side}`, async app => {
       await open(app, 'b', 'c'); await group(app, 'x', 0, 1); await drag(app, 'c', 0); await shows(app, 'c* x(a b)'); if (side === 'left') await app.send('do toggle-column'); assert.equal((await app.state()).side, side); await sleep(2500);
       const spent = async () => usage(app.pid).procs.find(p => p.pid === app.pid); await sleep(300); const painted = async () => (await app.state()).strip.painted, pictures = await painted(), one = await spent(); await sleep(3000); const other = await spent(); assert.ok(other, 'the app runs'); assert.equal(await painted(), pictures, 'nothing new to paint');
