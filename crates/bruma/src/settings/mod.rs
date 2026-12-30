@@ -1,5 +1,6 @@
 //! The window with the settings, in sections. It only shows them: what its controls do are commands of the browser.
 
+mod sites;
 mod start;
 
 use std::cell::{OnceCell, RefCell};
@@ -7,22 +8,21 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use objc2::rc::Retained;
+use objc2::runtime::{NSObjectProtocol, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::*;
 use objc2_foundation::*;
 
 use bruma_core::address::without_password;
-use bruma_core::language;
 use bruma_core::search::Engine;
 use bruma_core::settings::Side;
-use bruma_core::sites::Rule;
 use bruma_core::tabs::memory::CHOICES;
 
+use self::sites::SiteList;
 use self::start::Controls;
 use crate::browser::Browser;
 use crate::browser::command::Command;
 use crate::sites::panel::state;
-use crate::sites::rules::{is_on, title};
 use crate::ui::button::{HandButton, HandPopUp};
 use crate::ui::layout::{self, List, activate, card, column, heading, label, note, small};
 use crate::ui::theme;
@@ -45,18 +45,10 @@ pub struct Ivars {
     places: RefCell<Vec<Retained<HandButton>>>,
     /// How long an unused tab waits to sleep. Its items have the seconds as their tags, and the last one has none.
     sleep: OnceCell<Retained<HandPopUp>>,
-    rows: RefCell<Vec<Row>>,
+    sites: Retained<SiteList>,
     data: Retained<HandPopUp>,
     /// What deletes it, from the one chosen there and from all.
     clear: OnceCell<[Retained<HandButton>; 2]>,
-}
-
-#[derive(Clone)]
-struct Row {
-    site: String,
-    /// One for each one of `Rule::SWITCHES`.
-    boxes: Vec<Retained<HandButton>>,
-    zoom: Retained<NSTextField>,
 }
 
 define_class!(
@@ -65,6 +57,15 @@ define_class!(
     #[thread_kind = MainThreadOnly]
     #[ivars = Ivars]
     pub struct SettingsWindow;
+
+    unsafe impl NSObjectProtocol for SettingsWindow {}
+
+    unsafe impl NSWindowDelegate for SettingsWindow {
+        #[unsafe(method(windowWillClose:))]
+        fn window_will_close(&self, _notification: &NSNotification) {
+            self.sites().set(Vec::new());
+        }
+    }
 
     impl SettingsWindow {
         #[unsafe(method(placeTabs:))]
@@ -79,21 +80,6 @@ define_class!(
             let seconds = choices.selectedTag() as u64;
             let idle = (seconds != NEVER).then(|| Duration::from_secs(seconds));
             self.run(Command::SleepAfter(idle));
-        }
-
-        #[unsafe(method(toggle:))]
-        fn toggle(&self, button: &NSButton) {
-            if let Some(site) = button.identifier() {
-                let rule = Rule::SWITCHES[button.tag() as usize];
-                self.run(Command::ToggleRuleOf(site.to_string(), rule));
-            }
-        }
-
-        #[unsafe(method(forget:))]
-        fn forget(&self, button: &NSButton) {
-            if let Some(site) = button.identifier() {
-                self.run(Command::ForgetSite(site.to_string()));
-            }
         }
 
         #[unsafe(method(startWith:))]
@@ -173,12 +159,14 @@ impl SettingsWindow {
             start: OnceCell::new(),
             places: RefCell::default(),
             sleep: OnceCell::new(),
-            rows: RefCell::default(),
+            sites: SiteList::new(browser),
             data: HandPopUp::empty(mtm),
             clear: OnceCell::new(),
         });
         // SAFETY: the signature of NSObject's initializer.
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
+        let delegate = ProtocolObject::from_ref(&*this);
+        this.window().setDelegate(Some(delegate));
         this.fill_window();
         this
     }
@@ -233,10 +221,14 @@ impl SettingsWindow {
         &self.ivars().window
     }
 
+    pub fn sites(&self) -> &SiteList {
+        &self.ivars().sites
+    }
+
     pub fn show(&self) {
         let was_closed = !self.window().isVisible();
         if was_closed {
-            self.ivars().rows.take();
+            self.sites().set(Vec::new());
             self.rebuild();
         }
         self.window().makeKeyAndOrderFront(None);
@@ -251,25 +243,33 @@ impl SettingsWindow {
             return;
         }
         // A box that takes away the last rule of its site leaves the site there, or nobody could change their mind.
-        let names = self.names();
-        let rows = self.ivars().rows.borrow().clone();
-        if names
-            .iter()
-            .all(|name| rows.iter().any(|row| row.site == *name))
-        {
+        let mut names = self.names();
+        let shown = self.sites().names();
+        let had = shown.len();
+        names.extend(shown);
+        if names.len() == had {
             self.show_choices();
         } else {
-            self.rebuild();
+            self.change_sites(names.into_iter().collect());
         }
     }
 
     pub fn drop_site(&self, site: &str) {
-        self.ivars()
-            .rows
-            .borrow_mut()
-            .retain(|row| row.site != site);
         if self.window().isVisible() {
+            let mut names = self.sites().names();
+            names.retain(|name| name != site);
+            self.change_sites(names);
+        }
+    }
+
+    fn change_sites(&self, names: Vec<String>) {
+        let sites = self.sites();
+        let is_first_or_last = sites.names().is_empty() || names.is_empty();
+        sites.set(names);
+        if is_first_or_last {
             self.rebuild();
+        } else {
+            self.show_choices();
         }
     }
 
@@ -295,20 +295,7 @@ impl SettingsWindow {
         if let Some(start) = self.ivars().start.get() {
             start.show(&self.ivars().browser.settings().now());
         }
-        let rows = self.ivars().rows.borrow().clone();
-        for Row { site, boxes, zoom } in &rows {
-            for (one, rule) in boxes.iter().zip(Rule::SWITCHES) {
-                let on = is_on(&self.ivars().browser.settings().now().sites, site, rule);
-                one.setState(state(on));
-            }
-            let size = self.ivars().browser.settings().now().zooms.of(site);
-            zoom.setHidden(size == 1.0);
-            let size = t!(
-                "settings.size",
-                percent = language::percent(format!("{:.0}", size * 100.0))
-            );
-            zoom.setStringValue(&NSString::from_str(&size));
-        }
+        self.sites().show_rules();
     }
 
     fn rebuild(&self) {
@@ -320,6 +307,9 @@ impl SettingsWindow {
         self.add_places();
         self.add_sites();
         self.add_data();
+        // Tab goes through the rows on its own, because most of them are not there.
+        // SAFETY: both views live as long as the window.
+        unsafe { iv.sites.setNextKeyView(Some(&iv.data)) };
         self.show_choices();
     }
 
@@ -356,19 +346,17 @@ impl SettingsWindow {
     }
 
     fn add_sites(&self) {
-        let iv = self.ivars();
+        let sites = self.sites();
         let mut names = self.names();
-        names.extend(iv.rows.take().into_iter().map(|row| row.site));
-        let (rows, lines): (Vec<_>, Vec<_>) = names.into_iter().map(|site| self.site(site)).unzip();
-        iv.rows.replace(rows);
+        names.extend(sites.names());
         let title = t!("settings.sites");
-        if lines.is_empty() {
+        if names.is_empty() {
             let nothing = note(&t!("settings.no_sites"), self.mtm());
             let line = layout::line(&[&nothing], &[], self.mtm());
             self.add_section(&title, &t!("settings.sites_detail"), &[&line]);
         } else {
-            let lines: Vec<&NSView> = lines.iter().map(|line| -> &NSView { line }).collect();
-            self.add_section(&title, &t!("settings.sites_detail"), &lines);
+            sites.set(names.into_iter().collect());
+            self.add_section(&title, &t!("settings.sites_detail"), &[sites]);
         }
     }
 
@@ -455,43 +443,6 @@ impl SettingsWindow {
         activate(&[section
             .widthAnchor()
             .constraintEqualToAnchor_constant(&list.widthAnchor(), -2.0 * MARGIN)]);
-    }
-
-    fn site(&self, site: String) -> (Row, Retained<NSStackView>) {
-        let mtm = self.mtm();
-        let id = NSString::from_str(&site);
-        let name = label(&site, &NSFont::systemFontOfSize(theme::BASE), mtm);
-        name.setLineBreakMode(NSLineBreakMode::ByTruncatingMiddle);
-        let zoom = label("", &NSFont::systemFontOfSize(theme::NOTE), mtm);
-        zoom.setTextColor(Some(&theme::second()));
-        let first = NSStackView::new(mtm);
-        first.setAlignment(NSLayoutAttribute::FirstBaseline);
-        first.addArrangedSubview(&name);
-        first.addArrangedSubview(&zoom);
-        let choices = NSStackView::new(mtm);
-        choices.setSpacing(16.0);
-        let boxes = Rule::SWITCHES.iter().enumerate().map(|(index, rule)| {
-            let one = HandButton::checkbox(&title(*rule), self, sel!(toggle:), mtm);
-            one.setControlSize(NSControlSize::Small);
-            one.setFont(Some(&NSFont::systemFontOfSize(theme::NOTE)));
-            one.setTag(index as NSInteger);
-            one.setIdentifier(Some(&id));
-            let label = t!("settings.rule_on", rule = title(*rule), site = site);
-            one.setAccessibilityLabel(Some(&NSString::from_str(&label)));
-            choices.addArrangedSubview(&one);
-            one
-        });
-        let boxes = boxes.collect();
-
-        let remove = HandButton::new(&t!("common.remove"), self, sel!(forget:), mtm);
-        remove.setIdentifier(Some(&id));
-        let label = t!("settings.forget", site = site);
-        remove.setAccessibilityLabel(Some(&NSString::from_str(&label)));
-        let texts = column(4.0, mtm);
-        texts.addArrangedSubview(&first);
-        texts.addArrangedSubview(&choices);
-        let line = layout::line(&[&texts], &[&remove], mtm);
-        (Row { site, boxes, zoom }, line)
     }
 
     fn run(&self, command: Command) {
