@@ -1,5 +1,3 @@
-//! What each command does, and whether it can be done now.
-
 use objc2::DefinedClass;
 use objc2_app_kit::*;
 use objc2_foundation::*;
@@ -18,7 +16,7 @@ use super::{Browser, IS_ASLEEP, NO_GROUP, NO_TAB, SHIELD};
 use crate::browser::command::Command;
 use crate::page::find::Step;
 use crate::page::inspector;
-use crate::page::tab::{Page, Tab, url_on_screen};
+use crate::page::tab::{Awake, Page, Tab, url_on_screen};
 use crate::sites::blocker::Status;
 
 impl Browser {
@@ -26,14 +24,13 @@ impl Browser {
         self.blocking_at(self.url_of(page).as_deref(), self.privacy_of(page))
     }
 
-    /// What the lists do with `url` in the tabs of that kind.
     pub fn blocking_at(&self, url: Option<&NSURL>, privacy: Privacy) -> Status {
         let blocker = &self.ivars().blocker;
         self.with_sites(privacy, |sites| blocker.status(url, sites))
     }
 
-    /// Makes `page` block what it has to while it shows `url`.
-    pub(super) fn block(&self, page: &WKWebView, url: Option<&NSURL>) {
+    /// `page` can be the view of an article too.
+    pub fn block(&self, page: &WKWebView, url: Option<&NSURL>) {
         let status = self.blocking_at(url, self.privacy_of(page));
         self.awake(page, |awake| awake.blocks = Some(status));
         self.ivars().blocker.apply(page, status);
@@ -79,14 +76,8 @@ impl Browser {
         self.sync();
     }
 
-    /// Makes `page` load the next time with the rules of the site that it shows.
     pub fn treat(&self, page: &WKWebView) {
-        self.treat_as(page, unsafe { page.URL() }.as_deref());
-    }
-
-    /// `page` can be the view of an article too.
-    pub fn treat_as(&self, page: &WKWebView, url: Option<&NSURL>) {
-        self.block(page, url);
+        self.block(page, unsafe { page.URL() }.as_deref());
     }
 
     pub fn run_from_window(&self, command: Command) {
@@ -113,9 +104,13 @@ impl Browser {
                 page.is_some() && front.has_web() || self.floating_tab().is_some()
             }
             Command::PasteAndGo => self.has_copied_text(),
-            Command::DuplicateTab(None) => self.can_duplicate(),
+            Command::DuplicateTab(None) => front.asleep().has_address(),
             Command::Stop => front.is_loading(),
-            Command::Find if self.front_inner().is_some() => true,
+            Command::Find if self.front_inner().is_some() => {
+                let inner = front.as_awake().and_then(Awake::inner);
+                // The only ones with nothing to look in.
+                !matches!(inner, Some(Inner::Welcome | Inner::Extensions))
+            }
             Command::Find
             | Command::FindNext
             | Command::FindPrevious
@@ -124,7 +119,7 @@ impl Browser {
             | Command::ToggleInspector => page.is_some() && front.has_web(),
             Command::ZoomIn | Command::ZoomOut | Command::ActualSize => page.is_some(),
             Command::ReopenTab => self.can_reopen(),
-            Command::SavePage | Command::ExportPdf => self.can_save_page(),
+            Command::SavePage | Command::ExportPdf => self.page_to_save().is_some(),
             Command::Bookmarks(action) => self.can_act_on_bookmarks(action),
             Command::ToggleRule(rule) => {
                 let waits = *rule == Rule::ShowsAds
@@ -178,10 +173,6 @@ impl Browser {
         }
         self.person_acted();
         let page = || self.front_page().ok_or(IS_ASLEEP);
-        let select = |index| {
-            let exists = self.change_tabs(|tabs| tabs.select(index));
-            exists.then_some(()).ok_or(NO_TAB)
-        };
         let change = |change: &dyn Fn(&mut Tabs<Tab>) -> bool, error| {
             self.change_tabs(change).then_some(()).ok_or(error)
         };
@@ -195,7 +186,10 @@ impl Browser {
                 self.load_in_new_page(&request, Placement::Last, Privacy::Normal)
             }
             Command::NewPrivateTab(address) => {
-                let request = address.map(|address| self.request(&address)).transpose()?;
+                let request = match address {
+                    Some(Address::Inner(_)) | None => None,
+                    Some(address) => Some(self.request(&address)?),
+                };
                 self.open_private(request.as_deref())
             }
             Command::CloseTab(index) => self.close(index)?,
@@ -205,8 +199,8 @@ impl Browser {
             Command::MuteTab(index, silent) => self.mute_tab(index, silent)?,
             Command::MuteSite(privacy, host, silent) => self.mute_site(privacy, &host, silent),
             Command::ReopenTab => self.reopen_tab()?,
-            Command::SelectTab(index) => select(index)?,
-            Command::SelectLastTab => select(self.tabs().0.len() - 1)?,
+            Command::SelectTab(index) => change(&|tabs| tabs.select(index), NO_TAB)?,
+            Command::SelectLastTab => change(&|tabs| tabs.select(tabs.len() - 1), NO_TAB)?,
             Command::NextTab => self.change_tabs(Tabs::select_next),
             Command::PreviousTab => self.change_tabs(Tabs::select_previous),
             Command::SearchTabs => self.toggle_switcher()?,
@@ -270,10 +264,16 @@ impl Browser {
                 self.place_buttons();
             }
             Command::StartWith(start) => self.change_settings(|now| now.home.start = start),
-            Command::SearchWith(engine) => self.change_settings(|now| now.search.engine = engine),
+            Command::SearchWith(engine) => {
+                self.change_settings(|now| now.search.engine = engine);
+                self.inner_changed(Inner::NewTab);
+                self.inner_changed(Inner::Welcome);
+            }
             Command::Speak(language) => self.choose_language(language),
             Command::ToggleSuggestions => {
-                self.change_settings(|now| now.search.suggests = !now.search.suggests)
+                self.change_settings(|now| now.search.suggests = !now.search.suggests);
+                self.inner_changed(Inner::NewTab);
+                self.inner_changed(Inner::Welcome);
             }
             Command::Reload => self.reload(|page| drop(unsafe { page.reload() })),
             Command::ReloadWithoutCache => {
@@ -356,7 +356,6 @@ impl Browser {
         Ok(())
     }
 
-    /// Changes the settings, and what their window shows.
     fn change_settings<T>(&self, change: impl FnOnce(&mut Settings) -> T) -> T {
         let mut result = None;
         self.settings().change(|now| result = Some(change(now)));
@@ -368,11 +367,10 @@ impl Browser {
 
     pub(super) fn open_finder(&self) -> Result<(), &'static str> {
         // A page of Bruma has its own search or none: behind it there is only an empty web view.
-        if self.front_inner().is_some() || !self.can_run(&Command::Find) {
-            return Err("no page to look in");
-        }
-        let page = self.front_page().ok_or(IS_ASLEEP)?;
-        self.finder().open(&self.view_of(&page));
+        let front = self.front();
+        let can = self.front_inner().is_none() && front.has_web();
+        let page = front.page().filter(|_| can).ok_or("no page to look in")?;
+        self.finder().open(&self.view_of(page));
         Ok(())
     }
 
@@ -380,7 +378,6 @@ impl Browser {
         self.set_zoom(page, step(unsafe { page.pageZoom() }, larger));
     }
 
-    /// With the bar closed it opens, with the text of the last time.
     pub(super) fn find(&self, step: Step) -> Result<(), &'static str> {
         if !self.finder().is_open() {
             self.open_finder()?;

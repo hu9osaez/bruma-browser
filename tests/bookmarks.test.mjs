@@ -1,6 +1,6 @@
 // What a person keeps and finds again, what must never be kept, and what a deletion or a broken file cannot lose. Needs bench/setup.sh and bundle.sh. Run: node --test 'tests/*.test.mjs'
 import { test, before, after } from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs'; import path from 'node:path';
-import { launch, sleep, temporary, until } from '../bench/app.mjs'; import { listen } from '../bench/server.mjs';
+import { launch, sleep, temporary, until } from '../bench/app.mjs'; import { listen } from '../bench/server.mjs'; import { files } from './shared.mjs';
 
 /** The folder of the bar. */
 const BAR = 1;
@@ -12,9 +12,7 @@ const at = p => `http://localhost:${server.port}${p}`;
 
 // Nothing here may touch the home folder of the person, not even by mistake.
 const home = process.env.CFFIXED_USER_HOME = temporary('home');
-const files = folder => fs.readdirSync(folder, { recursive: true, withFileTypes: true }).filter(f => f.isFile()).map(f => path.join(f.parentPath, f.name));
 
-/** The tree in short: `name /address` for a page and `name [...]` for a folder. */
 const brief = nodes => nodes.map(n => n.inside ? `${n.name} [${brief(n.inside)}]` : `${n.name} ${n.url.replace(at(''), '')}`).join(', ');
 const tree = async app => { const { tree: t } = await app.send('bookmarks'); return `${brief(t.bar)} | ${brief(t.other)}`; };
 const id = async (app, name) => { const find = nodes => nodes.flatMap(n => [n, ...find(n.inside ?? [])]); const { tree: t } = await app.send('bookmarks'); return find([...t.bar, ...t.other]).find(n => n.name === name).id; };
@@ -24,17 +22,14 @@ const go = async (app, p) => { await app.send(`do go ${at(p)}`); await app.loade
 const star = async app => (await app.send('bookmarks')).star;
 const editor = async app => (await app.send('bookmarks')).editor;
 const closed = app => until('no popover', async () => !await editor(app));
-/** Keeps the page in front and closes the popover. */
 const keep = async (app, p) => { await go(app, p); await app.send('do keep-page'); await app.send('bookmarks done'); await closed(app); };
 const dialog = app => until('question', async () => (await app.state()).dialog);
-/** A file with bookmarks of another browser. */
 const file = (folder, body, name = 'other.html') => { const f = path.join(folder, name); fs.writeFileSync(f, `<!DOCTYPE NETSCAPE-Bookmark-file-1>\n<TITLE>Bookmarks</TITLE>\n<DL><p>${body}</DL><p>`); return f; };
 const link = (p, name = p) => `<DT><A HREF="${p.startsWith('/') ? at(p) : p}">${name}</A>\n`;
 const bar = body => `<DT><H3 PERSONAL_TOOLBAR_FOLDER="true">Bar</H3><DL><p>${body}</DL><p>`;
 const take = async (app, f) => { await app.send(`do import-bookmarks ${f}`); const said = await dialog(app); await app.send('answer Aceptar'); await until('no question', async () => !(await app.state()).dialog); return said; };
 
 test('The bookmarks', { concurrency: 4 }, async t => {
-  // `start` opens Bruma as often as a check wants, always on the same profile.
   const check = (name, body, config) => t.test(name, async () => {
     const profile = temporary('profile'), apps = []; const start = async (...urls) => { apps.push(await launch(config ?? { profile }, ...urls)); return apps.at(-1); };
     try { await body(start, profile); } finally { await Promise.all(apps.map(app => app.kill())); }
@@ -62,9 +57,10 @@ test('The bookmarks', { concurrency: 4 }, async t => {
       assert.match(said.title, /2 marcadores/); assert.match(said.detail, /3 quedaron fuera/);
       await has(app, tree, 'Title of a /a | Importados [/good /good, site https://site.test/x]');
       await app.send(`do redirect-bookmark ${own} https://you:${SECRET}@site.test/y`); await has(app, tree, 'Title of a https://site.test/y | Importados [/good /good, site https://site.test/x]');
+      // A space in the path does not make a search of it.
+      await app.send(`do redirect-bookmark ${own} docs.test/My File`); await has(app, tree, 'Title of a https://docs.test/My%20File | Importados [/good /good, site https://site.test/x]');
       const saved = path.join(profile, 'out.html'); await app.send(`do export-bookmarks ${saved}`); await app.quit(); fs.rmSync(path.join(profile, 'other.html'));
       for (const f of files(profile)) assert.ok(!/bookmarks|out/.test(path.basename(f)) || !fs.readFileSync(f).includes(SECRET), f);
-      // Nor when somebody writes it in the file by hand.
       const kept = path.join(profile, 'bookmarks.json'), json = JSON.parse(fs.readFileSync(kept)); json.bar[0].url = 'javascript:alert(1)'; fs.writeFileSync(kept, JSON.stringify(json));
       await has(await start(), tree, ' | Importados [/good /good, site https://site.test/x]');
     }),
@@ -130,7 +126,6 @@ test('The bookmarks', { concurrency: 4 }, async t => {
       await app.send('bookmarks search nothing like this'); await has(app, rows, ''); await app.send('bookmarks search'); await has(app, rows, 'Barra de marcadores,-Blue,-Café con leche,-Folder,Otros marcadores');
       await app.send('bookmarks row 3 Cambiar el nombre'); await app.send('bookmarks write Other name'); await has(app, tree, 'Blue /b, Café con leche /c, Other name [Deep /d, Echo /e] | ');
       await app.send('bookmarks row 1 Cambiar la dirección'); await app.send('bookmarks write javascript:alert(1)'); await has(app, tree, 'Blue /b, Café con leche /c, Other name [Deep /d, Echo /e] | ');
-      // A folder goes with what it has, and comes back with it to the same place.
       await app.send('bookmarks row 3 Quitar'); await has(app, tree, 'Blue /b, Café con leche /c | '); await app.send('bookmarks undo'); await has(app, tree, 'Blue /b, Café con leche /c, Other name [Deep /d, Echo /e] | ');
       await app.send('bookmarks row 1'); await app.send('key delete'); await has(app, tree, 'Café con leche /c, Other name [Deep /d, Echo /e] | '); await app.send('key delete'); await has(app, tree, 'Other name [Deep /d, Echo /e] | ');
       await app.send('bookmarks undo'); await app.send('bookmarks undo'); await has(app, tree, 'Blue /b, Café con leche /c, Other name [Deep /d, Echo /e] | ');

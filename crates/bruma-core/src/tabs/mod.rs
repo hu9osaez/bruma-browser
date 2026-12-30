@@ -1,5 +1,3 @@
-//! The ordered pages of a window, the groups that some of them are in, and which one is in front.
-
 pub mod layout;
 pub mod memory;
 pub mod mute;
@@ -9,9 +7,7 @@ use std::fmt;
 use std::ops::Range;
 use std::str::FromStr;
 
-/// What goes in the strip.
 pub trait Member {
-    /// Whether it can be in a group.
     fn joins_groups(&self) -> bool {
         true
     }
@@ -60,7 +56,6 @@ pub struct Look {
     /// Empty for a group without one.
     pub name: String,
     pub color: Color,
-    /// Whether its tabs are out of sight.
     pub collapsed: bool,
 }
 
@@ -88,7 +83,6 @@ pub enum Placement {
     Last,
 }
 
-/// Somewhere to move a tab.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Place {
     /// Position of the tab that will be next, counted before the move. The number of tabs for the end.
@@ -235,7 +229,6 @@ impl<P: Member> Tabs<P> {
         group.is_some_and(|group| group.look.collapsed)
     }
 
-    /// The positions of its tabs.
     pub fn range(&self, id: GroupId) -> Option<Range<usize>> {
         let is_in = |slot: &Slot<P>| slot.location.group() == Some(id);
         let start = self.slots.iter().position(is_in)?;
@@ -256,7 +249,7 @@ impl<P: Member> Tabs<P> {
             Placement::Last => (self.len(), None),
         };
         let index = index.max(self.pinned_count());
-        self.insert(
+        self.slots.insert(
             index,
             Slot {
                 page,
@@ -283,7 +276,7 @@ impl<P: Member> Tabs<P> {
                 (index.max(end), Location::Regular(id))
             }
         };
-        self.insert(index, Slot { page, location });
+        self.slots.insert(index, Slot { page, location });
         self.select(index);
     }
 
@@ -305,7 +298,10 @@ impl<P: Member> Tabs<P> {
                 });
                 continue;
             };
-            let id = group.map(|group| GroupId(first + group as u32));
+            let id = group
+                .and_then(|group| u32::try_from(group).ok())
+                .and_then(|group| first.checked_add(group))
+                .map(GroupId);
             // A file can say anything. A group that already ended does not start again.
             let id = id.filter(|id| self.group(*id).is_some() && !ended.contains(id));
             if last != id {
@@ -515,13 +511,6 @@ impl<P: Member> Tabs<P> {
         group.map(|group| change(&mut group.look)).is_some()
     }
 
-    fn insert(&mut self, index: usize, slot: Slot<P>) {
-        self.slots.insert(index, slot);
-        if index <= self.active {
-            self.active += 1;
-        }
-    }
-
     /// Moves some tabs in a row to the place before another, counted before the move.
     fn shift(&mut self, range: Range<usize>, before: usize) {
         let len = range.len();
@@ -552,7 +541,6 @@ impl<P: Member> Tabs<P> {
         });
     }
 
-    /// The group of the tab in front opens.
     fn uncover(&mut self) {
         if let Some(id) = self.group_of(self.active) {
             self.change(id, |look| look.collapsed = false);
@@ -619,9 +607,8 @@ mod tests {
                 true => ('[', ']'),
                 false => ('(', ')'),
             });
-            let borders_on = |other: Option<usize>| {
-                other.is_some_and(|other| tabs.group_of(other) == group && other < tabs.len())
-            };
+            let borders_on =
+                |other: Option<usize>| other.is_some_and(|other| tabs.group_of(other) == group);
             text.extend(
                 marks
                     .filter(|_| !borders_on(index.checked_sub(1)))
@@ -723,6 +710,13 @@ mod tests {
             vec![Look::default(); 2],
         );
         assert_eq!(text(&t), "(a)bcd(e)fgZ");
+
+        // Cut to 32 bits, the second one would be 0.
+        let mut t = Tabs::new('z');
+        let pages = [('a', Some(0)), ('b', Some(1 << 32))];
+        let pages = pages.map(|(page, group)| (page, Location::Regular(group)));
+        t.put_before(pages.into(), vec![Look::default()]);
+        assert_eq!(text(&t), "(a)bZ");
     }
 
     #[test]

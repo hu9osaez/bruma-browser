@@ -10,7 +10,6 @@ anyhow.workspace = true
 futures-channel.workspace = true
 gpui.workspace = true
 gpui_platform_apple.workspace = true
-image.workspace = true
 objc2-app-kit.workspace = true
 objc2-core-foundation.workspace = true
 objc2-core-graphics.workspace = true

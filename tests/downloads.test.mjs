@@ -33,7 +33,7 @@ before(async () => {
     if (url.pathname === '/called') return s.writeHead(200, { 'content-type': 'application/zip', 'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(url.searchParams.get('name'))}` }).end('called');
     // The first half comes at once. The rest waits for `release`, or never comes from a server that dies.
     if (['/slow', '/plainslow', '/dies'].includes(url.pathname)) {
-      const from = +(q.headers.range?.match(/bytes=(\d+)-/)?.[1] ?? 0), resumes = url.pathname !== '/plainslow'; if (from) ranges.push(from);
+      const from = +(q.headers.range?.match(/bytes=(\d+)-/)?.[1] ?? 0), resumes = url.pathname !== '/plainslow'; if (from) ranges.push([at(q.url), from]);
       const headers = { ...attached('big.bin'), ...resumes && { 'accept-ranges': 'bytes', etag: '"one"' } };
       if (from && resumes) return s.writeHead(206, { ...headers, 'content-length': big.length - from, 'content-range': `bytes ${from}-${big.length - 1}/${big.length}` }).end(big.subarray(from));
       s.writeHead(200, { ...headers, 'content-length': big.length }).write(big.subarray(0, 1_000_000));
@@ -45,23 +45,17 @@ before(async () => {
 });
 after(() => server.close());
 const at = p => `http://localhost:${server.port}${p}`;
-/** What the page of the downloads has, as the name of a day or as `file | how it is`. */
 const rows = async app => (await app.send('inner')).state.rows.map(r => r.day ?? `${r.name} | ${r.line}`);
-/** Sends the form to `p`, and says how many times it was sent. */
 const submit = async (app, p) => { await app.send(`do go ${at('/buy')}`); await app.loaded(at('/buy')); await app.js(`f.action = '${p}'; f.submit(); 0`); await app.loaded(at(p)); return posts[p]; };
 
 test('Downloads', { concurrency: 4 }, async t => {
   const check = (name, first, body, config = {}) => t.test(name, async () => {
     const profile = temporary('profile'), folder = path.join(profile, 'Downloads'); let app = await launch({ profile, ...config }, at(first));
-    /** Ends Bruma and opens it again with the same profile. */
     const again = async (meanwhile = () => {}) => { await app.quit(); meanwhile(path.join(profile, 'downloads.json')); return app = await launch({ profile, ...config }); };
-    /** The address of a download that waits half way for `release`. */
     const slow = at(`/slow?run=${profile}`), release = () => held.filter(one => one.run === profile).forEach(one => one.end());
     const files = () => fs.existsSync(folder) ? fs.readdirSync(folder).sort() : [], read = name => fs.readFileSync(path.join(folder, name));
-    /** Waits until the newest downloads are in these states, and gives them. */
     const are = (...states) => until(`downloads ${states}`, async () => { const d = (await app.state()).downloads; return d.length === states.length && d.every((one, i) => one.state === states[i]) && d; })
       .catch(async e => { throw Error(`${e.message}, and they are ${JSON.stringify((await app.state()).downloads)}`); });
-    /** Waits until half of the newest one is there. */
     const half = () => until('half a file', async () => (await app.state()).downloads[0]?.received >= 1_000_000);
     try { await app.loaded(at(first)); await body({ app, folder, files, read, are, half, slow, release, again, profile }); } finally { await app.kill(); }
   });
@@ -69,7 +63,7 @@ test('Downloads', { concurrency: 4 }, async t => {
     check('while it runs only an unfinished file is there; cancelled it goes away, and it continues where it was', '/links', async ({ app, files, read, are, half, slow }) => {
       await app.send(`do go ${slow}`); await half(); assert.deepEqual(files(), ['big.bin.download']); const [{ id, total }] = await are('running'); assert.equal(total, big.length);
       await app.send(`do cancel-download ${id}`); const [stopped] = await are('cancelled'); assert.equal(stopped.line, 'Cancelada'); assert.deepEqual(files(), []);
-      const before = ranges.length; await app.send(`do resume-download ${id}`); await are('done'); assert.deepEqual(files(), ['big.bin']); assert.ok(read('big.bin').equals(big)); assert.ok(ranges.length > before);
+      await app.send(`do resume-download ${id}`); await are('done'); assert.deepEqual(files(), ['big.bin']); assert.ok(read('big.bin').equals(big)); assert.deepEqual(ranges.filter(([url]) => url === slow), [[slow, 1_000_000]]);
     }),
     check('the icon in the Dock says how far they are, and nothing once none runs', '/links', async ({ app, are, half, slow, release }) => {
       const dock = async () => { const { dock: d } = await app.state(); return d ? `${d.percent} % of ${d.running}` : 'nothing'; }, says = text => until(text, async () => await dock() === text, 5000); assert.equal(await dock(), 'nothing');
@@ -169,12 +163,13 @@ test('Downloads', { concurrency: 4 }, async t => {
       await app.click('#go'); await until('window', async () => (await app.state()).tabs.map(t => t.title).join() === 'Opener,Filled'); await app.click('#file'); await are('done');
       assert.deepEqual((await app.state()).tabs.map(t => t.title), ['Opener', 'Filled']);
     }),
-    check('what a page could not ask for stays in the list, and can still come', '/batch', async ({ app, files, are }) => {
+    check('what a page could not ask for stays in the list, and can still come', '/batch', async ({ app, files, read }) => {
       await app.click('#go'); await until('question', async () => (await app.state()).dialog); await sleep(600);
       await app.send(`do new-tab ${at('/other')}`); await app.loaded(at('/other')); assert.equal((await app.state()).dialog, null);
-      const stopped = await until('the three', async () => { const all = (await app.state()).downloads; return all.length === 3 && all.filter(d => d.state === 'failed'); });
-      assert.equal(stopped.length, 2); assert.equal(stopped[0].line, 'La página la empezó sin que hicieras nada'); assert.equal(files().length, 1);
-      for (const { id } of stopped.filter(d => d.name !== 'dies')) await app.send(`do resume-download ${id}`); await until('second file', () => files().length === 2);
+      const stopped = await until('the three', async () => { const all = (await app.state()).downloads, failed = all.filter(d => d.state === 'failed'); return all.length === 3 && failed.length === 2 && failed; });
+      assert.equal(stopped[0].line, 'La página la empezó sin que hicieras nada'); assert.deepEqual(files(), ['a.zip']); const { id } = stopped.find(d => d.name !== 'dies');
+      await app.send(`do resume-download ${id}`); await until('second file', async () => (await app.state()).downloads.find(d => d.id === id).state === 'done');
+      assert.deepEqual(files(), ['a (1).zip', 'a.zip']); assert.equal(read('a (1).zip').toString(), 'a zip');
     }),
     check('a download that fails while Bruma asks about it does no harm', '/batch', async ({ app }) => {
       await app.click('#go'); await until('question', async () => (await app.state()).dialog); await sleep(2500);
@@ -259,10 +254,10 @@ test('Downloads', { concurrency: 4 }, async t => {
     }),
   ]);
   // WebKit only makes the buttons of a PDF in a window that is on the screen, so no other one may be there.
-  await check('the button of a PDF saves it, also when it is the answer to a form', '/buy', async ({ app, files, read, are }) => {
+  await check('the button of a PDF saves it, also when it is the answer to a form', '/buy', async ({ app, files, read }) => {
     await app.send('look light'); const sent = await submit(app, '/ticket'); await sleep(500);
     const [w, h] = (await app.js('innerWidth + " " + innerHeight')).split(' '); await until('the button', async () => { await app.send(`click ${w / 2 + 70} ${h - 71}`); await sleep(300); return files().length; });
-    assert.ok(read('ticket.pdf').equals(pdf)); assert.equal(posts['/ticket'], sent);
+    await until('all of it', async () => { const all = (await app.state()).downloads; return all.length && all.every(d => d.state === 'done'); }); assert.ok(read('ticket.pdf').equals(pdf)); assert.equal(posts['/ticket'], sent);
   });
   await t.test('without a profile an automated run downloads nothing', async () => {
     const app = await launch({}, at('/links')); try { await app.loaded(at('/links')); await app.click('#file'); await sleep(1000); const s = await app.state(); assert.deepEqual([s.downloads, s.tabs[0].title], [[], 'Links']); } finally { await app.kill(); }

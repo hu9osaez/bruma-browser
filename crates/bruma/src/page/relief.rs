@@ -28,7 +28,6 @@ use crate::usage;
 /// How long macOS gets to notice what a tab gave back. The memory itself is back in 0.2 s, with six real sites.
 const NOTICES_AFTER: Duration = Duration::from_secs(1);
 
-/// How short of memory the Mac is.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Shortage {
     None,

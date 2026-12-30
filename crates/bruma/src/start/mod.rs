@@ -1,5 +1,3 @@
-//! The new tab: what it knows between one and the next, and what a person can do with it.
-
 mod background;
 mod location;
 pub mod page;
@@ -9,7 +7,7 @@ mod tile;
 mod weather;
 
 use std::cell::{Cell, OnceCell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Weak;
 
@@ -33,7 +31,7 @@ use bruma_core::settings::City;
 use crate::ask::Asked;
 use crate::browser::Browser;
 use crate::browser::command::Command;
-use crate::page::dialogs::Question;
+use crate::page::dialogs::{Question, choose_file};
 use crate::ui::dates::has_twelve_hours;
 use crate::ui::spoken::Spoken;
 
@@ -46,6 +44,8 @@ pub struct Start {
     /// Whether nobody looked since the last visit.
     is_old: Cell<bool>,
     is_looking: Cell<bool>,
+    /// The icons of the sites that nobody visits any more, once in each run.
+    has_cleaned_icons: Cell<bool>,
     /// How wide the icons are that were kept in this run.
     icons: RefCell<HashMap<String, usize>>,
     icon_before_visit: RefCell<Option<SiteIcon>>,
@@ -87,7 +87,6 @@ pub enum Action {
     /// Offers again the sites that were taken away.
     Restore,
     Paint(Background),
-    /// Asks for the file.
     ChoosePicture,
     KeepPicture(PathBuf),
 }
@@ -125,6 +124,7 @@ impl Start {
             used: RefCell::default(),
             is_old: Cell::new(true),
             is_looking: Cell::default(),
+            has_cleaned_icons: Cell::default(),
             icons: RefCell::default(),
             icon_before_visit: RefCell::default(),
             weather: Cell::default(),
@@ -171,7 +171,6 @@ impl Browser {
         self.start().kept().now().has_room()
     }
 
-    /// How wide the icon of a site is, for the first page that has a better one than the kept.
     pub fn needs_icon(&self, site: &str, width: usize) -> bool {
         let icons = self.start().icons.borrow();
         icons.get(site).is_none_or(|kept| *kept < width)
@@ -198,7 +197,6 @@ impl Browser {
         self.inner_changed(Inner::NewTab);
     }
 
-    /// The history has something new.
     pub fn visit_counted(&self) {
         let start = self.start();
         start.is_old.set(true);
@@ -218,6 +216,12 @@ impl Browser {
             let start = this.start();
             start.is_looking.set(false);
             start.is_old.set(false);
+            if !start.has_cleaned_icons.replace(true) {
+                let kept = this.sites_with_a_place();
+                this.visits()
+                    .history
+                    .forget_icons(|site| kept.contains(site));
+            }
             let most = start.kept().now().needs();
             let used = this.visits().history.most_used(most, history::now());
             if start.used.replace(used.clone()) != used {
@@ -228,21 +232,29 @@ impl Browser {
         unsafe { NSOperationQueue::mainQueue().addOperationWithBlock(&look) };
     }
 
+    /// The sites of the bookmarks and of the tiles that the person fixed.
+    fn sites_with_a_place(&self) -> HashSet<String> {
+        let (now, marks) = (self.start().kept().now(), self.bookmarks().kept.now());
+        let fixed = now.fixed.iter().map(|fixed| site(&fixed.address));
+        marks
+            .sites()
+            .into_iter()
+            .chain(fixed)
+            .map(String::from)
+            .collect()
+    }
+
     /// Deletes a part of the history, and with it what the new tab knew. A tile that the person fixed and a bookmark are not
     /// visits, so they keep their icons.
     pub fn forget_visits(&self, forget: impl FnOnce(&History) -> bool) -> bool {
         let start = self.start();
         let history = &self.visits().history;
-        let icons: Vec<_> = {
-            let (now, marks) = (start.kept().now(), self.bookmarks().kept.now());
-            let mut sites = marks.sites();
-
-            sites.extend(now.fixed.iter().map(|fixed| site(&fixed.address)));
-            let icon = |site: &str| Some((site.to_owned(), history.icon(site)?));
-            sites.into_iter().filter_map(icon).collect()
-        };
+        let sites = self.sites_with_a_place().into_iter();
+        let icons: Vec<_> = sites
+            .filter_map(|site| Some((history.icon(&site)?, site)))
+            .collect();
         let is_deleted = forget(history);
-        for (site, icon) in icons {
+        for (icon, site) in icons {
             history.put_icon(&site, &icon);
         }
         start.icons.take();
@@ -279,7 +291,6 @@ impl Browser {
         start.asked.replace(Some(asked));
     }
 
-    /// `None` takes the weather away.
     fn change_city(&self, city: Option<City>) {
         self.settings().change(|now| now.city = city);
         let start = self.start();
@@ -301,6 +312,8 @@ impl Browser {
                 if !kept.change(|now| now.fix(old.as_deref(), new)) {
                     return Err("there is no room");
                 }
+                self.start().is_old.set(true);
+                self.look_for_sites();
             }
             Action::Release { address } => {
                 if !kept.change(|now| now.release(&address)) {
@@ -399,14 +412,10 @@ impl Browser {
         picture::only_pictures(&panel);
         panel.setMessage(Some(&say!("start.choose_picture_for")));
         panel.setPrompt(Some(&say!("start.choose")));
-        let (this, chosen) = (self.retain(), panel.clone());
-        let done = RcBlock::new(move |response| {
-            let file = chosen.URL().and_then(|url| url.to_file_path());
-            if let Some(file) = file.filter(|_| response == NSModalResponseOK) {
-                this.run_from_window(Command::Start(Action::KeepPicture(file)));
-            }
+        let this = self.retain();
+        choose_file(&panel, self.window(), move |file| {
+            this.run_from_window(Command::Start(Action::KeepPicture(file)));
         });
-        panel.beginSheetModalForWindow_completionHandler(self.window(), &done);
     }
 }
 

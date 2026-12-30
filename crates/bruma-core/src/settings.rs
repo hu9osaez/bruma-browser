@@ -1,5 +1,3 @@
-//! What the person decided for all the runs.
-
 use std::cell::{Ref, RefCell};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -8,6 +6,7 @@ use serde_json::{Map, Value, json};
 
 use crate::address::Address;
 use crate::address::inner::Inner;
+use crate::address::without_password;
 use crate::article::{Look, Style};
 use crate::disk;
 use crate::language::Language;
@@ -30,15 +29,12 @@ pub struct Settings {
     pub sleep_after: Option<Duration>,
     pub sites: Lasting<Sites>,
     pub zooms: Lasting<Zooms>,
-    /// Whether the bar with the bookmarks is in the window.
     pub shows_bookmarks: bool,
-    /// How the articles look in the reading mode.
     pub reader: Style,
     pub search: Search,
     pub home: Home,
     /// Where the weather of the new tab is. Nothing is asked for without one.
     pub city: Option<City>,
-    /// Whether the welcome was already open once.
     pub was_welcomed: bool,
     /// The extensions with a button of their own in the bar, in their order. `None` until the person chooses.
     pub pinned: Option<Vec<String>>,
@@ -89,17 +85,15 @@ impl Home {
         self.address = match Address::from_typed(typed) {
             None | Some(Address::Inner(Inner::NewTab)) => None,
             Some(Address::Inner(inner)) => Some(inner.address()),
-            Some(Address::Web(url)) => Some(url),
+            Some(Address::Web(url)) => Some(without_password(&url)),
             Some(Address::Search(_)) => return false,
         };
         true
     }
 }
 
-/// What Bruma opens with.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Start {
-    /// The tabs of the last time.
     #[default]
     LastTabs,
     Home,
@@ -134,10 +128,8 @@ impl Default for Settings {
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum Side {
-    /// Over the address.
     #[default]
     Top,
-    /// In a column.
     Left,
 }
 
@@ -155,10 +147,30 @@ impl Kept {
             Ok(now) => (Some(file), now?),
             Err(_) => (None, Settings::default()),
         };
-        Some(Self {
+        let kept = Self {
             file,
             now: RefCell::new(now),
-        })
+        };
+        kept.clean_secrets();
+        Some(kept)
+    }
+
+    fn clean_secrets(&self) {
+        let Some(file) = &self.file else {
+            return;
+        };
+        let Ok(text) = std::fs::read(file) else {
+            return;
+        };
+        let Ok(value) = serde_json::from_slice::<Value>(&text) else {
+            return;
+        };
+        let had = value["home"]["address"]
+            .as_str()
+            .is_some_and(|address| without_password(address) != address);
+        if had {
+            let _ = disk::replace(file, to_json(&self.now.borrow()).to_string());
+        }
     }
 
     pub fn new(folder: Option<&Path>, settings: Settings) -> Self {
@@ -187,7 +199,6 @@ impl Kept {
     }
 }
 
-/// `{"language": null, "tabs": {"side": "top", "width": 220.0, "sleep_after": 300}, "sites": {"news.test": ["shows-ads"]}, "zoom": {"news.test": 1.21}, "bookmark_bar": false, "reader": {"look": "sepia", "size": 19, "serif": true}, "search": {"engine": "google", "suggests": true}, "home": {"button": true, "address": null, "start": "last-tabs"}, "city": {"name": "Santiago", "latitude": -33.4, "longitude": -70.7}, "welcomed": true, "pinned": null}`
 fn to_json(settings: &Settings) -> Value {
     let mut sites = Map::new();
     for (site, rule) in settings.sites.pairs() {
@@ -284,7 +295,7 @@ fn search(value: &Value) -> Search {
 fn home(value: &Value) -> Home {
     Home {
         has_button: value["button"].as_bool().unwrap_or(true),
-        address: value["address"].as_str().map(Into::into),
+        address: value["address"].as_str().map(without_password),
         start: match value["start"].as_str() {
             Some("home") => Start::Home,
             _ => Start::default(),
@@ -428,6 +439,24 @@ mod tests {
         toggle(Kept::read(&folder).unwrap(), "b.test");
         fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
         assert_eq!(fs::read(&file).unwrap(), whole);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_password_in_the_home_is_never_kept() {
+        let mut home = Home::default();
+        assert!(home.go_to("https://ana:pw123@a.test/path"));
+        assert_eq!(home.address.as_deref(), Some("https://a.test/path"));
+        let folder = std::env::temp_dir().join(format!("bruma-settings-pw-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&folder);
+        fs::create_dir_all(&folder).unwrap();
+        let old = r#"{"tabs":{"side":"left"},"sites":{},"home":{"button":true,"address":"https://ana:pw123@a.test/","start":"home"}}"#;
+        fs::write(folder.join(FILE), old).unwrap();
+        let kept = Kept::read(&folder).unwrap();
+        assert_eq!(kept.now().home.address.as_deref(), Some("https://a.test/"));
+        assert_eq!(kept.now().side, Side::Left);
+        let text = fs::read_to_string(folder.join(FILE)).unwrap();
+        assert!(!text.contains("pw123"), "{text}");
         fs::remove_dir_all(folder).unwrap();
     }
 

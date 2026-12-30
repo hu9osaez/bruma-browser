@@ -10,7 +10,6 @@ use serde_json::{Value, json};
 use super::inner::press_in;
 use crate::browser::Browser;
 
-/// The menu bar and all the windows that are open, the panels too.
 pub fn shown(browser: &Browser) -> Value {
     let app = NSApplication::sharedApplication(browser.mtm());
     let mut menu = Vec::new();
@@ -29,7 +28,6 @@ pub fn shown(browser: &Browser) -> Value {
     json!({ "menu": menu, "windows": windows.collect::<Value>() })
 }
 
-/// In the first window that has a control with this name.
 pub fn press(browser: &Browser, name: &str) -> Result<(), &'static str> {
     let app = NSApplication::sharedApplication(browser.mtm());
     let windows = windows(&app);
@@ -49,7 +47,7 @@ fn windows(app: &NSApplication) -> Vec<Retained<NSWindow>> {
     windows.filter(|window| window.isVisible()).collect()
 }
 
-fn window_view(window: &NSWindow) -> Option<Retained<NSView>> {
+pub fn window_view(window: &NSWindow) -> Option<Retained<NSView>> {
     let content = window.contentView()?;
     // The bars of a window are next to its content.
     // SAFETY: a plain getter.

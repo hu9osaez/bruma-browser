@@ -9,14 +9,14 @@ const scripts = {
   opener: `onmessage = e => { document.title = 'got ' + e.data; e.source.postMessage('welcome', '*') }`,
   login: `onmessage = e => document.title = e.data; setTimeout(() => opener.postMessage('token', '*'), 6000)`,
 };
-let web, beats, sent;
+let web, beats, sent, got;
 before(async () => {
-  beats = {}; sent = new Set();
+  beats = {}; got = {}; sent = new Set();
   web = await proxy((q, s) => {
     const { host } = q.headers, { pathname } = new URL(q.url, 'http://x'), name = pathname.slice(1);
     if (name === 'beat') { (beats[host] ??= []).push(Date.now()); return s.writeHead(204).end(); }
     if (name === 'silence.wav') return s.writeHead(200, { 'content-type': 'audio/wav', 'content-length': silence.length }).end(silence);
-    if (name === 'upload') { q.on('data', () => { q.pause(); setTimeout(() => q.resume(), 40); }); return q.on('end', () => s.end('ok')); }
+    if (name === 'upload') { q.on('data', part => { got[host] = (got[host] ?? 0) + part.length; q.pause(); setTimeout(() => q.resume(), 40); }); return q.on('end', () => s.end('ok')); }
     if (name === 'stream') { let n = 0; const timer = setInterval(() => { s.write('x'); if (++n === 12) { clearInterval(timer); s.end(); } }, 500); return; }
     if (name === 'sent') { sent.add(host); return s.writeHead(204).end(); }
     const answer = () => s.writeHead(200, { 'content-type': 'text/html' }).end(`<title>${name}</title><input id=f><a id=open href="http://login-${host}/login" target=_blank rel=opener>x</a><script>setInterval(() => fetch('/beat'), 250); ${scripts[name] ?? ''}</script>`);
@@ -24,7 +24,6 @@ before(async () => {
   });
 });
 after(() => web.close());
-/** Whether the page of a site asked for anything in the last two seconds. */
 const runs = host => (beats[host] ?? []).some(time => time > Date.now() - 2000);
 const stops = host => until(`${host} stops`, () => beats[host] && !runs(host));
 /** Longer than any hidden page needs to stop here. */
@@ -72,7 +71,7 @@ test('Suspended tabs', { concurrency: 4 }, async t => {
     ...['drop', 'paste'].map(kind => check(`a file that comes with a ${kind} arrives whole, though its page sends it piece by piece`, `http://${kind}.test/a`, async app => {
       await app.js(`addEventListener('${kind}', async () => { for (let n = 0; n < 12; n++) { await fetch('/upload', { method: 'POST', body: new Uint8Array(1e6) }); await new Promise(done => setTimeout(done, 300)); } fetch('/sent'); });
         const files = new DataTransfer(); files.items.add(new File(['x'], 'x.txt')); document.body.dispatchEvent(${kind === 'drop' ? `new DragEvent('drop', { bubbles: true, dataTransfer: files })` : `new ClipboardEvent('paste', { bubbles: true, clipboardData: files })`}); 0`.replaceAll('\n', ' '));
-      await open(app, `http://over-${kind}.test/b`); await until('all of it', () => sent.has(`${kind}.test`));
+      await open(app, `http://over-${kind}.test/b`); await until('all of it', () => sent.has(`${kind}.test`)); assert.equal(got[`${kind}.test`], 12e6);
       await app.send('do select-tab 0'); await app.send('do reload'); await sleep(1500); await app.send('do select-tab 1'); await stops(`${kind}.test`);
     })),
     check('a tab with a file does not sleep, also when somebody goes back to it, until it goes somewhere else', 'http://keeps.test/a', async app => {
@@ -91,9 +90,10 @@ test('Suspended tabs', { concurrency: 4 }, async t => {
     }),
     check('a tab that stopped can still sleep, but not with something written', 'http://sleeps.test/a', async app => {
       await open(app, 'http://writes.test/b'); await app.js(`f.focus(); document.execCommand('insertText', false, 'hola'); 0`); await open(app, 'http://over-sleeps.test/c');
+      await stops('sleeps.test'); await stops('writes.test'); assert.ok((await app.state()).tabs.every(tab => !tab.asleep), 'they stop before any sleeps');
       await until('the first one sleeps', async () => (await app.state()).tabs[0].asleep); await sleep(3000); assert.equal((await app.state()).tabs[1].asleep, false);
       await app.send('do select-tab 1'); assert.equal(await app.js('f.value'), 'hola');
-    }, { memory: { idle_ms: 9000 } }),
+    }, { memory: { idle_ms: 15_000 } }),
   ]);
 });
 

@@ -1,11 +1,9 @@
-//! How the lists of Bruma say when something was.
-
 use std::time::{Duration, SystemTime};
 
 use objc2::rc::Retained;
 use objc2_foundation::*;
 
-use bruma_core::language::Language;
+use bruma_core::language::{Language, capital};
 
 pub struct Dates {
     calendar: Retained<NSCalendar>,
@@ -45,7 +43,6 @@ impl Dates {
         (start.timeIntervalSince1970() * 1000.0) as i64
     }
 
-    /// The name of its day, to go over a part of a list.
     pub fn day(&self, time: i64) -> String {
         let date = date(time);
         if self.calendar.isDateInToday(&date) {
@@ -89,12 +86,6 @@ pub fn ago(time: SystemTime) -> String {
 
 fn date(time: i64) -> Retained<NSDate> {
     NSDate::dateWithTimeIntervalSince1970(time as f64 / 1000.0)
-}
-
-fn capital(text: &str) -> String {
-    let mut letters = text.chars();
-    let first = letters.next().into_iter().flat_map(char::to_uppercase);
-    first.collect::<String>() + letters.as_str()
 }
 
 #[cfg(test)]

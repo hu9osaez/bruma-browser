@@ -1,5 +1,3 @@
-//! The address of the link under the pointer, in a corner at the bottom of the page. It is in the window only meanwhile.
-
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
@@ -26,7 +24,6 @@ enum Corner {
 }
 
 define_class!(
-    /// The text of its label is all that it knows.
     // SAFETY: NSView has no subclassing requirements, and `LinkPreview` does not implement `Drop`.
     #[unsafe(super(NSView))]
     #[thread_kind = MainThreadOnly]
@@ -77,7 +74,8 @@ impl LinkPreview {
     /// `page` and `pointer` are in the points of `around`, which holds the page.
     fn show(&self, address: &str, around: &NSView, page: NSRect, pointer: NSPoint) {
         let text = self.ivars();
-        let widest = (page.size.width * 2.0 / 3.0).floor() - 2.0 * PADDING;
+        // No wider than half the page, so the other side never covers the pointer too.
+        let widest = (page.size.width / 2.0).floor() - 2.0 * PADDING - 1.0;
         let write = |address: &str| {
             text.setStringValue(&NSString::from_str(address));
             // The intrinsic size leaves out the margins of the label.

@@ -83,7 +83,7 @@ test('Chrome Web Store', { concurrency: 3 }, async t => {
       assert.deepEqual(await installed(app), [], 'not before the answer'); await answers(app, 'Instalar'); await said(app, /^added$/); assert.deepEqual(await installed(app), [[one.id, '1.2']]);
       assert.equal(packages(store).length, 1, 'the downloaded file is gone'); assert.deepEqual(JSON.parse(await app.js('JSON.stringify(window.list)')), [{ id: one.id, enabled: true, type: 'extension', name: 'Faro', version: '1.2', installType: 'normal', mayDisable: true }]);
       await visit(app, 'http://b.test/'); await until('it acts', async () => await app.js('document.documentElement.dataset.mark') === '1.2');
-      await app.send('do sleep-tab 1'); await app.wake(1); await app.loaded(at(one)); await until('it says so again after it slept', async () => await app.js('String(window.list?.length)') === '1');
+      await app.send('do sleep-tab 1'); await until('asleep', async () => (await app.state()).tabs[1].asleep); await app.wake(1); await app.loaded(at(one)); await until('it says so again after it slept', async () => await app.js('String(window.list?.length)') === '1');
       await press(app, 'remove'); assert.match((await dialog(app)).title, /Quitar «Faro»/); await answers(app, 'Cancelar'); await said(app, /^kept$/); assert.equal((await installed(app)).length, 1);
       await press(app, 'remove'); await answers(app, 'Quitar'); await said(app, /^removed$/); assert.deepEqual(await installed(app), []); await until('nothing left', () => !packages(store).length); assert.equal(await app.js('String(window.list.length)'), '0');
     }),

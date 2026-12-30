@@ -23,9 +23,10 @@ use crate::bookmarks::import::Chooser;
 use crate::browser::Browser;
 use crate::browser::command::Command;
 use crate::inner::{Beginning, InnerPage};
+use crate::sites::panel::state;
 use crate::ui::button::{HandButton, HandPopUp, HandSwitch};
 use crate::ui::layout::{
-    Flipped, Ground, MARGIN, activate, card, center, column, heading, label, note, row,
+    Ground, MARGIN, activate, card, center, column, heading, label, note, row, scroll_over,
 };
 use crate::ui::theme;
 use crate::welcome::drawing::{Gradient, dots, face, place_choice, show_place};
@@ -35,7 +36,6 @@ const STEPS: usize = 3;
 const EDGE: f64 = 64.0;
 /// Between the two places for the tabs, and between the cards of the last step.
 const GAP: f64 = 16.0;
-/// What Bruma does without anybody asking.
 const ALREADY: [(&str, &str, &str); 3] = [
     (
         "shield.lefthalf.filled",
@@ -69,7 +69,6 @@ impl Browser {
         self.sync();
     }
 
-    /// The tab of the welcome begins again as an empty one.
     fn leave_welcome(&self) {
         let welcome = self
             .front_page()
@@ -120,7 +119,6 @@ pub struct Ivars {
     browser: Retained<Browser>,
     stage: Retained<Stage>,
     sky: Retained<Gradient>,
-    /// What the step has.
     column: Retained<NSStackView>,
     /// The one that leaves, the one that goes back and the one that goes on. The dots are between the last two.
     skip: RefCell<Option<Retained<HandButton>>>,
@@ -189,8 +187,7 @@ define_class!(
 
         #[unsafe(method(chooseEngine:))]
         fn choose_engine(&self, choice: &NSPopUpButton) {
-            let index = usize::try_from(choice.indexOfSelectedItem()).unwrap_or(0);
-            if let Some(engine) = Engine::ALL.get(index) {
+            if let Some(engine) = Engine::ALL.get(choice.indexOfSelectedItem() as usize) {
                 let browser = &self.ivars().browser;
                 browser.settings().change(|now| now.search.engine = *engine);
                 browser.settings_changed();
@@ -269,22 +266,14 @@ impl InnerPage for Page {
 }
 
 impl Welcome {
-    /// What stays from one step to the next: the buttons around, and a middle that scrolls when the window is small.
     fn arrange(&self) {
         let (iv, mtm) = (self.ivars(), self.mtm());
         let ground = &iv.stage;
         iv.sky.setFrame(ground.bounds());
         ground.addSubview(&iv.sky);
-        // SAFETY: the signature of NSView's designated initializer.
-        let inside: Retained<Flipped> =
-            unsafe { msg_send![Flipped::alloc(mtm), initWithFrame: NSRect::ZERO] };
-        inside.setTranslatesAutoresizingMaskIntoConstraints(false);
-        inside.addSubview(&iv.column);
-        let scroll = NSScrollView::new(mtm);
+        let (scroll, inside) = scroll_over(&iv.column, mtm);
         scroll.setHasVerticalScroller(true);
         scroll.setAutohidesScrollers(true);
-        scroll.setDrawsBackground(false);
-        scroll.setDocumentView(Some(&inside));
         let skip = HandButton::link(&t!("welcome.skip"), self, sel!(skip:), mtm);
         skip.setContentTintColor(Some(&theme::second()));
         skip.setKeyEquivalent(ns_string!("\u{1b}"));
@@ -292,7 +281,6 @@ impl Welcome {
             view.setTranslatesAutoresizingMaskIntoConstraints(false);
             ground.addSubview(view);
         }
-        let clip = scroll.contentView();
         let middle = iv
             .column
             .centerYAnchor()
@@ -323,17 +311,8 @@ impl Welcome {
                 .heightAnchor()
                 .constraintEqualToConstant(EDGE + 16.0),
             inside
-                .topAnchor()
-                .constraintEqualToAnchor(&clip.topAnchor()),
-            inside
-                .leadingAnchor()
-                .constraintEqualToAnchor(&clip.leadingAnchor()),
-            inside
-                .widthAnchor()
-                .constraintEqualToAnchor(&clip.widthAnchor()),
-            inside
                 .heightAnchor()
-                .constraintGreaterThanOrEqualToAnchor(&clip.heightAnchor()),
+                .constraintGreaterThanOrEqualToAnchor(&scroll.contentView().heightAnchor()),
             iv.column
                 .topAnchor()
                 .constraintGreaterThanOrEqualToAnchor(&inside.topAnchor()),
@@ -419,7 +398,6 @@ impl Welcome {
         }
     }
 
-    /// Each one is as wide as the column, and has that much room after it.
     fn fill(&self, views: &[(&NSView, f64)]) {
         let column = &self.ivars().column;
         for (view, space) in views {
@@ -500,7 +478,6 @@ impl Welcome {
         self.show_choices();
     }
 
-    /// Makes the second step tell the truth.
     fn show_choices(&self) {
         let Some(choices) = self.ivars().choices.borrow().clone() else {
             return;
@@ -516,11 +493,7 @@ impl Welcome {
         choices
             .engine
             .selectItemAtIndex(index.unwrap_or(0) as NSInteger);
-        choices.suggests.setState(if search.suggests {
-            NSControlStateValueOn
-        } else {
-            NSControlStateValueOff
-        });
+        choices.suggests.setState(state(search.suggests));
         let detail = if search.suggests {
             t!("welcome.engine_gets", engine = search.engine.title())
         } else {
@@ -597,7 +570,6 @@ impl Welcome {
         card(&[&inside], mtm)
     }
 
-    /// With the same width and the same height.
     fn side_by_side(&self, views: &[&NSView]) -> Retained<NSStackView> {
         let all = NSStackView::new(self.mtm());
         all.setSpacing(GAP);

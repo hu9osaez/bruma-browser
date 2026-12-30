@@ -1,15 +1,11 @@
-//! The rows of the lists, whose texts change their color while they are chosen.
-
 use std::cell::{Cell, RefCell};
 
 use objc2::rc::Retained;
-use objc2::{
-    AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send,
-};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
 use objc2_app_kit::*;
 use objc2_foundation::*;
 
-use super::theme;
+use super::{shape, theme};
 
 type Painted = (Retained<NSView>, Option<Retained<NSColor>>);
 
@@ -211,20 +207,9 @@ impl Row {
         // SAFETY: the signature of NSView's designated initializer.
         let this: Retained<Self> = unsafe { msg_send![super(new), initWithFrame: NSRect::ZERO] };
         // The window of the suggestions never has the keyboard.
-        let options = NSTrackingAreaOptions::MouseEnteredAndExited
-            | NSTrackingAreaOptions::ActiveAlways
-            | NSTrackingAreaOptions::InVisibleRect;
-        // SAFETY: the row has the area, which does not own it, and there is no other information.
-        let area = unsafe {
-            NSTrackingArea::initWithRect_options_owner_userInfo(
-                NSTrackingArea::alloc(),
-                NSRect::ZERO,
-                options,
-                Some(&this),
-                None,
-            )
-        };
-        this.addTrackingArea(&area);
+        let options =
+            NSTrackingAreaOptions::MouseEnteredAndExited | NSTrackingAreaOptions::ActiveAlways;
+        shape::track(&this, options);
         this
     }
 

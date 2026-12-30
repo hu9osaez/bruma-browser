@@ -1,5 +1,3 @@
-//! The bar with the bookmarks of its folder, in a row below the address. There is none while it is hidden.
-
 use std::cell::{Cell, RefCell};
 
 use objc2::rc::Retained;
@@ -16,7 +14,7 @@ use bruma_core::settings::Side;
 
 use crate::bookmarks::menu::{ICON, folder_image};
 use crate::bookmarks::{Action, Behind};
-use crate::browser::Browser;
+use crate::browser::{Browser, mouse_event};
 use crate::history::visits::command_is_down;
 use crate::ui::button::HandButton;
 use crate::ui::shape;
@@ -34,7 +32,6 @@ pub struct Ivars {
     browser: Retained<Browser>,
     holder: Retained<NSTitlebarAccessoryViewController>,
     buttons: RefCell<Vec<Retained<MarkButton>>>,
-    /// How many of them are in sight.
     fits: Cell<usize>,
     more: Retained<MarkButton>,
     nothing: Retained<NSTextField>,
@@ -192,7 +189,6 @@ define_class!(
 );
 
 impl Browser {
-    /// Shows the bar when the settings say so, and lets go of it when they do not.
     pub fn place_bookmark_bar(&self) {
         let marks = self.bookmarks();
         let old = marks.bar.take();
@@ -315,7 +311,6 @@ impl BookmarkBar {
             .setFrameOrigin(NSPoint::new(MARGIN + 4.0, y - 3.0));
     }
 
-    /// Makes the button of the bookmark at a position of the folder.
     fn add(&self, index: usize) -> Retained<MarkButton> {
         let (what, name, hint, picture) = {
             let tree = self.browser().bookmarks().kept.now();
@@ -384,7 +379,6 @@ impl BookmarkBar {
         self.browser().bookmarks().menus().menu_in_bar(id)
     }
 
-    /// What a folder or the last button opens.
     fn menu_below(&self, what: What) -> Retained<NSMenu> {
         let menus = self.browser().bookmarks().menus();
         match what {
@@ -457,7 +451,6 @@ impl BookmarkBar {
         (buttons.iter().take(fits).cloned().collect(), all - fits)
     }
 
-    /// The button at a position. After the last one comes the one with the rest.
     fn button_at(&self, index: usize) -> Option<Retained<MarkButton>> {
         let iv = self.ivars();
         if index == iv.fits.get() && !iv.more.isHidden() {
@@ -472,12 +465,15 @@ impl BookmarkBar {
         let Some(button) = self.button_at(index) else {
             return false;
         };
-        let What::Page(_) = button.ivars().what else {
-            if middle {
-                self.press_middle(button.ivars().what);
-            }
-            return middle;
-        };
+        let what = button.ivars().what;
+        if middle {
+            // An event of an automated run has no button number.
+            self.press_middle(what);
+            return true;
+        }
+        if !matches!(what, What::Page(_)) {
+            return false;
+        }
         let size = button.bounds().size;
         let middle_point = NSPoint::new(size.width / 2.0, size.height / 2.0);
         let flags = if command {
@@ -486,31 +482,15 @@ impl BookmarkBar {
             NSEventModifierFlags::empty()
         };
         let event = |kind| {
-            NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
-                kind,
-                button.convertPoint_toView(middle_point, None),
-                flags,
-                NSProcessInfo::processInfo().systemUptime(),
-                self.browser().window().windowNumber(),
-                None,
-                0,
-                1,
-                1.0,
-            )
-            .expect("a mouse event")
+            let place = button.convertPoint_toView(middle_point, None);
+            mouse_event(self.browser().window(), kind, place, flags)
         };
-        if middle {
-            // An event made like this one has no button number.
-            self.press_middle(button.ivars().what);
-            return true;
-        }
         let app = NSApplication::sharedApplication(self.mtm());
         app.postEvent_atStart(&event(NSEventType::LeftMouseUp), true);
         app.postEvent_atStart(&event(NSEventType::LeftMouseDown), true);
         true
     }
 
-    /// What it opens, or what a right click on it offers.
     pub fn menu_at(&self, index: usize, is_right: bool) -> Option<Retained<NSMenu>> {
         let what = self.button_at(index)?.ivars().what;
         Some(if is_right {

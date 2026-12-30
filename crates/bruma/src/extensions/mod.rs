@@ -48,7 +48,6 @@ const CONTROLLER: &str = "5B1D5E0A-6B7C-4E1B-9C5E-B1A7C0E5F3D2";
 /// Bitwarden looks for its Safari app, again and again, in anything that says it is Safari.
 const AGENT: &str = "Chrome/143.0.0.0 Safari/537.36";
 const ICON_SIZE: f64 = 18.0;
-/// The symbol for an extension without an icon.
 const DEFAULT_ICON: &str = "puzzlepiece.extension";
 /// It lets `bridge.js` talk to Bruma, and `compat.js` hides it from the extension.
 const MESSAGES: &str = "nativeMessaging";
@@ -210,7 +209,6 @@ fn explain(is_from_store: bool, package: &Package, powers: &str, old: Option<&st
     parts.join("\n\n")
 }
 
-/// What a person sees of an extension.
 pub struct Summary {
     pub id: Id,
     pub name: String,
@@ -326,6 +324,14 @@ impl Extensions {
             .cloned()
     }
 
+    /// The one that runs with `context`.
+    fn running(&self, context: &WKWebExtensionContext) -> Option<Installed> {
+        let installed = self.installed.borrow();
+        let is_own =
+            |one: &&Installed| matches!(&one.state, State::On(own, _) if **own == *context);
+        installed.iter().find(is_own).cloned()
+    }
+
     /// Returns the state it had, for the caller to let go of it with nothing borrowed.
     fn set_state(&self, id: &Id, state: State) -> Option<State> {
         let mut installed = self.installed.borrow_mut();
@@ -376,7 +382,6 @@ impl Extensions {
         })
     }
 
-    /// The configuration for the pages of an extension, which only works while it is on.
     pub fn configuration(&self, id: &Id) -> Option<Retained<WKWebViewConfiguration>> {
         match self.find(id)?.state {
             State::On(context, _) => unsafe { context.webViewConfiguration() },
@@ -384,7 +389,6 @@ impl Extensions {
         }
     }
 
-    /// Whether the person let the extension put things in the clipboard.
     pub fn can_copy(&self, id: &Id) -> bool {
         match self.find(id).map(|installed| installed.state) {
             Some(State::On(context, _)) => unsafe {
@@ -398,11 +402,6 @@ impl Extensions {
         &self.notices
     }
 
-    pub fn hidden(&self) -> &Hidden {
-        &self.hidden
-    }
-
-    /// An installed package and the folder where it is.
     pub fn package(&self, id: &Id) -> Option<(Package, PathBuf)> {
         let record = self.find(id)?.record;
         Some((record.package, self.library.path(&record.folder)))
@@ -755,14 +754,7 @@ impl Browser {
     }
 
     fn say_not_installed(&self, reason: &str) {
-        let question = Question {
-            title: t!("extensions.not_installed").into(),
-            detail: &NSString::from_str(reason),
-            accept: &t!("common.accept"),
-            can_refuse: false,
-            field: None,
-        };
-        self.show_sheet(question, |_| ());
+        self.say_so(&t!("extensions.not_installed"), reason);
     }
 
     /// Installs a package, or puts it in the place of the version that is there. `None` leaves everything as it was.
@@ -818,13 +810,15 @@ impl Browser {
                 };
                 self.keep_extension(extensions, old);
             }
-            None => drop(self.forget_extension(extensions, &package.id)),
+            None => drop(
+                self.forget_extension(extensions, &package.id)
+                    .map(|(_, one)| one),
+            ),
         }
         self.show_extensions();
         None
     }
 
-    /// In the place of the one with the same identity, or at the end.
     fn keep_extension(&self, extensions: &Extensions, new: Installed) {
         // The old one outlives the borrow, because letting a context go calls WebKit.
         let _old = {
@@ -843,12 +837,12 @@ impl Browser {
         };
     }
 
-    fn forget_extension(&self, extensions: &Extensions, id: &Id) -> Option<Installed> {
+    fn forget_extension(&self, extensions: &Extensions, id: &Id) -> Option<(usize, Installed)> {
         let mut installed = extensions.installed.borrow_mut();
         let place = installed
             .iter()
             .position(|one| one.record.package.id == *id)?;
-        Some(installed.remove(place))
+        Some((place, installed.remove(place)))
     }
 
     /// Ends everything of an extension that runs, its pages included.
@@ -859,7 +853,7 @@ impl Browser {
         if let Some(State::On(context, _)) = extensions.find(id).map(|one| one.state) {
             extensions.close_popup();
             self.close_pages_of(id);
-            self.close_hidden_pages(id);
+            let _ = self.close_document(id);
             self.forget_notices(id);
             extensions.set_state(id, State::Off);
             extensions
@@ -912,27 +906,31 @@ impl Browser {
         };
         let (this, id) = (self.retain(), id.clone());
         self.ask_about_extension(page, question, move |yes| {
-            let yes = yes.is_some();
-            if yes {
-                this.remove_extension(&id);
-            }
-            answer(yes);
-            if yes {
+            let is_gone = yes.is_some() && this.remove_extension(&id);
+            answer(is_gone);
+            if is_gone {
                 this.tell_store_pages(&id);
             }
         });
         Ok(())
     }
 
-    fn remove_extension(&self, id: &Id) {
+    /// Returns whether it is gone. When that cannot be written, it stays as it was.
+    fn remove_extension(&self, id: &Id) -> bool {
         let Ok(extensions) = self.extensions() else {
-            return;
+            return false;
         };
+        let Some((place, one)) = self.forget_extension(extensions, id) else {
+            return false;
+        };
+        let is_saved = extensions.save().is_ok();
+        extensions.installed.borrow_mut().insert(place, one.clone());
+        if !is_saved {
+            NSBeep();
+            return false;
+        }
         self.stop_extension(id);
-        let Some(one) = self.forget_extension(extensions, id) else {
-            return;
-        };
-        extensions.save_or_beep();
+        self.forget_extension(extensions, id);
         self.settings().change(|settings| {
             if let Some(pinned) = &mut settings.pinned {
                 pinned.retain(|pin| pin != id.as_str());
@@ -941,6 +939,7 @@ impl Browser {
         extensions.library.discard(&one.record.folder);
         extensions.remove_data(id, || ());
         self.show_extensions();
+        true
     }
 
     /// WebKit wakes a worker only for what it listens to, and it learns that the first time that the worker runs. Until then
@@ -973,7 +972,6 @@ impl Browser {
         self.press_later(id, waited.and_then(|(_, pressed)| pressed));
     }
 
-    /// Does what the person pressed for, if that is still in front.
     fn press_later(&self, id: &Id, pressed: Option<Press>) {
         if let Some(pressed) = pressed
             && (self.press_in_front().as_ref() != Some(&pressed)
@@ -1032,15 +1030,9 @@ impl Browser {
         let Ok(extensions) = self.extensions() else {
             return;
         };
-        let item = extensions
-            .all()
-            .into_iter()
-            .find_map(|one| match one.state {
-                State::On(own, item) if *own == *context => Some(item),
-                _ => None,
-            });
+        let state = extensions.running(context).map(|one| one.state);
         let (popover, page) = unsafe { (action.popupPopover(), action.popupWebView()) };
-        let (Some(item), Some(popover), Some(page)) = (item, popover, page) else {
+        let (Some(State::On(_, item)), Some(popover), Some(page)) = (state, popover, page) else {
             return;
         };
         let menu = self.extensions_menu(extensions);
@@ -1070,7 +1062,6 @@ impl Browser {
         self.installed_extensions()?.open_popup()
     }
 
-    /// The page of the open pop-up when it is the one of that extension.
     pub fn popup_of(&self, id: &Id) -> Option<Retained<WKWebView>> {
         let extensions = self.installed_extensions()?;
         let context = unsafe {
@@ -1102,12 +1093,8 @@ impl Browser {
     }
 
     pub fn extension_of(&self, context: &WKWebExtensionContext) -> Option<Id> {
-        let all = self.installed_extensions()?.all().into_iter();
-        let mut on = all.filter_map(|one| match one.state {
-            State::On(own, _) => Some((own, one.record.package.id)),
-            _ => None,
-        });
-        Some(on.find(|(own, _)| **own == *context)?.1)
+        let own = self.installed_extensions()?.running(context)?;
+        Some(own.record.package.id)
     }
 
     /// Calls `done` when what runs behind the extension runs, or cannot.
@@ -1116,6 +1103,8 @@ impl Browser {
         if let Some(State::On(context, _)) = one.map(|one| one.state) {
             let done = RcBlock::new(move |_: *mut NSError| done());
             unsafe { context.loadBackgroundContentWithCompletionHandler(&done) };
+        } else {
+            done();
         }
     }
 
@@ -1132,11 +1121,8 @@ impl Browser {
         ask: Ask,
         answer: impl Fn(bool) + 'static,
     ) {
-        let all = self.extensions().map(Extensions::all).unwrap_or_default();
-        let asking = all.into_iter().find(|one| match &one.state {
-            State::On(own, _) => **own == *context,
-            _ => false,
-        });
+        let extensions = self.installed_extensions();
+        let asking = extensions.and_then(|all| all.running(context));
         let (Some(asking), None) = (asking, self.open_alert()) else {
             return answer(false);
         };
@@ -1191,7 +1177,21 @@ impl Browser {
             if !package.permissions.iter().any(|name| name == MESSAGES) {
                 permissions.retain(|name| name != MESSAGES);
             }
-            // WebKit does not hold the ones that it does not know.
+            // WebKit does not hold the ones that it does not know, but they stay listed.
+            let extension = unsafe { context.webExtension() };
+            let known = unsafe {
+                [
+                    extension.requestedPermissions(),
+                    extension.optionalPermissions(),
+                ]
+            };
+            for name in &package.permissions {
+                let name_ns = NSString::from_str(name);
+                let is_known = known.iter().any(|list| list.containsObject(&name_ns));
+                if !is_known && !permissions.contains(name) {
+                    permissions.push(name.clone());
+                }
+            }
             permissions.sort();
             let changed = package.permissions != permissions || package.sites != sites;
             package.permissions = permissions;
@@ -1204,7 +1204,6 @@ impl Browser {
         }
     }
 
-    /// The tabs that WebKit knows, and the one in front.
     pub fn known_tabs(&self) -> (Vec<Retained<WebTab>>, Option<Retained<WebTab>>) {
         let Ok(extensions) = self.extensions() else {
             return (Vec::new(), None);
@@ -1214,10 +1213,8 @@ impl Browser {
         (tabs.collect(), known.front.clone())
     }
 
-    /// The one in front, when extensions may know that it is there.
     fn front_known_tab(&self) -> Option<Retained<WebTab>> {
-        let (mut tabs, front) = self.tabs();
-        let front = tabs.swap_remove(front);
+        let front = self.front();
         (!front.is_private()).then_some(front.web)
     }
 
@@ -1304,7 +1301,6 @@ impl Browser {
         self.sync();
     }
 
-    /// Makes the buttons of the extensions look as they say for the tab in front.
     pub fn show_buttons(&self) {
         let Some(extensions) = self.installed_extensions() else {
             return;
@@ -1488,7 +1484,6 @@ impl Browser {
         extensions.all().into_iter().map(summary).collect()
     }
 
-    /// The extensions that run, with their names and processes.
     pub fn running_extensions(&self) -> Vec<(Id, String, Pid)> {
         let all = self.installed_extensions().map(Extensions::all);
         let running = |one: Installed| {
@@ -1536,7 +1531,7 @@ fn add_missing(to: &mut Vec<String>, from: &[String]) {
 }
 
 /// The process of the background. `None` while it rests. The name is private: without it nothing is known.
-fn background_of(context: &WKWebExtensionContext) -> Option<Pid> {
+pub(super) fn background_of(context: &WKWebExtensionContext) -> Option<Pid> {
     if !context.respondsToSelector(sel!(_backgroundWebView)) {
         return None;
     }

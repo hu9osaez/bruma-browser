@@ -7,7 +7,6 @@ use std::path::{Path, PathBuf};
 
 const LANGUAGES: [&str; 2] = ["en", "es"];
 
-/// Sources where no literal is for the person.
 const NOT_FOR_THE_PERSON: [(&str, &str); 9] = [
     (
         "bruma-blocking/src/cost.rs",
@@ -38,7 +37,6 @@ const NOT_FOR_THE_PERSON: [(&str, &str); 9] = [
     ("bruma-paint/src/gpui_port.rs", "what a crash says"),
 ];
 
-/// Literals that are the same in every language, or that nobody reads.
 const SAME_IN_EVERY_LANGUAGE: [(&str, &str); 15] = [
     ("Bruma", "a name"),
     ("Google", "a name"),
@@ -80,7 +78,7 @@ const CODE: [(&str, &str); 9] = [
 ];
 
 /// Why a request of a test, or of the terminal, could not be done. The person hears a beep.
-const REFUSED: [&str; 16] = [
+const REFUSED: [&str; 15] = [
     "the server has no good answer",
     "the answer is too long",
     "no such bookmark",
@@ -96,11 +94,8 @@ const REFUSED: [&str; 16] = [
     "that extension cannot be pressed now",
     "the list of extensions could not be saved",
     "it could not be kept",
-    "not a filter list",
 ];
 
-/// The calls that take words for whoever makes Bruma: what a crash says, what the terminal shows, and why a request of
-/// a test could not be done.
 const FOR_WHO_PROGRAMS: [&str; 10] = [
     "expect(",
     "panic!(",
@@ -183,6 +178,12 @@ fn read(file: String, source: &str) -> Source {
     let starts = ["mod ", "pub(crate) mod "].map(|start| format!("#[cfg(test)]\n{start}"));
     let end = starts.iter().filter_map(|start| code.find(start)).min();
     let end = end.unwrap_or(code.len());
+    let is_quoted = |at: &usize| found.iter().any(|(_, from, to)| (*from..*to).contains(at));
+    let mut ends = code[end..].match_indices("\n}").map(|(at, _)| end + at);
+    let after = ends
+        .find(|at| !is_quoted(at))
+        .map_or("", |at| &code[at + 2..]);
+    assert!(after.trim().is_empty(), "{file} has code after its tests");
     let literals = found
         .into_iter()
         .filter(|(at, ..)| *at < end)
@@ -215,8 +216,8 @@ fn sources(of: &Path) -> Vec<Source> {
         .collect()
 }
 
-/// The crates that have texts, each with its own.
-fn with_texts() -> Vec<(PathBuf, Texts)> {
+/// The folder of each crate, its texts and its name.
+fn with_texts() -> Vec<(PathBuf, Texts, String)> {
     let mut all: Vec<PathBuf> = fs::read_dir(crates())
         .expect("the folder of the crates")
         .map(|entry| entry.expect("a crate").path())
@@ -228,12 +229,13 @@ fn with_texts() -> Vec<(PathBuf, Texts)> {
             let locales = path.join("locales");
             let texts =
                 rust_i18n::try_load_locales(&locales.display().to_string(), |_| false, false);
-            (path, texts.expect("the texts can be read"))
+            let name = path.file_name().expect("a crate has a name");
+            let its = name.display().to_string();
+            (path, texts.expect("the texts can be read"), its)
         })
         .collect()
 }
 
-/// The names of the places that a text has: `%{name}`.
 fn places(text: &str) -> BTreeSet<&str> {
     text.split("%{")
         .skip(1)
@@ -242,7 +244,6 @@ fn places(text: &str) -> BTreeSet<&str> {
         .collect()
 }
 
-/// Whether a literal says why the compiler has to accept something: `reason = "…"`.
 fn is_for_the_compiler(source: &Source, literal: &Literal) -> bool {
     source.code[..literal.at].ends_with("reason = ")
 }
@@ -298,12 +299,7 @@ fn assert_none(problems: Vec<String>) {
 #[test]
 fn every_text_is_in_both_languages_with_the_same_places() {
     let mut problems = Vec::new();
-    for (path, texts) in with_texts() {
-        let its = path
-            .file_name()
-            .expect("a crate has a name")
-            .display()
-            .to_string();
+    for (_, texts, its) in with_texts() {
         assert_eq!(
             texts.keys().collect::<Vec<_>>(),
             LANGUAGES,
@@ -335,12 +331,7 @@ fn every_text_is_in_both_languages_with_the_same_places() {
 #[test]
 fn the_code_and_the_files_have_the_same_keys() {
     let mut problems = Vec::new();
-    for (path, texts) in with_texts() {
-        let its = path
-            .file_name()
-            .expect("a crate has a name")
-            .display()
-            .to_string();
+    for (path, texts, its) in with_texts() {
         let texts = &texts["en"];
         let subjects: BTreeSet<&str> = texts
             .keys()
@@ -441,9 +432,12 @@ fn no_text_for_the_person_is_in_the_code() {
                 let call = call_of(&source, literal);
                 if !reads_as_a_text(&literal.text)
                     || FOR_WHO_PROGRAMS.contains(&call)
-                    || REFUSED.contains(&literal.text.as_str())
                     || is_for_the_compiler(&source, literal)
                 {
+                    continue;
+                }
+                if let Some(refusal) = REFUSED.iter().find(|text| **text == literal.text) {
+                    needed.insert(*refusal);
                     continue;
                 }
                 let file = NOT_FOR_THE_PERSON
@@ -472,8 +466,10 @@ fn no_text_for_the_person_is_in_the_code() {
             .iter()
             .chain(&SAME_IN_EVERY_LANGUAGE)
             .chain(&CODE)
-            .filter(|(excuse, _)| !needed.contains(excuse))
-            .map(|(excuse, _)| format!("the exception {excuse:?} is not needed")),
+            .map(|(excuse, _)| excuse)
+            .chain(&REFUSED)
+            .filter(|excuse| !needed.contains(*excuse))
+            .map(|excuse| format!("the exception {excuse:?} is not needed")),
     );
     assert_none(problems);
 }
@@ -501,8 +497,15 @@ fn what_macos_says_for_bruma_is_in_both_languages() {
         spanish.keys().collect::<Vec<_>>()
     );
     for (name, text) in &spanish {
+        let is_empty = text.trim().is_empty() || english[name].trim().is_empty();
+        assert!(!is_empty, "{name} is empty");
+        let key = if name.ends_with("UsageDescription") {
+            format!("<key>{name}</key>\n\t")
+        } else {
+            String::new()
+        };
         assert!(
-            plist.contains(&format!("<string>{text}</string>")),
+            plist.contains(&format!("{key}<string>{text}</string>")),
             "{name} says something else in Info.plist"
         );
     }

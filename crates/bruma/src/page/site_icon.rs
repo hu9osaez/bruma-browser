@@ -130,7 +130,6 @@ impl Icon {
         Some(image)
     }
 
-    /// The color there, as a page writes it.
     pub fn middle(&self) -> String {
         let pixels = self.picture.as_bytes(0).expect("the only frame");
         let start = (SIDE / 2 * SIDE + SIDE / 2) * 4;
@@ -174,9 +173,8 @@ fn draw<T>(
     Some((pixels, finished))
 }
 
-/// A file with the pixels of `picture`, no bigger than it was.
-fn to_png(picture: &NSImage) -> Option<Vec<u8>> {
-    let side = width(picture, TILE_SIDE);
+/// A file with the pixels of `picture` in a square of `side`.
+fn to_png(picture: &NSImage, side: usize) -> Option<Vec<u8>> {
     let (_, image) = draw(picture, side, |context| {
         CGBitmapContextCreateImage(Some(context))
     })?;
@@ -193,7 +191,6 @@ fn width(picture: &NSImage, side: usize) -> usize {
     (picture.size().width as usize).clamp(1, side)
 }
 
-/// As big as it can be in the middle of the square, with its own shape.
 fn fit(size: NSSize, side: f64) -> NSRect {
     let scale = side / size.width.max(size.height).max(1.0);
     let size = NSSize::new(size.width * scale, size.height * scale);
@@ -262,7 +259,7 @@ impl Browser {
         decode(page, file, TILE_SIDE, move |picture| {
             let width = width(picture, TILE_SIDE);
             if this.needs_icon(&site, width)
-                && let Some(picture) = to_png(picture)
+                && let Some(picture) = to_png(picture, width)
             {
                 let site = site.clone();
                 this.keep_icon(SiteIcon {

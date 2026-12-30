@@ -34,7 +34,6 @@ const watch = id => `<title>Video</title><script>window.ytcfg = { get: name => (
   var movie_player = Object.assign(document.createElement('div'), { id: 'movie_player', now: ytInitialPlayerResponse.streamingData.url, given: 0, state: 3, getVideoData: () => ({ video_id: later.videoDetails.videoId }), getPlayerState() { return this.state; },
     loadVideoByPlayerVars({ raw_player_response: r }) { this.now = r.streamingData.url; this.given++; } });
   document.documentElement.append(movie_player);</script>`;
-/** What the page got, for a person who only looks at the ads and at the video. */
 const plain = answer => ({ ads: ['adPlacements', 'adSlots', 'playerAds'].filter(key => answer[key] !== undefined), video: answer.streamingData.url });
 const CLEAN = { ads: [], video: 'fast' }, WITH_ADS = { ads: ['adPlacements', 'adSlots', 'playerAds'], video: 'slow' };
 
@@ -64,10 +63,8 @@ test('YouTube', { concurrency: 4 }, async t => {
     const open = async ({ scriptlets = [], blocking = ['blocking.txt'], ready = 'on' }, url) => {
       const app = await launch({ proxy: web.port, blocking: { store: temporary('youtube'), lists: from(blocking), scriptlets: from(scriptlets) } });
       apps.push(app); await app.blocking(ready); await app.send(`do go ${url}`); await app.loaded(url);
-      /** What `code`, a promise, gives in the page. */
       const run = async code => { await app.js(`window.out = ''; (async () => { try { out = JSON.stringify(await (${code})); } catch (e) { out = JSON.stringify(String(e)); } })(); 0`); return JSON.parse(await until(code, () => app.js('window.out'))); };
       const first = async () => plain(JSON.parse(await app.js('JSON.stringify(later)')));
-      /** Whether the person ends with a fast video without ads, which comes a moment after the page. */
       const isClean = async () => { await until('the fast video', async () => await app.js('movie_player.now').catch(() => '') === 'fast'); assert.deepEqual(await first(), CLEAN); };
       return Object.assign(app, { run, first, isClean });
     };

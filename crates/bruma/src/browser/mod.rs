@@ -38,8 +38,8 @@ use bruma_core::lasting::{Lasting, Privacy};
 use bruma_core::settings;
 use bruma_core::settings::Settings;
 use bruma_core::sites::{Rule, Sites};
+use bruma_core::tabs::Tabs;
 use bruma_core::tabs::mute::{Mute, MutedHosts};
-use bruma_core::tabs::{Placement, Tabs};
 use bruma_extensions::package::Id;
 
 use self::setup::{
@@ -69,7 +69,7 @@ use crate::page::reopen::Kept;
 use crate::page::site_icon::Taker;
 use crate::page::sleep::Clock;
 use crate::page::tab::{self, Asleep, Awake, Document, MOST_EDITED, Page, State, Tab};
-use crate::page::veil::Veil;
+use crate::page::veil::{SOMETHING_TO_SEE, Veil};
 use crate::page::web_tab::{WebTab, WebWindow};
 use crate::page::{context_menu, inspector, sign_in, sleep};
 use crate::private::Private;
@@ -160,9 +160,7 @@ pub struct Ivars {
     zoom_indicator: Retained<ZoomIndicator>,
     settings_window: RefCell<Option<Retained<SettingsWindow>>>,
     usage: RefCell<Option<Retained<UsageWindow>>>,
-    /// The questions that wait for an answer.
     alerts: RefCell<Vec<Retained<NSAlert>>>,
-    /// The last question of a page.
     page_sheet: RefCell<Weak<NSWindow>>,
     /// The texts of the last menu of a page, which an automated run does not open.
     last_page_menu: RefCell<Vec<String>>,
@@ -172,7 +170,6 @@ pub struct Ivars {
     popups: Popups,
     notice: RefCell<Option<Retained<Notice>>>,
     certificates: AcceptedServers,
-    /// The pages with a new title that nobody saw yet.
     late_titles: RefCell<Vec<Page>>,
     last_crash: Cell<Option<(*const WKWebView, Instant)>>,
     kept: Kept,
@@ -180,11 +177,9 @@ pub struct Ivars {
     visits: Visits,
     bookmarks: Bookmarks,
     suggestions: Suggestions,
-    /// `None` while it is closed.
     switcher: RefCell<Option<Retained<Switcher>>>,
     /// In the place of the page in front, while its tab sleeps.
     veil: RefCell<Option<Retained<Veil>>>,
-    /// Made with the first link under the pointer.
     link_preview: OnceCell<Retained<LinkPreview>>,
     downloads: Retained<Downloads>,
     download_list: Spoken<Retained<DownloadList>>,
@@ -327,7 +322,6 @@ define_class!(
             self.welcome();
         }
 
-        /// Links from other apps.
         #[unsafe(method(application:openURLs:))]
         fn open_links(&self, _app: &NSApplication, urls: &NSArray<NSURL>) {
             self.open_from_outside(urls.to_vec());
@@ -583,10 +577,11 @@ define_class!(
             }
         }
 
-        /// Only the page of a tab that wakes up asks for this, for the first time that there is something to see.
+        /// Only the page of a tab that wakes up asks for this, for the first time that there is something to see. WebKit also
+        /// tells of other events, like the layout of a page that is still empty.
         #[unsafe(method(_webView:renderingProgressDidChange:))]
-        fn page_painted(&self, page: &WKWebView, _events: NSUInteger) {
-            if self.is_front_page(page) {
+        fn page_painted(&self, page: &WKWebView, events: NSUInteger) {
+            if events & SOMETHING_TO_SEE != 0 && self.is_front_page(page) {
                 self.uncover();
             }
         }
@@ -608,14 +603,10 @@ define_class!(
 
         #[unsafe(method(webViewDidClose:))]
         fn page_closed(&self, page: &WKWebView) {
-            let tabs = self.tabs().0;
-            let index = tabs.iter().position(|tab| tab.page().is_some_and(|p| **p == *page));
+            let mut tabs = self.tabs().0.into_iter();
             // Only a person closes the window.
-            if index.is_some() && tabs.len() == 1 {
-                self.open_url(None, Placement::Last);
-            }
-            if index.is_some_and(|index| self.close(index).is_ok()) {
-                self.sync();
+            if let Some(tab) = tabs.find(|tab| tab.page().is_some_and(|p| **p == *page)) {
+                self.close_but_not_the_window(&tab.web);
             }
         }
 
@@ -949,7 +940,6 @@ impl Browser {
         self.connect_bookmarks(app);
     }
 
-    /// Everything that opens over the window and closes with the next click.
     pub fn close_panels(&self) {
         let iv = self.ivars();
         self.close_suggestions();
@@ -977,7 +967,6 @@ impl Browser {
         }
     }
 
-    /// Writes the texts of the buttons of the bar again.
     pub fn dress_buttons(&self) {
         for (index, button) in self.ivars().buttons.iter().enumerate() {
             dress(button, index, None);
@@ -1017,10 +1006,6 @@ impl Browser {
         &self.ivars().window
     }
 
-    pub fn web_configuration(&self) -> &WKWebViewConfiguration {
-        &self.ivars().configuration
-    }
-
     pub fn private(&self) -> &Private {
         &self.ivars().private
     }
@@ -1053,7 +1038,6 @@ impl Browser {
         &self.ivars().last_page_menu
     }
 
-    /// Answers WebKit with the menu of a right click.
     pub fn show_page_menu(&self, menu: &NSMenu, done: &DynBlock<dyn Fn(*mut NSMenu)>) {
         context_menu::translate(menu);
         if self.is_automated() {
@@ -1118,7 +1102,6 @@ impl Browser {
         self.ivars().finder.get_or_make(new)
     }
 
-    /// `None` while nobody has looked for anything.
     pub fn used_finder(&self) -> Option<Retained<Finder>> {
         self.ivars().finder.get()
     }
@@ -1189,4 +1172,19 @@ impl Browser {
     pub fn clipboard(&self) -> &NSPasteboard {
         &self.ivars().clipboard
     }
+}
+
+/// The event of a mouse with a click, for an automated run.
+pub fn mouse_event(
+    window: &NSWindow,
+    kind: NSEventType,
+    place: NSPoint,
+    keys: NSEventModifierFlags,
+) -> Retained<NSEvent> {
+    let now = NSProcessInfo::processInfo().systemUptime();
+    let window = window.windowNumber();
+    NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+        kind, place, keys, now, window, None, 0, 1, 1.0,
+    )
+    .expect("a mouse event")
 }

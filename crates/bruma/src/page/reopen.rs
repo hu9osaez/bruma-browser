@@ -1,5 +1,3 @@
-//! Brings tabs back: the ones of the last time, and the ones that were just closed.
-
 use std::cell::{Cell, RefCell};
 use std::path::Path;
 use std::ptr::NonNull;
@@ -27,7 +25,6 @@ const DELAY: f64 = 5.0;
 /// How many closed tabs can come back.
 const CLOSED: usize = 25;
 
-/// What `Browser` keeps for the tabs that may come back.
 pub struct Kept {
     /// `None` when nothing goes to the disk.
     session: RefCell<Option<Session>>,
@@ -61,14 +58,17 @@ impl Browser {
         }
         let mut urls = urls.as_slice();
         let (tabs, front) = self.tabs();
-        if let [first, rest @ ..] = urls
+        let reused = if let [first, rest @ ..] = urls
             && tabs[front].url().is_empty()
             && !tabs[front].is_private()
         {
             self.load_in(&self.wake_front(), &NSURLRequest::requestWithURL(first));
             urls = rest;
-        }
-        if let [first, rest @ ..] = urls {
+            true
+        } else {
+            false
+        };
+        if !reused && let [first, rest @ ..] = urls {
             self.open_url(Some(first), Placement::Last);
             urls = rest;
         }
@@ -192,7 +192,6 @@ impl Browser {
         }
     }
 
-    /// Saves the tabs in `session` from now on.
     fn keep_session(&self, session: Session) {
         self.kept().session.replace(Some(session));
         let this = self.retain();

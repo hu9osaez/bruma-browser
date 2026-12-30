@@ -1,6 +1,6 @@
 // What comes back when Bruma opens again, and what must never reach the disk. Needs bench/setup.sh and bundle.sh. Run: node --test 'tests/*.test.mjs'
 import { test, before, after } from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs'; import path from 'node:path'; import { execFileSync } from 'node:child_process';
-import { launch, sleep, temporary, until } from '../bench/app.mjs'; import { listen, proxy } from '../bench/server.mjs';
+import { sleep, temporary, until } from '../bench/app.mjs'; import { listen, proxy } from '../bench/server.mjs'; import { checks, files, holding } from './shared.mjs';
 
 const SECRET = 'correct-horse-battery';
 const form = action => `<form method=post action=${action}><input type=hidden name=password value=${SECRET}></form>`;
@@ -23,14 +23,7 @@ const at = p => `http://localhost:${server.port}${p}`;
 
 // Nothing here may touch the home folder of the person, not even by mistake.
 const home = process.env.CFFIXED_USER_HOME = temporary('home');
-const files = folder => fs.readdirSync(folder, { recursive: true, withFileTypes: true }).filter(f => f.isFile()).map(f => path.join(f.parentPath, f.name));
-/** The files that hold `text`, as it is, in UTF-16 or inside something in base64. */
-const holding = (folder, text) => files(folder).filter(f => {
-  const raw = fs.readFileSync(f), inside = (raw.toString('latin1').match(/[A-Za-z0-9+/]{16,}=*/g) ?? []).map(s => Buffer.from(s, 'base64'));
-  return [raw, ...inside].some(b => b.includes(text) || b.includes(Buffer.from(text, 'utf16le')));
-});
 
-/** Titles in order: the ones asleep in parentheses, the one in front in brackets. */
 const strip = async app => { const s = await app.state(); return s.tabs.map((t, i) => i === s.active ? `[${t.title}]` : t.asleep ? `(${t.title})` : t.title).join(' '); };
 const shows = (app, wanted) => until(wanted, async () => await strip(app) === wanted).catch(async () => assert.equal(await strip(app), wanted));
 const go = async (app, p) => { await app.send(`do go ${at(p)}`); await app.loaded(at(p)); };
@@ -38,11 +31,7 @@ const open = async (app, p) => { await app.send(`do new-tab ${at(p)}`); await ap
 const submit = async (app, code, p) => { const sent = posts; await app.js(`${code}.forms[0].submit(); 0`); await until('form sent', () => posts > sent); await app.loaded(at(p)); };
 
 test('Tabs that come back', { concurrency: 4 }, async t => {
-  // `start` opens Bruma as often as a check wants, always on the same profile.
-  const check = (name, body, config = {}) => t.test(name, async () => {
-    const profile = temporary('profile'), apps = []; const start = async (...urls) => { apps.push(await launch({ profile, ...config }, ...urls)); return apps.at(-1); };
-    try { await body(start, profile); } finally { await Promise.all(apps.map(app => app.kill())); }
-  });
+  const check = checks(t);
   await Promise.all([
     check('the tabs come back in order, asleep but the one in front, with their scroll and their history', async start => {
       let app = await start(at('/a')); await app.loaded(at('/a')); await open(app, '/b'); await go(app, '/long'); await open(app, '/c');
@@ -84,13 +73,12 @@ test('Tabs that come back', { concurrency: 4 }, async t => {
       let app = await start(at('/a')); await app.loaded(at('/a')); await app.quit();
       app = await start(); await shows(app, '[A]'); await app.loaded(at('/a')); await app.send('do close-tab').catch(() => {}); assert.equal(await app.exited, 0);
       app = await start(); await shows(app, '[]');
-      // Nor do empty tabs come back.
       await open(app, '/a'); await app.send('do new-tab'); await app.quit(); app = await start(); await shows(app, '[A]');
     }),
     check('a password in an address or in a field never reaches the disk', async (start, profile) => {
       const app = await start(at('/a')); await app.loaded(at('/a'));
       const url = at('/b').replace('//', `//someone:${SECRET}@`); await app.send(`do go ${url}`); await until('b', async () => await strip(app) === '[B]'); await go(app, '/c');
-      await open(app, '/login'); await app.js(`const i = document.body.appendChild(document.createElement('input')); i.type = 'password'; i.focus(); document.execCommand('insertText', false, '${SECRET}2'); i.value`); await go(app, '/a');
+      await open(app, '/login'); assert.equal(await app.js(`const i = document.body.appendChild(document.createElement('input')); i.type = 'password'; i.focus(); document.execCommand('insertText', false, '${SECRET}2'); i.value`), `${SECRET}2`); await go(app, '/a');
       await sleep(7500); assert.deepEqual(holding(profile, SECRET), []); await app.send('do select-tab 0'); await app.send('do back'); await until('b', async () => await strip(app) === '[B] A');
       await app.quit(); assert.deepEqual(holding(profile, SECRET), []); assert.deepEqual(holding(profile, 'someone'), []);
       const again = await start(); await shows(again, '[B] (A)');
@@ -150,7 +138,7 @@ test('Tabs that come back', { concurrency: 4 }, async t => {
       execFileSync('zip', ['-qr', zip, '.'], { cwd: folder });
       const mark = app => app.js('document.documentElement.dataset.mark ?? "none"');
       let app = await start('http://a.test/'); await app.loaded('http://a.test/'); await app.send(`do install-extension ${zip}`); await until('question', async () => (await app.state()).dialog); await app.send('answer Instalar'); await until('installed', async () => (await app.state()).extensions.some(e => e.on));
-      await app.send(`do press-extension ${(await app.state()).extensions[0].id}`); await until('pop-up', () => app.send('popup return chrome.tabs.create({ url: chrome.runtime.getURL("page.html") }).then(() => 1)').catch(() => {})); await shows(app, 'a.test [Mark page]');
+      await app.send(`do press-extension ${(await app.state()).extensions[0].id}`); await until('pop-up', () => app.send('popup return typeof chrome.tabs.create').then(r => r.js === 'function', () => false)); await app.send('popup chrome.tabs.create({ url: chrome.runtime.getURL("page.html") }); return 1'); await shows(app, 'a.test [Mark page]');
       await app.send('do select-tab 0'); await app.send('do new-tab http://b.test/'); await app.loaded('http://b.test/'); assert.equal(await mark(app), 'yes'); await app.quit();
       app = await start(); await shows(app, '(a.test) (Mark page) [b.test]'); await app.loaded('http://b.test/'); assert.equal(await mark(app), 'yes');
       await app.wake(0); await app.loaded('http://a.test/'); assert.equal(await mark(app), 'yes');

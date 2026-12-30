@@ -11,8 +11,10 @@ final class Tab: NSObject, WKNavigationDelegate {
   var view: WKWebView?; var saved: Any?; var url: URL; var done: (() -> Void)?
   init(_ u: URL) { url = u }
   func webView(_ w: WKWebView, didFinish n: WKNavigation!) { done?(); done = nil }
-  func webView(_ w: WKWebView, didFail n: WKNavigation!, withError e: Error) { print("error \(e.localizedDescription)"); done?(); done = nil }
-  func webView(_ w: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: Error) { print("error \(e.localizedDescription)"); done?(); done = nil }
+  func webView(_ w: WKWebView, didFail n: WKNavigation!, withError e: Error) { fail(e) }
+  func webView(_ w: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: Error) { fail(e) }
+  // One answer for each command. A navigation is cancelled when another one takes its place, and that one answers.
+  func fail(_ e: Error) { if done != nil && (e as NSError).code != NSURLErrorCancelled { print("error \(e.localizedDescription)"); done = nil } }
 }
 let env = ProcessInfo.processInfo.environment
 let store = WKWebsiteDataStore.nonPersistent()
@@ -66,6 +68,7 @@ func run(_ line: String) {
       if let l { lists.append(l); ok() } else { print("error \(e!)") } }
   case "html":
     let t = page ?? Tab(URL(string: "about:blank")!); page = t; if t.view == nil { t.view = make(); t.view!.navigationDelegate = t; show(t) }
+    if t.done != nil { print("error replaced"); t.done = nil } // One answer for each command.
     t.done = ok; t.view!.loadHTMLString(try! String(contentsOfFile: p[2], encoding: .utf8), baseURL: URL(string: p[1])!)
   case "activate": show(tabs[Int(p[1])!]); ok()
   case "discard":

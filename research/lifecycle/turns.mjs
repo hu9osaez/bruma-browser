@@ -34,7 +34,6 @@ async function shell() {
 }
 const kinds = [['rest', 'off'], ['rest', 'off2'], ['rest', 'on'], ['rest', 'cache'], ['ten', 'off'], ['ten', 'off2'], ['ten', 'on'], ['ten', 'cache'], ['ten', 'shell']].filter(([scene]) => !process.env.SCENE || scene === process.env.SCENE);
 for (let i = 0; i < rounds; i++) {
-  // The first of each round is another one every time.
   const order = kinds.map((_, k) => kinds[(k + i) % kinds.length]);
   await Promise.all(order.map(async ([scene, kind], k) => { await sleep(k * 400); const seen = await scenes[scene](kind); fs.appendFileSync(out, JSON.stringify({ scene, kind, round: i, ...seen }) + '\n'); }));
 }

@@ -15,6 +15,3 @@ switcher:
   asleep_help:
     es: "Dormida para ahorrar memoria"
     en: "Asleep to save memory"
-  asleep:
-    es: "Dormida"
-    en: "Asleep"

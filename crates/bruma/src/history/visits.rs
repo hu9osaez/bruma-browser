@@ -24,7 +24,6 @@ use bruma_core::tabs::Placement;
 use crate::browser::Browser;
 use crate::browser::command::{Command, Span};
 use crate::browser::menu;
-use crate::page::dialogs::Question;
 use crate::page::tab::Asleep;
 
 /// How many pages the menu has.
@@ -38,7 +37,6 @@ const SPANS: [(&str, Span); 3] = [
     ("history.all", Span::All),
 ];
 
-/// What `Browser` keeps for the history.
 pub struct Visits {
     pub history: History,
     menu: RefCell<Option<Retained<RecentPages>>>,
@@ -89,7 +87,6 @@ fn place(page: &WKWebView) -> Option<(Retained<WKBackForwardListItem>, Option<St
 }
 
 impl Browser {
-    /// For every change of the address or the title that `sync` hears of.
     pub fn follow_visit(&self, key: &str, page: &WKWebView) {
         match key {
             // A page can go somewhere else without loading. When it loads, its item is still the one before.
@@ -184,14 +181,10 @@ impl Browser {
     fn history_deleted(&self, is_deleted: bool) {
         self.inner_changed(Inner::History);
         if !is_deleted {
-            let question = Question {
-                title: t!("history.cannot_clear").into(),
-                detail: &say!("history.cannot_clear_detail"),
-                accept: &t!("common.accept"),
-                can_refuse: false,
-                field: None,
-            };
-            self.show_sheet(question, |_| ());
+            self.say_so(
+                &t!("history.cannot_clear"),
+                &t!("history.cannot_clear_detail"),
+            );
         }
     }
 
@@ -231,7 +224,6 @@ impl Browser {
         self.visits().menu.replace(Some(recent));
     }
 
-    /// In the tab in front, or in a new one.
     pub fn open_visited(&self, address: &str, in_new_tab: bool) {
         let Some(address) = Address::from_typed(address) else {
             return;
@@ -243,7 +235,6 @@ impl Browser {
         });
     }
 
-    /// In a new tab next to the one in front, which stays there.
     pub fn open_visited_behind(&self, address: &str) {
         let request = Address::from_typed(address).and_then(|it| self.request(&it).ok());
         if let Some(request) = request {
@@ -259,7 +250,6 @@ pub fn command_is_down(event: &NSEvent) -> bool {
         .contains(NSEventModifierFlags::Command)
 }
 
-/// What is left of an address without its query and its fragment.
 fn path(address: &str) -> &str {
     address.split(['?', '#']).next().unwrap_or(address)
 }
@@ -331,15 +321,14 @@ impl RecentPages {
 
 /// Takes the middle away from a text longer than `most` characters.
 pub fn cut(text: &str, most: usize) -> String {
-    let all: Vec<char> = text.chars().collect();
-    if all.len() <= most {
+    let count = text.chars().count();
+    if count <= most {
         return text.into();
     }
     let end = (most - 1) / 2;
-    let start = most - 1 - end;
-    let start = all[..start].iter();
-    let end = all[all.len() - end..].iter();
-    start.chain(&['…']).chain(end).collect()
+    let start = text.chars().take(most - 1 - end);
+    let end = text.chars().skip(count - end);
+    start.chain(['…']).chain(end).collect()
 }
 
 #[cfg(test)]

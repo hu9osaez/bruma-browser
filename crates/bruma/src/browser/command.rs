@@ -1,5 +1,3 @@
-//! Everything a person or the automation channel can ask the browser to do.
-
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -35,17 +33,14 @@ pub enum Command {
     SelectLastTab,
     NextTab,
     PreviousTab,
-    /// Opens the panel that looks for an open tab, or closes it.
     SearchTabs,
     MoveTab(usize, Place),
     SetPinned(usize, bool),
-    /// Puts the tab in a new group.
     GroupTab(usize),
     JoinGroup(usize, GroupId),
     LeaveGroup(usize),
     NewTabInGroup(GroupId),
     MoveGroup(GroupId, usize),
-    /// Hides its tabs or shows them.
     ToggleGroup(GroupId),
     NameGroup(GroupId, String),
     PaintGroup(GroupId, Color),
@@ -59,7 +54,6 @@ pub enum Command {
     CopyAddress,
     /// Goes to the address in the clipboard, or looks for the text.
     PasteAndGo,
-    /// Opens the list of macOS with where the address can go.
     Share,
     Back,
     Forward,
@@ -78,7 +72,6 @@ pub enum Command {
     Stop,
     /// For the site of the page in front.
     ToggleRule(Rule),
-    /// For a site by its name.
     ToggleRuleOf(String, Rule),
     /// Takes away all the rules of a site.
     ForgetSite(String),
@@ -89,7 +82,6 @@ pub enum Command {
     /// What it keeps on this Mac. `None` is every site. Asks first.
     AskToClearData(Option<String>),
     ClearData(Option<String>),
-    /// Opens the panel with the rules of the site in front, or closes it.
     ShowSite,
     ShowSettings,
     /// Puts the tabs in a column at the side of the page, or back over the address.
@@ -98,9 +90,7 @@ pub enum Command {
     /// Makes the video of the page in front float over the other windows, or takes back the one that floats.
     ToggleFloating,
     ToggleInspector,
-    /// Shows only the article of the page in front, or the page again.
     ToggleReader,
-    /// Opens the panel with how the articles look, or closes it.
     ShowReaderLook,
     ChangeReader(Change),
     Find,
@@ -116,14 +106,11 @@ pub enum Command {
     /// The one that the page of the store in front is about.
     InstallShownExtension,
     ManageExtensions,
-    /// Opens the panel with all of them, or closes it.
     ShowExtensions,
-    /// Gives it a button of its own in the toolbar, or takes it away.
     PinExtension(Id),
     ToggleExtension(Id),
     /// Asks first.
     RemoveExtension(Id),
-    /// The same as its button in the toolbar.
     PressExtension(Id),
     ShowExtensionOptions(Id),
     ShowHistory,
@@ -132,7 +119,6 @@ pub enum Command {
     ClearHistory(Span),
     /// By their addresses in the history.
     ForgetPages(Vec<String>),
-    /// Downloads what the tab shows.
     SavePage,
     ExportPdf,
     ShowDownloads,
@@ -153,11 +139,9 @@ pub enum Command {
     /// How long an unused tab waits to do it. `None` leaves it to the lack of memory.
     SleepAfter(Option<Duration>),
     Bookmarks(Action),
-    /// In the new tab.
     Start(start::Action),
 }
 
-/// The last part of the history.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Span {
     Hour,
@@ -170,10 +154,8 @@ pub enum Span {
 pub enum Request {
     Do(Command),
     State,
-    /// What the window with the consumption shows.
     Usage,
     CloseUsage,
-    /// The pages of the history with these words.
     History(String),
     /// Of what the window has, in points.
     Size(f64, f64),
@@ -185,9 +167,7 @@ pub enum Request {
     PageMenu(Option<(f64, f64)>),
     /// What the bar and the panel have of the extensions, after pressing something in the panel.
     ExtensionsMenu(Option<String>),
-    /// What there is of the bookmarks, after doing something with them.
     Bookmarks(String),
-    /// The sites that keep something on this Mac.
     SiteData,
     /// The text that was copied. With one here, copies it first. The person's clipboard is another.
     Clipboard(String),
@@ -209,7 +189,6 @@ pub enum Request {
         press: Press,
         key: String,
     },
-    /// Writes a text in the bar that looks for it in the page.
     Find(String),
     /// Writes each word in a field of the question on the screen.
     Fill(Vec<String>),
@@ -253,7 +232,6 @@ pub enum Request {
         y: f64,
         title: Option<String>,
     },
-    /// The color that the strip has at a point.
     Paint {
         x: f64,
         y: f64,
@@ -273,7 +251,6 @@ pub enum Request {
     },
 }
 
-/// What a person does in a page of Bruma.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Act {
     Look,
@@ -281,10 +258,12 @@ pub enum Act {
     Press(String),
     /// In the field in use, or the first one.
     Write(String),
-    /// Return, in that field.
     Accept,
     /// In the menu of a right click, by the name of the button and the title of the item.
     Choose(String, String),
+    /// Half of a click at a point of the page of Bruma, so that something can happen before the other half.
+    Down(f64, f64),
+    Up(f64, f64),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -294,9 +273,7 @@ pub enum Mouse {
     Up,
     /// A click with the button in the middle.
     Middle,
-    /// Without any button.
     Move,
-    /// Out of the strip.
     Leave,
 }
 
@@ -328,14 +305,15 @@ impl Request {
             "usage" => Ok(Self::Usage),
             "close-usage" => Ok(Self::CloseUsage),
             "history" => Ok(Self::History(rest.into())),
-            "inner" => parse_act(rest)
-                .ok_or("inner [press <name>|write <text>|accept|choose <name> | <item>]".into()),
+            "inner" => parse_act(rest).ok_or(
+                "inner [press <name>|write <text>|accept|choose <name> | <item>|<down|up> <x> <y>]"
+                    .into(),
+            ),
             "texts" => Ok(Self::Texts(rest.strip_prefix("press ").map(Into::into))),
-            "page-menu" => {
-                let point = rest.split_once(' ');
-                let point = point.and_then(|(x, y)| Some((x.parse().ok()?, y.parse().ok()?)));
-                Ok(Self::PageMenu(point))
-            }
+            "page-menu" if rest.is_empty() => Ok(Self::PageMenu(None)),
+            "page-menu" => parse_point(rest)
+                .map(|point| Self::PageMenu(Some(point)))
+                .ok_or("page-menu [<x> <y>]".into()),
             "extensions-menu" => Ok(Self::ExtensionsMenu(
                 (!rest.is_empty()).then(|| rest.into()),
             )),
@@ -367,7 +345,9 @@ impl Request {
                 parse_press_address(rest).ok_or("press-address <x> <y> [to x]".into())
             }
             "typing" => Ok(Self::Typing),
-            "mouse" => parse_mouse(rest).ok_or("mouse <down|drag|up|middle|move> <x> <y>".into()),
+            "mouse" => {
+                parse_mouse(rest).ok_or("mouse <down|drag|up|middle|move|leave> <x> <y>".into())
+            }
             "side" => parse_side(rest).ok_or("side <back|forward> <x> <y>".into()),
             "menu" => parse_menu(rest).ok_or("menu <x> <y> [title]".into()),
             "paint" => parse_paint(rest).ok_or("paint <x> <y>".into()),
@@ -375,15 +355,12 @@ impl Request {
             "look" if rest == "dark" => Ok(Self::Look { dark: true }),
             "full-screen" => Ok(Self::FullScreen),
             "size" => {
-                let size = rest.split_once(' ').and_then(|(width, height)| {
-                    Some(Self::Size(width.parse().ok()?, height.parse().ok()?))
-                });
+                let size = parse_point(rest).map(|(width, height)| Self::Size(width, height));
                 size.ok_or("size <width> <height>".into())
             }
             "type" => Ok(Self::Type(rest.into())),
-            "key" => {
-                parse_key(rest).ok_or("key <down|up|return|escape|delete|space> [command]".into())
-            }
+            "key" => parse_key(rest)
+                .ok_or("key <down|up|return|escape|delete|space|+|-|0> [command]".into()),
             _ => Err(format!("unknown request: {verb}")),
         }
     }
@@ -400,6 +377,14 @@ fn parse_act(text: &str) -> Option<Request> {
             let (name, item) = rest.split_once(" | ")?;
             Act::Choose(name.into(), item.into())
         }
+        "down" | "up" => {
+            let (x, y) = parse_point(rest)?;
+            if verb == "down" {
+                Act::Down(x, y)
+            } else {
+                Act::Up(x, y)
+            }
+        }
         _ => return None,
     }))
 }
@@ -415,6 +400,11 @@ fn parse_notice(text: &str) -> Option<Request> {
     Some(Request::Notice { press, key })
 }
 
+fn parse_point(text: &str) -> Option<(f64, f64)> {
+    let (x, y) = text.split_once(' ')?;
+    Some((x.parse().ok()?, y.parse().ok()?))
+}
+
 fn parse_click(text: &str) -> Option<Request> {
     let mut words = text.split(' ');
     let x = words.next()?.parse().ok()?;
@@ -427,8 +417,7 @@ fn parse_hover(text: &str) -> Option<Request> {
     if text == "out" {
         return Some(Request::Hover(None));
     }
-    let (x, y) = text.split_once(' ')?;
-    Some(Request::Hover(Some((x.parse().ok()?, y.parse().ok()?))))
+    Some(Request::Hover(Some(parse_point(text)?)))
 }
 
 fn parse_press_address(text: &str) -> Option<Request> {
@@ -450,8 +439,7 @@ fn parse_mouse(text: &str) -> Option<Request> {
         "leave" => Mouse::Leave,
         _ => return None,
     };
-    let (x, y) = point.split_once(' ')?;
-    let (x, y) = (x.parse().ok()?, y.parse().ok()?);
+    let (x, y) = parse_point(point)?;
     Some(Request::Mouse { mouse, x, y })
 }
 
@@ -462,14 +450,12 @@ fn parse_side(text: &str) -> Option<Request> {
         "forward" => Side::Forward,
         _ => return None,
     };
-    let (x, y) = point.split_once(' ')?;
-    let (x, y) = (x.parse().ok()?, y.parse().ok()?);
+    let (x, y) = parse_point(point)?;
     Some(Request::Side { button, x, y })
 }
 
 fn parse_paint(text: &str) -> Option<Request> {
-    let (x, y) = text.split_once(' ')?;
-    let (x, y) = (x.parse().ok()?, y.parse().ok()?);
+    let (x, y) = parse_point(text)?;
     Some(Request::Paint { x, y })
 }
 
@@ -656,12 +642,10 @@ fn parse_command(text: &str) -> Result<Command, String> {
                 Some(Duration::from_secs(seconds))
             }
         }),
-        _ => {
-            let bookmarks = || bookmarks::parse(name, argument).map(Command::Bookmarks);
-            let start = || start::parse(name, argument).map(Command::Start);
-            let command = bookmarks().or_else(start);
-            command.ok_or(format!("unknown command: {name}"))?
-        }
+        _ => bookmarks::parse(name, argument)
+            .map(Command::Bookmarks)
+            .or_else(|| start::parse(name, argument).map(Command::Start))
+            .ok_or_else(|| format!("unknown command: {name}"))?,
     })
 }
 
@@ -841,6 +825,8 @@ mod tests {
             ),
             ("hover 1.5 2", Request::Hover(Some((1.5, 2.0)))),
             ("hover out", Request::Hover(None)),
+            ("inner down 1 2.5", Request::Inner(Act::Down(1.0, 2.5))),
+            ("inner up 1 2.5", Request::Inner(Act::Up(1.0, 2.5))),
             (
                 "press-address 40 16",
                 Request::PressAddress {
@@ -883,6 +869,8 @@ mod tests {
             "do remove-extension ../..",
             "click 1",
             "hover 1",
+            "page-menu 1",
+            "page-menu 1 x",
             "mouse jump 1 2",
             "side up 1 2",
             "side back 1",
@@ -893,6 +881,24 @@ mod tests {
             "key down x",
         ] {
             assert!(Request::parse(line).is_err(), "{line}");
+        }
+    }
+
+    #[test]
+    fn the_help_names_every_value() {
+        for (line, rest, all) in [
+            ("key x", "", "down|up|return|escape|delete|space|+|-|0"),
+            ("mouse x 1 2", " 1 2", "down|drag|up|middle|move|leave"),
+        ] {
+            let help = Request::parse(line).unwrap_err();
+            assert!(help.contains(&format!("<{all}>")), "{help}");
+            let word = line.split(' ').next().unwrap();
+            for value in all.split('|') {
+                assert!(
+                    Request::parse(&format!("{word} {value}{rest}")).is_ok(),
+                    "{value}"
+                );
+            }
         }
     }
 }

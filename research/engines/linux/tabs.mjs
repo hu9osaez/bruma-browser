@@ -37,4 +37,8 @@ for (const count of counts.split(',').map(Number)) {
   await sleep(settle * 1000); const first = read(); await sleep(span * 1000); const last = read();
   console.log(JSON.stringify({ engine: name, tabs: count, mb: +last.mb.toFixed(1), procs: last.procs, idle_cpu: +(100 * (last.cpu - first.cpu) / span).toFixed(2), pages: pages.slice(0, 10), whole: pages.filter(Boolean).length, by: last.by }));
 }
-child.kill('SIGKILL'); process.exit(0);
+// Its driver takes the browser with it.
+if (engine) await engine.call('DELETE', `/session/${engine.session}`).catch(() => {}); else try { execFileSync('pkill', ['-9', '-f', 'hemo ']); } catch { /* gone */ }
+child.kill('SIGKILL'); await sleep(1000);
+try { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 }); } catch { /* one that is still there writes again */ }
+process.exit(0);

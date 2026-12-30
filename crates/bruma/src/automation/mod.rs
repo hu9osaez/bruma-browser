@@ -9,6 +9,7 @@ pub mod texts;
 use std::env;
 use std::ffi::{CString, c_char};
 use std::io::{self, Write};
+use std::iter;
 use std::path::PathBuf;
 use std::ptr::{self, NonNull};
 use std::sync::{Arc, mpsc};
@@ -38,10 +39,10 @@ use objc2_web_kit::{WKContentWorld, WKWebViewConfiguration};
 use serde_json::{Value, json};
 
 use bruma_core::language::Language;
-use bruma_extensions::store::Hash;
+use bruma_extensions::store::read_hash;
 
 use crate::browser::command::{Act, Command, Key, Request, Side};
-use crate::browser::{Browser, IS_ASLEEP};
+use crate::browser::{Browser, IS_ASLEEP, mouse_event};
 use crate::downloads::row::describe;
 use crate::downloads::{self, Download, Reason};
 use crate::extensions;
@@ -54,7 +55,6 @@ use crate::sites::blocker::{Source, Status};
 use crate::window::bar::BarButton;
 use crate::window::suggestions::Suggested;
 
-/// What `--automation` takes.
 pub struct Config {
     /// Local port of an HTTP CONNECT proxy for everything that pages ask for.
     pub proxy: Option<u16>,
@@ -91,13 +91,18 @@ pub struct Config {
 impl Config {
     pub fn parse(json: &str) -> Option<Self> {
         let config: Value = serde_json::from_str(json).ok()?;
+        let config = config.as_object()?;
+        let is_on = |name: &str| config.get(name).map_or(Some(false), Value::as_bool);
         let text = |value: &Value| value.as_str().map(String::from);
         let texts = |value: &Value| value.as_array()?.iter().map(text).collect::<Option<_>>();
         let source = |blocking: &Value| {
             Some(Source {
                 folder: blocking["store"].as_str()?.into(),
                 urls: texts(&blocking["lists"])?,
-                scriptlets: texts(&blocking["scriptlets"]).unwrap_or_default(),
+                scriptlets: match blocking.get("scriptlets") {
+                    Some(files) => texts(files)?,
+                    None => Vec::new(),
+                },
             })
         };
         // Nobody runs this on the real home folder.
@@ -140,10 +145,10 @@ impl Config {
                 Some(folder) => Some(folder.as_str()?.into()),
                 None => None,
             },
-            keeps_data: has_own_home && config["keeps_data"] == true,
-            front: config["front"] == true,
-            welcome: config["welcome"] == true,
-            clipboard: config["clipboard"] == true,
+            keeps_data: is_on("keeps_data")? && has_own_home,
+            front: is_on("front")?,
+            welcome: is_on("welcome")?,
+            clipboard: is_on("clipboard")?,
             place: match config.get("place") {
                 Some(place) => Some((place[0].as_f64()?, place[1].as_f64()?)),
                 None => None,
@@ -158,12 +163,6 @@ impl Config {
             },
         })
     }
-}
-
-fn read_hash(text: &str) -> Option<Hash> {
-    let bytes = (0..text.len()).step_by(2);
-    let bytes = bytes.map(|at| u8::from_str_radix(text.get(at..at + 2)?, 16).ok());
-    bytes.collect::<Option<Vec<_>>>()?.try_into().ok()
 }
 
 #[link(name = "Network", kind = "framework")]
@@ -189,10 +188,6 @@ pub fn mock_devices(configuration: &WKWebViewConfiguration) {
             let _: () = msg_send![&preferences, _setMockCaptureDevicesPromptEnabled: false];
         }
     }
-}
-
-fn is_private_and_empty(browser: &Browser) -> bool {
-    browser.front_inner().is_some() && browser.front().is_private()
 }
 
 /// An element for `proxyConfigurations` of a data store.
@@ -309,6 +304,8 @@ fn answer_line(browser: &Browser, line: &str, reply: mpsc::Sender<Value>) {
                 Act::Write(text) => inner::write(browser, &text),
                 Act::Accept => inner::accept(browser),
                 Act::Choose(name, item) => inner::choose(browser, &name, &item),
+                Act::Down(x, y) => inner::half_click(browser, NSPoint::new(x, y), true),
+                Act::Up(x, y) => inner::half_click(browser, NSPoint::new(x, y), false),
             };
             match done {
                 Ok(()) => inner::shown(browser),
@@ -382,13 +379,16 @@ fn answer_line(browser: &Browser, line: &str, reply: mpsc::Sender<Value>) {
             browser.finder().write(&text);
             json!({ "ok": true })
         }
-        Ok(Request::Open(url)) => {
+        Ok(Request::Open(urls)) => {
             let app = NSApplication::sharedApplication(browser.mtm());
-            let url = NSURL::URLWithString(&NSString::from_str(&url));
-            app.delegate().zip(url).map_or_else(
-                || json!({ "error": "open <url>" }),
-                |(delegate, url)| {
-                    delegate.application_openURLs(&app, &NSArray::from_retained_slice(&[url]));
+            let urls = urls.split(' ');
+            let urls: Option<Vec<_>> = urls
+                .map(|url| NSURL::URLWithString(&NSString::from_str(url)))
+                .collect();
+            app.delegate().zip(urls).map_or_else(
+                || json!({ "error": "open <url>…" }),
+                |(delegate, urls)| {
+                    delegate.application_openURLs(&app, &NSArray::from_retained_slice(&urls));
                     json!({ "ok": true })
                 },
             )
@@ -424,16 +424,22 @@ fn answer_line(browser: &Browser, line: &str, reply: mpsc::Sender<Value>) {
         }
         Ok(Request::Fill(words)) => {
             let view = browser.open_alert().and_then(|alert| alert.accessoryView());
-            let fields = view
-                .map(|view| view.subviews().to_vec())
-                .unwrap_or_default();
-            let fields = fields
-                .iter()
-                .filter_map(|view| view.downcast_ref::<NSTextField>());
-            for (field, word) in fields.zip(words) {
-                field.setStringValue(&NSString::from_str(&word));
+            // With only one field, it is the whole view.
+            let views = view.into_iter().flat_map(|view| {
+                let inside = view.subviews().to_vec();
+                iter::once(view).chain(inside)
+            });
+            let fields: Vec<_> = views
+                .filter_map(|view| view.downcast::<NSTextField>().ok())
+                .collect();
+            if fields.len() == words.len() {
+                for (field, word) in fields.iter().zip(words) {
+                    field.setStringValue(&NSString::from_str(&word));
+                }
+                json!({ "ok": true })
+            } else {
+                json!({ "error": format!("there are {} fields", fields.len()) })
             }
-            json!({ "ok": true })
         }
         Ok(Request::CloseSheet) => {
             if let Some(sheet) = browser.window().attachedSheet() {
@@ -510,18 +516,10 @@ fn click_right(browser: &Browser, point: NSPoint) {
     let Some(page) = browser.front_page().map(|page| browser.view_of(&page)) else {
         return;
     };
-    let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
-        NSEventType::RightMouseDown,
-        page.convertPoint_toView(point, None),
-        NSEventModifierFlags::empty(),
-        NSProcessInfo::processInfo().systemUptime(),
-        browser.window().windowNumber(),
-        None,
-        0,
-        1,
-        1.0,
-    );
-    page.rightMouseDown(&event.expect("a mouse event"));
+    let place = page.convertPoint_toView(point, None);
+    let kind = NSEventType::RightMouseDown;
+    let event = mouse_event(browser.window(), kind, place, flags(false));
+    page.rightMouseDown(&event);
 }
 
 /// Goes straight to the page, because a window that is not active would swallow its first click.
@@ -536,18 +534,8 @@ fn click(browser: &Browser, point: NSPoint, command: bool) {
         return;
     };
     let event = |kind| {
-        NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
-            kind,
-            page.convertPoint_toView(point, None),
-            flags(command),
-            NSProcessInfo::processInfo().systemUptime(),
-            browser.window().windowNumber(),
-            None,
-            0,
-            1,
-            1.0,
-        )
-        .expect("a mouse event")
+        let place = page.convertPoint_toView(point, None);
+        mouse_event(browser.window(), kind, place, flags(command))
     };
     // The buttons over a PDF are a view of their own, and only take a click after the pointer moved.
     for view in page.subviews() {
@@ -567,21 +555,9 @@ fn press_side(browser: &Browser, button: Side, point: NSPoint) {
         Side::Forward => 4,
     };
     for kind in [NSEventType::OtherMouseDown, NSEventType::OtherMouseUp] {
-        let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
-            kind,
-            place,
-            flags(false),
-            NSProcessInfo::processInfo().systemUptime(),
-            browser.window().windowNumber(),
-            None,
-            0,
-            1,
-            1.0,
-        );
+        let event = mouse_event(browser.window(), kind, place, flags(false));
         // AppKit makes no event with the number of a button.
-        let event = event
-            .and_then(|event| event.CGEvent())
-            .expect("a mouse event");
+        let event = event.CGEvent().expect("a mouse event");
         CGEvent::set_integer_value_field(
             Some(&event),
             CGEventField::MouseEventButtonNumber,
@@ -598,18 +574,8 @@ fn press_address(browser: &Browser, from: NSPoint, to: f64) {
     let capsule = browser.address_field().capsule_on_screen().origin;
     let event = |kind, x| {
         let place = NSPoint::new(capsule.x + x, capsule.y + from.y);
-        NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
-            kind,
-            window.convertPointFromScreen(place),
-            flags(false),
-            NSProcessInfo::processInfo().systemUptime(),
-            window.windowNumber(),
-            None,
-            0,
-            1,
-            1.0,
-        )
-        .expect("a mouse event")
+        let place = window.convertPointFromScreen(place);
+        mouse_event(window, kind, place, flags(false))
     };
     let down = event(NSEventType::LeftMouseDown, from.x);
     let (drag, up) = (NSEventType::LeftMouseDragged, NSEventType::LeftMouseUp);
@@ -624,9 +590,7 @@ fn press_address(browser: &Browser, from: NSPoint, to: f64) {
             NSRunLoop::currentRunLoop().addTimer_forMode(&timer, NSRunLoopCommonModes);
         }
     }
-    let content = window.contentView().expect("the window has a view");
-    // SAFETY: the view of the window holds the one with the content.
-    let frame = unsafe { content.superview() }.unwrap_or(content);
+    let frame = texts::window_view(window).expect("the window has a view");
     if let Some(view) = frame.hitTest(down.locationInWindow()) {
         // The focus comes first, so whoever takes the click already has it.
         if view.acceptsFirstResponder() {
@@ -720,25 +684,15 @@ fn type_text(browser: &Browser, text: &str) {
 fn address_menu(browser: &Browser, title: Option<&str>) -> Value {
     browser.address_field().edit();
     let editor = browser.address_editor().expect("the address has the focus");
-    let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
-        NSEventType::RightMouseDown,
-        editor.convertPoint_toView(NSPoint::new(4.0, 4.0), None),
-        flags(false),
-        NSProcessInfo::processInfo().systemUptime(),
-        browser.window().windowNumber(),
-        None,
-        0,
-        1,
-        1.0,
-    )
-    .expect("a mouse event");
+    let place = editor.convertPoint_toView(NSPoint::new(4.0, 4.0), None);
+    let kind = NSEventType::RightMouseDown;
+    let event = mouse_event(browser.window(), kind, place, flags(false));
     match editor.menuForEvent(&event) {
         Some(menu) => strip::use_menu(&menu, title),
         None => json!({ "error": "no menu there" }),
     }
 }
 
-/// What a person sees in the address bar, and in the panel below it.
 fn typing(browser: &Browser) -> Value {
     let editor = browser.address_editor();
     let selected = editor.map_or_else(NSString::new, |editor| {
@@ -861,7 +815,7 @@ fn state(browser: &Browser) -> Value {
         },
         "address": browser.address_text(),
         "addressLabel": browser.address_field().accessibilityLabel().map(|label| label.to_string()),
-        "privateNotice": is_private_and_empty(browser),
+        "privateNotice": front.is_private() && browser.front_inner().is_some(),
         "blocking": match browser.blocking_at(address.as_deref(), front.privacy) {
             Status::Preparing => "preparing",
             Status::On => "on",
@@ -1016,6 +970,26 @@ fn text(value: &AnyObject) -> String {
             // SAFETY: every object WebKit passes is an NSObject.
             let description: Retained<NSString> = unsafe { msg_send![value, description] };
             description.to_string()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_configuration_with_something_strange_is_none() {
+        assert!(Config::parse(r#"{"welcome": true, "proxy": 80}"#).is_some_and(|it| it.welcome));
+        for wrong in [
+            "[]",
+            r#""text""#,
+            r#"{"welcome": "yes"}"#,
+            r#"{"front": 1}"#,
+            r#"{"proxy": 70000}"#,
+            r#"{"blocking": {"store": "/a", "lists": [], "scriptlets": [1]}}"#,
+        ] {
+            assert!(Config::parse(wrong).is_none(), "{wrong}");
         }
     }
 }

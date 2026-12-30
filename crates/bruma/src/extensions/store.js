@@ -19,14 +19,14 @@ origin => {
   const runtime = chrome.runtime ??= {};
   // As in Chrome, `lastError` is there only while the callback runs.
   const call = (callback, { value, error }) => {
-    if (error !== undefined) Object.defineProperty(runtime, 'lastError', { value: { message: error }, configurable: true });
+    if (error !== undefined && error !== null) Object.defineProperty(runtime, 'lastError', { value: { message: error }, configurable: true });
     try { callback(value); } finally { delete runtime.lastError; }
   };
   const method = run => (...given) => {
     const callback = typeof given.at(-1) === 'function' ? given.pop() : undefined;
     const answer = run(...given);
     if (callback) return void answer.then(answer => call(callback, answer));
-    return answer.then(({ value, error }) => { if (error !== undefined) throw Error(error); return value; });
+    return answer.then(({ value, error }) => { if (error !== undefined && error !== null) throw Error(error); return value; });
   };
   const event = () => {
     const listeners = new Set();
@@ -46,7 +46,8 @@ origin => {
     getExtensionStatus: method(id => ask('status', id)),
     beginInstallWithManifest3: method(async ({ id }) => {
       const { value, error } = await ask('install', id);
-      return error === undefined ? { value: value.result, error: value.reason } : { value: 'unknown_error', error };
+      if (error !== undefined && error !== null) return { value: 'unknown_error', error };
+      return value.reason == null ? { value: value.result } : { value: value.result, error: value.reason };
     }),
     completeInstall: method(id => ask('complete', id)),
   };

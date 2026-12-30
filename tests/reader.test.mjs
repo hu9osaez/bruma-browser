@@ -27,6 +27,15 @@ const html = {
     <p>Un formulario: <input type=password name=p><button formaction=/stolen>Entrar</button></p><math><mtext><style><img src=x onerror="fetch('/ran?math')"></style></mtext></math>
     <iframe src=/frame></iframe><object data=/frame></object><link rel=stylesheet href=/cover.css><meta http-equiv=refresh content="60;url=/stolen">${prose(4)}</article></form>`,
 };
+// Text right in a section, with a line break before its only block, and what the page says of itself for machines.
+html['/intro'] = article(`<h1>Con entradilla</h1><section>Entradilla suelta del artículo.\n<div>${prose(8)}</div></section>`);
+const said = (type, n) => ({ '@type': type, headline: `Titular ${n} de los datos`, author: { name: `Autora ${n}` }, datePublished: '2026-12-24T10:00:00Z' });
+const saying = (...all) => article(`<h1>Con datos</h1>${prose(8)}`).replace('<nav>', `${all.map(one => `<script type=application/ld+json>${JSON.stringify(one)}</script>`).join('')}<nav>`);
+const context = { '@context': 'https://schema.org' }, list = ['Article', 'BlogPosting'];
+Object.assign(html, {
+  '/list': saying({ ...context, ...said(list, 1) }), '/list-in-array': saying([{ ...context, ...said(list, 1) }]), '/list-in-graph': saying({ ...context, '@graph': [{ '@type': ['WebPage'] }, said(list, 1)] }),
+  '/made-up': saying({ ...context, ...said('ArticleArchive', 0) }, { ...context, ...said('NewsArticle', 1) }), '/type-with-address': saying({ ...context, ...said('https://schema.org/NewsArticle', 1) }),
+});
 // Two images that the policy of the page lets in or not, one that comes later, and more text than anybody reads.
 html['/pictures'] = article(`<h1>Fotos</h1>${prose(6)}<figure><img src=/a.png></figure>${prose(3)}<figure><img src="http://127.0.0.1:PORT/tracker.png"></figure>${prose(3)}<figure><img loading=lazy src=/a.png?late></figure>${prose(40)}`);
 html['/endless'] = article(`<h1>Sin fin</h1>${prose(6)}<p id=endless></p><p>El final</p>`) + '<script>endless.textContent = "x".repeat(17e6)</script>';
@@ -60,25 +69,29 @@ test('Reading mode', { concurrency: 4 }, async t => {
       await sleep(500); assert.equal((await app.state()).article, false); await app.send('do toggle-reader'); await sleep(500); assert.equal((await app.state()).reading, false);
       await app.send(`do go ${at('/long')}`); await has(app, 'article'); await app.send('do back'); await app.loaded(at('/short')); await has(app, 'article', false);
     }),
+    check('keeps the text right in a section before its only block', '/intro', async (app, inside) => {
+      await has(app, 'article'); await read(app);
+      assert.match(await inside('document.querySelector("main").innerText'), /Entradilla suelta del artículo\.\s+Párrafo 0/);
+    }),
+    ...['/list', '/list-in-array', '/list-in-graph', '/made-up', '/type-with-address'].map(page => check(`takes the title, the author and the date from the article that the page describes: ${page}`, page, async (app, inside) => {
+      await has(app, 'article'); await read(app);
+      const text = await inside('document.querySelector("header").innerText');
+      for (const part of ['Titular 1 de los datos', 'Autora 1', '24 de diciembre de 2026']) assert.ok(text.includes(part), `${part}: ${text}`);
+    })),
     check('does not extract competing prose outside the article', '/outside-prose', async (app, inside) => {
       await has(app, 'article'); await read(app);
       const text = await inside('document.querySelector("main").innerText');
       assert.deepEqual([text.includes('inside-marker'), text.includes('outside-marker')], [true, false]);
     }),
-    check('does not offer or open the reader for long pages without an article', '/no-article', async app => {
+    ...[['does not offer or open the reader for long pages without an article', '/no-article'], ['does not guess between equally eligible articles', '/equal-articles']].map(([name, first]) => check(name, first, async app => {
       await sleep(900); await app.send('do toggle-reader'); await sleep(500);
       const { article, reading } = await app.state();
       assert.deepEqual({ article, reading }, { article: false, reading: false });
-    }),
+    })),
     check('chooses the primary outer article over nested and related candidates', '/competing-articles', async (app, inside) => {
       await has(app, 'article'); await read(app);
       const text = await inside('document.querySelector("main").innerText');
       assert.deepEqual([text.includes('primary-marker'), text.includes('related-marker')], [true, false]);
-    }),
-    check('does not guess between equally eligible articles', '/equal-articles', async app => {
-      await sleep(900); await app.send('do toggle-reader'); await sleep(500);
-      const { article, reading } = await app.state();
-      assert.deepEqual({ article, reading }, { article: false, reading: false });
     }),
     check('nothing of a hostile page runs, covers the window, or asks for anything', '/hostile', async (app, inside) => {
       // What the page itself does is not of the reading mode, so everything is counted from here.
@@ -97,13 +110,10 @@ test('Reading mode', { concurrency: 4 }, async t => {
     check('an article without an end is cut', '/endless', async (app, inside) => {
       await read(app); const text = await inside('document.body.textContent.length + " " + document.body.innerText.includes("El final")'); assert.match(text, /^\d{4,5} true$/);
     }),
-    check('a link goes on in the tab and ends the mode, and back returns to the page', '/long', async (app, inside) => {
-      await read(app); await press(app, inside, 'a[href$="/other"]', 'command'); await until('a tab behind', async () => (await app.state()).tabs.length === 2); assert.equal((await app.state()).reading, true);
+    check('a link with Command opens a tab and stays in the article; alone it goes on in the tab and ends the mode, and back returns to the page', '/long', async (app, inside) => {
+      await read(app); await press(app, inside, 'a[href$="/other"]', 'command'); const s = await until('a tab behind', async () => { const s = await app.state(); return s.tabs[1]?.url === at('/other') && !s.tabs[1].loading && s; }); assert.deepEqual([s.active, s.reading, s.tabs.map(t => t.url)], [0, true, [at('/long'), at('/other')]]);
       await press(app, inside, 'a[href$="/other"]'); await app.loaded(at('/other')); await has(app, 'reading', false);
       await app.send('do back'); await app.loaded(at('/long')); assert.equal((await app.state()).reading, false); assert.equal(await app.js('document.title'), 'Un artículo');
-    }),
-    check('a command-click opens a tab and stays in the article', '/long', async (app, inside) => {
-      await read(app); await press(app, inside, 'a[href$="/other"]', 'command'); await until('its tab', async () => (await app.state()).tabs.length === 2); const s = await app.state(); assert.deepEqual([s.active, s.reading, s.tabs[0].url], [0, true, at('/long')]);
     }),
     check('a note is inside of the article, and back returns to where it was', '/long', async (app, inside) => {
       await read(app); await press(app, inside, 'a[href="#nota"]'); const y = async () => +await inside('scrollY'); await until('the note', async () => await inside('location.hash') === '#nota');
@@ -120,7 +130,7 @@ test('Reading mode', { concurrency: 4 }, async t => {
     check('the page behind stops', '/busy', async app => {
       const turns = async () => +await app.js('turns');
       await app.send('look light'); await sleep(300); const first = await turns(); await sleep(1000); const inFront = await turns() - first; await read(app); await sleep(500); const second = await turns(); await sleep(3000); const behind = (await turns() - second) / 3;
-      t.diagnostic(`${inFront} turns in a second in front, and ${behind} behind`); assert.ok(behind <= 2, `${inFront} turns in a second, then ${behind}`);
+      t.diagnostic(`${inFront} turns in a second in front, and ${behind} behind`); assert.ok(inFront > 2 && behind <= 2, `${inFront} turns in a second, then ${behind}`);
     }),
     check('a silent video waits for the person to come back', '/video', async app => {
       const moves = async () => { const now = () => app.js('v.currentTime'); const first = await now(); await sleep(350); return await now() !== first; };

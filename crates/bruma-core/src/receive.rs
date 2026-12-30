@@ -1,5 +1,3 @@
-//! Gets what is at an address, and gives up as soon as it is longer than what the one that asks can want.
-
 use std::mem;
 use std::sync::{Mutex, MutexGuard};
 
@@ -18,7 +16,6 @@ struct Receiving {
 #[derive(Default)]
 struct Got {
     data: Vec<u8>,
-    /// Why Bruma stopped it, if it did.
     refused: Option<&'static str>,
 }
 
@@ -129,7 +126,6 @@ mod tests {
 
     use super::*;
 
-    /// What `get` says of a server that sends `answer` and then goes on with `more` until nobody listens.
     fn ask(answer: String, more: &'static [u8]) -> Result<Vec<u8>, String> {
         let server = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}/", server.local_addr().unwrap());
@@ -154,10 +150,9 @@ mod tests {
         let most = "a".repeat(1000);
         assert_eq!(ask(start(1000) + &most, b""), Ok(most.into_bytes()));
         assert_eq!(ask(start(1001), &[b'a'; 512]), Err(TOO_LONG.into()));
-        // One that does not say how long it is, and never ends.
         let endless = ask("HTTP/1.1 200 OK\r\n\r\n".into(), &[b'a'; 512]);
         assert_eq!(endless, Err(TOO_LONG.into()));
         let missing = ask("HTTP/1.1 404 No\r\nContent-Length: 0\r\n\r\n".into(), b"");
-        assert!(missing.is_err());
+        assert_eq!(missing, Err("the server has no good answer".into()));
     }
 }

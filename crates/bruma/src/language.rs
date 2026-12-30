@@ -86,7 +86,6 @@ impl Browser {
         }
     }
 
-    /// Closes what goes away by itself, and makes again what stays.
     fn speak(&self, language: Language) {
         self.close_panels();
         language.speak();

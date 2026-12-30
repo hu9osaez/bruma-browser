@@ -71,7 +71,6 @@ test('The front of a tab that sleeps', { concurrency: 4 }, async t => {
     });
     const at = path => `http://localhost:${web.port}${path}`, start = async (more, ...paths) => { const app = await launch({ ...config, ...more }, ...paths.map(at)); apps.push(app); if (paths.length) await app.loaded(at(paths[0])); return app; };
     const open = async (app, path) => { await app.send(`do new-tab ${at(path)}`); await app.loaded(at(path)); }, go = async (app, path) => { await app.send(`do go ${at(path)}`); await app.loaded(at(path)); };
-    /** Leaves tab 0 asleep in `/long`, after `/a` and at 3000 points from its top, with `/b` in front. */
     const long = async () => { const app = await start({}, '/a'); await go(app, '/long'); await app.js('scrollTo(0, 3000); 0'); await sleep(300); await open(app, '/b'); await rest(app); await app.send('look light'); asked.length = 0; return app; };
     try { await body({ asked, held, slow, broken, at, start, open, go, long }); } finally { for (const app of apps) await app.kill(); web.close(); }
   });
@@ -111,11 +110,11 @@ test('The front of a tab that sleeps', { concurrency: 4 }, async t => {
       await open(app, '/c'); await app.send('pressure warning'); await until('asleep', async () => (await app.state()).tabs[0].asleep); await app.send('do select-tab 0'); assert.deepEqual(await view(app), note('A', '/a'));
     }),
     check('a page that WebKit suspended leaves its look', async ({ asked, at, start, open }) => {
-      const app = await start({}, '/beats'); await open(app, '/b');
-      const stops = () => { let last; return until('suspended', async () => { const beats = asked.filter(path => path === '/beat').length, same = beats === last; last = beats; await sleep(1000); return same; }); };
+      const app = await start({}, '/beats'), beats = () => asked.filter(path => path === '/beat').length, beat = () => { const was = beats(); return until('a beat', () => beats() > was); }; await beat(); await open(app, '/b');
+      const stops = () => until('suspended', async () => { const was = beats(); await sleep(1000); return beats() === was; });
       // The other tests can leave a page behind without a processor for longer than Bruma waits for its look.
       const looks = async () => { await stops(); await rest(app); await app.send('do select-tab 0'); return (await view(app)).look; };
-      let seen = await looks(); for (let left = 2; left && !seen; left--) { await app.wake(0); await app.loaded(at('/beats')); await app.send('do select-tab 1'); seen = await looks(); }
+      let seen = await looks(); for (let left = 2; left && !seen; left--) { await app.wake(0); await app.loaded(at('/beats')); await beat(); await app.send('do select-tab 1'); seen = await looks(); }
       assert.equal(seen, true);
     }, { suspends_s: 1 }),
     check('it covers the page until there is something to see, and a second click does nothing', async ({ asked, held, slow, at, long }) => {

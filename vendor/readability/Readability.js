@@ -19,6 +19,12 @@
  * available at: http://code.google.com/p/arc90labs-readability
  */
 
+/*
+ * Changed by Bruma from version 0.6.0. Keep these when updating:
+ * - hasContent also sees text that ends in whitespace, so the introduction of a section is not lost.
+ * - jsonLdArticleTypes matches whole names, and _isArticleType also takes a list of types.
+ */
+
 /**
  * Public constructor.
  * @param {HTMLDocument} doc     The document to parse.
@@ -157,7 +163,7 @@ Readability.prototype = {
     prevLink: /(prev|earl|old|new|<|«)/i,
     tokenize: /\W+/g,
     whitespace: /^\s*$/,
-    hasContent: /\S$/,
+    hasContent: /\S/,
     hashUrl: /^#.+/,
     srcsetUrl: /(\S+)(\s+[\d.]+[xw])?(\s*(?:,|$))/g,
     b64DataUrl: /^data:\s*([^\s;,]+)\s*;\s*base64\s*,/i,
@@ -166,7 +172,7 @@ Readability.prototype = {
     commas: /\u002C|\u060C|\uFE50|\uFE10|\uFE11|\u2E41|\u2E34|\u2E32|\uFF0C/g,
     // See: https://schema.org/Article
     jsonLdArticleTypes:
-      /^Article|AdvertiserContentArticle|NewsArticle|AnalysisNewsArticle|AskPublicNewsArticle|BackgroundNewsArticle|OpinionNewsArticle|ReportageNewsArticle|ReviewNewsArticle|Report|SatiricalArticle|ScholarlyArticle|MedicalScholarlyArticle|SocialMediaPosting|BlogPosting|LiveBlogPosting|DiscussionForumPosting|TechArticle|APIReference$/,
+      /^(?:https?:\/\/schema\.org\/|schema:)?(?:Article|AdvertiserContentArticle|NewsArticle|AnalysisNewsArticle|AskPublicNewsArticle|BackgroundNewsArticle|OpinionNewsArticle|ReportageNewsArticle|ReviewNewsArticle|Report|SatiricalArticle|ScholarlyArticle|MedicalScholarlyArticle|SocialMediaPosting|BlogPosting|LiveBlogPosting|DiscussionForumPosting|TechArticle|APIReference)$/,
     // used to see if a node's content matches words commonly used for ad blocks or loading indicators
     adWords:
       /^(ad(vertising|vertisement)?|pub(licité)?|werb(ung)?|广告|Реклама|Anuncio)$/iu,
@@ -1625,6 +1631,17 @@ Readability.prototype = {
   },
 
   /**
+   * Whether the "@type" of a JSON-LD object, a name or a list of them, is an article.
+   */
+  _isArticleType(type) {
+    return [].concat(type).some(name => {
+      return (
+        typeof name === "string" && this.REGEXPS.jsonLdArticleTypes.test(name)
+      );
+    });
+  },
+
+  /**
    * Try to extract metadata from JSON-LD object.
    * For now, only Schema.org objects of type Article or its subtypes are supported.
    * @return Object with any metadata that could be extracted (possibly none)
@@ -1649,10 +1666,7 @@ Readability.prototype = {
 
           if (Array.isArray(parsed)) {
             parsed = parsed.find(it => {
-              return (
-                it["@type"] &&
-                it["@type"].match(this.REGEXPS.jsonLdArticleTypes)
-              );
+              return this._isArticleType(it["@type"]);
             });
             if (!parsed) {
               return;
@@ -1673,15 +1687,11 @@ Readability.prototype = {
 
           if (!parsed["@type"] && Array.isArray(parsed["@graph"])) {
             parsed = parsed["@graph"].find(it => {
-              return (it["@type"] || "").match(this.REGEXPS.jsonLdArticleTypes);
+              return this._isArticleType(it["@type"]);
             });
           }
 
-          if (
-            !parsed ||
-            !parsed["@type"] ||
-            !parsed["@type"].match(this.REGEXPS.jsonLdArticleTypes)
-          ) {
+          if (!parsed || !this._isArticleType(parsed["@type"])) {
             return;
           }
 

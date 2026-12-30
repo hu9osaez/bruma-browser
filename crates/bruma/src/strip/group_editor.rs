@@ -26,7 +26,7 @@ pub struct Ivars {
     browser: Retained<Browser>,
     popover: Retained<NSPopover>,
     field: Retained<NSTextField>,
-    /// In the order of `Color::ALL`, and their tags are their positions.
+    /// In the order of `Color::ALL`.
     swatches: OnceCell<Vec<Retained<Swatch>>>,
     group: Cell<Option<GroupId>>,
 }
@@ -36,7 +36,6 @@ pub struct SwatchIvars {
 }
 
 define_class!(
-    /// A round button with a color. The one that is on has a ring.
     // SAFETY: NSButton has no subclassing requirements, and `Swatch` does not implement `Drop`.
     #[unsafe(super(NSButton))]
     #[thread_kind = MainThreadOnly]
@@ -92,8 +91,8 @@ define_class!(
 
     impl GroupEditor {
         #[unsafe(method(paint:))]
-        fn paint(&self, swatch: &NSButton) {
-            let (color, _) = Color::ALL[swatch.tag() as usize];
+        fn paint(&self, swatch: &Swatch) {
+            let color = swatch.ivars().color;
             self.change(|id| Command::PaintGroup(id, color));
         }
     }
@@ -145,7 +144,6 @@ impl GroupEditor {
                 swatch
             };
             swatch.setButtonType(NSButtonType::Radio);
-            swatch.setTag(index as NSInteger);
             let label = NSString::from_str(&name_of(*color));
             swatch.setToolTip(Some(&label));
             swatch.setAccessibilityLabel(Some(&label));
@@ -195,9 +193,8 @@ impl GroupEditor {
     }
 
     fn mark(&self, color: Color) {
-        let swatches = self.ivars().swatches.get().into_iter().flatten();
-        for (swatch, (own, _)) in swatches.zip(Color::ALL) {
-            swatch.setState(if own == color {
+        for swatch in self.ivars().swatches.get().into_iter().flatten() {
+            swatch.setState(if swatch.ivars().color == color {
                 NSControlStateValueOn
             } else {
                 NSControlStateValueOff

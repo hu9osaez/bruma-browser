@@ -1,14 +1,13 @@
-//! What an automated run sees of the strip, and how it acts there like a person.
-
 use objc2::MainThreadOnly;
 use objc2::rc::Retained;
-use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSMenu};
-use objc2_foundation::{NSInteger, NSPoint, NSProcessInfo, NSRect};
+use objc2_app_kit::{NSApplication, NSEventModifierFlags, NSEventType, NSMenu};
+use objc2_foundation::{NSInteger, NSPoint, NSRect};
 use serde_json::{Value, json};
 
 use bruma_core::tabs::layout::Item;
 
 use crate::browser::command::Mouse;
+use crate::browser::mouse_event;
 use crate::strip::Strip;
 use crate::strip::picture::{Mark, Sound};
 
@@ -66,33 +65,21 @@ pub fn act(strip: &Strip, mouse: Mouse, point: NSPoint) {
         Mouse::Down => NSEventType::LeftMouseDown,
         Mouse::Drag => NSEventType::LeftMouseDragged,
         Mouse::Up => NSEventType::LeftMouseUp,
-        Mouse::Middle => NSEventType::OtherMouseUp,
+        // An event made like the others has no button number.
+        Mouse::Middle => return strip.close_at(strip.along_point(point)),
         Mouse::Move | Mouse::Leave => NSEventType::MouseMoved,
     };
     let window = strip.window().expect("the strip is in a window");
-    let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
-        kind,
-        strip.convertPoint_toView(point, None),
-        NSEventModifierFlags::empty(),
-        NSProcessInfo::processInfo().systemUptime(),
-        window.windowNumber(),
-        None,
-        0,
-        1,
-        1.0,
-    )
-    .expect("a mouse event");
+    let place = strip.convertPoint_toView(point, None);
+    let event = mouse_event(&window, kind, place, NSEventModifierFlags::empty());
     match mouse {
         // The real ones come from the tracking area, which only works in the app that a person uses.
         Mouse::Move => strip.mouseMoved(&event),
         Mouse::Leave => strip.mouseExited(&event),
-        // An event made like this one has no button number.
-        Mouse::Middle => strip.close_at(strip.along_point(point)),
         _ => NSApplication::sharedApplication(strip.mtm()).postEvent_atStart(&event, false),
     }
 }
 
-/// The menu at a point.
 pub fn menu(strip: &Strip, point: NSPoint, title: Option<&str>) -> Value {
     let item = strip.item_at(strip.along_point(point));
     let menu = item.map_or_else(|| Some(strip.empty_menu()), |item| strip.menu_of(item));
@@ -102,7 +89,6 @@ pub fn menu(strip: &Strip, point: NSPoint, title: Option<&str>) -> Value {
     )
 }
 
-/// The titles of `menu`, or what the item with one of them does.
 pub fn use_menu(menu: &Retained<NSMenu>, title: Option<&str>) -> Value {
     let mut titles = Vec::new();
     let mut found = None;

@@ -1,5 +1,3 @@
-//! The panel that looks for an open tab and goes to it. It exists only while it is open.
-//!
 //! It reads what the tabs already say of themselves, so looking for one that sleeps does not wake it.
 
 use std::cell::RefCell;
@@ -18,23 +16,18 @@ use crate::page::tab::address_to_show;
 use crate::page::web_tab::WebTab;
 use crate::ui::chosen::Row as RowView;
 use crate::ui::theme;
-use crate::window::suggestions::{self, BORDER, List, back, say, short};
+use crate::window::suggestions::{self, BORDER, List, ROW_HEIGHT as ROW, back, say, short};
 
 const WIDTH: f64 = 600.0;
-/// Between the panel and the sides of the page, in a narrow window.
 const SIDE: f64 = 20.0;
 /// Between the panel and the top of the page. Below zero it goes into the bar, where no page can draw.
 const TOP: f64 = -8.0;
 const FIELD: f64 = 44.0;
-const ROW: f64 = 32.0;
-/// With more, the list scrolls.
 const MOST_ROWS: usize = 8;
 const MARGIN: f64 = 8.0;
-/// Between the field and the list.
 const GAP: f64 = 4.0;
 const ICON: f64 = 18.0;
 
-/// A tab in the list.
 #[derive(Clone, PartialEq)]
 pub struct Row {
     web: Retained<WebTab>,
@@ -47,7 +40,6 @@ pub struct Ivars {
     browser: Retained<Browser>,
     window: Retained<KeyPanel>,
     field: Retained<NSTextField>,
-    /// Around the icon and the field.
     around: Retained<NSBox>,
     icon: Retained<NSImageView>,
     nothing: Retained<NSTextField>,
@@ -82,7 +74,6 @@ impl Browser {
         was_open
     }
 
-    /// The tabs may have changed.
     pub fn refresh_switcher(&self) {
         let switcher = self.switcher().borrow().clone();
         if let Some(switcher) = switcher {
@@ -90,7 +81,6 @@ impl Browser {
         }
     }
 
-    /// `None` while it is closed.
     pub fn switcher_window(&self) -> Option<Retained<NSWindow>> {
         let switcher = self.switcher().borrow();
         let window = switcher.as_ref()?.ivars().window.clone();
@@ -156,7 +146,6 @@ define_class!(
     unsafe impl NSTextFieldDelegate for Switcher {}
 
     unsafe impl NSWindowDelegate for Switcher {
-        /// Somebody went somewhere else.
         #[unsafe(method(windowDidResignKey:))]
         fn window_did_resign_key(&self, _notification: &NSNotification) {
             self.ivars().browser.close_switcher();
@@ -258,12 +247,6 @@ impl Switcher {
         let column =
             NSTableColumn::initWithIdentifier(NSTableColumn::alloc(mtm), ns_string!("tab"));
         iv.table.addTableColumn(&column);
-        iv.table.setHeaderView(None);
-        iv.table.setStyle(NSTableViewStyle::Plain);
-        iv.table.setBackgroundColor(&NSColor::clearColor());
-        iv.table.setRowHeight(ROW);
-        iv.table.setIntercellSpacing(NSSize::ZERO);
-        iv.table.setRefusesFirstResponder(true);
         iv.table
             .setAccessibilityLabel(Some(&say!("switcher.open_tabs")));
         iv.scroll.setDrawsBackground(false);
@@ -316,19 +299,16 @@ impl Switcher {
         }
     }
 
-    /// The tabs in the list, and which one is selected.
     pub fn shown(&self) -> (Vec<Row>, Option<usize>) {
         let row = self.ivars().table.selectedRow();
         (self.ivars().rows.borrow().clone(), row.try_into().ok())
     }
 
-    /// Shows the tabs with the text of the field, the first one selected.
     fn look(&self) {
         let text = self.ivars().field.stringValue().to_string();
         self.show(self.ivars().browser.tabs_with(&text), 0);
     }
 
-    /// The same tab stays selected while it is there.
     fn refresh(&self) {
         let text = self.ivars().field.stringValue().to_string();
         let new = self.ivars().browser.tabs_with(&text);
@@ -406,7 +386,6 @@ impl Switcher {
         true
     }
 
-    /// Past each end is the other one.
     fn step(&self, is_down: bool) {
         let (rows, row) = self.shown();
         if let Some(row) = row {
@@ -440,7 +419,6 @@ impl Switcher {
     }
 }
 
-/// The title, and at the end whether it sleeps and its address.
 fn cell(row: &Row, mtm: MainThreadMarker) -> Retained<NSView> {
     let address = short(&row.address);
     // The label of a page without a title is its address.
@@ -448,7 +426,7 @@ fn cell(row: &Row, mtm: MainThreadMarker) -> Retained<NSView> {
         true => (address, None),
         false => (row.title.clone(), Some(address)),
     };
-    let asleep = row.is_asleep.then(|| t!("switcher.asleep").to_string());
+    let asleep = row.is_asleep.then(|| t!("address.asleep").to_string());
     let details = [asleep, address.filter(|address| !address.is_empty())];
     let details: Vec<_> = details.into_iter().flatten().collect();
     let cell = suggestions::cell(&title, &details.join(" · "), 12.0, mtm);

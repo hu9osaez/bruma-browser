@@ -1,8 +1,6 @@
-//! The view of a page of the web.
-
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
-use objc2_app_kit::NSEvent;
+use objc2_app_kit::{NSAutoresizingMaskOptions, NSEvent};
 use objc2_foundation::NSRect;
 use objc2_web_kit::{WKWebView, WKWebViewConfiguration};
 
@@ -27,5 +25,10 @@ pub fn new(frame: NSRect, configuration: &WKWebViewConfiguration, mtm: MainThrea
     let view: Retained<PageView> = unsafe {
         msg_send![PageView::alloc(mtm), initWithFrame: frame, configuration: configuration]
     };
+    view.setAutoresizingMask(
+        NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
+    );
+    // SAFETY: a plain setter.
+    unsafe { view.setAllowsMagnification(true) };
     view.into_super()
 }

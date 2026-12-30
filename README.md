@@ -8,7 +8,7 @@ Tiene pestañas que duermen cuando no las usas, bloqueo de anuncios y rastreador
 
 ## Construir
 
-Necesitas macOS 26, las herramientas de línea de comandos de Xcode, [rustup](https://rustup.rs) y Node 22 o posterior para las pruebas.
+Necesitas macOS 26, Xcode completo, porque `actool` no viene con las herramientas de línea de comandos, [rustup](https://rustup.rs) y Node 22 o posterior para las pruebas.
 
 ```sh
 ./bundle.sh              # crea build/Bruma.app
@@ -109,7 +109,7 @@ Lo que eliges y la cuenta de anuncios bloqueados quedan en `newtab.json`. La ciu
 
 ## Modo lectura
 
-**⇧⌘R, o el libro que aparece en la dirección cuando la página tiene un artículo**, muestra solo el texto con sus imágenes, tablas y código. Puede ser claro, sepia, oscuro o como el sistema, con serifa o sin ella. ⌘+ y ⌘- cambian el tamaño. Al salir, la página sigue donde estaba.
+**⌃⌘R, o el libro que aparece en la dirección cuando la página tiene un artículo**, muestra solo el texto con sus imágenes, tablas y código. Puede ser claro, sepia, oscuro o como el sistema, con serifa o sin ella. ⌘+ y ⌘- cambian el tamaño. Al salir, la página sigue donde estaba.
 
 El artículo se muestra sin JavaScript y sin nada que la página pueda ejecutar. Lo que la página esconde, como el texto para suscriptores, no se muestra. Los videos incrustados quedan como un enlace. Si la pestaña se duerme mientras lees, al despertarla vuelve a su página.
 
@@ -270,7 +270,7 @@ Las pruebas usan `bruma --automation`, que recibe una orden por línea y respond
 
 | Qué | Licencia | Cómo llega |
 |---|---|---|
-| [Readability](https://github.com/mozilla/readability) 0.6.0, de Mozilla | Apache-2.0 | En `vendor/readability`, dentro de la app |
+| [Readability](https://github.com/mozilla/readability) 0.6.0, de Mozilla | Apache-2.0 | En `vendor/readability`, dentro de la app, con dos cambios de Bruma que su cabecera explica |
 | [GPUI](https://github.com/zed-industries/gpui) 0.3, de Zed | Apache-2.0 | Biblioteca de Rust |
 | [adblock-rust](https://github.com/brave/adblock-rust), de Brave | MPL-2.0 | Biblioteca de Rust |
 | [EasyList, EasyPrivacy y EasyList Spanish](https://easylist.to/pages/licence.html) | GPLv3 o CC BY-SA | Cada persona las baja al abrir Bruma. No vienen en la app |

@@ -14,6 +14,7 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::ffi::{CString, c_char, c_int, c_void};
 use std::io;
 use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use std::{env, fs, mem, process};
@@ -46,11 +47,15 @@ pub struct Download {
     pub name: String,
     /// The last thing that was asked to the server. `None` for what was already in the page.
     request: Option<Retained<NSURLRequest>>,
-    /// The page that it comes from.
     page: Option<Retained<NSURL>>,
     pub privacy: Privacy,
     /// Where it ends. `None` until the server answers.
     pub path: Option<PathBuf>,
+    /// Whether the partial file under `path` was written by this download. A stopped one keeps the name it remembers
+    /// without owning what may later appear there.
+    owns_partial: bool,
+    /// Whether its file was there when a list was made with this. The person can take it away at any time.
+    pub had_file: bool,
     /// The bytes, in any state.
     progress: Retained<NSProgress>,
     /// When it started, in milliseconds since 1970.
@@ -302,7 +307,6 @@ impl Downloads {
         self.ivars().has_failed.take()
     }
 
-    /// Starts to count when none is left on its way, and only then.
     fn count_down(&self) {
         let iv = self.ivars();
         if let Some(last) = iv.clock.take() {
@@ -370,7 +374,6 @@ impl Downloads {
         self.changed();
     }
 
-    /// Returns what was taken out.
     fn remove(&self, which: impl Fn(&Download) -> bool) -> Vec<Download> {
         let mut list = self.ivars().list.borrow_mut();
         let (out, rest) = mem::take(&mut *list).into_iter().partition(which);
@@ -416,6 +419,8 @@ impl Downloads {
             page,
             privacy,
             path: None,
+            owns_partial: false,
+            had_file: false,
             progress: download.progress(),
             at: now(),
             is_earlier: false,
@@ -451,6 +456,7 @@ impl Downloads {
                 self.change(one.id, |one| {
                     one.name = name_of(&path);
                     one.path = Some(path);
+                    one.owns_partial = true;
                     one.sender = destination.response.URL();
                 });
                 destination
@@ -470,11 +476,10 @@ impl Downloads {
             let list = self.ivars().list.borrow();
             let others = list.iter().filter(|one| one.id != id);
             let paths = others.filter(|one| !matches!(one.state, State::Done));
-            paths.filter_map(|one| one.path.clone()).collect()
+            paths.flat_map(|it| it.path.as_deref()).map(lower).collect()
         };
         let is_free = |path: &PathBuf| {
-            let same = |other: &PathBuf| lower(other) == lower(path);
-            !is_there(path) && !is_there(&unfinished(path)) && !taken.iter().any(same)
+            !is_there(path) && !is_there(&unfinished(path)) && !taken.contains(&lower(path))
         };
         let paths = (0..).map(|n| folder.join(file_name::numbered(name, n)));
         let mut free = paths.take(10_000).filter(is_free);
@@ -485,16 +490,22 @@ impl Downloads {
         let path = one.path.clone().ok_or(CANNOT_SAVE);
         match path.and_then(|path| self.give_name(one, path)) {
             Ok(path) => {
-                // The file of an older one with this name went away, and this one is not it.
+                // The file of an older one with this name went away, and this one is not it. Most disks find it anyway with
+                // other capitals.
+                let file = |path: &Path| fs::metadata(path).ok().map(|it| (it.dev(), it.ino()));
+                let new = file(&path);
                 for older in self.with_earlier() {
-                    let had = older.path.as_deref().map(lower);
-                    if older.id != one.id && had == Some(lower(&path)) {
+                    let had = older.path.as_deref();
+                    let has_the_name = had.map(lower) == Some(lower(&path));
+                    let is_lost = |old: &Path| file(old).is_none_or(|old| Some(old) == new);
+                    if older.id != one.id && has_the_name && had.is_some_and(is_lost) {
                         self.change(older.id, |older| older.path = None);
                     }
                 }
                 self.change(one.id, |one| {
                     one.name = name_of(&path);
                     one.path = Some(path);
+                    one.owns_partial = false;
                     one.state = State::Done;
                 });
                 self.keep();
@@ -531,18 +542,25 @@ impl Downloads {
         // What waits is in the temporary folder, where it would outlive a crash.
         let resume = resume.filter(|_| one.privacy == Privacy::Normal);
         let mut resume = resume.map(Message::retain);
-        if let Some(path) = &one.path {
+        if one.owns_partial
+            && let Some(path) = &one.path
+        {
             let file = unfinished(path);
             // In another disk it cannot be moved, and then it starts again.
             if resume.is_none() || fs::rename(&file, set_aside(id)).is_err() {
                 resume = None;
                 let _ = fs::remove_file(file);
             }
+        } else {
+            resume = None;
         }
         if reason != Reason::Cancelled {
             self.ivars().has_failed.set(true);
         }
-        self.change(id, |one| one.state = State::Stopped(reason, resume));
+        self.change(id, |one| {
+            one.owns_partial = false;
+            one.state = State::Stopped(reason, resume);
+        });
     }
 
     pub fn cancel(&self, id: usize) -> Result<(), &'static str> {
@@ -562,11 +580,8 @@ impl Downloads {
     /// From where it stopped, or from the start when the server only knows that.
     pub fn resume(&self, id: usize, page: &WKWebView) -> Result<(), &'static str> {
         let one = self.find(id)?;
-        if !one.can_go_on() {
+        let (true, State::Stopped(_, resume)) = (one.can_go_on(), &one.state) else {
             return Err("it cannot go on");
-        }
-        let State::Stopped(_, resume) = &one.state else {
-            return Err("it is not stopped");
         };
         self.change(id, |one| one.state = State::Changing);
         let file = one.path.as_deref().map(unfinished);
@@ -574,6 +589,11 @@ impl Downloads {
             // Nothing in the folder may be lost with this.
             resume.is_some() && !is_there(file) && fs::rename(set_aside(id), file).is_ok()
         });
+        let owned = back.is_some();
+        if owned {
+            // Bruma may close before WebKit answers.
+            self.change(id, |one| one.owns_partial = true);
+        }
         let from = back.and_then(|file| Some(fs::metadata(file).ok()?.len()));
         // The page may be in no tab, and has to last until WebKit answers.
         let (this, _page) = (self.retain(), page.retain());
@@ -643,7 +663,6 @@ impl Downloads {
         self.changed();
     }
 
-    /// For the ones that `page` started and that wait for an answer.
     pub fn answer(&self, page: &WKWebView, answer: Answer) {
         let is_asking = |one: &Download| match &one.state {
             State::Asking(download, _) => {
@@ -653,16 +672,6 @@ impl Downloads {
             }
             _ => false,
         };
-        if answer == Answer::Nobody {
-            let list = self.ivars().list.borrow().clone();
-            for one in list.iter().filter(|one| is_asking(one)) {
-                if let State::Asking(download, None) = &one.state {
-                    unsafe { download.cancel(None) };
-                }
-                self.stop(one.id, Reason::Failed(NOT_ASKED_FOR), None);
-            }
-            return;
-        }
         if answer == Answer::No {
             for one in self.remove(is_asking) {
                 let State::Asking(download, destination) = one.state else {
@@ -683,6 +692,13 @@ impl Downloads {
             let State::Asking(download, destination) = &one.state else {
                 continue;
             };
+            if answer == Answer::Nobody {
+                if destination.is_none() {
+                    unsafe { download.cancel(None) };
+                }
+                self.stop(one.id, Reason::Failed(NOT_ASKED_FOR), None);
+                continue;
+            }
             let state = State::Running(download.clone(), Start::now(0));
             self.change(one.id, |one| one.state = state);
             if let Some(destination) = destination {
@@ -709,6 +725,8 @@ impl Downloads {
             page,
             privacy,
             path: None,
+            owns_partial: false,
+            had_file: false,
             progress,
             at: now(),
             is_earlier: false,
@@ -721,8 +739,16 @@ impl Downloads {
         let written = path
             .as_ref()
             .map(|path| fs::write(unfinished(path), bytes.to_vec()));
-        let one = Download { path, ..one };
-        self.change(one.id, |new| new.path = one.path.clone());
+        let owns_partial = path.is_some();
+        let one = Download {
+            path,
+            owns_partial,
+            ..one
+        };
+        self.change(one.id, |new| {
+            new.path = one.path.clone();
+            new.owns_partial = owns_partial;
+        });
         if let Some(Ok(())) = written {
             self.finish(&one);
         } else {
@@ -749,6 +775,8 @@ impl Download {
             page: from.and_then(|from| NSURL::URLWithString(&from)),
             privacy: Privacy::Normal,
             path: Some(file.path),
+            owns_partial: false,
+            had_file: false,
             progress,
             at: file.at,
             is_earlier: true,
@@ -778,16 +806,22 @@ impl Download {
         matches!(self.state, State::Done | State::Stopped(..))
     }
 
-    /// Whether the file is where it was saved.
+    /// For a list, which has to know later what it said of the file.
+    pub fn looked_at(self) -> Self {
+        Self {
+            had_file: self.is_there(),
+            ..self
+        }
+    }
+
     pub fn is_there(&self) -> bool {
-        self.path.as_deref().is_some_and(is_there)
+        self.path.as_deref().is_some_and(|path| path.exists())
     }
 
     pub fn is_running(&self) -> bool {
         matches!(self.state, State::Running(..))
     }
 
-    /// Whether it is stopped and can continue, or start again.
     pub fn can_go_on(&self) -> bool {
         let again = |request: &Retained<NSURLRequest>| !sends_a_form(request);
         match &self.state {
@@ -822,14 +856,12 @@ impl Download {
         Duration::try_from_secs_f64(start.at.elapsed().as_secs_f64() * left / new as f64).ok()
     }
 
-    /// The address that sent the file, when it has one on the web.
     fn url(&self) -> Option<Retained<NSURL>> {
         let asked = || self.request.as_ref().and_then(|request| request.URL());
         let url = self.sender.clone().or_else(asked);
         url.filter(|url| is_web(url))
     }
 
-    /// The site of the file, or of the page that made it.
     pub fn site(&self) -> Option<String> {
         crate::sites::blocker::site(self.url().or_else(|| self.page.clone()).as_deref())
     }
@@ -920,12 +952,13 @@ fn set_aside(id: usize) -> PathBuf {
     env::temp_dir().join(format!("bruma-{}-{id}{UNFINISHED}", process::id()))
 }
 
-/// Deletes the files of the ones that did not finish.
 fn discard(list: &[Download]) {
     for one in list {
         let file = match (&one.state, &one.path) {
             (State::Stopped(..), _) => set_aside(one.id),
-            (State::Running(..) | State::Changing, Some(path)) => unfinished(path),
+            (State::Running(..) | State::Changing, Some(path)) if one.owns_partial => {
+                unfinished(path)
+            }
             _ => continue,
         };
         let _ = fs::remove_file(file);

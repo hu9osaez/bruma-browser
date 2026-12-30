@@ -1,6 +1,6 @@
 // What the history keeps, what it must never keep, and what is left after deleting it. Needs bench/setup.sh and bundle.sh. Run: node --test 'tests/*.test.mjs'
 import { test, before, after } from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs'; import path from 'node:path'; import { execFileSync } from 'node:child_process';
-import { launch, sleep, temporary, until } from '../bench/app.mjs'; import { listen, proxy } from '../bench/server.mjs';
+import { sleep, temporary, until } from '../bench/app.mjs'; import { listen, proxy } from '../bench/server.mjs'; import { checks, files, holding as holders } from './shared.mjs';
 
 const SECRET = 'correct-horse-battery';
 const html = {
@@ -24,12 +24,7 @@ const at = p => `http://localhost:${server.port}${p}`;
 
 // Nothing here may touch the home folder of the person, not even by mistake.
 const home = process.env.CFFIXED_USER_HOME = temporary('home');
-const files = folder => fs.readdirSync(folder, { recursive: true, withFileTypes: true }).filter(f => f.isFile()).map(f => path.join(f.parentPath, f.name));
-/** The files that hold `text`, as it is, in UTF-16 or inside something in base64. */
-const holding = (folder, text) => files(folder).filter(f => {
-  const raw = fs.readFileSync(f), inside = (raw.toString('latin1').match(/[A-Za-z0-9+/]{16,}=*/g) ?? []).map(s => Buffer.from(s, 'base64'));
-  return [raw, ...inside].some(b => b.includes(text) || b.includes(Buffer.from(text, 'utf16le')));
-}).map(f => path.basename(f));
+const holding = (folder, text) => holders(folder, text).map(f => path.basename(f));
 const databases = names => names.filter(name => name.startsWith('history'));
 
 /** The newest first, as `path title visits`. */
@@ -42,7 +37,6 @@ const error = app => until('error page', async () => { const s = await app.state
 
 /** What the page of Bruma in front has in sight. */
 const page = async app => (await app.send('inner')).state.rows;
-/** Opens Bruma with 450 pages, one for each hour that went by. */
 const old = async (start, profile) => {
   const first = await start(); await keeps(first); await first.quit();
   const rows = Array.from({ length: 450 }, (_, i) => `('${at(`/old/${i}`)}', 'Old ${i}', 'old ${i}', 'localhost', 1, ${Date.now()} - ${i} * 3600000)`); execFileSync('sqlite3', [path.join(profile, 'history.db'), `INSERT INTO page (address, title, folded, site, visits, last) VALUES ${rows}`]);
@@ -50,11 +44,7 @@ const old = async (start, profile) => {
 };
 
 test('The history', { concurrency: 4 }, async t => {
-  // `start` opens Bruma as often as a check wants, always on the same profile.
-  const check = (name, body, config = {}) => t.test(name, async () => {
-    const profile = temporary('profile'), apps = []; const start = async (...urls) => { apps.push(await launch({ profile, ...config }, ...urls)); return apps.at(-1); };
-    try { await body(start, profile); } finally { await Promise.all(apps.map(app => app.kill())); }
-  });
+  const check = checks(t);
   await Promise.all([
     check('a visit is a load, the end of a redirect, going back and going forward, but not a reload', async start => {
       const app = await start(at('/a')); await app.loaded(at('/a')); await keeps(app, '/a «A» 1');
@@ -79,7 +69,6 @@ test('The history', { concurrency: 4 }, async t => {
       await app.quit(); app = await start(); await app.loaded(at('/a')); await app.wake((await app.state()).tabs.findIndex(tab => tab.url === at('/b'))); await app.loaded(at('/b')); await sleep(300); await keeps(app, ...wanted);
       // Nor when it ends before the page is there: WebKit then loads it as a new one.
       await app.quit(); app = await start(); await app.quit(); app = await start(); await app.loaded(at('/b')); await sleep(300); await keeps(app, ...wanted);
-      // The tabs that came back count again from there.
       await go(app, '/c'); await app.send('do back'); await app.loaded(at('/b')); await keeps(app, '/b «B» 2', '/c «C» 1', '/a «A» 1');
     }, { memory: { idle_ms: 400 } }),
     check('a tab whose history is not for the disk comes back without a visit', async start => {
@@ -92,7 +81,6 @@ test('The history', { concurrency: 4 }, async t => {
       const app = await start(at('/a')); await app.loaded(at('/a')); await app.send(`do go ${url}`); await error(app); await keeps(app, '/a «A» 1');
       const back = await listen((q, s) => s.writeHead(200, { 'content-type': 'text/html' }).end('<title>Recovered</title>'), spare.port);
       try { await app.send('do reload'); await keeps(app, `${url} «Recovered» 1`, '/a «A» 1'); } finally { back.close(); }
-      // It fails again where it was counted, and works again: still the same visit.
       await app.send('do reload'); await error(app); const again = await listen((q, s) => s.writeHead(200, { 'content-type': 'text/html' }).end('<title>Again</title>'), spare.port);
       try { await app.send('do reload'); await keeps(app, `${url} «Again» 1`, '/a «A» 1'); } finally { again.close(); }
       await app.send('do back'); await app.loaded(at('/a')); await keeps(app, '/a «A» 2', `${url} «Again» 1`);
@@ -120,7 +108,6 @@ test('The history', { concurrency: 4 }, async t => {
       const session = path.join(profile, 'session.json'); await app.quit(); const before = fs.readFileSync(session); app = await start(); await app.loaded(at('/a'));
       await app.send(`do forget-page ${at('/private')}`); await keeps(app, '/a «A» 1'); for (const text of ['/private', 'Hidden title']) assert.deepEqual(holding(profile, text), [], text);
       await app.send('do clear-history hour'); await keeps(app); assert.deepEqual(databases(holding(profile, 'localhost')), []);
-      // The title of a page that is still open does not bring it back.
       await app.js('document.title = "Again"; 0'); await sleep(300); await keeps(app); assert.deepEqual(fs.readFileSync(session), before);
       for (const span of ['today', 'all']) { await go(app, '/b'); await go(app, '/a'); assert.equal((await visits(app)).length, 2); await app.send(`do clear-history ${span}`); await keeps(app); assert.deepEqual(databases(holding(profile, 'localhost')), [], span); }
       await app.kill(); assert.deepEqual(databases(holding(profile, 'localhost')), []);
@@ -150,12 +137,9 @@ test('The history', { concurrency: 4 }, async t => {
       // What was deleted does not come back until something else is typed.
       s = await app.send('key delete'); assert.deepEqual([s.address, s.selected], ['sit', '']); s = await app.send('key delete'); assert.equal(s.address, 'si'); s = await type('t'); assert.equal(s.address, site);
       await app.send('key return'); await app.loaded(on('/'));
-      // Escape leaves only what was typed, and once more the address of the page.
       s = await type('sit'); s = await app.send('key escape'); assert.deepEqual([s.address, s.suggestions], ['sit', []]); s = await app.send('key escape'); assert.equal(s.address, on('/'));
-      // The arrows go through the pages and back to the text.
       s = await type('cancion'); assert.deepEqual([s.address, s.row, s.suggestions.map(p => p.title)], ['cancion', null, ['La bruma — Canción']]);
       s = await app.send('key down'); assert.deepEqual([s.address, s.row], [on('/song'), 0]); s = await app.send('key down'); assert.deepEqual([s.address, s.row], ['cancion', null]); await app.send('key up'); await app.send('key return'); await app.loaded(on('/song'));
-      // Nothing is put after a whole name, a text with spaces or one that nobody visited.
       for (const text of ['site.test', 'sit a', 'nothing like this']) { s = await type(text); assert.deepEqual([s.address, s.selected], [text, '']); await app.send('key escape'); if (s.suggestions.length) await app.send('key escape'); }
       await type('nothing like this'); await app.send('key return'); await until('search', async () => (await app.state()).address === 'https://www.google.com/search?q=nothing%20like%20this');
       await app.send('do clear-history all'); s = await type('sit'); assert.deepEqual([s.address, s.suggestions], ['sit', []]);
@@ -169,14 +153,14 @@ test('The history', { concurrency: 4 }, async t => {
       for (let i = 1; i < 420; i++) await app.send('key down');
       assert.deepEqual((await page(app)).filter(r => r.chosen).map(r => r.title), ['Old 420']);
       await app.send('key return'); await until('same tab', async () => await tabs() === '/old/420,/old/0').catch(async () => assert.equal(await tabs(), '/old/420,/old/0'));
-      // What the page of the web replaced is one step back.
       await until('loaded', async () => !(await app.state()).tabs[0].loading); await app.send('do back'); await until('back', async () => await tabs() === 'bruma://history,/old/0'); assert.ok((await page(app)).length);
     }),
     check('the page has the days, finds words, and only reads what somebody sees', async (start, profile) => {
       const app = await old(start, profile); await app.send('do show-history'); let { state, texts } = await app.send('inner');
-      assert.equal(texts[0], 'Historial'); assert.equal(state.read, 200); assert.ok(state.rows.length < 60, `${state.rows.length} rows`); const days = state.rows.filter(r => r.day).map(r => r.day); assert.equal(days[0], 'Hoy'); assert.equal(days[1] ?? 'Ayer', 'Ayer');
+      assert.equal(texts[0], 'Historial'); assert.equal(state.read, 200); assert.ok(state.rows.length < 60, `${state.rows.length} rows`); const days = state.rows.filter(r => r.day).map(r => r.day); assert.deepEqual(days.slice(0, 2), ['Hoy', 'Ayer'].slice(0, days.length));
       // The menu asks for the search of the page, not for the one of the web.
       await app.send('do find'); assert.equal((await app.state()).finding, false); ({ state } = await app.send('inner write old 449')); assert.deepEqual(state.rows.filter(r => r.url).map(r => r.title), ['Old 449']); assert.match(state.rows[0].day, /^[A-ZÁÉÍÓÚ].* de /);
+      const { rows } = (await app.send('inner write old 24')).state; assert.equal(rows.slice(0, rows.findIndex(r => r.title === 'Old 24')).findLast(r => r.day)?.day, 'Ayer');
       const none = await app.send('inner write lluvia'); assert.deepEqual([none.state.rows, none.texts.at(-1)], [[], 'Ninguna página tiene esas palabras.']);
     }),
     check('the page shows a visit that arrives while it is in front', async (start, profile) => {

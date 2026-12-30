@@ -18,6 +18,10 @@ static int belongs(pid_t p, pid_t root) {
   for (int d = 0; p > 1 && d < 12; d++) if ((p = parent(p)) == root) return 1;
   return 0;
 }
+/** A name as JSON has it. */
+static void say(const char *name) {
+  for (; *name; name++) printf((unsigned char)*name < 32 ? "\\u%04x" : *name == '"' || *name == '\\' ? "\\%c" : "%c", *name);
+}
 int main(int c, char **v) {
   if (c < 2) return 2;
   pid_t root = atoi(v[1]), pids[8192];
@@ -33,8 +37,8 @@ int main(int c, char **v) {
     char name[256] = ""; proc_name(pids[i], name, sizeof name);
     double m = r.ri_phys_footprint / 1048576.0;
     double s = (double)(r.ri_user_time + r.ri_system_time) * tb.numer / tb.denom / 1e9;
-    printf("%s{\"pid\":%d,\"name\":\"%s\",\"mb\":%.1f,\"cpu_s\":%.3f,\"wakeups\":%llu,\"interrupts\":%llu,\"energy_j\":%.4f}",
-           count++ ? "," : "", pids[i], name, m, s, r.ri_pkg_idle_wkups, r.ri_interrupt_wkups, r.ri_energy_nj / 1e9);
+    printf("%s{\"pid\":%d,\"name\":\"", count++ ? "," : "", pids[i]); say(name);
+    printf("\",\"mb\":%.1f,\"cpu_s\":%.3f,\"wakeups\":%llu,\"interrupts\":%llu,\"energy_j\":%.4f}", m, s, r.ri_pkg_idle_wkups, r.ri_interrupt_wkups, r.ri_energy_nj / 1e9);
     mb += m; cpu += s; nj += r.ri_energy_nj; wakeups += r.ri_pkg_idle_wkups; interrupts += r.ri_interrupt_wkups;
   }
   printf("],\"count\":%d,\"mb\":%.1f,\"cpu_s\":%.3f,\"energy_j\":%.4f,\"wakeups\":%llu,\"interrupts\":%llu}\n", count, mb, cpu, nj / 1e9, wakeups, interrupts);

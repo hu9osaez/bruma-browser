@@ -2,12 +2,12 @@
 
 Medidas del 27-12-2026 con WebKit 7624.5.1.11.3. Las ventanas quedan ocultas, y ninguna usa el perfil de la persona. Los datos crudos están en `results/`.
 
-Antes: `../../bench/setup.sh`, `../../bundle.sh` y, para comparar con WebKit solo, `swiftc -O -o build/webkit-tabs research/shells/webkit-tabs.swift`. `$E` es una carpeta con `ubol.zip`, `darkreader.zip`, `sponsorblock.zip` y `bitwarden.zip`.
+Antes, desde la raíz: `bench/setup.sh`, `./bundle.sh` y, para comparar con WebKit solo, `swiftc -O -o build/webkit-tabs research/shells/webkit-tabs.swift`. `$E` es una carpeta con `ubol.zip`, `darkreader.zip`, `sponsorblock.zip` y `bitwarden.zip`.
 
 | Pregunta | Comando, desde la raíz | Resultado |
 |---|---|---|
-| Qué hace cada proceso en cada segundo | `node research/lifecycle/trace.mjs ten salida.jsonl`, también `news` y `packages` | `burst-20`, `burst-480`, `news-wiki`, `news-cnn`, `packages` |
-| Cuándo se junta el gasto, y cuánto cuesta cada tramo | `python3 bursts.py`, `python3 phases.py 40-60 <archivo>` | |
+| Qué hace cada proceso en cada segundo | `node research/lifecycle/trace.mjs ten salida.jsonl`, también `news` y, con `PACKAGES=$E` delante, `packages` | `burst-20`, `burst-480`, `news-wiki`, `news-cnn`, `packages` |
+| Cuándo se junta el gasto, y cuánto cuesta cada tramo | `python3 research/lifecycle/bursts.py <archivo>`, `python3 research/lifecycle/phases.py 40-60 <archivo>` | |
 | Con qué pilas | `node research/lifecycle/stacks.mjs <carpeta>` | |
 | Qué ahorra cada ajuste de `malloc`, y el ruido | `node research/lifecycle/turns.mjs $E salida.jsonl 6`, luego `python3 research/lifecycle/turns.py salida.jsonl` | `malloc` |
 | Si cambia el primer dibujo al abrir | `REPS=20 node research/lifecycle/start.mjs $E - MallocSpaceEfficient=1 -`, y con `-` en vez de `$E` sin extensiones | `start-malloc` |

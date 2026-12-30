@@ -1,5 +1,5 @@
 // idle.mjs <discard|mixed|timers|rules> ...: what background tabs cost in the WebKit shell, and what can be recovered.
-import { spawn, execFileSync } from 'node:child_process'; import { createInterface } from 'node:readline'; import { url } from '../../bench/pages.mjs';
+import { spawn, execFileSync } from 'node:child_process'; import { createInterface } from 'node:readline'; import { url } from '../../bench/pages.mjs'; import { spent } from '../../bench/app.mjs';
 const [, , mode, ...rest] = process.argv, B = process.env.BIN, sleep = ms => new Promise(r => setTimeout(r, ms));
 const host = 'http://s90.localhost:8765/probe/';
 async function shell(env = {}) {
@@ -25,10 +25,10 @@ if (mode === 'mixed') {   // 30 open tabs, only the last 10 alive
 if (mode === 'timers') for (const policy of ['default', 'throttle', 'suspend', 'none']) {
   const s = await shell({ INACTIVE: policy }); for (let i = 0; i < 10; i++) await s.send(`open ${host}timer.html?${i}`);
   await s.send('open ' + host + 'form.html'); await sleep(6000);
-  const a = s.read(); await sleep(8000); const b = s.read(); say({ policy, background_tabs: 10, cpu_pct: +(100 * (b.cpu_s - a.cpu_s) / 8).toFixed(1), mb: b.mb }); await s.end();
+  const a = s.read(); await sleep(8000); const b = s.read(); say({ policy, background_tabs: 10, cpu_pct: +spent(a, b, 8).cpu_pct.toFixed(1), mb: b.mb }); await s.end();
 }
 if (mode === 'rules') for (const list of [[], rest]) {
-  const s = await shell(); for (const [i, r] of list.entries()) await s.send(`rules r${i} ${r}`);
+  const s = await shell(); for (const [i, r] of list.entries()) { const said = await s.send(`rules r${i} ${r}`); if (!said.startsWith('ok')) throw Error(`${r}: ${said}`); }
   for (let i = 0; i < 10; i++) { await s.send(`open ${url(i)}`); await sleep(600); } await sleep(8000); const m = s.read();
   say({ rule_files: list.length, tabs: 10, mb: m.mb, shell_mb: m.procs.find(x => x.pid === s.p.pid).mb, net_mb: m.procs.filter(x => /Networking/.test(x.name)).map(x => x.mb)[0] }); await s.end();
 }

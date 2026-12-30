@@ -1,9 +1,9 @@
 // Compares what several extractors take out of the saved pages with the body of each article, which pages.json describes with selectors chosen by hand.
 // Usage: node research/reader/compare.mjs <folder of snapshot.mjs> [folder with Readability.js] [binary of emblem/]
-import { execFileSync } from 'node:child_process'; import fs from 'node:fs'; import path from 'node:path';
+import { execFileSync } from 'node:child_process'; import fs from 'node:fs'; import path from 'node:path'; import { fileURLToPath } from 'node:url';
 import { launch } from '../../bench/app.mjs'; import { listen } from '../../bench/server.mjs';
 
-const [folder, library = 'vendor/readability', emblem] = process.argv.slice(2);
+const [folder, library = fileURLToPath(new URL('../../vendor/readability', import.meta.url)), emblem] = process.argv.slice(2);
 const { articles, others } = JSON.parse(fs.readFileSync(new URL('pages.json', import.meta.url)));
 const own = new URL('own.js', import.meta.url);
 const page = name => path.join(folder, `${name}.html`);
@@ -11,6 +11,7 @@ const server = await listen((q, s) => {
   const name = q.url.slice(1);
   if (name === 'readability.js') return s.writeHead(200, { 'content-type': 'text/javascript' }).end(fs.readFileSync(path.join(library, 'Readability.js')));
   if (name === 'own.js') return s.writeHead(200, { 'content-type': 'text/javascript' }).end(fs.readFileSync(own));
+  if (!fs.existsSync(page(name))) return s.writeHead(404).end();
   const here = `http://localhost:${server.port}`;
   s.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(fs.readFileSync(page(name)) + `<script src="${here}/readability.js"></script><script src="${here}/own.js"></script>`);
 });
@@ -18,7 +19,7 @@ const server = await listen((q, s) => {
 /** Runs in the page. Each extractor gives a text and its time. */
 function measure({ body, drop }) {
   const flat = root => { const out = []; const walk = n => { if (n.nodeType === 3) return void out.push(n.data); if (n.nodeType !== 1 || /^(STYLE|SCRIPT|NOSCRIPT|TEMPLATE|BUTTON)$/.test(n.tagName)) return; const inline = /^(A|B|I|EM|STRONG|SPAN|CODE|SUP|SUB|Q|CITE|TIME|SMALL|MARK|FONT|ABBR|S|U|WBR|BDI)$/.test(n.tagName); if (!inline) out.push(' '); n.childNodes.forEach(walk); if (!inline) out.push(' '); }; walk(root); return out.join(''); };
-  const timed = run => { const start = performance.now(); let text; try { text = run(); } catch (error) { text = `failed ${error}`; } return { text: text ?? '', ms: Math.round(performance.now() - start) }; };
+  const timed = run => { const start = performance.now(); let text, failed; try { text = run(); } catch (error) { failed = String(error); } return { text: text ?? '', failed, ms: Math.round(performance.now() - start) }; };
   const visible = () => {
     const copy = document.cloneNode(true), from = [...document.body.querySelectorAll('*')], to = [...copy.body.querySelectorAll('*')];
     from.forEach((e, i) => { if (e.tagName !== 'NOSCRIPT' && getComputedStyle(e).display === 'none') to[i].remove(); });
@@ -49,11 +50,13 @@ const app = await launch({}), rows = [];
 for (const one of [...articles, ...others]) {
   if (!fs.existsSync(page(one.name))) { console.log(one.name, 'is not saved'); continue; }
   const url = `http://localhost:${server.port}/${one.name}`;
-  await app.send(`do go ${url}`); await app.loaded(url).catch(() => {});
+  await app.send(`do go ${url}`); if (!await app.loaded(url).catch(() => false)) { console.log(one.name, 'did not load'); continue; }
   const result = JSON.parse(await app.js(`(${measure})(${JSON.stringify({ body: one.body, drop: one.drop })})`.replace(/\n\s*/g, ' ').replace(/\/\*\*.*?\*\//g, '')));
   if (emblem) { const start = performance.now(); result.emblem = JSON.parse(execFileSync(emblem, [page(one.name)], { maxBuffer: 1e9 })); result.emblem.whole = performance.now() - start; }
   const { reference, ...found } = result, right = pieces(reference), total = size(right);
+  if (one.body && !total) { console.log(one.name, 'has no text in', one.body); continue; }
   for (const [extractor, { text, ms }] of Object.entries(found)) {
+    if (found[extractor].failed) console.log(one.name, extractor, 'failed:', found[extractor].failed);
     const got = pieces(text), missing = less(right, got), extra = less(got, right);
     rows.push({ page: one.name, article: !!one.body, extractor, words: words(text).length, reference: words(reference).length, missing: total ? 100 * missing.n / total : 0, extra: size(got) ? 100 * extra.n / size(got) : 0, ms });
     if (process.env.SHOW?.split(',').includes(one.name)) console.log(`\n${one.name}, ${extractor}\n  missing: ${missing.which.slice(0, 1e9).filter((_, i) => i % 6 === 0).slice(0, 40).join(' | ')}\n  extra: ${extra.which.filter((_, i) => i % 6 === 0).slice(0, 40).join(' | ')}`);

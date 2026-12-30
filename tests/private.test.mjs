@@ -1,11 +1,10 @@
 // Private tabs: what they share, what they never tell the normal ones, and that nothing of them reaches the disk. Needs bench/setup.sh and bundle.sh. Run: node --test 'tests/*.test.mjs'
 import { test, before, after } from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs'; import path from 'node:path'; import { execFileSync } from 'node:child_process';
-import { launch, sleep, temporary, until } from '../bench/app.mjs'; import { listen } from '../bench/server.mjs';
+import { sleep, temporary, until } from '../bench/app.mjs'; import { listen } from '../bench/server.mjs'; import { checks, files } from './shared.mjs';
 
 // One word for each way to leave a trace, so that a failure says which one it was.
 const WORDS = Object.fromEntries(['address', 'title', 'cookie', 'local', 'session', 'database', 'worker', 'cache', 'form', 'typed', 'body', 'file'].map(way => [way, `hush${way}zebra`]));
 const { address, title, cookie, local, session, database, worker, cache, form, typed, body, file } = WORDS;
-/** Uses everything that a page can keep something in, and says when it is done. */
 const keeper = `<!doctype html><title>${title}</title><p id=text>${body}</p><form method=post action=/sent/${address}><input name=card value=${form}><input id=typed name=typed></form><script>(async () => {
   document.cookie = 'mine=${cookie}; max-age=86400; path=/'; localStorage.mine = '${local}'; sessionStorage.mine = '${session}';
   await new Promise((ok, no) => { const open = indexedDB.open('${database}'); open.onupgradeneeded = () => open.result.createObjectStore('all'); open.onerror = no;
@@ -33,8 +32,6 @@ after(() => server.close());
 const at = p => `http://localhost:${server.port}${p}`, hidden = p => `http://127.0.0.1:${server.port}${p}`;
 
 // Nothing here may touch the home folder of the person, not even by mistake.
-const files = folder => fs.readdirSync(folder, { recursive: true, withFileTypes: true }).filter(f => f.isFile()).map(f => path.join(f.parentPath, f.name));
-/** The files that hold `text` in their name, their attributes or inside: as it is, in UTF-16 or in something in base64. */
 const holding = (folder, text) => files(folder).filter(f => {
   // Some files only last a moment.
   let raw, attributes; try { raw = fs.readFileSync(f); attributes = execFileSync('xattr', ['-l', f], { stdio: ['ignore', 'pipe', 'ignore'] }); } catch (e) { if (!fs.existsSync(f)) return false; throw e; }
@@ -49,20 +46,15 @@ const open = async (app, url) => { await app.send(`do new-tab ${url}`); await ap
 const openPrivate = async (app, url) => { await app.send(`do new-private-tab ${url}`); await app.loaded(url); };
 const go = async (app, url) => { await app.send(`do go ${url}`); await app.loaded(url); };
 const text = app => app.js('document.body.innerText.trim()');
-/** Visits the page that keeps everything, writes in its form and sends it. */
 const keep = async app => {
   await openPrivate(app, hidden(`/keeper/${address}`)); await until('all kept', async () => await app.js('document.body.dataset.done ?? ""')).then(async () => assert.equal(await app.js('document.body.dataset.done'), 'yes'));
   assert.equal(await app.js('document.cookie + localStorage.mine'), `mine=${cookie}${local}`);
-  await app.js('document.getElementById("typed").focus(); 0'); await app.js(`document.execCommand('insertText', false, '${typed}'); 0`);
+  await app.js('document.getElementById("typed").focus(); 0'); assert.equal(await app.js(`document.execCommand('insertText', false, '${typed}'); document.getElementById("typed").value`), typed);
   await app.js('document.forms[0].submit(); 0'); await app.loaded(hidden(`/sent/${address}`));
 };
 
 test('Private tabs', { concurrency: 4 }, async t => {
-  const check = (name, body, config = {}) => t.test(name, async () => {
-    const profile = temporary('profile'), apps = []; const start = async (...urls) => { apps.push(await launch({ profile, ...config }, ...urls)); return apps.at(-1); };
-    try { await body(start, profile); } finally { await Promise.all(apps.map(app => app.kill())); }
-  });
-  // Every way to end, each with everything that a private tab does before.
+  const check = checks(t);
   const leaves = end => check(`nothing of them is on the disk after a ${end}`, async (start, profile) => {
     let app = await start(at('/plain')); await app.loaded(at('/plain')); await keep(app);
     await app.send(`do go ${hidden(`/file/${file}`)}`); await until('a file', async () => (await app.state()).downloads[0]?.state === 'done');
@@ -83,7 +75,7 @@ test('Private tabs', { concurrency: 4 }, async t => {
       await open(app, at('/who')); assert.equal(await text(app), 'who=normal'); assert.equal((await front(app)).private, false);
     }),
     check('a site cannot tell by how this Mac draws that a private tab and a normal one are of the same person', async start => {
-      const app = await start(at('/a')), draw = `(() => { const c = document.createElement('canvas'), x = c.getContext('2d'); x.font = '20px serif'; x.fillText('Bruma', 5, 30); return c.toDataURL(); })()`;
+      const app = await start(at('/a')), draw = `(() => { const c = document.createElement('canvas'), x = c.getContext('2d'); x.font = '20px serif'; x.fillText('Bruma', 5, 30); return c.toDataURL(); })()`; await app.loaded(at('/a'));
       const normal = await app.js(draw); await app.send(`do new-tab ${at('/b')}`); await app.loaded(at('/b')); assert.equal(await app.js(draw), normal, 'two normal tabs draw the same');
       await openPrivate(app, at('/a')); assert.notEqual(await app.js(draw), normal);
     }),
@@ -132,7 +124,7 @@ test('Private tabs', { concurrency: 4 }, async t => {
     check('no group takes one, so that no group names what was private', async start => {
       const app = await start(at('/plain')); await app.loaded(at('/plain')); await app.send('do group-tab 0'); await openPrivate(app, at('/a')); const own = (await app.state()).strip.items.find(one => one.private);
       const { menu } = await app.send(`menu ${own.x + own.width / 2} ${own.y + own.height / 2}`); assert.deepEqual(menu, ['Nueva pestaña privada', 'Fijar pestaña', 'Duplicar pestaña', 'Silenciar pestaña', 'Silenciar localhost', 'Detener sonido y video', 'Cerrar pestaña']);
-      await app.send('do group-tab 1').catch(() => {}); const s = await app.state(); assert.equal(s.tabs[1].group, null); assert.equal(s.groups.length, 1);
+      await assert.rejects(app.send('do group-tab 1'), /no such tab/); const s = await app.state(); assert.equal(s.tabs[1].group, null); assert.equal(s.groups.length, 1);
     }),
   ]);
 });

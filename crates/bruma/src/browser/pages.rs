@@ -1,5 +1,3 @@
-//! What a page asks of the browser: where it may go, which windows it may open, and what shows when it cannot load.
-
 use std::time::Instant;
 
 use block2::DynBlock;
@@ -32,7 +30,6 @@ impl Browser {
         }
     }
 
-    /// What loads `address`, with the engine of the person for what they look for.
     pub fn request(&self, address: &Address) -> Result<Retained<NSURLRequest>, &'static str> {
         let engine = self.settings().now().search.engine;
         let url = NSURL::URLWithString(&NSString::from_str(&address.url(engine)));

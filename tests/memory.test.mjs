@@ -37,13 +37,11 @@ const at = p => `http://localhost:${server.port}${p}`;
 /** Another site, with a process of its own. */
 const elsewhere = p => `http://127.0.0.1:${other.port}${p}`;
 
-/** Titles of the tabs, asleep ones in parentheses. */
 const strip = async app => (await app.state()).tabs.map(t => t.asleep ? `(${t.title})` : t.title).join(' ');
 const shows = (app, wanted) => { let seen; return until(wanted, async () => (seen = await strip(app)) === wanted).catch(() => assert.equal(seen, wanted)); };
 const pages = app => usage(app.pid).procs.filter(p => p.name.includes('WebContent')).map(p => p.pid);
 const open = async (app, ...paths) => { for (const p of paths) { await app.send(`do new-tab ${at(p)}`); await app.loaded(at(p)); } };
 
-// Only the tab in front stays awake, and the others sleep almost at once.
 const EAGER = { idle_ms: 400 };
 /** Longer than the policy above needs, checks included. */
 const LATER = 2000;
@@ -152,7 +150,7 @@ test('Memory', { concurrency: 4 }, async t => {
     })),
     check('a tab with sound that nobody started, or without volume, goes to sleep', EAGER, '/audio', async app => {
       await open(app, '/a', '/b'); await shows(app, '(audio) (A) B');
-      await app.wake(0); await app.loaded(at('/audio')); await app.js('f.muted = true; f.play(); 0'); await app.wake(2); await shows(app, '(audio) (A) B');
+      await app.wake(0); await app.loaded(at('/audio')); await app.js('f.muted = true; f.play(); 0'); await until('it plays', async () => await app.js('String(f.currentTime > 0)') === 'true'); await app.wake(2); await shows(app, '(audio) (A) B');
     }),
     check('a tab that plays something that is not in the page stays awake', EAGER, '/audio', async app => {
       await app.js('f.play().then(() => { f.pause(); music = new Audio(f.src); music.loop = true; music.play(); }); 0'); await until('sound', async () => await app.js('String(globalThis.music?.currentTime > 0)') === 'true');
@@ -165,7 +163,7 @@ test('Memory', { concurrency: 4 }, async t => {
     check('a form that was sent is never sent again by itself', EAGER, '/form', async app => {
       await app.js('document.forms[0].submit()'); await app.loaded(at('/buy')); assert.equal(posts, 1);
       await open(app, '/a', '/b'); await shows(app, 'bought (A) B'); await sleep(LATER); assert.equal(await strip(app), 'bought (A) B');
-      await app.send('do select-tab 0'); await app.send('do reload'); await sleep(1000); assert.equal(posts, 1, 'reload asks first');
+      await app.send('do select-tab 0'); await app.send('do reload'); await until('question', async () => (await app.state()).dialog); assert.equal(posts, 1, 'reload asks first');
       execFileSync('kill', ['-9', ...pages(app).map(String)]); await sleep(1500); assert.equal(posts, 1, 'a crash does not send it either');
     }),
     check('a hidden tab whose process dies waits asleep', { idle_ms: 60_000 }, '/c', async app => {

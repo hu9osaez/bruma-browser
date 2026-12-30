@@ -1,5 +1,3 @@
-//! The page zoom button at the end of the address and the panel it opens.
-
 use std::cell::{OnceCell, RefCell};
 use std::ptr;
 

@@ -23,10 +23,9 @@ fn main() {
     let engine = Engine::new_with_filter_set(filters);
     // Plain http, so that a local proxy can see and answer every request.
     let plain = |url: &str| {
-        url.split('#')
-            .next()
-            .unwrap()
-            .replacen("https://", "http://", 1)
+        let url = url.split('#').next().unwrap();
+        url.strip_prefix("https://")
+            .map_or_else(|| url.to_string(), |rest| format!("http://{rest}"))
     };
     let mut pages: BTreeMap<String, BTreeMap<String, &str>> = BTreeMap::new();
     for line in fs::read_to_string(&args[0]).unwrap().lines() {

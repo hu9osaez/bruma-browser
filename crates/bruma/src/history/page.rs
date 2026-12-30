@@ -14,7 +14,7 @@ use bruma_core::history::{self, Visited};
 
 use crate::browser::Browser;
 use crate::browser::command::Command;
-use crate::inner::InnerPage;
+use crate::inner::{InnerPage, put_in_list, set_search};
 use crate::ui::button::HandButton;
 use crate::ui::dates::{Dates, has_twelve_hours};
 use crate::ui::layout::{Ground, Layout, activate, label};
@@ -39,7 +39,6 @@ const MOST_TABS: usize = 20;
 const PAGE: &str = "page";
 
 enum Line {
-    /// Its name goes above its pages.
     Day(String),
     Page(Visited),
 }
@@ -58,7 +57,6 @@ pub struct Ivars {
     ground: Retained<Ground>,
     search: Retained<NSSearchField>,
     list: Retained<List>,
-    /// Takes the place of `clear` while something is chosen.
     remove: Retained<HandButton>,
     clear: Retained<HandButton>,
     nothing: Retained<NSTextField>,
@@ -158,8 +156,7 @@ define_class!(
 
         #[unsafe(method(openSelected:))]
         fn open_selected(&self, _sender: &AnyObject) {
-            let first: Vec<_> = self.selected().into_iter().take(1).collect();
-            self.open(&first, false);
+            self.open(&self.selected(), false);
         }
 
         #[unsafe(method(openInNewTabs:))]
@@ -304,15 +301,7 @@ impl HistoryPage {
         }
         // SAFETY: the field does not keep its delegate.
         unsafe { iv.search.setDelegate(Some(ProtocolObject::from_ref(self))) };
-        let hint = &say!("history.search");
-        iv.search.setPlaceholderString(Some(hint));
-        iv.search.setAccessibilityLabel(Some(hint));
-        let width = iv
-            .search
-            .widthAnchor()
-            .constraintEqualToConstant(SEARCH_WIDTH);
-        width.setPriority(NSLayoutPriorityDefaultLow);
-        activate(&[width]);
+        set_search(&iv.search, &say!("history.search"), SEARCH_WIDTH);
         iv.list.connect(
             ProtocolObject::from_ref(self),
             ProtocolObject::from_ref(self),
@@ -320,17 +309,7 @@ impl HistoryPage {
         );
         iv.list.setAllowsMultipleSelection(true);
         iv.list.put_in(scroll, self);
-        iv.nothing
-            .setTranslatesAutoresizingMaskIntoConstraints(false);
-        iv.ground.addSubview(&iv.nothing);
-        activate(&[
-            iv.nothing
-                .centerXAnchor()
-                .constraintEqualToAnchor(&iv.ground.centerXAnchor()),
-            iv.nothing
-                .centerYAnchor()
-                .constraintEqualToAnchor(&scroll.centerYAnchor()),
-        ]);
+        put_in_list(&iv.nothing, &iv.ground, scroll);
         self.show_tools();
     }
 
@@ -344,7 +323,6 @@ impl HistoryPage {
         self.ivars().browser.run_from_window(command);
     }
 
-    /// What can be done with the pages that are chosen, or with all of them.
     fn show_tools(&self) {
         let iv = self.ivars();
         let chosen = iv.list.numberOfSelectedRows();
@@ -373,9 +351,9 @@ impl HistoryPage {
         }
     }
 
-    /// The first `count` pages, in the place of what there was.
     fn read(&self, count: usize) {
         let iv = self.ivars();
+        let held = iv.list.held().and_then(|row| self.page_at(row));
         // SAFETY: it takes any sender.
         unsafe { iv.list.deselectAll(None) };
         iv.lines.take();
@@ -391,10 +369,11 @@ impl HistoryPage {
                 say!("history.none_found")
             });
         iv.list.reloadData();
+        iv.list
+            .hold(held.and_then(|page| self.row_of(&page.address)));
         iv.list.hover_again();
     }
 
-    /// Reads the next pages, with the name of each day before its first one.
     fn add(&self, count: usize) -> bool {
         let iv = self.ivars();
         let last = iv.lines.borrow().last().and_then(Line::page).cloned();
@@ -448,6 +427,12 @@ impl HistoryPage {
         self.ivars().lines.borrow().get(row)?.page().cloned()
     }
 
+    fn row_of(&self, address: &str) -> Option<usize> {
+        let lines = self.ivars().lines.borrow();
+        let is_it = |line: &Line| line.page().is_some_and(|page| page.address == address);
+        lines.iter().position(is_it)
+    }
+
     fn is_page(&self, row: usize) -> bool {
         let lines = self.ivars().lines.borrow();
         lines.get(row).is_some_and(|line| line.page().is_some())
@@ -474,7 +459,6 @@ impl HistoryPage {
             .collect()
     }
 
-    /// The first page that is not above `row`, or the last one.
     fn select_page_from(&self, row: usize) {
         let lines = self.ivars().lines.borrow();
         let is_page = |row: &usize| lines[*row].page().is_some();
@@ -606,7 +590,6 @@ impl HistoryPage {
     }
 }
 
-/// For a site without an icon. It has the color of the view.
 fn globe() -> Option<Retained<NSImage>> {
     NSImage::imageWithSystemSymbolName_accessibilityDescription(ns_string!("globe"), None)
 }

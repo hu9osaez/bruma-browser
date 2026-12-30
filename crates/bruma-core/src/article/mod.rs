@@ -36,7 +36,6 @@ impl Default for Style {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Look {
-    /// Light or dark, like the system.
     System,
     Light,
     Sepia,
@@ -194,7 +193,6 @@ fn known(tag: &str) -> Option<&str> {
     }
 }
 
-/// Whether `value` can be the attribute `name` of `tag`.
 fn is_allowed(tag: &str, name: &str, value: &str) -> bool {
     let starts = |starts: &[&str]| starts.iter().any(|start| value.starts_with(start));
     let is_number = || (1..=4).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_digit());
@@ -228,9 +226,11 @@ impl Writer {
         if let Some(text) = node.as_str() {
             let signs = text.chars().filter(|sign| is_word(*sign)).count();
             self.signs += signs;
-            if signs == 0 {
-                self.words += text.split_whitespace().count();
-            }
+            let words = text
+                .split_whitespace()
+                .filter(|word| !word.chars().all(is_word))
+                .count();
+            self.words += words;
             return self.html.push_str(&escaped(text));
         }
         let Some([tag, attributes, children @ ..]) = node.as_array().map(Vec::as_slice) else {
@@ -267,7 +267,7 @@ fn is_word(sign: char) -> bool {
     matches!(sign, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{4dbf}' | '\u{4e00}'..='\u{9fff}')
 }
 
-fn escaped(text: &str) -> String {
+pub(crate) fn escaped(text: &str) -> String {
     let mut safe = String::with_capacity(text.len());
     for sign in text.chars() {
         match sign {
@@ -383,5 +383,12 @@ mod tests {
         (0..50).for_each(|_| style.change(Change::Smaller));
         assert_eq!(style.size_px, SMALLEST);
         assert_eq!(style.sized(9000).size_px, LARGEST);
+    }
+    #[test]
+    fn a_few_signs_do_not_hide_the_words_around_them() {
+        let words = "word ".repeat(2300);
+        let json = format!(r#"{{"body":["{} 中"],"title":"t"}}"#, words.trim());
+        let article = Article::read(&json).unwrap();
+        assert!(article.minutes >= 10, "{}", article.minutes);
     }
 }

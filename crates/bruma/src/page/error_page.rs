@@ -1,11 +1,8 @@
-//! The page shown in place of one that did not load.
-
 use bruma_core::language::Language;
 
 use crate::page::certificate::ENTER;
 use crate::ui::theme;
 
-/// `can_enter` is for a certificate that the person can let in.
 pub fn html(url: &str, reason: &str, can_enter: bool) -> String {
     let url = escape(url);
     let (reason, enter) = if can_enter {

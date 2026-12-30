@@ -1,5 +1,3 @@
-//! The engines that can look for what is not an address, and what they suggest.
-
 use serde_json::Value;
 
 use crate::address::{Address, percent_encode};
@@ -110,9 +108,11 @@ pub fn read_suggestions(answer: &[u8]) -> Vec<String> {
 
 /// One with a space in it is a search for `Address`, but what is around the space can still say where somebody goes.
 fn is_like_an_address(word: &str) -> bool {
-    let host = word.split(['/', '?']).next().unwrap_or_default();
+    let host = word.split(['/', '?', '#']).next().unwrap_or_default();
     let has_more = host.len() < word.len();
-    word.starts_with('/') || word.starts_with("~/") || has_more && host.contains(['.', ':'])
+    word.starts_with('/')
+        || word.starts_with("~/")
+        || has_more && (host.contains(['.', ':']) || Address::is_host(host))
 }
 
 #[cfg(test)]
@@ -144,6 +144,8 @@ mod tests {
             ("mira https://example.com/?token=a", None),
             ("bruma://histo", None),
             ("docs.test/My File", None),
+            ("docs.test#private notes", None),
+            ("localhost/My File", None),
             ("bank.test/?token=a b", None),
             ("192.168.1.1/admin panel", None),
             ("localhost:8080/a b", None),
@@ -167,17 +169,23 @@ mod tests {
     fn an_answer_gives_a_few_clean_texts() {
         let long = format!(r#"["a",["{}"]]"#, "a".repeat(101));
         for (answer, wanted) in [
-            (r#"["a",["a b","a c"],[],{"x":1}]"#, "a b,a c"),
-            (r#"["a",[" a ","a","","a\u0000b",7,["b"],"c"]]"#, "a,c"),
-            (r#"["a",["1","2","3","4","5","6"]]"#, "1,2,3,4,5"),
-            (r#"["a",{"b":"c"}]"#, ""),
-            (r#"{"1":["a"]}"#, ""),
-            ("<html>", ""),
-            ("", ""),
-            (&long, ""),
+            (r#"["a",["a b","a c"],[],{"x":1}]"#, &["a b", "a c"][..]),
+            (
+                r#"["a",[" a ","a","","a\u0000b",7,["b"],"c"]]"#,
+                &["a", "c"],
+            ),
+            (
+                r#"["a",["1","2","3","4","5","6"]]"#,
+                &["1", "2", "3", "4", "5"],
+            ),
+            (r#"["a",{"b":"c"}]"#, &[]),
+            (r#"{"1":["a"]}"#, &[]),
+            ("<html>", &[]),
+            ("", &[]),
+            (&long, &[]),
         ] {
             let found = read_suggestions(answer.as_bytes());
-            assert_eq!(found.join(","), wanted, "{answer}");
+            assert_eq!(found, wanted, "{answer}");
         }
     }
 

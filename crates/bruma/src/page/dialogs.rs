@@ -1,6 +1,7 @@
 //! Questions, as sheets. One from a page belongs to the page in front: the others wait until they are there, and leaving
 //! the page answers no to what it was asking. That way WebKit always gets exactly one answer.
 
+use std::path::PathBuf;
 use std::time::Instant;
 
 use block2::{DynBlock, RcBlock};
@@ -44,12 +45,10 @@ impl Browser {
         });
     }
 
-    /// Whether the person does not want more questions of `page`.
     pub fn is_stopped(&self, page: &WKWebView) -> bool {
         self.awake(page, |awake| awake.dialogs.is_stopped()) == Some(true)
     }
 
-    /// For what the scripts of `frame` ask. The title says who asks.
     pub fn ask_from(
         &self,
         page: &WKWebView,
@@ -80,7 +79,7 @@ impl Browser {
         let question = Own::new(question);
         let asking = page.retain();
         self.when_in_front(page, move |this, can| {
-            if !can {
+            if !can || this.is_stopped(&asking) {
                 return answer(None);
             }
             let (alert, field) = this.alert_with_field(&question.borrow());
@@ -116,6 +115,18 @@ impl Browser {
         self.show_alert(&alert, move |button| {
             answer((button == Some(0)).then(|| text(field.as_deref())));
         })
+    }
+
+    /// Something that the person only has to know.
+    pub fn say_so(&self, title: &str, detail: &str) {
+        let question = Question {
+            title: title.into(),
+            detail: &NSString::from_str(detail),
+            accept: &t!("common.accept"),
+            can_refuse: false,
+            field: None,
+        };
+        self.show_sheet(question, |_| ());
     }
 
     fn alert_with_field(
@@ -245,14 +256,13 @@ impl Browser {
         self.is_front_page(page) && self.window().attachedSheet().is_none()
     }
 
-    /// The question that is on the screen.
     pub fn open_alert(&self) -> Option<Retained<NSAlert>> {
         let alerts = self.alerts().borrow().clone();
         let mut alerts = alerts.into_iter();
         alerts.find(|alert| alert.window().sheetParent().is_some())
     }
 
-    fn window_in_use(&self) -> Retained<NSWindow> {
+    pub fn window_in_use(&self) -> Retained<NSWindow> {
         self.other_window_in_use()
             .unwrap_or_else(|| self.window().retain())
     }
@@ -262,17 +272,12 @@ impl Browser {
         panel.setCanChooseDirectories(true);
         panel.setMessage(Some(&say!("extensions.choose_file")));
         panel.setPrompt(Some(&say!("extensions.install_chosen")));
-        let (this, chosen) = (self.retain(), panel.clone());
-        let done = RcBlock::new(move |response| {
-            let file = chosen.URL().and_then(|url| url.to_file_path());
-            if let Some(file) = file.filter(|_| response == NSModalResponseOK) {
-                this.run_from_window(Command::InstallExtension(file));
-            }
+        let this = self.retain();
+        choose_file(&panel, &self.window_in_use(), move |file| {
+            this.run_from_window(Command::InstallExtension(file));
         });
-        panel.beginSheetModalForWindow_completionHandler(&self.window_in_use(), &done);
     }
 
-    /// Answers no to the page that is asking.
     pub fn dismiss_sheet(&self) {
         let sheet = self.page_sheet().borrow().load();
         if let Some(sheet) = sheet
@@ -355,8 +360,21 @@ fn at_start(site: String) -> String {
     }
 }
 
+/// `done` gets the file or the folder that the person chooses, if there is one.
+pub fn choose_file(panel: &NSSavePanel, window: &NSWindow, done: impl Fn(PathBuf) + 'static) {
+    let chosen = panel.retain();
+    let answered = RcBlock::new(move |response| {
+        let file = chosen.URL().and_then(|url| url.to_file_path());
+        if let Some(file) = file.filter(|_| response == NSModalResponseOK) {
+            done(file);
+        }
+    });
+    panel.beginSheetModalForWindow_completionHandler(window, &answered);
+}
+
 /// An alert grows with its text until its buttons are off the screen.
 fn shorten(text: &str) -> String {
+    let text = text.replace("\r\n", "\n");
     let start: String = text.chars().take(1000).collect();
     let start: Vec<&str> = start.lines().take(20).collect();
     let start = start.join("\n");
@@ -380,6 +398,7 @@ mod tests {
     #[test]
     fn long_messages_are_cut() {
         assert_eq!(shorten("¿Seguro?\nSí\n"), "¿Seguro?\nSí");
+        assert_eq!(shorten("a\r\nb"), "a\nb");
         assert_eq!(shorten(&"ñ".repeat(5000)), "ñ".repeat(1000) + "…");
         assert_eq!(shorten(&"a\n".repeat(50)), "a\n".repeat(19) + "a…");
     }

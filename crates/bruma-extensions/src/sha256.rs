@@ -1,5 +1,3 @@
-//! SHA-256 of macOS, for data that comes in pieces.
-
 use std::ffi::{c_int, c_uchar, c_uint, c_void};
 
 pub type Hash = [u8; 32];

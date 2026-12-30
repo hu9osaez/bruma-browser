@@ -1,5 +1,3 @@
-//! The area below the rows of the window: the page, and at its left the column with the tabs when a person wants one.
-
 use std::cell::OnceCell;
 
 use objc2::rc::Retained;
@@ -14,7 +12,6 @@ use crate::ui::theme;
 
 const LEAST: f64 = 140.0;
 const MOST: f64 = 400.0;
-/// In a narrow window the column gives its room to the page before the page is narrower than this.
 const LEAST_PAGE: f64 = 240.0;
 /// Where the pointer can take the edge.
 const EDGE: f64 = 6.0;
@@ -31,7 +28,6 @@ pub struct Ivars {
 }
 
 define_class!(
-    /// The end of the column, that changes its width.
     // SAFETY: NSView has no subclassing requirements, and `Edge` does not implement `Drop`.
     #[unsafe(super(NSView))]
     #[thread_kind = MainThreadOnly]
@@ -157,7 +153,6 @@ impl Browser {
         self.rows().fit(self.window());
     }
 
-    /// While a person moves the edge.
     fn give_column(&self, width: f64) {
         self.lay(self.possible(width));
     }

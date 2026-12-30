@@ -110,7 +110,6 @@ impl Menus {
         browser.run_from_window(Command::Bookmarks(action));
     }
 
-    /// Puts the two folders at the end of the menu of the bookmarks.
     pub fn fill_menu_bar(&self, app: &NSApplication) {
         let title = say!(menu::BOOKMARKS_MENU);
         let menu = app.mainMenu().and_then(|bar| bar.itemWithTitle(&title));
@@ -124,7 +123,6 @@ impl Menus {
         }
     }
 
-    /// The menu that a folder opens when it is not inside of another one.
     pub fn menu_of_folder(&self, id: Mark) -> Retained<NSMenu> {
         let menu = NSMenu::new(self.mtm());
         self.fill(&menu, id);
@@ -158,7 +156,7 @@ impl Menus {
         }
         if inside.iter().any(|node| !node.is_folder()) {
             menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
-            menu.addItem(&self.new_item(&t!("menu.bookmark.open_all"), sel!(openAll:), id));
+            menu.addItem(&self.new_item(&t!("menu.bookmark.open_all"), sel!(openAll:), id, self));
         }
     }
 
@@ -166,7 +164,7 @@ impl Menus {
         let title = cut(node.label(), TITLE);
         match &node.kind {
             Kind::Page(address) => {
-                let item = self.new_item(&title, sel!(openItem:), node.id);
+                let item = self.new_item(&title, sel!(openItem:), node.id, self);
                 item.setToolTip(Some(&NSString::from_str(address)));
                 item.setImage(self.ivars().browser.picture_of(address).as_deref());
                 item
@@ -184,13 +182,13 @@ impl Menus {
         }
     }
 
-    fn new_item(&self, title: &str, action: Sel, id: Mark) -> Retained<NSMenuItem> {
+    fn new_item(&self, title: &str, action: Sel, id: Mark, to: &AnyObject) -> Retained<NSMenuItem> {
         let item = NSMenuItem::new(self.mtm());
         item.setTitle(&NSString::from_str(title));
         item.setTag(id.number() as NSInteger);
-        // SAFETY: `Menus` implements the actions, and lives as long as the app.
+        // SAFETY: `to` implements the action, and lives as long as the app or has the menu.
         unsafe {
-            item.setTarget(Some(self));
+            item.setTarget(Some(to));
             item.setAction(Some(action));
         }
         item
@@ -210,18 +208,18 @@ impl Menus {
             } else {
                 self.offer(
                     &menu,
-                    &t!("menu.bookmark.open_new_tab"),
+                    &t!("menu.open_new_tab"),
                     Action::Open(id, Behind::Yes),
                 );
             }
             menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
-            self.offer(&menu, &t!("menu.bookmark.edit"), Action::Edit(id));
-            self.offer(&menu, &t!("menu.bookmark.remove"), Action::Remove(vec![id]));
+            self.offer(&menu, &t!("menu.edit_item"), Action::Edit(id));
+            self.offer(&menu, &t!("common.remove"), Action::Remove(vec![id]));
             menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
         }
         let folder = Action::NewFolder(String::new(), BAR);
         self.offer(&menu, &t!("menu.bookmark.new_folder"), folder);
-        self.offer(&menu, &t!("menu.bookmark.show_all"), Action::ShowAll);
+        self.offer(&menu, &t!("menu.bookmarks.show_all"), Action::ShowAll);
         self.offer(&menu, &t!("menu.bookmark.hide_bar"), Action::ToggleBar);
         menu
     }
@@ -241,16 +239,13 @@ impl Menus {
         let menu = NSMenu::new(self.mtm());
         self.ivars().offered.take();
         let in_window = |title: &str, action| {
-            let item = self.new_item(title, action, id);
-            // SAFETY: the window implements what it gets from here, and it has the menu.
-            unsafe { item.setTarget(Some(window)) };
-            menu.addItem(&item);
+            menu.addItem(&self.new_item(title, action, id, window));
         };
         if is_folder {
             self.offer(&menu, &t!("menu.bookmark.open_all"), Action::OpenAll(id));
         } else {
-            in_window(&t!("menu.bookmark.open"), sel!(openSelected:));
-            in_window(&t!("menu.bookmark.open_new_tab"), sel!(openInNewTabs:));
+            in_window(&t!("common.open"), sel!(openSelected:));
+            in_window(&t!("menu.open_new_tab"), sel!(openInNewTabs:));
         }
         menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
         if !stays {
@@ -262,13 +257,12 @@ impl Menus {
         in_window(&t!("menu.bookmark.new_folder"), sel!(newFolder:));
         if !stays {
             menu.addItem(&NSMenuItem::separatorItem(self.mtm()));
-            self.offer(&menu, &t!("menu.bookmark.remove"), Action::Remove(chosen));
+            self.offer(&menu, &t!("common.remove"), Action::Remove(chosen));
         }
         menu
     }
 
     fn offer(&self, menu: &NSMenu, title: &str, action: Action) {
-        // Nobody can choose what would do nothing.
         let can_run = match &action {
             Action::OpenAll(id) => {
                 let tree = self.ivars().browser.bookmarks().kept.now();
@@ -278,7 +272,8 @@ impl Menus {
             _ => true,
         };
         let mut offered = self.ivars().offered.borrow_mut();
-        let item = self.new_item(title, sel!(runOffered:), Mark::from(offered.len() as u64));
+        let id = Mark::from(offered.len() as u64);
+        let item = self.new_item(title, sel!(runOffered:), id, self);
         if !can_run {
             // SAFETY: an item without an action does nothing.
             unsafe { item.setAction(None) };
@@ -302,7 +297,6 @@ pub fn page_image() -> Option<Retained<NSImage>> {
 }
 
 impl Browser {
-    /// The icon that Bruma kept of the site of a bookmark, or a globe.
     pub fn picture_of(&self, address: &str) -> Option<Retained<NSImage>> {
         let icon = self.visits().history.icon(site(address));
         let icon = icon

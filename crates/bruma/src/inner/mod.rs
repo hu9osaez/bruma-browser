@@ -4,7 +4,11 @@
 use std::mem;
 use std::rc::Rc;
 
-use objc2_app_kit::{NSResponder, NSView};
+use objc2_app_kit::{
+    NSAccessibility, NSLayoutPriorityDefaultLow, NSResponder, NSScrollView, NSSearchField,
+    NSTextField, NSView,
+};
+use objc2_foundation::NSString;
 use objc2_web_kit::WKWebView;
 use serde_json::Value;
 
@@ -21,6 +25,7 @@ use crate::history::page::HistoryPage;
 use crate::page::tab::{Asleep, Awake, Page, State, Tab};
 use crate::private::notice::PrivatePage;
 use crate::start::page::NewTab;
+use crate::ui::layout::activate;
 use crate::welcome;
 
 /// What draws one of them. It lives as long as its tab shows it.
@@ -101,7 +106,6 @@ impl Beginning {
 }
 
 impl Awake {
-    /// The page of Bruma that it shows.
     pub fn inner(&self) -> Option<Inner> {
         let beginning = self.beginning.as_ref()?;
         matches!(beginning.place, Place::Front { .. }).then_some(beginning.inner)
@@ -127,12 +131,10 @@ fn draw(inner: Inner, privacy: Privacy, browser: &Browser) -> Rc<dyn InnerPage> 
 }
 
 impl Browser {
-    /// The page of Bruma that the tab of `page` shows.
     pub fn inner_of(&self, page: &WKWebView) -> Option<Inner> {
         self.awake(page, |awake| awake.inner()).flatten()
     }
 
-    /// The one in front, once it is drawn.
     pub fn front_inner(&self) -> Option<Rc<dyn InnerPage>> {
         self.front().as_awake()?.drawn()
     }
@@ -156,7 +158,7 @@ impl Browser {
     pub fn begin(&self, page: &WKWebView, beginning: Beginning) {
         // Outlives the borrow, because a view that goes away can call the browser.
         let old = self.awake(page, |awake| awake.beginning.replace(beginning));
-        erase(old.flatten(), page);
+        erase(old.flatten().map(|old| old.place), page);
     }
 
     /// Draws the page of Bruma of the tab in front, if it is the turn of one. Safe to call at any time.
@@ -189,24 +191,21 @@ impl Browser {
     pub fn leave_inner(&self, page: &WKWebView) {
         let left = self.awake(page, |awake| {
             let beginning = awake.beginning.as_mut()?;
-            let place = mem::replace(&mut beginning.place, Place::Behind);
-            Some(Beginning {
-                place,
-                ..Beginning::behind(beginning.inner)
-            })
+            Some(mem::replace(&mut beginning.place, Place::Behind))
         });
-        let had_keys = self.front_inner_has_keys(left.as_ref().and_then(Option::as_ref));
-        erase(left.flatten(), page);
+        let left = left.flatten();
+        let had_keys = self.front_inner_has_keys(left.as_ref());
+        erase(left, page);
         if had_keys {
             self.focus_page();
         }
     }
 
-    /// Whether the keys go to something inside the page of `beginning`, which would take them with it.
-    fn front_inner_has_keys(&self, beginning: Option<&Beginning>) -> bool {
+    /// Whether the keys go to something inside the page of `place`, which would take them with it.
+    fn front_inner_has_keys(&self, place: Option<&Place>) -> bool {
         let Some(Place::Front {
             drawn: Some(drawn), ..
-        }) = beginning.map(|it| &it.place)
+        }) = place
         else {
             return false;
         };
@@ -215,7 +214,6 @@ impl Browser {
         focus.is_some_and(|focus| focus.isDescendantOf(drawn.view()))
     }
 
-    /// Whether "Back" goes to the page of Bruma where the tab began.
     pub fn can_return_to_inner(&self, page: &WKWebView) -> bool {
         let is_behind = |awake: &mut Awake| {
             let beginning = awake.beginning.as_ref();
@@ -226,19 +224,11 @@ impl Browser {
 
     /// What was in the tab waits asleep for "Forward", so nothing of it goes on where nobody sees it.
     pub fn return_to_inner(&self, page: &Page) -> bool {
-        if !self.can_return_to_inner(page) {
+        let front = self.front();
+        if front.page() != Some(page) || !self.can_return_to_inner(page) {
             return false;
         }
-        let is_own = |tab: &Tab| tab.page().is_some_and(|own| own == page);
-        let Some(next) = self
-            .tabs()
-            .0
-            .iter()
-            .find(|tab| is_own(tab))
-            .map(Tab::asleep)
-        else {
-            return false;
-        };
+        let next = front.asleep();
         let Some(beginning) = next.beginning.clone() else {
             return false;
         };
@@ -288,7 +278,6 @@ impl Browser {
         }
     }
 
-    /// Whether "Back" goes to what was in the tab before its page of Bruma.
     pub fn can_go_before_inner(&self, page: &WKWebView) -> bool {
         let has_before = |awake: &mut Awake| {
             let beginning = awake.beginning.as_ref().filter(|_| awake.inner().is_some());
@@ -305,7 +294,6 @@ impl Browser {
         self.put_back(before.flatten())
     }
 
-    /// Wakes `asleep` in the tab in front. Returns false without one.
     fn put_back(&self, asleep: Option<Rc<Asleep>>) -> bool {
         let Some(asleep) = asleep else {
             return false;
@@ -354,7 +342,6 @@ impl Browser {
         }
     }
 
-    /// Every tab with that page of Bruma shows what there is now.
     pub fn inner_changed(&self, inner: Inner) {
         for tab in self.tabs().0 {
             let own = tab.as_awake().filter(|awake| awake.inner() == Some(inner));
@@ -365,9 +352,9 @@ impl Browser {
     }
 }
 
-fn is_in(view: &NSView, page: &WKWebView) -> bool {
+pub fn is_in(view: &NSView, parent: &NSView) -> bool {
     // SAFETY: a view that has another one lives.
-    unsafe { view.superview() }.is_some_and(|place| *place == **page)
+    unsafe { view.superview() }.is_some_and(|own| *own == *parent)
 }
 
 fn put(view: &NSView, page: &WKWebView) {
@@ -377,14 +364,31 @@ fn put(view: &NSView, page: &WKWebView) {
     }
 }
 
+/// `hint` is also its name for VoiceOver. It is narrower than `width` when there is no room for it.
+pub fn set_search(search: &NSSearchField, hint: &NSString, width: f64) {
+    search.setPlaceholderString(Some(hint));
+    search.setAccessibilityLabel(Some(hint));
+    let width = search.widthAnchor().constraintEqualToConstant(width);
+    width.setPriority(NSLayoutPriorityDefaultLow);
+    activate(&[width]);
+}
+
+/// The text of a list with nothing, in the middle of its place.
+pub fn put_in_list(nothing: &NSTextField, ground: &NSView, scroll: &NSScrollView) {
+    nothing.setTranslatesAutoresizingMaskIntoConstraints(false);
+    ground.addSubview(nothing);
+    let (across, down) = (nothing.centerXAnchor(), nothing.centerYAnchor());
+    activate(&[
+        across.constraintEqualToAnchor(&ground.centerXAnchor()),
+        down.constraintEqualToAnchor(&scroll.centerYAnchor()),
+    ]);
+}
+
 /// Takes it from `page`. It may be already in another tab.
-fn erase(beginning: Option<Beginning>, page: &WKWebView) {
-    if let Some(Beginning {
-        place: Place::Front {
-            drawn: Some(drawn), ..
-        },
-        ..
-    }) = beginning
+fn erase(place: Option<Place>, page: &WKWebView) {
+    if let Some(Place::Front {
+        drawn: Some(drawn), ..
+    }) = place
         && is_in(drawn.view(), page)
     {
         drawn.view().removeFromSuperview();

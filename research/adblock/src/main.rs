@@ -36,7 +36,8 @@ fn main() {
             let ms = t.elapsed().as_millis(); let size = e.serialize().len();
             let r = Request::new("http://www.google-analytics.com/analytics.js", "http://example.com/", "script", "GET").unwrap();
             let t = Instant::now(); let mut n = 0; for _ in 0..100_000 { n += e.check_network_request(&r).should_block() as u32 }
-            println!("{{\"build_ms\":{ms},\"engine_mb\":{:.1},\"serialized_mb\":{:.1},\"us_per_check\":{:.2},\"blocked\":{n}}}", footprint_mb() - before, size as f64 / 1048576.0, t.elapsed().as_micros() as f64 / 1e5);
+            let us = t.elapsed().as_micros();
+            println!("{{\"build_ms\":{ms},\"engine_mb\":{:.1},\"serialized_mb\":{:.1},\"us_per_check\":{:.2},\"blocked\":{n}}}", footprint_mb() - before, size as f64 / 1048576.0, us as f64 / 1e5);
         }
         "judge" => {
             let want: usize = a[2].parse().unwrap(); let e = Engine::new_with_filter_set(set(false, &a[3..]));
@@ -45,7 +46,7 @@ fn main() {
                 let v: serde_json::Value = serde_json::from_str(l).unwrap();
                 let (f, u) = (v["frameUrl"].as_str().unwrap_or(""), v["url"].as_str().unwrap_or(""));
                 // Plain http lets a local proxy see and answer every request. Verdicts are taken on that same URL.
-                let h = |s: &str| s.split('#').next().unwrap().replacen("https://", "http://", 1);
+                let h = |s: &str| { let s = s.split('#').next().unwrap(); s.strip_prefix("https://").map_or_else(|| s.to_string(), |rest| format!("http://{rest}")) };
                 if let (Some(k), true, true) = (kind(v["cpt"].as_str().unwrap_or("")), f.starts_with("http"), u.starts_with("http") && u.len() < 1500) { pages.entry(h(f)).or_default().insert(h(u), k); }
             }
             let pages: Vec<_> = pages.into_iter().filter(|(_, r)| (10..=80).contains(&r.len())).collect();

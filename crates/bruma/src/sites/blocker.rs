@@ -28,7 +28,6 @@ const CHECK_EVERY: f64 = 10.0 * 60.0;
 pub struct Source {
     /// Where the compiled lists are.
     pub folder: PathBuf,
-    /// URLs of the filter lists.
     pub urls: Vec<String>,
     /// URLs of the lists that are only read for their scriptlets.
     pub scriptlets: Vec<String>,
@@ -64,11 +63,6 @@ impl Source {
             .chain(self.scriptlets.iter().cloned())
             .collect()
     }
-
-    /// What the last update found for the pages.
-    fn scriptlet_lines(&self) -> Vec<String> {
-        Manifest::read(&self.folder).map_or_else(Vec::new, |manifest| manifest.scriptlets)
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -93,12 +87,12 @@ pub struct Blocker {
 impl Blocker {
     /// Waits for the lists of the last run, so that the first page is protected. Call it before the app runs.
     pub fn new(source: Option<Source>, mtm: MainThreadMarker) -> Rc<Self> {
-        let lists = source.as_ref().map_or_else(Vec::new, |source| {
-            update::wait(|done| look_up(source, mtm, done))
+        let known = source.as_ref().and_then(|source| {
+            let manifest = Manifest::read(&source.folder)?;
+            let lists = update::wait(|done| look_up(source, &manifest.lists, mtm, done));
+            Some((lists, manifest.scriptlets))
         });
-        let lines = source
-            .as_ref()
-            .map_or_else(Vec::new, Source::scriptlet_lines);
+        let (lists, lines) = known.unwrap_or_default();
         Rc::new(Self {
             source,
             scriptlets: Scriptlets::new(&lines, mtm),
@@ -128,7 +122,6 @@ impl Blocker {
         names.any(|own| *own == *name)
     }
 
-    /// Makes `page` block what the status of its address says.
     pub fn apply(&self, page: &WKWebView, status: Status) {
         // Those of the extensions are in the same place, and they have to stay.
         let lists = self.lists.borrow().clone();
@@ -192,11 +185,14 @@ impl Blocker {
     fn reload(self: Rc<Self>, changed: Rc<dyn Fn()>, mtm: MainThreadMarker) {
         let this = Rc::clone(&self);
         let Some(source) = &self.source else { return };
-        look_up(source, mtm, move |lists| {
+        let Some(manifest) = Manifest::read(&source.folder) else {
+            return;
+        };
+        let lines = manifest.scriptlets;
+        look_up(source, &manifest.lists, mtm, move |lists| {
             if !lists.is_empty() {
                 this.old_lists.replace(this.lists.replace(lists));
-                let lines = this.source.as_ref().map(Source::scriptlet_lines);
-                this.scriptlets.renew(&lines.unwrap_or_default(), mtm);
+                this.scriptlets.renew(&lines, mtm);
                 changed();
                 this.old_lists.take();
             }
@@ -214,17 +210,15 @@ fn start_update(source: &Source) -> io::Result<std::process::Child> {
         .spawn()
 }
 
-/// Gives `done` the whole set that the manifest names, or nothing.
+/// Gives `done` the whole set with those names, or nothing.
 fn look_up(
     source: &Source,
+    names: &[String],
     mtm: MainThreadMarker,
     done: impl Fn(Vec<Retained<WKContentRuleList>>) + 'static,
 ) {
-    let Some(manifest) = Manifest::read(&source.folder) else {
-        return done(Vec::new());
-    };
     let store = update::store(&source.folder, mtm);
-    let count = manifest.lists.len();
+    let count = names.len();
     let found = RefCell::new(Vec::new());
     let one = RcBlock::new(move |list: *mut WKContentRuleList, _: *mut NSError| {
         // SAFETY: WebKit passes a valid list or null.
@@ -239,7 +233,7 @@ fn look_up(
             );
         }
     });
-    for name in &manifest.lists {
+    for name in names {
         unsafe {
             store.lookUpContentRuleListForIdentifier_completionHandler(
                 Some(&NSString::from_str(name)),

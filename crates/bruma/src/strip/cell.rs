@@ -5,9 +5,7 @@ use std::cell::Cell as Slot;
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Sel};
-use objc2::{
-    AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel,
-};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::*;
 use objc2_foundation::*;
 
@@ -15,14 +13,13 @@ use bruma_core::tabs::Color;
 
 use crate::strip::picture::{CHIP_PADDING, Touch};
 use crate::ui::button::show_hand;
+use crate::ui::shape;
 use crate::ui::theme;
 
 const CLOSE: f64 = 18.0;
 const CLOSE_INSET: f64 = 5.0;
-/// A chip is never longer, whatever the name.
 const LONGEST_CHIP: f64 = 160.0;
 const ROUND_CHIP: f64 = 16.0;
-// The keys with an arrow.
 const LEFT: u16 = 123;
 const RIGHT: u16 = 124;
 const DOWN: u16 = 125;
@@ -110,7 +107,6 @@ impl Cell {
         target: &AnyObject,
         mtm: MainThreadMarker,
     ) -> Retained<Self> {
-        let is_tab = close.is_some();
         let this = Self::alloc(mtm).set_ivars(Ivars {
             close,
             focused: Slot::default(),
@@ -127,8 +123,6 @@ impl Cell {
         this.setFocusRingType(NSFocusRingType::None);
         if let Some(close) = &this.ivars().close {
             this.addSubview(close);
-        }
-        if is_tab {
             // SAFETY: a role and a subrole that AppKit defines.
             this.setAccessibilityRole(Some(unsafe { NSAccessibilityRadioButtonRole }));
             this.setAccessibilitySubrole(Some(unsafe { NSAccessibilityTabButtonSubrole }));
@@ -140,7 +134,6 @@ impl Cell {
         self.ivars().focused.get()
     }
 
-    /// Where the close button is in a tab that shows it.
     pub fn close_button(&self) -> Option<(NSRect, Touch)> {
         let close = self.ivars().close.as_ref()?;
         (!close.isHidden()).then(|| (close.frame(), close.touch()))
@@ -155,7 +148,6 @@ impl Cell {
         }
     }
 
-    /// What VoiceOver says, and the help of the pointer.
     pub fn explain(&self, label: &str, help: &str) {
         let (label, help) = (NSString::from_str(label), NSString::from_str(help));
         if NSAccessibilityButton::accessibilityLabel(&**self).as_ref() != Some(&label) {
@@ -173,7 +165,6 @@ fn close_frame(tab: NSSize) -> NSRect {
     NSRect::new(NSPoint::new(left, top), NSSize::new(CLOSE, CLOSE))
 }
 
-/// The size of a chip with this text.
 pub fn chip_size(text: &str, height: f64) -> NSSize {
     if text.is_empty() {
         return NSSize::new(ROUND_CHIP, ROUND_CHIP);
@@ -301,20 +292,9 @@ impl Quiet {
         this.setBordered(false);
         this.setFocusRingType(NSFocusRingType::None);
         this.name(label);
-        let options = NSTrackingAreaOptions::MouseEnteredAndExited
-            | NSTrackingAreaOptions::ActiveInActiveApp
-            | NSTrackingAreaOptions::InVisibleRect;
-        // SAFETY: the button handles both events.
-        let area = unsafe {
-            NSTrackingArea::initWithRect_options_owner_userInfo(
-                NSTrackingArea::alloc(),
-                NSRect::ZERO,
-                options,
-                Some(&this),
-                None,
-            )
-        };
-        this.addTrackingArea(&area);
+        let options =
+            NSTrackingAreaOptions::MouseEnteredAndExited | NSTrackingAreaOptions::ActiveInActiveApp;
+        shape::track(&this, options);
         this
     }
 

@@ -1,8 +1,8 @@
-// What a person can observe of the groups of tabs, in the real app.
 import assert from 'node:assert/strict';
 import { after, before, test } from 'node:test';
 import { launch, sleep, temporary, until } from '../bench/app.mjs';
 import { listen } from '../bench/server.mjs';
+import { order } from './shared.mjs';
 
 let web;
 before(async () => { web = await listen((q, s) => s.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html><title>${q.url.slice(1)}</title><body><a id=link target=_blank style="display:block;width:99px;height:50px" href="/linked">link</a>`)); });
@@ -10,15 +10,8 @@ after(() => web.close());
 const at = p => `http://localhost:${web.port}/${p}`;
 const open = async (app, ...pages) => { for (const p of pages) { await app.send(`do new-tab ${at(p)}`); await app.loaded(at(p)); } };
 
-/** Titles in order: `name(…)` is a group and `name[…]` a collapsed one. A star for the tab in front, a tilde for the ones asleep. */
-const strip = async app => {
-  const { tabs, groups, active } = await app.state(), out = [];
-  for (const [i, t] of tabs.entries()) {
-    const group = groups.find(g => g.id === t.group), text = `${t.asleep ? '~' : ''}${t.title}${i === active ? '*' : ''}`, starts = group && tabs[i - 1]?.group !== t.group, ends = group && tabs[i + 1]?.group !== t.group;
-    out.push(`${starts ? group.name + (group.collapsed ? '[' : '(') : ''}${text}${ends ? group.collapsed ? ']' : ')' : ''}`);
-  }
-  return out.join(' ');
-};
+/** A tilde for the tabs asleep. */
+const strip = app => order(app, '~');
 const shows = (app, wanted) => until(wanted, async () => await strip(app) === wanted, 10_000).catch(async () => assert.equal(await strip(app), wanted));
 const group = async (app, index) => (await app.state()).tabs[index].group;
 

@@ -1,10 +1,8 @@
-//! Filter lists in, WebKit rule lists out.
-
 use adblock::FilterSet;
 use adblock::content_blocking::{CbRule, CbType};
 use adblock::lists::ParseOptions;
 
-/// The most rules WebKit takes in one list.
+/// How many rules go in one list at most. WebKit takes more.
 pub const MAX_RULES: usize = 50_000;
 
 /// Raise it when the same lists give other rules, so that every Bruma converts them again.
@@ -30,6 +28,9 @@ pub fn convert(texts: Vec<String>, max_rules: usize) -> Vec<String> {
     let (exceptions, rules): (Vec<_>, Vec<_>) = rules
         .into_iter()
         .partition(|rule| rule.action.typ == CbType::IgnorePreviousRules);
+    if max_rules <= exceptions.len() {
+        return Vec::new();
+    }
     rules
         .chunks(max_rules - exceptions.len())
         .map(|rules| {
@@ -80,7 +81,6 @@ mod tests {
     use super::*;
     use serde_json::Value;
 
-    /// Action and URL pattern of the rules of each list.
     fn lists(filters: &str, max_rules: usize) -> Vec<Vec<(String, String)>> {
         let text = |value: &Value| value.as_str().unwrap().to_string();
         let rule = |rule: &Value| {
@@ -94,6 +94,13 @@ mod tests {
             .map(|json| serde_json::from_str::<Vec<Value>>(json).unwrap())
             .map(|rules| rules.iter().map(rule).collect())
             .collect()
+    }
+
+    #[test]
+    fn too_many_exceptions_leave_no_usable_list() {
+        let lists = convert(vec!["||a.test^\n@@||a.test/1\n@@||a.test/2".into()], 2);
+        assert!(lists.is_empty());
+        assert!(convert(vec!["||a.test^".into()], 0).is_empty());
     }
 
     #[test]

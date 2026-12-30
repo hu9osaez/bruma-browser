@@ -1,5 +1,3 @@
-//! The text field with the address, inside a capsule.
-
 use std::cell::{Cell, RefCell};
 
 use objc2::rc::Retained;
@@ -24,7 +22,6 @@ const TEXT_HEIGHT: f64 = 18.0;
 const TEXT_INSET: f64 = 14.0;
 /// What the star takes at the end of the capsule. Its place is there even when there is no star.
 pub const END: f64 = 24.0;
-/// What each button between the text and the star takes.
 const BUTTON: NSSize = NSSize::new(28.0, 28.0);
 const NOTICE_HEIGHT: f64 = 24.0;
 /// The border is always there, because the text moves with its width.
@@ -38,7 +35,6 @@ const LONGEST: usize = 2000;
 
 type View = Retained<NSView>;
 
-/// What is in the capsule with the text, besides the star.
 #[derive(Default)]
 pub struct Ivars {
     has_grown: Cell<bool>,
@@ -46,19 +42,13 @@ pub struct Ivars {
     address: RefCell<String>,
     /// The whole address, when only a part of it is in the field.
     whole: RefCell<Option<String>>,
-    /// Before the text, only while a private tab is in front.
     mark: RefCell<Option<View>>,
-    /// Before the text, while the tab in front sleeps.
     asleep: RefCell<Option<View>>,
-    /// Before the text, while what the page shows can be from somebody else.
     warning: RefCell<Option<View>>,
-    /// Before the text, while Bruma writes the page.
     own: RefCell<Option<View>>,
     /// After the text, the notice of the windows that did not open.
     notice: RefCell<Option<View>>,
-    /// How wide it wants to be.
     notice_width: Cell<f64>,
-    /// After it.
     buttons: RefCell<Vec<View>>,
 }
 
@@ -122,7 +112,6 @@ define_class!(
 );
 
 define_class!(
-    /// What is around the text. A click there also starts to edit the address.
     // SAFETY: NSBox has no subclassing requirements, and `Capsule` does not implement `Drop`.
     #[unsafe(super(NSBox))]
     #[thread_kind = MainThreadOnly]
@@ -190,7 +179,6 @@ impl AddressField {
         }
     }
 
-    /// Whether the capsule says that the keys go here.
     pub fn has_ring(&self) -> bool {
         box_around(self).is_some_and(|capsule| capsule.borderColor() == theme::accent())
     }
@@ -241,7 +229,6 @@ impl AddressField {
         self.fit();
     }
 
-    /// Writes as much of the address as there is room for, unless somebody is writing another one.
     fn fit(&self) {
         let iv = self.ivars();
         let address = iv.address.borrow().clone();
@@ -299,35 +286,28 @@ impl AddressField {
         self.setAccessibilityLabel(Some(&NSString::from_str(&name)));
     }
 
-    /// Says before the address that the tab in front is private.
     pub fn set_private(&self, private: bool) {
-        let mark = &self.ivars().mark;
-        if mark.borrow().is_some() != private {
-            self.swap(mark, private.then(|| private_mark(self.mtm())));
-        }
+        self.set(&self.ivars().mark, private, private_mark);
     }
 
     /// Says before the address that what the page shows can be from somebody else.
     pub fn warn(&self, is_unsafe: bool) {
-        let warning = &self.ivars().warning;
-        if warning.borrow().is_some() != is_unsafe {
-            self.swap(warning, is_unsafe.then(|| unsafe_mark(self.mtm())));
-        }
+        self.set(&self.ivars().warning, is_unsafe, unsafe_mark);
     }
 
     /// Says before the address that the page is not there, also when its last look is.
     pub fn set_asleep(&self, sleeps: bool) {
-        let asleep = &self.ivars().asleep;
-        if asleep.borrow().is_some() != sleeps {
-            self.swap(asleep, sleeps.then(|| asleep_mark(self.mtm())));
-        }
+        self.set(&self.ivars().asleep, sleeps, asleep_mark);
     }
 
     /// Says before the address that Bruma wrote the page. A site can copy all the rest of it.
     pub fn set_own(&self, is_own: bool) {
-        let own = &self.ivars().own;
-        if own.borrow().is_some() != is_own {
-            self.swap(own, is_own.then(|| own_mark(self.mtm())));
+        self.set(&self.ivars().own, is_own, own_mark);
+    }
+
+    fn set(&self, place: &RefCell<Option<View>>, wanted: bool, new: fn(MainThreadMarker) -> View) {
+        if place.borrow().is_some() != wanted {
+            self.swap(place, wanted.then(|| new(self.mtm())));
         }
     }
 
@@ -339,7 +319,6 @@ impl AddressField {
         self.name();
     }
 
-    /// Puts these after the text, in the place of the ones that were there.
     pub fn show_at_end(&self, notice: Option<View>, buttons: Vec<View>) {
         let iv = self.ivars();
         let wanted = notice
@@ -362,7 +341,6 @@ impl AddressField {
         self.arrange();
     }
 
-    /// Gives a place in the capsule to everything, and what is left to the text.
     fn arrange(&self) {
         // SAFETY: the capsule holds the field.
         let Some(capsule) = (unsafe { self.superview() }) else {
@@ -414,19 +392,20 @@ impl AddressField {
         window.convertRectToScreen(rect)
     }
 
-    /// Selects everything in it, what was being typed included.
     pub fn edit(&self) {
         match self.currentEditor() {
             Some(editor) => unsafe { editor.selectAll(None) },
             None => {
-                // `selectText:` does not go through `becomeFirstResponder`.
+                // `selectText:` does not go through `becomeFirstResponder`, which restores the whole address.
+                if let Some(whole) = self.ivars().whole.take() {
+                    self.setStringValue(&NSString::from_str(&whole));
+                }
                 self.show_focus(true);
                 unsafe { self.selectText(None) }
             }
         }
     }
 
-    /// Puts the field in the view that goes next to the buttons.
     pub fn capsule(&self) -> Retained<NSView> {
         let capsule = Capsule::alloc(self.mtm()).set_ivars(self.retain());
         // SAFETY: the signature of NSView's designated initializer.

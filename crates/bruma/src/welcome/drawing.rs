@@ -117,7 +117,6 @@ pub fn face(mtm: MainThreadMarker) -> Retained<NSImageView> {
     icon
 }
 
-/// One for each step, with a longer one for `step`.
 pub fn dots(step: usize, steps: usize, mtm: MainThreadMarker) -> Retained<NSStackView> {
     let all = NSStackView::new(mtm);
     all.setSpacing(DOT);
@@ -142,7 +141,6 @@ pub fn dots(step: usize, steps: usize, mtm: MainThreadMarker) -> Retained<NSStac
     all
 }
 
-/// A card with a picture of the window and its name, which is a button.
 pub fn place_choice(
     side: Side,
     name: &str,
@@ -169,7 +167,6 @@ pub fn place_choice(
     (card(&[&button], mtm), button)
 }
 
-/// Marks it as the one that the person has.
 pub fn show_place(border: &NSBox, button: &NSButton, is_own: bool) {
     let (color, width) = if is_own {
         (theme::accent(), 2.0)
@@ -228,33 +225,27 @@ fn draw_window(side: Side) {
     }
     /// The width of the name of each tab.
     const NAMES: [f64; 4] = [30.0, 22.0, 34.0, 18.0];
+    let tab = |index: usize, x: f64, y: f64, width: f64| {
+        let is_front = index == 0;
+        if is_front {
+            fill(rect(x, y, width, 14.0), 5.0, &faint);
+        }
+        let color = if is_front { &accent } else { &soft };
+        fill(rect(x + 5.0, y + 4.0, 6.0, 6.0), 2.0, color);
+        let color = if is_front { &strong } else { &soft };
+        fill(rect(x + 15.0, y + 5.5, NAMES[index], 3.0), 1.5, color);
+    };
     let page = match side {
         Side::Top => {
-            for (index, name) in NAMES.iter().take(3).enumerate() {
-                let start = 46.0 + 62.0 * index as f64;
-                let is_front = index == 0;
-                if is_front {
-                    fill(rect(start, 6.0, 58.0, 14.0), 5.0, &faint);
-                }
-                let color = if is_front { &accent } else { &soft };
-                fill(rect(start + 5.0, 10.0, 6.0, 6.0), 2.0, color);
-                let color = if is_front { &strong } else { &soft };
-                fill(rect(start + 15.0, 11.5, *name, 3.0), 1.5, color);
+            for index in 0..3 {
+                tab(index, 46.0 + 62.0 * index as f64, 6.0, 58.0);
             }
             fill(rect(10.0, 26.0, width - 20.0, 12.0), 6.0, &faint);
             rect(10.0, 46.0, width - 20.0, height - 56.0)
         }
         Side::Left => {
-            for (index, name) in NAMES.iter().enumerate() {
-                let top = 26.0 + 18.0 * index as f64;
-                let is_front = index == 0;
-                if is_front {
-                    fill(rect(8.0, top, 64.0, 14.0), 5.0, &faint);
-                }
-                let color = if is_front { &accent } else { &soft };
-                fill(rect(13.0, top + 4.0, 6.0, 6.0), 2.0, color);
-                let color = if is_front { &strong } else { &soft };
-                fill(rect(23.0, top + 5.5, *name, 3.0), 1.5, color);
+            for index in 0..NAMES.len() {
+                tab(index, 8.0, 26.0 + 18.0 * index as f64, 64.0);
             }
             fill(rect(82.0, 6.0, width - 92.0, 12.0), 6.0, &faint);
             rect(82.0, 26.0, width - 92.0, height - 36.0)

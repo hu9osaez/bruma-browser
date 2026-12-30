@@ -16,8 +16,11 @@ fn main() {
         let slot = std::rc::Rc::new(std::cell::RefCell::new(None::<Retained<WKWebExtension>>));
         let s = slot.clone();
         let done = RcBlock::new(move |e: *mut WKWebExtension, err: *mut NSError| {
-            if let Some(err) = err.as_ref() { println!("load error: {}", err.localizedDescription()); }
-            *s.borrow_mut() = Retained::retain(e);
+            let Some(ext) = Retained::retain(e) else {
+                eprintln!("load error: {}", err.as_ref().map_or("no reason".into(), |err| err.localizedDescription().to_string()));
+                std::process::exit(1);
+            };
+            *s.borrow_mut() = Some(ext);
         });
         WKWebExtension::extensionWithResourceBaseURL_completionHandler(&NSURL::fileURLWithPath(&NSString::from_str(&a[1])), &done, mtm);
         while slot.borrow().is_none() { spin(0.05); }
@@ -39,9 +42,20 @@ fn main() {
         spin(10.0);
         view.loadRequest(&NSURLRequest::requestWithURL(&NSURL::URLWithString(&NSString::from_str(&a[2])).unwrap()));
         spin(2.0);
-        let run = |js: &str| view.evaluateJavaScript_completionHandler(&NSString::from_str(js), Some(&RcBlock::new(|v: *mut AnyObject, _: *mut NSError| {
-            if let Some(s) = v.as_ref().and_then(|v| v.downcast_ref::<NSString>()) { println!("{s}"); }
-        })));
-        run("probe().then(r=>window.r=JSON.stringify(r));null"); spin(3.0); run("window.r"); spin(0.5);
+        let said = std::rc::Rc::new(std::cell::RefCell::new(None::<String>));
+        let run = |js: &str| {
+            let said = said.clone();
+            view.evaluateJavaScript_completionHandler(&NSString::from_str(js), Some(&RcBlock::new(move |v: *mut AnyObject, err: *mut NSError| {
+                if let Some(err) = err.as_ref() { eprintln!("script error: {}", err.localizedDescription()); std::process::exit(1); }
+                if let Some(s) = v.as_ref().and_then(|v| v.downcast_ref::<NSString>()) { *said.borrow_mut() = Some(s.to_string()); }
+            })));
+        };
+        run("probe().then(r=>window.r=JSON.stringify(r));null");
+        // The page tries two scripts one after the other, and gives six seconds to each.
+        for _ in 0..30 { spin(0.5); if said.borrow().is_some() { break; } run("window.r"); }
+        match &*said.borrow() {
+            Some(said) => println!("{said}"),
+            None => { eprintln!("the page did not answer in 15 s"); std::process::exit(1); }
+        }
     }
 }

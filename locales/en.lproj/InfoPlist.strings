@@ -1,4 +1,3 @@
-/* What macOS says in the name of Bruma. */
 "NSCameraUsageDescription" = "The sites that you allow will be able to use the camera.";
 "NSMicrophoneUsageDescription" = "The sites that you allow will be able to use the microphone.";
 "NSLocationWhenInUseUsageDescription" = "Bruma uses your approximate location to show the weather in the new tab.";

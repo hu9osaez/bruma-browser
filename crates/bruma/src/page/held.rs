@@ -79,13 +79,11 @@ impl Browser {
         }
     }
 
-    /// Whether `page` waits for the person.
     pub fn is_asking(&self, page: &WKWebView) -> bool {
         let held = self.held().0.borrow();
         held.iter().any(|(own, _)| **own == *page)
     }
 
-    /// Makes the next question of the page in front.
     pub fn ask_held(&self) {
         if self.held().0.borrow().is_empty() {
             return;

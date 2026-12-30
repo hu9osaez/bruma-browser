@@ -56,8 +56,12 @@ strip:
       es: "%{count} pestañas"
       en: "%{count} tabs"
   hidden:
-    es: "ocultas"
-    en: "hidden"
+    one:
+      es: "oculta"
+      en: "hidden"
+    other:
+      es: "ocultas"
+      en: "hidden"
   in_sight:
     es: "a la vista"
     en: "visible"

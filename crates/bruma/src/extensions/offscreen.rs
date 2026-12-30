@@ -167,7 +167,6 @@ impl Watcher {
         }
     }
 
-    /// Runs `code`, as soon as the page is there.
     fn say(&self, code: String) {
         let iv = self.ivars();
         let mut waiting = iv.waiting.borrow_mut();
@@ -219,10 +218,9 @@ fn own(id: &Id) -> String {
 
 impl Browser {
     fn hidden(&self) -> Option<&Hidden> {
-        Some(self.installed_extensions()?.hidden())
+        Some(&self.installed_extensions()?.hidden)
     }
 
-    /// The document that the extension opened.
     pub fn document_of(&self, id: &Id) -> Option<Page> {
         let documents = self.hidden()?.documents.borrow();
         let own = documents.iter().find(|one| one.extension == *id)?;
@@ -357,11 +355,6 @@ impl Browser {
         hidden.saying.borrow_mut().push(watcher);
     }
 
-    /// Ends what the extension does out of sight.
-    pub fn close_hidden_pages(&self, id: &Id) {
-        let _ = self.close_document(id);
-    }
-
     /// What `runtime.getContexts` says of the pages that WebKit does not call tabs.
     pub fn contexts_of(&self, id: &Id) -> Value {
         let page = |kind: &str, page: Option<Page>| {
@@ -369,8 +362,14 @@ impl Browser {
             Some(json!({ "contextType": kind, "documentUrl": url.to_string() }))
         };
         // It asks from a page or from the background, so the background can be resting.
-        let is_awake = self.running_extensions().iter().any(|(own, ..)| own == id);
-        let background = is_awake.then(|| json!({ "contextType": "BACKGROUND" }));
+        let background =
+            self.installed_extensions()
+                .and_then(|all| all.find(id))
+                .and_then(|one| match one.state {
+                    super::State::On(context, _) => super::background_of(&context)
+                        .map(|_| json!({ "contextType": "BACKGROUND" })),
+                    _ => None,
+                });
         let document = page("OFFSCREEN_DOCUMENT", self.document_of(id));
         let popup = page("POPUP", self.popup_of(id));
         let all = background.into_iter().chain(document).chain(popup);

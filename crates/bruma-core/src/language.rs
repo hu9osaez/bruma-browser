@@ -1,12 +1,16 @@
-//! In which language Bruma speaks, and how that language writes a number. The texts are in `locales/`, in the crate that
-//! says each one.
-
 use rust_i18n::t;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Language {
     Spanish,
     English,
+}
+
+/// `text` with a capital letter at its start.
+pub fn capital(text: &str) -> String {
+    let mut letters = text.chars();
+    let first = letters.next().into_iter().flat_map(char::to_uppercase);
+    first.collect::<String>() + letters.as_str()
 }
 
 impl Language {

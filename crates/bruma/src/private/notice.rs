@@ -1,5 +1,3 @@
-//! What an empty private tab says: what goes away with the private tabs, and what does not.
-
 use objc2::MainThreadOnly;
 use objc2::rc::Retained;
 use objc2_app_kit::*;
@@ -39,7 +37,6 @@ impl PrivatePage {
         content.addArrangedSubview(&title);
         content.setCustomSpacing_afterView(18.0, &title);
         let (field, search) = SearchField::new(browser);
-        field.refresh();
         content.addArrangedSubview(&search);
         content.setCustomSpacing_afterView(24.0, &search);
         activate(&[search

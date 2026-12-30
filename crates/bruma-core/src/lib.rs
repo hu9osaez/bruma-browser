@@ -24,3 +24,11 @@ pub mod settings;
 pub mod sites;
 pub mod tabs;
 pub mod theme;
+
+/// A place for the files of a test, with nothing there.
+#[cfg(test)]
+fn clean_folder(name: &str) -> std::path::PathBuf {
+    let folder = std::env::temp_dir().join(format!("bruma-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    folder
+}

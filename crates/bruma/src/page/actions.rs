@@ -1,6 +1,3 @@
-//! What a person does with a whole page or its tab: copies its address, shares it, keeps it as a PDF, makes another one
-//! like it or makes it quiet.
-
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
@@ -33,7 +30,6 @@ pub fn new_clipboard(own: bool) -> Retained<NSPasteboard> {
 }
 
 impl Browser {
-    /// The address of the page in front, to give to somebody else.
     fn address_to_give(&self) -> Result<Retained<NSString>, &'static str> {
         let url = self.front().url();
         if url.is_empty() {
@@ -87,7 +83,6 @@ impl Browser {
         self.clipboard().availableTypeFromArray(&kinds).is_some()
     }
 
-    /// The same as typing the text in the address and pressing Return.
     pub fn paste_and_go(&self) -> Result<(), &'static str> {
         let text = self.copied_text().unwrap_or_default().to_string();
         // The field has only one line.
@@ -111,9 +106,8 @@ impl Browser {
 
     /// All of it in one long page, next to the other downloads. One that is a PDF already is saved as it is.
     pub fn export_pdf(&self) -> Result<(), &'static str> {
-        let page = self.front_page().filter(|_| self.can_save_page());
-        let (this, page) = (self.retain(), page.ok_or(NOTHING_TO_SAVE)?);
-        let asking = page.clone();
+        let (page, _) = self.page_to_save().ok_or(NOTHING_TO_SAVE)?;
+        let (this, asking) = (self.retain(), page.clone());
         let answered = RcBlock::new(move |kind: *mut AnyObject, _error: *mut NSError| {
             // SAFETY: WebKit passes a valid object or null.
             let kind = unsafe { kind.as_ref() }.and_then(|kind| kind.downcast_ref::<NSString>());
@@ -159,22 +153,13 @@ impl Browser {
         self.ask(page, question, |_| ());
     }
 
-    fn index_or_front(&self, index: Option<usize>) -> usize {
-        index.unwrap_or_else(|| self.tabs().1)
-    }
-
-    pub fn can_duplicate(&self) -> bool {
-        let (tabs, front) = self.tabs();
-        tabs[front].asleep().has_address()
-    }
-
     /// Another tab next to it with the same page, history and zoom. `None` is the one in front.
     pub fn duplicate_tab(&self, index: Option<usize>) -> Result<(), &'static str> {
-        let index = self.index_or_front(index);
-        let (tab, privacy) = {
-            let tabs = self.tabs().0;
+        let (index, tab, privacy) = {
+            let (tabs, front) = self.tabs();
+            let index = index.unwrap_or(front);
             let own = tabs.get(index).ok_or(NO_TAB)?;
-            (own.asleep(), own.privacy)
+            (index, own.asleep(), own.privacy)
         };
         if !tab.has_address() {
             return Err(NO_PAGE);
@@ -190,10 +175,10 @@ impl Browser {
 
     /// Everything that plays in the tab stops until somebody plays it again. `None` is the one in front.
     pub fn stop_sound(&self, index: Option<usize>) -> Result<(), &'static str> {
-        let index = self.index_or_front(index);
-        let tabs = self.tabs().0;
+        let (tabs, front) = self.tabs();
+        let tab = tabs.get(index.unwrap_or(front)).ok_or(NO_TAB)?;
         // One that sleeps is quiet already.
-        if let Some(page) = tabs.get(index).ok_or(NO_TAB)?.page() {
+        if let Some(page) = tab.page() {
             unsafe { page.pauseAllMediaPlaybackWithCompletionHandler(None) };
         }
         Ok(())

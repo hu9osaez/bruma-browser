@@ -1,5 +1,5 @@
 // extensions.mjs <chromium|ardia|ladybird> <packages> [name,name]: installs each official package alone in a new profile, and says
-// whether the engine takes it, whether its background answers, and what it does to probe.html. `apis` is the list of API of apis/.
+// whether the engine takes it, which backgrounds run with it, each with the extension that owns it, and what it does to probe.html. `apis` is the list of API of apis/.
 import fs from 'node:fs'; import path from 'node:path';
 import { engines, ladybirdWith, sleep } from './drive.mjs';
 const [, , name, packages, only] = process.argv;
@@ -15,7 +15,7 @@ async function chromium(folder) {
     const { result: { targetId } } = await engine.send('Target.createTarget', { url: 'chrome://extensions' });
     const { result: { sessionId } } = await engine.send('Target.attachToTarget', { targetId, flatten: true }); await sleep(1500);
     const { result } = await engine.send('Runtime.evaluate', { awaitPromise: true, returnByValue: true, expression: `chrome.developerPrivate.getExtensionsInfo({includeDisabled:true,includeTerminated:true}).then(all => all.filter(e => e.location !== 'COMPONENT').map(e => ({ id: e.id, name: e.name, version: e.version, state: e.state, reasons: e.disableReasons, manifestErrors: e.manifestErrors.map(x => x.message), runtimeErrors: e.runtimeErrors.map(x => x.message) })))` }, sessionId);
-    const targets = (await engine.send('Target.getTargets')).result.targetInfos.filter(t => ['service_worker', 'background_page'].includes(t.type)).map(t => t.type);
+    const targets = (await engine.send('Target.getTargets')).result.targetInfos.filter(t => ['service_worker', 'background_page'].includes(t.type)).map(t => `${t.type} ${t.url.split('/')[2]}`);
     await engine.send('Target.closeTarget', { targetId });
     return { installed: result.result?.value ?? result.exceptionDetails?.text ?? result.result?.description, background: targets };
   };

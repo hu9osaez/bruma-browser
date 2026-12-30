@@ -1,23 +1,18 @@
-//! What the page of Bruma in front has on the screen, and how a test uses it.
-
 use objc2::rc::Retained;
 use objc2::sel;
 use objc2_app_kit::*;
 use objc2_foundation::*;
 use serde_json::{Value, json};
 
-use crate::browser::Browser;
+use crate::browser::{Browser, mouse_event};
 
-/// No page while the tab in front shows the web.
 pub fn shown(browser: &Browser) -> Value {
     let Some(inner) = browser.front_inner() else {
         return json!({ "page": null });
     };
     browser.window().layoutIfNeeded();
     let (texts, controls) = look(inner.view());
-    let page = browser
-        .front_page()
-        .and_then(|page| browser.inner_of(&page));
+    let page = browser.front().as_awake().and_then(|awake| awake.inner());
     json!({
         "page": page.map(|page| page.address()),
         "texts": texts,
@@ -26,7 +21,6 @@ pub fn shown(browser: &Browser) -> Value {
     })
 }
 
-/// The texts and the controls that are in sight in `root`.
 pub fn look(root: &NSView) -> (Vec<String>, Vec<Value>) {
     let (mut texts, mut controls) = (Vec::new(), Vec::new());
     for view in in_sight(root) {
@@ -88,7 +82,6 @@ pub fn press_in(root: &NSView, wanted: &str) -> Result<(), &'static str> {
     Err("no such button")
 }
 
-/// Chooses what the menu of a right click on the button offers.
 pub fn choose(browser: &Browser, button: &str, item: &str) -> Result<(), &'static str> {
     let inner = browser.front_inner().ok_or("no page of Bruma")?;
     let views = in_sight(inner.view());
@@ -105,7 +98,6 @@ pub fn choose(browser: &Browser, button: &str, item: &str) -> Result<(), &'stati
     Ok(())
 }
 
-/// Writes `text` in the field in use or in the first one, in the place of what it has, as a person does.
 pub fn write(browser: &Browser, text: &str) -> Result<(), &'static str> {
     let inner = browser.front_inner().ok_or("no page of Bruma")?;
     let views = in_sight(inner.view());
@@ -127,7 +119,6 @@ pub fn write(browser: &Browser, text: &str) -> Result<(), &'static str> {
     Ok(())
 }
 
-/// Presses Return in the field that is in use.
 pub fn accept(browser: &Browser) -> Result<(), &'static str> {
     let first = browser.window().firstResponder();
     let editor = first.and_then(|first| first.downcast::<NSTextView>().ok());
@@ -139,30 +130,36 @@ pub fn accept(browser: &Browser) -> Result<(), &'static str> {
 
 /// A real click at `point`, from the top of the page. It goes to what a person would press there.
 pub fn click(browser: &Browser, root: &NSView, point: NSPoint, keys: NSEventModifierFlags) {
+    let (place, hit) = under(browser, root, point);
+    let event = |kind| mouse_event(browser.window(), kind, place, keys);
+    if let Some(hit) = hit {
+        hit.mouseDown(&event(NSEventType::LeftMouseDown));
+        hit.mouseUp(&event(NSEventType::LeftMouseUp));
+    }
+}
+
+pub fn half_click(browser: &Browser, point: NSPoint, is_down: bool) -> Result<(), &'static str> {
+    let inner = browser.front_inner().ok_or("no page of Bruma")?;
+    let (place, hit) = under(browser, inner.view(), point);
+    let hit = hit.ok_or("nothing there")?;
+    let event = |kind| mouse_event(browser.window(), kind, place, NSEventModifierFlags::empty());
+    if is_down {
+        hit.mouseDown(&event(NSEventType::LeftMouseDown));
+    } else {
+        hit.mouseUp(&event(NSEventType::LeftMouseUp));
+    }
+    Ok(())
+}
+
+/// Where `point` of the page is in the window, and the view there.
+fn under(browser: &Browser, root: &NSView, point: NSPoint) -> (NSPoint, Option<Retained<NSView>>) {
     browser.window().layoutIfNeeded();
     let point = NSPoint::new(point.x, root.bounds().size.height - point.y);
     let place = root.convertPoint_toView(point, None);
     // SAFETY: a plain getter.
     let parent = unsafe { root.superview() };
     let hit = parent.and_then(|parent| root.hitTest(parent.convertPoint_fromView(place, None)));
-    let event = |kind| {
-        NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
-            kind,
-            place,
-            keys,
-            NSProcessInfo::processInfo().systemUptime(),
-            browser.window().windowNumber(),
-            None,
-            0,
-            1,
-            1.0,
-        )
-        .expect("a mouse event")
-    };
-    if let Some(hit) = hit {
-        hit.mouseDown(&event(NSEventType::LeftMouseDown));
-        hit.mouseUp(&event(NSEventType::LeftMouseUp));
-    }
+    (place, hit)
 }
 
 fn name(control: &NSControl) -> Option<String> {
@@ -181,7 +178,6 @@ fn state(control: &NSControl) -> Option<bool> {
     Some(state == NSControlStateValueOn)
 }
 
-/// The views of `root` that are not hidden, from the first to the last.
 fn in_sight(root: &NSView) -> Vec<Retained<NSView>> {
     let mut found = Vec::new();
     for view in root.subviews() {

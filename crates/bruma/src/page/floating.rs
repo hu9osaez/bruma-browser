@@ -38,7 +38,6 @@ pub fn has_video(page: &WKWebView) -> bool {
 }
 
 impl Browser {
-    /// The tab with a video that floats, which can be any.
     pub fn floating_tab(&self) -> Option<(usize, Page)> {
         let tabs = self.tabs().0;
         let mut pages = tabs.iter().map(Tab::page).enumerate();

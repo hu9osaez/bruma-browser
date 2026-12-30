@@ -42,7 +42,6 @@ pub struct Ivars {
     nothing: Retained<NSTextField>,
     /// To the match before and to the next one. Without any there is nowhere to go.
     steps: [Retained<HandButton>; 2],
-    /// The one that the bar is open for.
     page: RefCell<Option<Page>>,
     /// Only the answer to the last search counts.
     searches: Cell<usize>,
@@ -238,7 +237,6 @@ impl Finder {
         self.ivars().page.borrow().is_some()
     }
 
-    /// Where the page goes: everything, or what is below the bar.
     pub fn page_area(&self) -> NSRect {
         let mut area = self.ivars().content.bounds();
         if self.is_open() {
@@ -253,12 +251,10 @@ impl Finder {
         self.search(Step::Here);
     }
 
-    /// Whether the buttons go anywhere.
     pub fn can_step(&self) -> bool {
         self.is_open() && self.ivars().steps.iter().all(|step| step.isEnabled())
     }
 
-    /// Whether the bar says that there is no such text.
     pub fn found_nothing(&self) -> bool {
         self.is_open() && !self.ivars().nothing.isHidden()
     }

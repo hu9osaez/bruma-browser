@@ -2,14 +2,14 @@
 import { test, before, after } from 'node:test'; import assert from 'node:assert/strict';
 import { launch, sleep, until } from '../bench/app.mjs'; import { listen, proxy } from '../bench/server.mjs';
 
-let server, silent, web, waiting = 0;
+let server, silent, web; const asked = new Set;
 before(async () => {
   server = await listen((q, s) => q.url === '/none' ? s.writeHead(204).end() : s.writeHead(200, { 'content-type': 'text/html' }).end(`<title>${q.url}</title>page`));
-  silent = await listen(() => { waiting++; });
+  silent = await listen(q => { asked.add(q.url); });
   web = await proxy((q, s) => s.writeHead(200, { 'content-type': 'text/html' }).end(`<title>${q.headers.host}</title>page`));
 });
 after(() => { server.close(); silent.close(); web.close(); });
-const evil = p => `http://evil.localhost:${server.port}${p}`, bank = () => `http://bank.localhost:${silent.port}/`;
+const evil = p => `http://evil.localhost:${server.port}${p}`, bank = (name = '') => `http://bank.localhost:${silent.port}/${name}`;
 const address = async app => (await app.state()).address;
 const reaches = (app, wanted) => until(wanted, async () => await address(app) === wanted).catch(async () => assert.equal(await address(app), wanted));
 
@@ -17,7 +17,7 @@ test('Address', { concurrency: 4 }, async t => {
   const check = (name, first, body) => t.test(name, async () => { const app = await launch({}, evil(first)); try { await app.loaded(evil(first)); await body(app); } finally { await app.kill(); } });
   await Promise.all([
     check('a page does not get the address of a site that it only asks for', '/a', async app => {
-      const before = waiting; await app.js(`location = ${JSON.stringify(bank())}; 0`); await until('request', () => waiting > before); await sleep(500);
+      await app.js(`location = ${JSON.stringify(bank('link'))}; 0`); await until('request', () => asked.has('/link')); await sleep(500);
       const { address, tabs: [tab] } = await app.state(); assert.deepEqual([address, tab.url, tab.title], [evil('/a'), evil('/a'), '/a']);
     }),
     check('a click in the address does not keep the one of the page before, and what somebody writes stays', '/a', async app => {
@@ -28,9 +28,10 @@ test('Address', { concurrency: 4 }, async t => {
       await app.js("for (let i = 0; i <= 3000; i++) setTimeout(() => document.title = 't' + i, i / 5); 0"); await until('the last one', async () => (await app.state()).tabs[0].title === 't3000'); await until('in the history', async () => JSON.stringify(await app.send('history')).includes('t3000'));
     }),
     check('nor does one that writes in the window that it opened', '/a', async app => {
-      await app.send('do toggle-rule opens-windows'); await app.loaded(evil('/a')); const before = waiting;
-      await app.js(`w = open(${JSON.stringify(bank())}); setTimeout(() => { try { w.document.write('Tu clave:') } catch {} }, 300); 0`);
-      await until('request', () => waiting > before); await until('its tab', async () => (await app.state()).tabs.length === 2); await sleep(800); assert.doesNotMatch(await address(app), /bank/);
+      await app.send('do toggle-rule opens-windows'); await app.loaded(evil('/a')); await app.js(`w = open(${JSON.stringify(bank('window'))}); 0`);
+      await until('request', () => asked.has('/window')); await until('its tab', async () => (await app.state()).tabs.length === 2); assert.doesNotMatch(await address(app), /bank/);
+      await app.send('do select-tab 0'); await app.js("setTimeout(() => w.document.write('Tu clave:'), 500); 0"); await app.send('do select-tab 1');
+      await until('what it writes', async () => (await app.js('document.body?.innerText ?? ""')).includes('Tu clave:')); assert.doesNotMatch(await address(app), /bank/);
     }),
     t.test('an address that somebody asks for while the one before fails is not lost', async () => {
       // The page of the error is on its way for a few milliseconds, which are not always the same.
@@ -39,7 +40,7 @@ test('Address', { concurrency: 4 }, async t => {
         try {
           for (let i = 0; i < 70; i++) {
             const wanted = `http://wanted${i}.test/`; await app.send(`do go https://fails${i}.test/`); await sleep(i + late); await app.send(`do go ${wanted}`);
-            await until('page', async () => (await app.state()).tabs[0].title === `wanted${i}.test`, 3000).catch(async () => assert.equal(await address(app), wanted)); assert.equal(await address(app), wanted);
+            await until('page', async () => (await app.state()).tabs[0].title === `wanted${i}.test`); assert.equal(await address(app), wanted);
           }
         } finally { await app.kill(); }
       }));
@@ -47,7 +48,7 @@ test('Address', { concurrency: 4 }, async t => {
     check('where the person goes shows at once, and what is on the screen comes back when it stops', '/a', async app => {
       await app.send(`do go ${bank()}`); assert.equal(await address(app), bank());
       await app.send('do stop'); await reaches(app, evil('/a'));
-      const before = waiting; await app.send(`do go ${bank()}`); await until('request', () => waiting > before); await app.send('do stop'); await reaches(app, evil('/a'));
+      await app.send(`do go ${bank('stop')}`); await until('request', () => asked.has('/stop')); await app.send('do stop'); await reaches(app, evil('/a'));
       await app.send(`do go ${evil('/none')}`); await reaches(app, evil('/a'));
     }),
     check('going back shows at once where it goes', '/a', async app => {

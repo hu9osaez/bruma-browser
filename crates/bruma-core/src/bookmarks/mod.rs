@@ -25,8 +25,8 @@ const LONGEST_NAME: usize = 500;
 /// How many folders can be one inside another. Whatever goes through the tree calls itself once per folder.
 pub const DEEPEST: usize = 32;
 const MOST_UNDOS: usize = 20;
-/// The largest number that fits in the tag of a menu and in JavaScript, with room for the next one.
-const LAST: u64 = 1 << 53;
+/// Larger numbers in the file are given again. JavaScript has them exact until twice this one, which leaves room for new ones.
+const LAST: u64 = 1 << 52;
 
 /// Identifies a bookmark while it exists, in this run and in the next ones.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -344,6 +344,10 @@ impl Tree {
 
     /// Whether `move_to` would take them there.
     pub fn can_move(&self, ids: &[Mark], folder: Mark) -> bool {
+        let is_node = |id: &Mark| ![BAR, OTHER].contains(id) && self.get(*id).is_some();
+        if ids.is_empty() || !ids.iter().all(is_node) {
+            return false;
+        }
         let ids = self.topmost_in_order(ids);
         let Some(level) = self.level(folder) else {
             return false;
@@ -409,7 +413,6 @@ impl Tree {
 
     pub fn restore(&mut self, removed: Vec<Removed>) {
         for one in removed.into_iter().rev() {
-            // Its folder may be gone, or be so deep by now that this does not fit in it.
             let level = self.level(one.folder);
             let fits = level.is_some_and(|level| level + one.node.depth() <= DEEPEST);
             let folder = if fits { one.folder } else { OTHER };
@@ -435,11 +438,20 @@ fn number(new: New, level: usize, next: &mut u64) -> Option<Node> {
             let inside = inside.into_iter().map(|one| number(one, level + 1, next));
             Node {
                 id,
-                name: one_short_line(&name),
+                name: name_of_folder(&name),
                 kind: Kind::Folder(inside.collect::<Option<_>>()?),
             }
         }
     })
+}
+
+fn name_of_folder(name: &str) -> String {
+    let name = one_short_line(name);
+    if name.is_empty() {
+        t!("bookmarks.no_name").into()
+    } else {
+        name
+    }
 }
 
 pub fn one_short_line(name: &str) -> String {
@@ -458,15 +470,14 @@ pub fn address_to_keep(url: &str) -> Option<String> {
     let url: String = url.trim().replace(['\t', '\n', '\r'], "");
     let (scheme, rest) = url.split_once("://")?;
     let scheme = scheme.to_ascii_lowercase();
-    let is_kept = ["http", "https", "file"].contains(&scheme.as_str())
-        && url.len() <= LONGEST_ADDRESS
-        && !url.contains(char::is_control);
+    let is_kept =
+        ["http", "https", "file"].contains(&scheme.as_str()) && !url.contains(char::is_control);
     if !is_kept {
         return None;
     }
     let url = without_password(&format!("{scheme}://{rest}"));
     if scheme == "file" {
-        return Some(url);
+        return (url.len() <= LONGEST_ADDRESS).then_some(url);
     }
     // WebKit writes the address of a page like this, and the star compares the two.
     let start = scheme.len() + "://".len();
@@ -474,7 +485,8 @@ pub fn address_to_keep(url: &str) -> Option<String> {
     let end = end.map_or(url.len(), |end| start + end);
     let (host, path) = (url[..end].to_ascii_lowercase(), &url[end..]);
     let slash = if path.starts_with('/') { "" } else { "/" };
-    (end > start).then(|| format!("{host}{slash}{path}"))
+    let kept = format!("{host}{slash}{path}");
+    (end > start && kept.len() <= LONGEST_ADDRESS).then_some(kept)
 }
 
 pub struct Kept {
@@ -597,11 +609,15 @@ fn from_json(value: &Value) -> Option<Tree> {
                 (None, inside @ Value::Array(_)) => Kind::Folder(all(inside, level + 1, seen)?),
                 (None, _) => continue,
             };
+            let name = value["name"].as_str().unwrap_or_default();
             let id = value["id"].as_u64();
-            let id = id.filter(|id| *id <= LAST && seen.insert(*id));
+            let id = id.filter(|id| *id < LAST && seen.insert(*id));
             nodes.push(Node {
                 id: Mark(id.unwrap_or(0)),
-                name: one_short_line(value["name"].as_str().unwrap_or_default()),
+                name: match kind {
+                    Kind::Page(_) => one_short_line(name),
+                    Kind::Folder(_) => name_of_folder(name),
+                },
                 kind,
             });
         }
@@ -637,22 +653,22 @@ mod tests {
     use std::fs;
 
     use super::*;
+    use crate::clean_folder;
 
-    fn page(name: &str) -> New {
+    pub(super) fn page(name: &str) -> New {
         New::Page {
             name: name.into(),
             address: format!("https://{name}.test/"),
         }
     }
 
-    fn folder(name: &str, inside: Vec<New>) -> New {
+    pub(super) fn folder(name: &str, inside: Vec<New>) -> New {
         New::Folder {
             name: name.into(),
             inside,
         }
     }
 
-    /// `a [b c] | d` is a page and a folder of two in the bar, and a page in the other folder.
     fn drawn(tree: &Tree) -> String {
         fn all(inside: &[Node]) -> String {
             let nodes = inside.iter().map(|node| match &node.kind {
@@ -696,13 +712,6 @@ mod tests {
         })
     }
 
-    fn temporary(name: &str) -> PathBuf {
-        let name = format!("bruma-bookmarks-{name}-{}", std::process::id());
-        let folder = std::env::temp_dir().join(name);
-        let _ = fs::remove_dir_all(&folder);
-        folder
-    }
-
     #[test]
     fn move_to_a_place_that_is_counted_before_they_leave() {
         for (names, to, index, wanted) in [
@@ -738,6 +747,8 @@ mod tests {
             (&[a], Mark(99)),
             (&[Mark(99)], BAR),
             (&[BAR], OTHER),
+            (&[a, Mark(99)], BAR),
+            (&[a, BAR], OTHER),
             (&[], BAR),
         ] {
             let mut now = tree.clone();
@@ -797,9 +808,12 @@ mod tests {
         assert!(!tree.rename(f, " \n "));
         assert!(tree.rename(f, " Two\n words "));
         assert_eq!(tree.get(f).unwrap().name, "Two words");
-        // A page without a title has its address for a name.
         assert!(tree.rename(a, ""));
         assert_eq!(tree.get(a).unwrap().label(), "https://a.test/");
+        let blank = tree.add(BAR, None, folder("\u{1}", Vec::new())).unwrap();
+        assert_eq!(tree.get(blank).unwrap().name, t!("bookmarks.no_name"));
+        let blank = tree.add(BAR, None, folder("\u{1}", Vec::new())).unwrap();
+        assert_eq!(tree.get(blank).unwrap().name, t!("bookmarks.no_name"));
 
         // The two that stay count too.
         let mut deep = folder("x", Vec::new());
@@ -845,6 +859,13 @@ mod tests {
         }
         let long = format!("https://a.test/{}", "a".repeat(LONGEST_ADDRESS));
         assert_eq!(address_to_keep(&long), None);
+        let fits = format!("https://a.test?{}", "a".repeat(LONGEST_ADDRESS - 16));
+        assert_eq!(fits.len(), LONGEST_ADDRESS - 1);
+        let kept = address_to_keep(&fits).unwrap();
+        assert_eq!(kept.len(), LONGEST_ADDRESS);
+        let too_long = format!("https://a.test?{}", "a".repeat(LONGEST_ADDRESS - 15));
+        assert_eq!(too_long.len(), LONGEST_ADDRESS);
+        assert_eq!(address_to_keep(&too_long), None);
     }
 
     #[test]
@@ -874,7 +895,7 @@ mod tests {
 
     #[test]
     fn come_back_the_next_time() {
-        let place = temporary("again");
+        let place = clean_folder("bookmarks-again");
         let kept = Kept::open(Some(&place));
         let (tree, id) = sample();
         kept.change(|now| {
@@ -893,7 +914,7 @@ mod tests {
 
     #[test]
     fn a_file_that_makes_no_sense_is_kept_aside() {
-        let place = temporary("broken");
+        let place = clean_folder("bookmarks-broken");
         fs::create_dir_all(&place).unwrap();
         let (file, aside) = (place.join(FILE), place.join("bookmarks.broken"));
         let deep = "[{\"id\": 1, \"name\": \"\", \"inside\": ".repeat(5000);
@@ -910,7 +931,7 @@ mod tests {
 
     #[test]
     fn a_file_that_cannot_be_read_stays_and_the_person_knows() {
-        let place = temporary("closed");
+        let place = clean_folder("bookmarks-closed");
         fs::create_dir_all(place.join(FILE)).unwrap();
         let kept = Kept::open(Some(&place));
         let address = "https://a.test/".to_string();
@@ -936,10 +957,31 @@ mod tests {
         let inside = all[0][1].inside();
         let nodes = all.into_iter().flatten().chain(inside);
         assert_eq!(nodes.map(|node| node.id).collect::<HashSet<_>>().len(), 4);
-        assert_eq!(
-            from_json(&to_json(&tree)).map(|tree| drawn(&tree)),
-            Some(drawn(&tree))
-        );
+        assert_eq!(from_json(&to_json(&tree)), Some(tree));
+    }
+
+    #[test]
+    fn a_number_near_the_largest_leaves_room_for_new_ones() {
+        const EXACT: u64 = 1 << 53;
+        for id in [LAST - 1, EXACT - 1, EXACT, u64::MAX] {
+            let text = format!(
+                r#"{{"bar": [{{"id": {id}, "name": "a", "url": "https://a.test/"}}], "other": []}}"#
+            );
+            let mut tree = from_json(&serde_json::from_str(&text).unwrap()).unwrap();
+            tree.add_all(BAR, vec![page("b"), page("c")]);
+            let inside = tree.get(BAR).unwrap().inside();
+            assert_eq!(inside.len(), 3);
+            assert!(inside.iter().all(|node| node.id.number() < EXACT), "{id}");
+        }
+    }
+
+    #[test]
+    fn a_folder_without_a_name_in_the_file_gets_one() {
+        let text = r#"{"bar": [{"id": 3, "name": "", "inside": []}, {"id": 4, "name": "", "url": "https://a.test/"}], "other": []}"#;
+        let tree = from_json(&serde_json::from_str(text).unwrap()).unwrap();
+        let names = tree.get(BAR).unwrap().inside().iter();
+        let names: Vec<_> = names.map(|node| node.name.clone()).collect();
+        assert_eq!(names, [t!("bookmarks.no_name").as_ref(), ""]);
     }
 
     #[test]

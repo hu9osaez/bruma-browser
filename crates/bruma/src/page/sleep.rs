@@ -1,4 +1,4 @@
-//! Puts tabs to sleep: the page and its process go away, and `Browser::page` brings them back.
+//! Puts tabs to sleep: the page and its process go away, and `Browser::wake` brings them back.
 //! Losing something is much worse than keeping a tab awake, so any doubt keeps it.
 //! Before that WebKit suspends the tabs behind: their pages stay as they are, and nothing in them runs until they are back.
 
@@ -18,7 +18,7 @@ use objc2_web_kit::*;
 use bruma_core::sites::Rule;
 use bruma_core::tabs::memory;
 
-use crate::browser::{Browser, NO_TAB};
+use crate::browser::Browser;
 use crate::page::floating;
 use crate::page::inspector;
 use crate::page::look::Look;
@@ -79,7 +79,6 @@ impl Stays {
     }
 }
 
-/// When to look again at the tabs that nobody uses.
 pub struct Clock {
     /// How long they stay awake in an automated run, whatever the settings say.
     idle: Option<Duration>,
@@ -275,13 +274,11 @@ impl Browser {
     }
 
     /// For a person who asks for it, so it does not matter how long ago the tab was used, or that its site stays awake.
-    pub fn sleep_tab(&self, index: usize, done: Done) -> Result<(), &'static str> {
-        let tab = self.tabs().0.into_iter().nth(index);
-        match tab.ok_or(NO_TAB)?.state {
+    pub fn sleep_tab(&self, tab: Tab, done: Done) {
+        match tab.state {
             State::Awake(awake) => self.sleep_if_safe(awake.page, awake.used, Leaves::Look, done),
             State::Asleep(_) => done(Ok(())),
         }
-        Ok(())
     }
 
     /// For a page that nobody used after `used`.
@@ -290,22 +287,21 @@ impl Browser {
             return done(Err(why));
         }
         let (this, asked) = (self.retain(), page.clone());
-        let browser = this.clone();
         let answer = move |found: Option<Stays>| {
             if let Some(why) = found.or_else(|| this.stays(&page, used)) {
                 return done(Err(why));
             }
-            let (this, asked, done) = (this.clone(), page.clone(), done.clone());
+            let (browser, asked, done) = (this.clone(), page.clone(), done.clone());
             let sleep = move |look| {
                 // Somebody may have used the page meanwhile.
-                let stays = this.stays(&asked, used);
+                let stays = browser.stays(&asked, used);
                 if stays.is_none() {
-                    this.put_to_sleep(&asked, look);
+                    browser.put_to_sleep(&asked, look);
                 }
                 done(stays.map_or(Ok(()), Err));
             };
             match leaves {
-                Leaves::Look => browser.take_look(&page, sleep),
+                Leaves::Look => this.take_look(&page, sleep),
                 Leaves::Nothing => sleep(None),
             }
         };
@@ -414,7 +410,6 @@ impl Browser {
     }
 }
 
-/// Asks the `edited` frames one after the other.
 fn find_unsent_in(
     page: Page,
     mut edited: Vec<Retained<WKFrameInfo>>,
@@ -477,7 +472,6 @@ fn find_opener_in(mut pages: Vec<Page>, answer: Rc<dyn Fn(bool)>) {
     }
 }
 
-/// Finds the edits of every document that starts under `controller`.
 pub fn watch_edits(controller: &WKUserContentController) {
     let mtm = controller.mtm();
     unsafe {

@@ -22,7 +22,6 @@ const LONGEST_NAME: usize = 500;
 /// One byte more than what a bookmark can have, so that a longer one is left out and not cut.
 const LONGEST_ADDRESS: usize = 32_769;
 
-/// `None` when it is not a file of Safari.
 pub(super) fn read(bytes: &[u8]) -> Option<Imported> {
     let list = List::open(bytes)?;
     let top = list.top;
@@ -204,7 +203,6 @@ impl<'a> List<'a> {
     }
 }
 
-/// The number of `size` bytes that begins at `at`.
 fn whole(bytes: &[u8], at: usize, size: usize) -> Option<usize> {
     let own = bytes.get(at..at.checked_add(size)?)?;
     let mut number: usize = 0;
@@ -219,7 +217,6 @@ mod tests {
     use super::super::tests::drawn;
     use super::*;
 
-    /// What a test writes in a list.
     enum Thing {
         Text(String),
         Array(Vec<usize>),
@@ -268,7 +265,6 @@ mod tests {
             ])
         }
 
-        /// `top` is the first thing.
         fn write(&self, top: usize) -> Vec<u8> {
             let mut out = START.to_vec();
             let mut places = Vec::new();
@@ -402,17 +398,27 @@ mod tests {
     #[test]
     fn a_folder_inside_of_itself_has_an_end() {
         let mut own = Writer::default();
-        let long = format!("https://a.test/{}", "a".repeat(30_000));
-        let page = own.page("a", &long);
-        // The next one is the array of the folder: its key and its kind come before.
-        let folder = own.folder("f", vec![page; 1000]);
+        let page = own.page("a", "https://a.test/");
+        let folder = own.folder("f", vec![page]);
         for thing in &mut own.0 {
             if let Thing::Array(all) = thing {
-                all.insert(500, folder);
+                all.push(folder);
             }
         }
-        let bar = own.folder(BAR, vec![folder; 1000]);
-        let top = own.folder("", vec![bar; 1000]);
+        let bar = own.folder(BAR, vec![folder]);
+        let top = own.folder("", vec![bar]);
+        let read = read(&own.write(top)).unwrap();
+        // Half of what it looks at is the folder.
+        assert_eq!((read.pages, read.is_cut), (MOST / 2, true));
+    }
+
+    #[test]
+    fn a_long_page_many_times_has_an_end() {
+        let mut own = Writer::default();
+        let long = format!("https://a.test/{}", "a".repeat(30_000));
+        let page = own.page("a", &long);
+        let bar = own.folder(BAR, vec![page; 1000]);
+        let top = own.folder("", vec![bar]);
         let read = read(&own.write(top)).unwrap();
         assert!(read.is_cut);
         assert!(read.pages > 100);

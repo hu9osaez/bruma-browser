@@ -25,7 +25,6 @@ const MB: f64 = 1024.0 * 1024.0;
 /// Over less time than this, the share of a core says nothing.
 const SHORTEST: Duration = Duration::from_secs(1);
 
-/// What a process used until now.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Reading {
     at: Instant,
@@ -104,7 +103,6 @@ pub fn process_of(page: &WKWebView) -> Option<Pid> {
     (process > 0).then_some(process)
 }
 
-/// Every process of WebKit.
 #[derive(Default)]
 pub struct Engine {
     /// Network and graphics, for all the pages.
@@ -176,7 +174,6 @@ pub fn helpers() -> Option<Vec<Pid>> {
     Some(all)
 }
 
-/// What a process uses now.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Use {
     /// In bytes.
@@ -211,7 +208,6 @@ pub struct Meter {
 }
 
 impl Meter {
-    /// Takes one reading of every process, and forgets the ones that are not there any more.
     pub fn measure(&mut self, readings: HashMap<Pid, Reading>) -> HashMap<Pid, Use> {
         let compared = readings.iter().map(|(process, now)| {
             let last = self.last.get(process);
@@ -236,7 +232,6 @@ impl Meter {
     }
 }
 
-/// What an owner of processes uses.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Share {
     Own(Use),
@@ -265,7 +260,6 @@ pub fn share(owners: &[Vec<Pid>], uses: &HashMap<Pid, Use>) -> Vec<Share> {
     shares.collect()
 }
 
-/// A row of the list.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Line<T> {
     pub who: T,
@@ -342,7 +336,6 @@ pub fn cpu_text(cpu: Option<f64>) -> String {
     cpu.map_or_else(|| "–".into(), |cpu| language::percent(number(cpu)))
 }
 
-/// Only small figures have a decimal.
 fn number(value: f64) -> String {
     if value < 0.05 {
         "0".into()
@@ -480,15 +473,24 @@ mod tests {
 
     #[test]
     fn reads_this_process() {
-        let first = read(std::process::id() as Pid).unwrap();
-        let mut spent = 0u64;
-        while first.at.elapsed() < Duration::from_millis(50) {
-            spent = std::hint::black_box(spent + 1);
+        unsafe extern "C" {
+            fn clock() -> u64;
         }
-        let second = read(std::process::id() as Pid).unwrap();
+        // SAFETY: it takes nothing. What the whole process spent, other tests too, in microseconds.
+        let spent = || Duration::from_micros(unsafe { clock() });
+        let process = std::process::id() as Pid;
+        let before = spent();
+        let first = read(process).unwrap();
+        let start = spent();
+        while spent().saturating_sub(start) < Duration::from_millis(50) {}
+        let end = spent();
+        let second = read(process).unwrap();
+        let after = spent();
         assert!(first.memory_mb() > 0.5);
-        // The other tests run at the same time.
-        assert!(second.time - first.time > Duration::from_millis(5));
+        // The two clocks do not round alike.
+        let (time, margin) = (second.time - first.time, Duration::from_millis(5));
+        assert!(time + margin >= end - start, "{time:?}");
+        assert!(time <= after - before + margin, "{time:?}");
         assert_eq!(first.started, second.started);
         assert_eq!(read(0), None);
     }

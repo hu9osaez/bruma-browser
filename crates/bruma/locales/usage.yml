@@ -80,15 +80,9 @@ usage:
   extension:
     es: "Extensión"
     en: "Extension"
-  private:
-    es: "Privada"
-    en: "Private"
   in_front:
     es: "Al frente"
     en: "In front"
-  is_asleep:
-    es: "Dormida"
-    en: "Asleep"
   browser:
     es: "El navegador"
     en: "The browser"

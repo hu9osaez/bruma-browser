@@ -1,5 +1,3 @@
-//! Turns what a person types into where it goes.
-
 pub mod clean;
 pub mod inner;
 

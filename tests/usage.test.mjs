@@ -23,7 +23,7 @@ const at = (p, host = 'localhost') => `http://${host}:${server.port}${p}`;
 const open = async (app, ...urls) => { for (const url of urls) { await app.send(`do new-tab ${url}`); await app.loaded(url); } };
 const shown = app => app.send('usage');
 const row = async (app, name) => (await shown(app)).rows.find(r => r.name === name);
-const figure = text => Number(text.replace(',', '.').split(' ')[0]);
+const figure = text => Number.parseFloat(text.replace(',', '.'));
 const megabytes = rows => rows.reduce((sum, r) => sum + (r.memory ? figure(r.memory) : 0), 0);
 const says = (app, wanted) => until(`the window says ${wanted}`, async () => wanted.test((await shown(app)).message), 10_000);
 const spent = app => usage(app.pid).procs.find(p => p.pid === app.pid).cpu_s;

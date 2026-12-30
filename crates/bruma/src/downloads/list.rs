@@ -120,13 +120,13 @@ define_class!(
     impl DownloadList {
         #[unsafe(method(show:))]
         fn show_list(&self, _sender: &AnyObject) {
-            self.run(Command::ToggleDownloadList);
+            self.browser().run_from_window(Command::ToggleDownloadList);
         }
 
         #[unsafe(method(showAll:))]
         fn show_all(&self, _sender: &AnyObject) {
             self.close();
-            self.run(Command::ShowDownloads);
+            self.browser().run_from_window(Command::ShowDownloads);
         }
 
         #[unsafe(method(open:))]
@@ -186,7 +186,6 @@ impl DownloadList {
             iv.table.setTarget(Some(self));
             iv.table.setAction(Some(sel!(open:)));
             iv.button.setTarget(Some(self));
-            iv.button.setAction(Some(sel!(show:)));
         }
 
         let content = popover_background(mtm);
@@ -226,7 +225,6 @@ impl DownloadList {
         &self.ivars().browser
     }
 
-    /// Not while it has nothing new to say.
     pub fn button(&self) -> Option<Retained<BarButton>> {
         let iv = self.ivars();
         let is_wanted = iv.popover.isShown() || self.browser().downloads().are_recent();
@@ -259,7 +257,8 @@ impl DownloadList {
 
     pub fn refresh(&self) {
         let iv = self.ivars();
-        let new = self.browser().downloads().of_this_run();
+        let new = self.browser().downloads().of_this_run().into_iter();
+        let new: Vec<_> = new.map(Download::looked_at).collect();
         let is_open = iv.popover.isShown();
         if is_open && new.is_empty() {
             // Its button goes away. This comes back here once it is closed.
@@ -303,7 +302,6 @@ impl DownloadList {
         self.resize();
     }
 
-    /// While something runs it is a ring, and else the usual symbol.
     fn show_button(&self) {
         let iv = self.ivars();
         let shown = self.browser().running_now();
@@ -362,7 +360,6 @@ impl DownloadList {
         })
     }
 
-    /// What is in the popover, while it is open.
     pub fn open_view(&self) -> Option<Retained<NSView>> {
         let popover = &self.ivars().popover;
         let content = popover.contentViewController();
@@ -403,12 +400,12 @@ impl DownloadList {
     }
 
     fn open_row(&self, row: NSInteger) {
-        if let Some(id) = self.id_at(row) {
-            self.run(Command::OpenDownload(id));
+        let can = usize::try_from(row)
+            .ok()
+            .and_then(|row| self.ivars().rows.borrow().get(row).cloned())
+            .is_some_and(|one| can_open(&one));
+        if can && let Some(id) = self.id_at(row) {
+            self.browser().run_from_window(Command::OpenDownload(id));
         }
-    }
-
-    fn run(&self, command: Command) {
-        self.browser().run_from_window(command);
     }
 }

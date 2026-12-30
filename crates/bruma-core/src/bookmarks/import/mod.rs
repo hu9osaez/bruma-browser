@@ -19,12 +19,11 @@ use serde_json::{Deserializer, Value};
 use self::files::Unread;
 use crate::bookmarks::file::{Imported, MOST, TEXT};
 use crate::bookmarks::{
-    BAR, DEEPEST, Mark, New, Node, OTHER, Tree, address_to_keep, one_short_line,
+    BAR, DEEPEST, Mark, New, Node, OTHER, Tree, address_to_keep, name_of_folder, one_short_line,
 };
 
 /// Leaves room for "Otros marcadores", for the folder of the browser and for the one of its bar.
 const LEVELS: usize = DEEPEST - 3;
-/// The name for what Chrome and Firefox bring from the phone of the person.
 const PHONE: &str = "bookmarks.phone";
 
 #[derive(Debug, PartialEq)]
@@ -49,7 +48,6 @@ enum Found<K> {
     Nothing,
 }
 
-/// Puts together what a reader finds.
 struct Gathering {
     all: Imported,
     left: usize,
@@ -159,7 +157,6 @@ fn json(file: &[u8]) -> Option<Value> {
     all.next().is_none().then_some(value)
 }
 
-/// Adds a folder to `all`, unless it is empty.
 fn add_folder(all: &mut Vec<New>, name: &str, inside: Vec<New>) {
     if !inside.is_empty() {
         let name = name.into();
@@ -185,12 +182,11 @@ impl<K: Eq + Hash> Table<K> {
     }
 }
 
-/// Where the bookmarks of a browser went.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Place {
     /// The person had none, so they are where they were in the other browser.
     Same,
-    /// In the folder of that browser, inside of "Otros marcadores".
+    /// In a folder of its own, inside of "Otros marcadores".
     Folder,
 }
 
@@ -210,7 +206,10 @@ pub fn folder_name(browser: &str) -> String {
 pub fn put(imported: Imported, browser: &str, is_alone: bool, tree: &mut Tree) -> Put {
     let Imported { bar, mut other, .. } = imported;
     if is_alone && tree.is_empty() {
-        let added = count(&bar) + count(&other);
+        let mut added = 0;
+        for all in [&bar, &other] {
+            walk(all, &mut |_| added += 1);
+        }
         tree.add_all(BAR, bar);
         tree.add_all(OTHER, other);
         return Put {
@@ -223,15 +222,15 @@ pub fn put(imported: Imported, browser: &str, is_alone: bool, tree: &mut Tree) -
         let name = tree.roots()[0].name.clone();
         other.insert(0, New::Folder { name, inside: bar });
     }
-    let all = count(&other);
     let kept: HashSet<String> = {
         let mut kept = HashSet::new();
         tree.walk(&mut |node| kept.extend(node.address().map(String::from)));
         kept
     };
-    let mut added = 0;
+    let (mut all, mut added) = (0, 0);
     walk(&other, &mut |address| {
-        added += usize::from(!kept.contains(address))
+        all += 1;
+        added += usize::from(!kept.contains(address));
     });
     if added > 0 {
         let folder = New::Folder {
@@ -247,7 +246,6 @@ pub fn put(imported: Imported, browser: &str, is_alone: bool, tree: &mut Tree) -
     }
 }
 
-/// What happened with one browser.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Outcome {
     /// `is_cut` says that there were more than what Bruma takes.
@@ -261,6 +259,7 @@ pub enum Outcome {
     },
     Empty {
         skipped: usize,
+        is_cut: bool,
         is_partial: bool,
     },
     Unread(Unread),
@@ -318,24 +317,27 @@ fn line(name: &str, outcome: Outcome) -> String {
             all.join(" ")
         }
         Outcome::Empty {
-            is_partial: true, ..
-        } => t!("bookmarks.report.empty_partial", browser = name).into(),
-        Outcome::Empty { skipped: 0, .. } => t!("bookmarks.report.empty", browser = name).into(),
-        Outcome::Empty { .. } => t!("bookmarks.report.no_pages", browser = name).into(),
+            skipped,
+            is_cut,
+            is_partial,
+        } => {
+            let mut all: Vec<String> = vec![if is_partial {
+                t!("bookmarks.report.empty_partial", browser = name).into()
+            } else if skipped == 0 {
+                t!("bookmarks.report.empty", browser = name).into()
+            } else {
+                t!("bookmarks.report.no_pages", browser = name).into()
+            }];
+            if is_cut {
+                all.push(t!("bookmarks.report.cut").into());
+            }
+            all.join(" ")
+        }
         Outcome::Unread(Unread::Closed) => t!("bookmarks.report.closed", browser = name).into(),
         Outcome::Unread(Unread::Malformed) => t!("bookmarks.report.strange", browser = name).into(),
     }
 }
 
-fn count(all: &[New]) -> usize {
-    let one = |new: &New| match new {
-        New::Page { .. } => 1,
-        New::Folder { inside, .. } => count(inside),
-    };
-    all.iter().map(one).sum()
-}
-
-/// Calls `see` with the address of each page, from the top.
 fn walk<'a>(all: &'a [New], see: &mut dyn FnMut(&'a str)) {
     for new in all {
         match new {
@@ -356,7 +358,6 @@ fn without(all: Vec<New>, kept: &HashSet<String>) -> Vec<New> {
     left.collect()
 }
 
-/// Adds what is not in `kept`. A folder that is already there gets what the new one has.
 fn merge(tree: &mut Tree, folder: Mark, all: Vec<New>, kept: &HashSet<String>) {
     let there = tree.get(folder).map(|node| node.inside()).unwrap_or(&[]);
     let same = already_there(there, &all);
@@ -392,7 +393,7 @@ fn already_there(there: &[Node], all: &[New]) -> Vec<Option<Mark>> {
         .iter()
         .enumerate()
         .filter_map(|(index, new)| match new {
-            New::Folder { name, inside } => Some((index, one_short_line(name), inside)),
+            New::Folder { name, inside } => Some((index, name_of_folder(name), inside)),
             New::Page { .. } => None,
         })
         .collect();
@@ -432,26 +433,14 @@ fn already_there(there: &[Node], all: &[New]) -> Vec<Option<Mark>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bookmarks::tests::{folder, page};
 
-    /// `a <https://a.test/>, f [b <https://b.test/>]`
     pub(super) fn drawn(all: &[New]) -> String {
         let one = |new: &New| match new {
             New::Page { name, address } => format!("{name} <{address}>"),
             New::Folder { name, inside } => format!("{name} [{}]", drawn(inside)),
         };
         all.iter().map(one).collect::<Vec<_>>().join(", ")
-    }
-
-    fn page(name: &str) -> New {
-        New::Page {
-            name: name.into(),
-            address: format!("https://{name}.test/"),
-        }
-    }
-
-    fn folder(name: &str, inside: Vec<New>) -> New {
-        let name = name.into();
-        New::Folder { name, inside }
     }
 
     fn imported(bar: Vec<New>, other: Vec<New>) -> Imported {
@@ -521,6 +510,26 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_import_that_was_cut_says_so() {
+        let text = report(&[(
+            "Chrome".into(),
+            Outcome::Empty {
+                skipped: 0,
+                is_cut: true,
+                is_partial: false,
+            },
+        )]);
+        assert!(
+            text.contains(&t!("bookmarks.report.cut").to_string()),
+            "{text}"
+        );
+        assert!(
+            text.contains(&t!("bookmarks.report.empty", browser = "Chrome").to_string()),
+            "{text}"
+        );
+    }
+
+    #[test]
     fn says_what_happened_with_each_one() {
         let done = |added, repeated, place| Outcome::Put {
             put: Put {
@@ -550,6 +559,7 @@ mod tests {
                         "Edge",
                         Outcome::Empty {
                             skipped: 0,
+                            is_cut: false,
                             is_partial: false,
                         },
                     ),
@@ -572,6 +582,7 @@ mod tests {
                     "Arc",
                     Outcome::Empty {
                         skipped: 3,
+                        is_cut: false,
                         is_partial: false,
                     },
                 )],
@@ -598,6 +609,7 @@ mod tests {
                     "Chrome",
                     Outcome::Empty {
                         skipped: 0,
+                        is_cut: false,
                         is_partial: true,
                     },
                 )],
@@ -626,6 +638,18 @@ mod tests {
         let done = put(imported(more, vec![]), "Chrome", true, &mut tree);
         assert_eq!((done.added, done.already_kept), (2, 1));
         let own = "own | Importado de Chrome [Barra de marcadores [f [a, b], c]]";
+        assert_eq!(names(&tree), own);
+    }
+
+    #[test]
+    fn a_folder_without_a_name_is_found_the_second_time() {
+        let mut tree = Tree::default();
+        tree.add_all(BAR, vec![page("own")]);
+        for inside in [vec![page("a")], vec![page("a"), page("b")]] {
+            let all = imported(vec![], vec![folder("\u{1}", inside)]);
+            put(all, "Chrome", true, &mut tree);
+        }
+        let own = "own | Importado de Chrome [Carpeta sin nombre [a, b]]";
         assert_eq!(names(&tree), own);
     }
 
@@ -666,7 +690,6 @@ mod tests {
 
     #[test]
     fn the_deepest_one_still_fits_in_the_folder_of_its_browser() {
-        // A chain where each folder has a page and the next folder.
         let inside = |level: usize| {
             let (name, url) = (format!("p{level}"), format!("https://a.test/{level}"));
             let next = Found::Folder {

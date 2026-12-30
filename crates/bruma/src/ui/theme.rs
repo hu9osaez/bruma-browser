@@ -1,5 +1,3 @@
-//! The colors and the letters of `bruma_core::theme`, as AppKit and GPUI take them.
-
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::ptr::NonNull;
@@ -121,7 +119,6 @@ pub fn draw_again(view: &NSView) {
     }
 }
 
-/// A box with one color and nothing else.
 pub fn filled(ink: Ink, radius: f64, mtm: MainThreadMarker) -> Retained<NSBox> {
     let filled = NSBox::new(mtm);
     fill(&filled, ink);
@@ -136,7 +133,6 @@ pub fn fill(area: &NSBox, ink: Ink) {
     area.setFillColor(&color(ink));
 }
 
-/// The shadow of what floats over a page.
 pub fn float(card: &NSView) {
     let shadow = NSShadow::new();
     shadow.setShadowColor(Some(&color(SHADOW)));

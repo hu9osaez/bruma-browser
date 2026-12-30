@@ -42,6 +42,8 @@ after(() => { server.close(); router.closeAllConnections(); router.close(); way.
 const titles = async app => (await app.state()).tabs.map(t => t.title).join();
 const shows = (app, wanted) => until(wanted, async () => await titles(app) === wanted).catch(async () => assert.equal(await titles(app), wanted));
 const asked = app => until('question', async () => (await app.state()).dialog);
+/** Only for a wait that may end with nothing: any other error is one. */
+const late = e => { assert.match(e.message, /^timeout/); };
 const ask = app => app.js('ask(); 0');
 const open = async (app, p) => { await app.send(`do new-tab ${at(p)}`); await app.loaded(at(p)); };
 
@@ -76,7 +78,7 @@ test('Traps', { concurrency: 4 }, async t => {
       await asked(app); await app.js("location = '/b'; 0"); await shows(app, 'B'); await until('no question', async () => !(await app.state()).dialog);
     }),
     check('a page does not show the panel to print without end', '/prints', async app => {
-      let seen = 0; for (; seen < 9; seen++) { if (!await until('panel', async () => (await app.state()).covered, 2500).catch(() => false)) break; await app.send('close-sheet'); } assert.equal(seen, 3); assert.equal(await titles(app), 'printed');
+      let seen = 0; for (; seen < 9; seen++) { if (!await until('panel', async () => (await app.state()).covered, 2500).catch(late)) break; await app.send('close-sheet'); } assert.equal(seen, 3); assert.equal(await titles(app), 'printed');
     }),
     check('the person can stop a site that does not stop asking for a password', '/b', async app => {
       await app.send(`do new-tab ${at('/names')}`);
@@ -95,7 +97,7 @@ test('Traps', { concurrency: 4 }, async t => {
     }),
     check('five questions of a tab wait, and no more', '/b', async app => {
       await app.send(`open ${at('/names')}`); await app.send('do select-tab 0'); await until('mark', async () => (await app.state()).tabs[1].asks); await sleep(1500); await app.send('do select-tab 1');
-      let seen = 0; for (; seen < 9; seen++) { const dialog = await until('question', async () => (await app.state()).dialog, 2500).catch(() => null); if (!dialog) break; await app.send('answer Cancelar'); await sleep(100); } assert.equal(seen, 5);
+      let seen = 0; for (; seen < 9; seen++) { const dialog = await until('question', async () => (await app.state()).dialog, 2500).catch(late); if (!dialog) break; await app.send('answer Cancelar'); await sleep(100); } assert.equal(seen, 5);
     }),
     check('the person can stop a page that does not stop asking', '/loop', async app => {
       await ask(app); assert.deepEqual((await asked(app)).buttons, ['Aceptar']); await app.send('answer Aceptar'); await until('second', async () => (await app.state()).dialog?.detail === '2');
@@ -107,7 +109,7 @@ test('Traps', { concurrency: 4 }, async t => {
     check('a frame without an origin does not speak for the page around it', '/frame', async app => assert.equal((await asked(app)).title, `Un contenido incrustado en localhost:${server.port} dice:`)),
     check('a server with its own certificate opens when the person says so, and only for this run', '/b', async app => {
       await app.send(`do go ${home}`); const error = () => until('error page', async () => /certificado/.test(await app.js('document.body?.innerText ?? ""'))); await error(); assert.equal((await app.state()).unsafe, false);
-      // Nobody pressed the button, and then a click comes that was for the page before.
+      // No script can press the button, neither as soon as the page comes nor later.
       await app.js('location = "bruma-certificate:"; 0'); await app.send(`do reload`); await sleep(300); await error(); await sleep(600); await app.js('location = "bruma-certificate:"; 0'); await sleep(500); await error();
       await app.click('button:last-of-type'); await shows(app, 'Router'); assert.equal((await app.state()).unsafe, true); await app.send('do reload'); await app.loaded(home); assert.equal(await titles(app), 'Router');
       await app.send(`do go ${at('/b')}`); await app.loaded(at('/b')); assert.equal((await app.state()).unsafe, false);

@@ -78,7 +78,7 @@
   const without = (text, found, keep, all) => {
     const isInside = insideOf(text); let left = '', from = 0;
     found.lastIndex = 0;
-    for (let match; match = found.exec(text);) {
+    for (let match; (match = found.exec(text)) !== null;) {
       const [taken, part] = match, kept = keep && part || '', { index } = match;
       if (taken && !isInside(index) && taken.endsWith(kept) && isWhole(kept) && isWhole(taken.slice(0, taken.length - kept.length))) {
         left += text.slice(from, index) + kept; from = index + taken.length;
@@ -88,7 +88,7 @@
     return left + text.slice(from);
   };
   const edits = {
-    key: ({ key }) => text => text.replaceAll(`"${key}"`, `"${'_'.repeat(key.length)}"`),
+    key: ({ key }) => text => text.replaceAll(`"${key}":`, `"${'_'.repeat(key.length)}":`),
     pattern: ({ pattern, flags, keep }) => { const all = flags.includes('g'), found = new RegExp(pattern, all ? flags : `${flags}g`); return text => without(text, found, keep, all); },
     prune: rule => text => { const value = parse(text); return prune(value, rule) ? stringify(value) : text; },
   };
@@ -160,7 +160,7 @@
     try {
       const text = await answer.clone().text();
       let left = clean(text, edits);
-      if (request && text.includes(`"${again.sign}"`)) try {
+      if (request && text.includes(`"${again.sign}":`)) try {
         const first = parse(left);
         await askAgain(request, first);
         left = stringify(first);
@@ -176,7 +176,7 @@
     try {
       const [input, options] = args, address = input?.url ?? input;
       edits = ofFetch(address);
-      if (isAgain(String(address))) request = input instanceof Request ? input.clone() : new Request(input, options);
+      if (isAgain(String(address))) request = new Request(input instanceof Request ? input.clone() : input, options);
     } catch {}
     const answer = apply(native, self, args);
     return edits.length || request ? answer.then(answer => another(answer, edits, request)) : answer;

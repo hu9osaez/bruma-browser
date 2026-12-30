@@ -24,13 +24,10 @@ test('Rules of a site', { concurrency: 4 }, async t => {
     });
     const start = async (url, config) => { const app = await launch({ proxy: web.port, profile, ...config }, ...url ? [url] : []); apps.push(app); if (url) await app.loaded(url); return app; };
     const go = async (app, url, end = url) => { await app.send(`do go ${url}`); await app.loaded(end); };
-    /** What the requests since the last time said, and what the page in front says. */
     const said = async app => { await sleep(150); return { asked: asked.splice(0), page: `${await app.js('location.host')} ${browser(await app.js('navigator.userAgent'))}` }; };
     try { const file = path.join(profile, 'settings.json'); await body({ start, go, said, asked, file, store: temporary('lists'), settings: () => JSON.parse(fs.readFileSync(file)) }); } finally { for (const app of apps) await app.kill(); web.close(); }
   });
-  /** What an ordinary visit to `path` says. */
   const visit = (host, path, who) => ({ asked: [`${host}${path} ${who}`, `${host}/x.js ${who}`], page: `${host} ${who}` });
-  /** With the ads of the chat, in a run that blocks. */
   const withAds = async ({ start, said, store }) => { const app = await start(`${CHAT}/`, { blocking: { store, lists: [`http://localhost:${lists.port}/list`] } }); await app.blocking('on'); await app.send('do toggle-rule shows-ads'); await app.blocking('off'); await app.loaded(); await said(app); return app; };
 
   await Promise.all([
@@ -38,7 +35,7 @@ test('Rules of a site', { concurrency: 4 }, async t => {
       const app = await at.start(`${CHAT}/`, { memory: { idle_ms: 400 } }), first = to(`${NEWS}/`, `${CHAT}/a`); assert.deepEqual(await at.said(app), visit('chat.test', '/', 'Bruma'));
       await at.go(app, to(`${NEWS}/redirect`, `${CHAT}/again`), `${CHAT}/again`); assert.deepEqual(await at.said(app), { asked: ['news.test/redirect Bruma', 'chat.test/again Bruma', 'chat.test/x.js Bruma'], page: 'chat.test Bruma' });
       await at.go(app, first); await at.said(app); await app.click('#send'); await app.loaded(`${CHAT}/a`); assert.deepEqual(await at.said(app), visit('chat.test', '/a', 'Bruma'));
-      await at.go(app, to(`${NEWS}/`, `${CHAT}/file`)); await at.said(app); await app.click('#link'); await until('download', async () => (await app.state()).downloads.length === 1); assert.ok((await at.said(app)).asked.every(line => line === 'chat.test/file Bruma'));
+      await at.go(app, to(`${NEWS}/`, `${CHAT}/file`)); await at.said(app); await app.click('#link'); await until('download', async () => (await app.state()).downloads.length === 1); const lines = (await at.said(app)).asked; assert.ok(lines.length && lines.every(line => line === 'chat.test/file Bruma'), lines.join());
       for (const [selector, keys] of [['#link', 'command'], ['#blank', ''], ['#popup', '']]) {
         await app.wake(0); await at.go(app, first); await at.said(app); const { length } = (await app.state()).tabs;
         await app.click(selector, keys); await until('tab', async () => (await app.state()).tabs.length === length + 1); await until('requests', () => at.asked.length === 2);

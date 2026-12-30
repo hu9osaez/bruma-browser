@@ -155,9 +155,6 @@ menu:
       es: "Pantalla completa"
       en: "Full Screen"
   history:
-    title:
-      es: "Historial"
-      en: "History"
     back:
       es: "Atrás"
       en: "Back"
@@ -177,9 +174,6 @@ menu:
       es: "Borrar datos de los sitios…"
       en: "Clear Website Data…"
   bookmarks:
-    title:
-      es: "Marcadores"
-      en: "Bookmarks"
     save_page:
       es: "Guardar esta página…"
       en: "Bookmark This Page…"
@@ -227,15 +221,15 @@ menu:
     search_tabs:
       es: "Buscar pestaña…"
       en: "Search Tabs…"
-    downloads:
-      es: "Descargas"
-      en: "Downloads"
-    usage:
-      es: "Consumo"
-      en: "Resource Usage"
     all_to_front:
       es: "Traer todo al frente"
       en: "Bring All to Front"
+  edit_item:
+    es: "Editar…"
+    en: "Edit…"
+  open_new_tab:
+    es: "Abrir en una pestaña nueva"
+    en: "Open in New Tab"
   bookmark:
     empty:
       es: "Vacía"
@@ -243,27 +237,12 @@ menu:
     open_all:
       es: "Abrir todas en pestañas"
       en: "Open All in Tabs"
-    open_new_tab:
-      es: "Abrir en una pestaña nueva"
-      en: "Open in New Tab"
-    edit:
-      es: "Editar…"
-      en: "Edit…"
-    remove:
-      es: "Quitar"
-      en: "Remove"
     new_folder:
       es: "Nueva carpeta"
       en: "New Folder"
-    show_all:
-      es: "Mostrar todos los marcadores"
-      en: "Show All Bookmarks"
     hide_bar:
       es: "Ocultar la barra de marcadores"
       en: "Hide Bookmarks Bar"
-    open:
-      es: "Abrir"
-      en: "Open"
     rename:
       es: "Cambiar el nombre"
       en: "Rename"
@@ -277,21 +256,12 @@ menu:
     fix:
       es: "Fijar"
       en: "Pin"
-    edit:
-      es: "Editar…"
-      en: "Edit…"
-    remove:
-      es: "Quitar"
-      en: "Remove"
     add:
       es: "Agregar un sitio…"
       en: "Add a Site…"
     restore:
       es: "Volver a mostrar los que quitaste"
       en: "Show Removed Sites Again"
-    open:
-      es: "Abrir en una pestaña nueva"
-      en: "Open in New Tab"
   tab:
     mute:
       es: "Silenciar pestaña"

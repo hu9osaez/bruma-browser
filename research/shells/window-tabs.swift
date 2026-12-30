@@ -11,8 +11,10 @@ final class Tab: NSObject, WKNavigationDelegate {
   var view: WKWebView?; var saved: Any?; var url: URL; var done: (() -> Void)?
   init(_ u: URL) { url = u }
   func webView(_ w: WKWebView, didFinish n: WKNavigation!) { done?(); done = nil }
-  func webView(_ w: WKWebView, didFail n: WKNavigation!, withError e: Error) { print("error \(e.localizedDescription)"); done?(); done = nil }
-  func webView(_ w: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: Error) { print("error \(e.localizedDescription)"); done?(); done = nil }
+  func webView(_ w: WKWebView, didFail n: WKNavigation!, withError e: Error) { fail(e) }
+  func webView(_ w: WKWebView, didFailProvisionalNavigation n: WKNavigation!, withError e: Error) { fail(e) }
+  // One answer for each command. A navigation is cancelled when another one takes its place, and that one answers.
+  func fail(_ e: Error) { if done != nil && (e as NSError).code != NSURLErrorCancelled { print("error \(e.localizedDescription)"); done = nil } }
 }
 let env = ProcessInfo.processInfo.environment
 let store = WKWebsiteDataStore.nonPersistent()
@@ -54,9 +56,10 @@ func make() -> WKWebView {
   return WKWebView(frame: win.contentView!.bounds, configuration: c)
 }
 func show(_ t: Tab) {
-  if native { let i = tabs.firstIndex { $0 === t }!
-    if i >= wins.count { if i == 0 { dress(win); win.tabbingMode = .preferred; wins.append(win) } else { let w = fresh(); w.title = "Tab \(i)"; wins.last!.addTabbedWindow(w, ordered: .above); wins.append(w) }
-      let c = wins[i].contentView!; t.view!.frame = c.bounds; t.view!.autoresizingMask = [.width, .height]; c.addSubview(t.view!) }
+  // The page of `html` is not a tab, so it shows in the first window as it does without NATIVE.
+  if native, let i = tabs.firstIndex(where: { $0 === t }) {
+    if i >= wins.count { if i == 0 { dress(win); win.tabbingMode = .preferred; wins.append(win) } else { let w = fresh(); w.title = "Tab \(i)"; wins.last!.addTabbedWindow(w, ordered: .above); wins.append(w) } }
+    if let v = t.view, v.superview == nil { let c = wins[i].contentView!; v.frame = c.bounds; v.autoresizingMask = [.width, .height]; c.addSubview(v) }
     wins[i].makeKeyAndOrderFront(nil); return }
   if win.toolbar == nil { dress(win) }
   win.contentView!.subviews.forEach { $0.removeFromSuperview() }
@@ -75,6 +78,7 @@ func run(_ line: String) {
       if let l { lists.append(l); ok() } else { print("error \(e!)") } }
   case "html":
     let t = page ?? Tab(URL(string: "about:blank")!); page = t; if t.view == nil { t.view = make(); t.view!.navigationDelegate = t; show(t) }
+    if t.done != nil { print("error replaced"); t.done = nil } // One answer for each command.
     t.done = ok; t.view!.loadHTMLString(try! String(contentsOfFile: p[2], encoding: .utf8), baseURL: URL(string: p[1])!)
   case "activate": show(tabs[Int(p[1])!]); ok()
   case "discard":

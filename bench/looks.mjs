@@ -49,9 +49,8 @@ const open = async (app, ...hosts) => { for (const h of hosts) { await app.send(
 const install = async (app, ...all) => { for (const folder of all) { await app.send(`do install-extension ${folder}`); await until('question', async () => (await app.state()).dialog); await app.send('answer Instalar').catch(() => app.send('answer Install')); await sleep(700); } };
 const keep = async (app, ...hosts) => { for (const h of hosts) { await open(app, h); await app.send('do keep-page'); await sleep(200); await app.send('bookmarks done'); } };
 
-/** Each one starts its own Bruma. */
 const scenes = {
-  pagina: async app => { await open(app, ...Object.keys(sites).slice(0, 4)); await app.send('do group-tab 1'); await app.send('do name-group 1 Viaje').catch(() => {}); },
+  pagina: async app => { await open(app, ...Object.keys(sites).slice(0, 4)); await app.send('do group-tab 1'); const [group] = (await app.state()).groups; await app.send(`do name-group ${group.id} Viaje`); },
   columna: async app => { await open(app, ...Object.keys(sites).slice(0, 4)); await app.send('do toggle-column'); },
   sugerencias: async app => { await visit(app, 'noticias.test', 'viajes.test'); await app.send('type n'); await app.send('type niebla'); },
   buscador: async app => { await open(app, ...Object.keys(sites).slice(0, 4)); await app.send('do search-tabs'); },
@@ -85,10 +84,10 @@ const scenes = {
   grupo: async app => { await open(app, 'mapas.test', 'recetas.test'); await app.send('do group-tab 1'); const [group] = (await app.state()).groups; await app.send(`do edit-group ${group.id}`); },
   ventanas: async app => { await app.send('do go http://mapas.test/ventanas'); await sleep(1500); },
 };
-const next = async app => { for (const name of ['Continuar', 'Siguiente', 'Continue', 'Next']) try { return await app.send(`inner press ${name}`); } catch { /* the other name */ } };
+const next = async app => { let why; for (const name of ['Continuar', 'Siguiente', 'Continue', 'Next']) try { return await app.send(`inner press ${name}`); } catch (error) { why = error; } throw why; };
 const fetchFiles = async app => { await app.send('do go http://mapas.test/corto.zip'); await sleep(900); await app.send('do go http://mapas.test/largo.zip'); await sleep(1200); };
 
-let turn = Promise.resolve();
+let turn = Promise.resolve(), wrong = 0;
 async function take(name) {
   const home = temporary('home'), db = [], sources = name === 'importar' || name.startsWith('bienvenida');
   if (sources) {
@@ -107,12 +106,14 @@ async function take(name) {
     for (const look of ['light', 'dark']) {
       await app.send(`look ${look}`); await sleep(900);
       const windows = execFileSync(PIXELS, ['windows', String(app.pid)]).toString().trim().split('\n').map(l => l.split(' ').map(Number)).filter(([, w, h]) => w > 60 && h > 60);
+      if (!windows.length) failed ||= 'no window to look at';
       windows.reverse().forEach(([id], n) => { try { execFileSync('/usr/sbin/screencapture', ['-x', '-o', '-l', String(id), path.join(out, `${name}-${look}-${n}.png`)]); } catch { failed ||= 'a window closed'; } });
     }
   } finally { await app.kill(); db.forEach(d => d.close()); }
+  if (failed) wrong++;
   console.log(failed ? '✖' : '✔', name, failed);
 }
 fs.mkdirSync(out, { recursive: true });
 const list = wanted.length ? wanted : Object.keys(scenes);
-await Promise.all(Array.from({ length: +(process.env.P ?? 4) }, async () => { for (let name; (name = list.shift());) await take(name).catch(e => console.log('✖', name, String(e).slice(0, 200))); }));
-web.close(); asked.close(); process.exit();
+await Promise.all(Array.from({ length: +(process.env.P ?? 4) }, async () => { for (let name; (name = list.shift());) await take(name).catch(e => { wrong++; console.log('✖', name, String(e).slice(0, 200)); }); }));
+web.close(); asked.close(); process.exit(wrong ? 1 : 0);

@@ -1,5 +1,3 @@
-//! The name and the folder of a bookmark, in a popover under the star or under its button in the bar.
-
 use std::cell::{Cell, RefCell};
 use std::ptr;
 
@@ -36,7 +34,6 @@ pub struct Ivars {
     id: Mark,
     /// Whether it is about the page in front, and has no sense when there is another one.
     is_in_front: bool,
-    /// Whether the name that was typed is not wanted.
     is_cancelled: Cell<bool>,
 }
 
@@ -230,7 +227,6 @@ impl Editor {
         self.ivars().popover.close();
     }
 
-    /// `in_front` is the bookmark of the page in front now.
     pub fn follow(&self, in_front: Option<Mark>) {
         let iv = self.ivars();
         let exists = iv.browser.bookmarks().kept.now().get(iv.id).is_some();
@@ -288,12 +284,10 @@ impl Editor {
         self.ivars().popover.isShown()
     }
 
-    /// As if a person typed `text`.
     pub fn write(&self, text: &str) {
         self.ivars().name.setStringValue(&NSString::from_str(text));
     }
 
-    /// As if a person chose the folder at a position of the list. Returns false when there is none.
     pub fn choose(&self, index: usize) -> bool {
         let choice = &self.ivars().choice;
         let exists = index < choice.numberOfItems() as usize;

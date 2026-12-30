@@ -1,5 +1,3 @@
-//! The menu bar, as a table.
-
 use std::ffi::CStr;
 
 use objc2::rc::Retained;
@@ -35,9 +33,8 @@ const CMD_OPTION: Keys = CMD.union(Keys::Option);
 const CMD_CTRL: Keys = CMD.union(CTRL);
 
 const WINDOW_MENU: &str = "menu.window.title";
-pub const HISTORY_MENU: &str = "menu.history.title";
-/// The folders go after what the table has.
-pub const BOOKMARKS_MENU: &str = "menu.bookmarks.title";
+pub const HISTORY_MENU: &str = "common.history";
+pub const BOOKMARKS_MENU: &str = "common.bookmarks";
 
 static MENUS: &[(&str, &[Entry])] = &[
     (
@@ -275,13 +272,8 @@ static MENUS: &[(&str, &[Entry])] = &[
                 Command::PreviousTab,
             ),
             Run("menu.window.search_tabs", CMD, "k", Command::SearchTabs),
-            Run(
-                "menu.window.downloads",
-                CMD_OPTION,
-                "l",
-                Command::ShowDownloads,
-            ),
-            Run("menu.window.usage", CMD_CTRL, "u", Command::ShowUsage),
+            Run("common.downloads", CMD_OPTION, "l", Command::ShowDownloads),
+            Run("usage.title", CMD_CTRL, "u", Command::ShowUsage),
             Hidden(CMD, "1", Command::SelectTab(0)),
             Hidden(CMD, "2", Command::SelectTab(1)),
             Hidden(CMD, "3", Command::SelectTab(2)),
@@ -297,7 +289,6 @@ static MENUS: &[(&str, &[Entry])] = &[
     ),
 ];
 
-/// The command of the item that `install` marked with `tag`.
 pub fn command(tag: NSInteger) -> Option<&'static Command> {
     let mut entries = MENUS.iter().flat_map(|(_, entries)| *entries);
     match entries.nth(tag.try_into().ok()?)? {
@@ -306,7 +297,6 @@ pub fn command(tag: NSInteger) -> Option<&'static Command> {
     }
 }
 
-/// The item that runs `command`, for another menu.
 pub fn again(
     command: &Command,
     target: &AnyObject,
@@ -320,7 +310,6 @@ pub fn again(
     Some(item)
 }
 
-/// Items with a command send `runMenuItem:` to `target`.
 pub fn install(app: &NSApplication, target: &AnyObject) {
     let mtm = app.mtm();
     let bar = NSMenu::new(mtm);

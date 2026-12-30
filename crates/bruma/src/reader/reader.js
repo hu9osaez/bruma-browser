@@ -23,7 +23,11 @@ const pair = (here, there) => {
   elements.forEach((e, index) => twins.set(e, copies[index]));
   for (const e of elements) {
     const twin = twins.get(e);
-    if (!NEVER_DRAWN.test(e.localName) && getComputedStyle(e).display === 'none') { twin.remove(); twins.delete(e); continue; }
+    const style = NEVER_DRAWN.test(e.localName) ? null : getComputedStyle(e);
+    // What is inside of something hidden can be visible.
+    const isHidden = style && style.visibility !== 'visible';
+    if (isHidden) [...twin.childNodes].forEach(node => node.nodeType === Node.TEXT_NODE && node.remove());
+    if (style?.display === 'none' || isHidden && !twin.childElementCount && !e.shadowRoot) { twin.remove(); twins.delete(e); continue; }
     if (e.localName !== 'img' || !e.complete) continue;
     // The page asked for it and has nothing: maybe its policy does not let it, and the reading view has another one.
     if (e.currentSrc && !e.naturalWidth) { twin.remove(); twins.delete(e); continue; }
@@ -73,7 +77,6 @@ for (const link of found.content.querySelectorAll('a[href]')) {
 function decode(text) { try { return decodeURIComponent(text); } catch { return text; } }
 
 let left = MOST, letters = MOST_LETTERS;
-/** Takes the letters of `text` from the ones that are left. */
 const fits = text => text.length <= letters && (letters -= text.length, true);
 const present = o => Object.fromEntries(Object.entries(o).filter(([, value]) => value && fits(value)));
 /** A list, because an element that is not wanted leaves its children in its place. */
@@ -103,7 +106,8 @@ function read(node, depth, inCode) {
     }
     case 'iframe': {
       const url = parse(attribute('src'));
-      return url?.protocol === 'https:' && fits(url.href) ? [['p', {}, ['a', { href: url.href }, `Contenido de ${url.hostname.replace(/^www\./, '')}`]]] : [];
+      const label = BRUMA_LANGUAGE === 'en' ? 'Content from' : 'Contenido de';
+      return url?.protocol === 'https:' && fits(url.href) ? [['p', {}, ['a', { href: url.href }, `${label} ${url.hostname.replace(/^www\./, '')}`]]] : [];
     }
     case 'td': case 'th': return [[tag, { ...about, ...present({ colspan: attribute('colspan'), rowspan: attribute('rowspan') }) }, ...children]];
     case 'ol': return [[tag, { ...about, ...present({ start: attribute('start') }) }, ...children]];
@@ -112,12 +116,14 @@ function read(node, depth, inCode) {
   return [[tag, about, ...children]];
 }
 
-const when = new Date(found.publishedTime ?? day ?? NaN);
+const raw = found.publishedTime ?? day ?? '';
+const dateOnly = typeof raw === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(raw);
+const when = dateOnly ? new Date(...raw.split('-').map(Number).map((n, i) => i === 1 ? n - 1 : n)) : new Date(raw);
 return JSON.stringify({
   title: (found.title || document.title).slice(0, LONGEST_LINE),
   // Some give the address of the author.
   author: /^https?:/.test(found.byline ?? '') ? '' : (found.byline ?? '').slice(0, LONGEST_LINE),
-  date: isNaN(when) ? '' : when.toLocaleDateString('es', { dateStyle: 'long' }),
+  date: isNaN(when) ? '' : when.toLocaleDateString(BRUMA_LANGUAGE === 'en' ? 'en' : 'es', { dateStyle: 'long' }),
   lang: document.documentElement.lang.slice(0, LONGEST_LINE),
   rtl: getComputedStyle(document.body).direction === 'rtl',
   body: read(found.content, 0, false),

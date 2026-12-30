@@ -1,5 +1,3 @@
-//! The star at the end of the address, full when the page in front is kept.
-
 use objc2::rc::Retained;
 use objc2::{MainThreadOnly, sel};
 use objc2_app_kit::*;
@@ -16,7 +14,6 @@ const SIDE: f64 = 24.0;
 pub struct Star(Retained<HandButton>);
 
 impl Star {
-    /// Puts it in the capsule of the address.
     pub fn new(address: &AddressField, menus: &Menus) -> Self {
         let button = HandButton::empty(address.mtm());
         shape::veil(&button);
@@ -50,7 +47,6 @@ impl Star {
         self.0.state() == NSControlStateValueOn
     }
 
-    /// Without a page that can be kept there is no star.
     pub fn show(&self, can_keep: bool, is_kept: bool) {
         self.0.setHidden(!can_keep);
         if self.is_full() != is_kept {

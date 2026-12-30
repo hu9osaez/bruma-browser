@@ -1,10 +1,10 @@
-// What a person can observe of the strip of tabs with a mouse, in the real app.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { launch, sleep, temporary, until, usage } from '../bench/app.mjs';
 import { listen } from '../bench/server.mjs';
+import { order } from './shared.mjs';
 
 let web;
 before(async () => {
@@ -18,23 +18,13 @@ after(() => web.close());
 const at = p => `http://localhost:${web.port}/${p}`;
 const open = async (app, ...pages) => { for (const p of pages) { await app.send(`do new-tab ${at(p)}`); await app.loaded(at(p)); } };
 
-/** Titles in order: `name(…)` is a group and `name[…]` a collapsed one. A star for the tab in front. */
-const order = async app => {
-  const { tabs, groups, active } = await app.state();
-  return tabs.map((t, i) => {
-    const group = groups.find(g => g.id === t.group), starts = group && tabs[i - 1]?.group !== t.group, ends = group && tabs[i + 1]?.group !== t.group;
-    return `${starts ? group.name + (group.collapsed ? '[' : '(') : ''}${t.title}${i === active ? '*' : ''}${ends ? group.collapsed ? ']' : ')' : ''}`;
-  }).join(' ');
-};
 const shows = (app, wanted) => until(wanted, async () => await order(app) === wanted, 10_000).catch(async () => assert.equal(await order(app), wanted));
-/** The tab with this title, or the chip with this text. */
 const find = async (app, name) => {
   const { tabs, strip } = await app.state(), one = strip.items.find(i => i.text === name || tabs[i.tab]?.title === name);
   return one && { ...one, middle: one.x + one.width / 2, end: one.x + one.width };
 };
 const mouse = (app, what, x, y = 18) => app.send(`mouse ${what} ${x} ${y}`);
 const click = async (app, x, y) => { await mouse(app, 'down', x, y); await mouse(app, 'up', x, y); };
-/** Holds `name` by its middle and takes it there in some steps, without letting go. */
 const take = async (app, name, x) => {
   const { middle } = await find(app, name); await mouse(app, 'down', middle);
   for (let i = 1; i <= 5; i++) await mouse(app, 'drag', middle + (x - middle) * i / 5);
@@ -44,7 +34,6 @@ const drag = async (app, name, x) => { await take(app, name, x); await mouse(app
 const group = async (app, name, ...indexes) => {
   await app.send(`do group-tab ${indexes[0]}`); const id = (await app.state()).tabs[indexes[0]].group; await app.send(`do name-group ${id} ${name}`);
   for (const i of indexes.slice(1)) await app.send(`do join-group ${i} ${id}`);
-  return id;
 };
 
 test('pinning from the tab menu keeps the front tab and survives a restart', async () => {
@@ -81,6 +70,18 @@ test('pinning from the tab menu keeps the front tab and survives a restart', asy
     await menu('b', 'Cerrar pestaña'); await shows(app, 'c* a');
     await app.send('do reopen-tab'); await app.loaded(at('b')); await shows(app, 'b* c a');
     assert.ok((await menu('b')).menu.includes('Desfijar pestaña'));
+  } finally { await app.kill(); }
+});
+
+test('the line of a group goes with it, as long as it was', async () => {
+  const app = await launch({}, at('a'));
+  try {
+    await app.loaded(at('a')); await open(app, 'b', 'c', 'd'); await app.send('look light'); await group(app, 'x', 0, 1); await app.send(`do paint-group ${(await app.state()).groups[0].id} blue`); await sleep(300);
+    const isBlue = async (x, y) => { const [r, , b, alpha] = (await app.send(`paint ${x} ${y}`)).paint; return alpha > 100 && b > r + 60; };
+    const { middle, end } = await find(app, 'b'); let y; for (let at = 0; at < 36 && y === undefined; at += 0.5) if (await isBlue(middle, at)) y = at; assert.notEqual(y, undefined, 'the line');
+    const edges = async () => { let first, last; for (let x = 0; x < end + 100; x += 2) if (await isBlue(x, y)) { first ??= x; last = x; } return { first, last }; };
+    const was = await edges(), { middle: chip } = await find(app, 'x'); await take(app, 'x', chip + 40); await sleep(200); const is = await edges(); await app.send('key escape'); await mouse(app, 'up', chip);
+    assert.ok(is.first > was.first + 20, `${was.first} to ${is.first}`); assert.ok(Math.abs(is.last - is.first - (was.last - was.first)) <= 4, JSON.stringify({ was, is }));
   } finally { await app.kill(); }
 });
 

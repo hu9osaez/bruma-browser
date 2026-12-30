@@ -21,9 +21,7 @@ use bruma_core::tabs::mute::MutedHosts;
 
 use crate::browser::{Browser, new_configuration, use_proxy};
 use crate::inner::Beginning;
-use crate::page::tab::Tab;
 
-/// What `Browser` keeps for the private tabs.
 pub struct Private {
     /// Local port of the proxy that every page uses, in an automated run.
     proxy: Option<u16>,
@@ -95,35 +93,22 @@ impl Browser {
         configuration
     }
 
-    pub fn has_private_tabs(&self) -> bool {
-        self.tabs().0.iter().any(Tab::is_private)
-    }
-
     /// A page in no tab is as private as its store: something of it can arrive after its tab closed.
     pub fn privacy_of(&self, page: &WKWebView) -> Privacy {
-        let tabs = self.tabs().0;
-        let own = tabs
-            .iter()
-            .find(|tab| tab.page().is_some_and(|own| **own == *page));
-        own.map_or_else(|| self.privacy_of_store(page), |tab| tab.privacy)
+        self.privacy_of_tab(page)
+            .unwrap_or_else(|| self.privacy_of_store(page))
     }
 
     /// The pages of automated runs have a store in memory too, but it is another one.
     fn privacy_of_store(&self, page: &WKWebView) -> Privacy {
-        let (own, normal) = unsafe {
-            (
-                page.configuration().websiteDataStore(),
-                self.web_configuration().websiteDataStore(),
-            )
-        };
-        if unsafe { own.isPersistent() } || own == normal {
+        let own = unsafe { page.configuration().websiteDataStore() };
+        if unsafe { own.isPersistent() } || own == self.store() {
             Privacy::Normal
         } else {
             Privacy::Private
         }
     }
 
-    /// An empty one without a `url`.
     pub fn open_private(&self, request: Option<&NSURLRequest>) {
         let (page, extension) = self.make_page(None, Privacy::Private);
         self.open_tab(&page, extension, Placement::Last);
@@ -135,7 +120,6 @@ impl Browser {
         }
     }
 
-    /// Shows what the person decided for the sites in the tabs of that kind.
     pub fn with_sites<T>(&self, privacy: Privacy, look: impl FnOnce(&Sites) -> T) -> T {
         if privacy == Privacy::Private
             && let Some(shared) = &*self.private().shared.borrow()

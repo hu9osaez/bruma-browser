@@ -64,6 +64,12 @@ test('The bookmarks of the other browsers', { concurrency: 4 }, async t => {
       fs.chmodSync(path.join(own, 'Bookmarks.plist'), 0o600); const open = await allow(own); assert.equal(button(open, 'Safari').on, true);
       await press(app, bring); assert.equal(await tree(app), 'a | ');
     }),
+    check('a browser that goes away is not chosen any more', home => {
+      safari(home, [page('a')]); fs.chmodSync(path.join(home, SAFARI, 'Bookmarks.plist'), 0); return { root: chrome(home, { Default: { bar: [page('b')] } }), db: firefox(home, [page('c')]) };
+    }, async (app, { home, made: { root, db } }) => {
+      assert.equal(button(await press(app, 'Chrome'), bring).enabled, true); fs.rmSync(root, { recursive: true });
+      const window = (await app.send(`bookmarks import allow Safari ${home}`)).window; assert.ok(!names(window).includes('Chrome')); assert.equal(button(window, bring).enabled, false); assert.deepEqual(window.controls.filter(c => c.on), []); db.close();
+    }),
     check('a broken file says so and changes nothing, and the others still come', home => {
       const root = chrome(home, { Default: { name: 'Uno', bar: [page('a')] }, 'Profile 1': { name: 'Dos', bar: [page('b')] } }); fs.writeFileSync(path.join(root, 'Default/Bookmarks'), '{"roots": [[[');
     }, async app => {
@@ -78,7 +84,7 @@ test('The bookmarks of the other browsers', { concurrency: 4 }, async t => {
     check('an address that runs something does not come', home => chrome(home, { Default: { bar: [['mala', 'javascript:alert(1)'], page('a')] } }), async app => {
       await press(app, bring); assert.equal(await tree(app), 'a | ');
     }),
-    check('without another browser there is still the file, and the window goes away', () => {}, async app => {
+    check('without another browser there is still the file', () => {}, async app => {
       const window = await list(app); assert.ok(window.texts.includes('No encontramos otro navegador')); assert.deepEqual(names(window), []); assert.ok(button(window, 'Elegir archivo…').enabled);
     }),
   ]);

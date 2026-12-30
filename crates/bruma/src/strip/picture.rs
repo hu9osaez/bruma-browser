@@ -124,16 +124,13 @@ impl Sound {
     }
 }
 
-/// What a person does with something that can be pressed.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Touch {
     pub hovered: bool,
     pub pressed: bool,
-    /// It has the keyboard.
     pub focused: bool,
 }
 
-/// How a tab or a chip looks.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Face {
     pub text: SharedString,
@@ -144,7 +141,6 @@ pub struct Face {
     pub asleep: bool,
     /// With a mark, because its page waits for an answer.
     pub asks: bool,
-    /// With a pair of glasses.
     pub private: bool,
     pub mark: Mark,
     pub sound: Sound,
@@ -152,7 +148,6 @@ pub struct Face {
     pub touch: Touch,
     /// It follows the pointer over the others.
     pub lifted: bool,
-    /// Where its close button is.
     pub close: Option<(Place, Touch)>,
 }
 
@@ -180,7 +175,6 @@ pub struct Plus {
     pub text: Option<SharedString>,
 }
 
-/// What the colors of the strip depend on.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Colors {
     pub dark: bool,
@@ -192,7 +186,6 @@ impl Colors {
         theme::hsla(ink, self.sight, self.dark)
     }
 
-    /// What goes over something that can be pressed.
     fn veil(self, touch: Touch) -> Option<Hsla> {
         let ink = if touch.pressed {
             theme::PRESSED
@@ -203,7 +196,6 @@ impl Colors {
     }
 }
 
-/// All that there is to paint.
 #[derive(Clone, Debug, Default)]
 pub struct Look {
     /// The part with the tabs. What does not fit there is cut.
@@ -520,7 +512,6 @@ fn around(out: f32, radius: f32) -> Div {
         .rounded(px(radius + out))
 }
 
-/// Says where the keyboard is.
 fn ring(out: f32, radius: f32, colors: &Colors) -> Div {
     around(out, radius)
         .border(px(RING))
@@ -583,7 +574,6 @@ fn paint_plus(plus: &Plus, place: Place, colors: &Colors) -> Div {
     }
 }
 
-/// It only has a shape under the pointer.
 fn paint_button(place: Place, touch: Touch, radius: f32, colors: &Colors) -> Div {
     let button = place.holds(div()).rounded(px(radius)).flex().items_center();
     button
@@ -603,14 +593,14 @@ fn symbol(name: &'static str, size: f32, color: Hsla) -> Svg {
 
 fn drawing_of(inner: Inner) -> Option<&'static str> {
     match inner {
-        Inner::NewTab | Inner::Welcome => None,
+        Inner::NewTab => None,
+        Inner::Welcome => Some(GLOBE),
         Inner::History => Some(CLOCK),
         Inner::Downloads => Some(ARROW),
         Inner::Extensions => Some(PIECE),
     }
 }
 
-/// The drawings of the buttons.
 pub struct Symbols;
 
 impl AssetSource for Symbols {

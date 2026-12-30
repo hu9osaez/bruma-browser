@@ -9,7 +9,6 @@ let web;
 before(async () => { web = await listen((q, s) => s.writeHead(200, { 'content-type': 'text/html' }).end(q.url === '/frame' ? '<p>frame</p>' : '<title>page</title><iframe src=/frame></iframe>')); });
 after(() => web.close());
 
-/** Everything that a site can ask, in the page or in its frame. */
 const ask = async (app, where) => {
   await app.js(`(async () => { const { PublicKeyCredential: it } = ${where}; window.said = ""; window.said = JSON.stringify({ verifies: await it.isUserVerifyingPlatformAuthenticatorAvailable(), fills: await it.isConditionalMediationAvailable(), can: await it.getClientCapabilities() }); })(); 0`);
   return JSON.parse(await until('an answer', () => app.js('window.said')));

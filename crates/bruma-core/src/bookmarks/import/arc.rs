@@ -10,7 +10,6 @@ use crate::bookmarks::file::Imported;
 
 pub(super) const FILE: &str = "StorableSidebar.json";
 
-/// `None` when it is not a file of Arc.
 pub(super) fn read(file: &[u8]) -> Option<Imported> {
     let value = json(file)?;
     let parts = value["sidebar"]["containers"].as_array()?;

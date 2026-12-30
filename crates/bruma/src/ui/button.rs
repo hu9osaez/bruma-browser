@@ -1,5 +1,3 @@
-//! Controls that show the hand while the mouse is over them, as a link does.
-
 use crate::ui::shape;
 use crate::ui::theme;
 use objc2::rc::{Allocated, Retained};
@@ -10,9 +8,8 @@ use objc2_foundation::*;
 
 /// Makes a class that is the same as `$parent`, with the hand while it is enabled.
 macro_rules! with_hand {
-    ($(#[$text:meta])* $name:ident: $parent:ty) => {
+    ($name:ident: $parent:ty) => {
         define_class!(
-            $(#[$text])*
             // SAFETY: the parent has no subclassing requirements, and the class does not implement `Drop`.
             #[unsafe(super($parent))]
             #[thread_kind = MainThreadOnly]
@@ -55,6 +52,15 @@ macro_rules! with_hand {
                 // SAFETY: the signature of NSView's designated initializer.
                 unsafe { msg_send![new, initWithFrame: NSRect::ZERO] }
             }
+
+            /// `target` has to implement `action`.
+            pub fn aim(&self, target: &AnyObject, action: Sel) {
+                // SAFETY: who makes the control says that `target` implements `action`.
+                unsafe {
+                    self.setTarget(Some(target));
+                    self.setAction(Some(action));
+                }
+            }
         }
     };
 }
@@ -95,7 +101,6 @@ impl HandButton {
         button
     }
 
-    /// Text without a border, with the color of a link.
     pub fn link(
         title: &str,
         target: &AnyObject,
@@ -130,12 +135,10 @@ impl HandButton {
             button.setImagePosition(NSCellImagePosition::ImageLeading);
             button.setImageHugsTitle(true);
         }
-        for (priority, set) in [NSLayoutPriorityDefaultLow; 2].into_iter().zip([
-            NSView::setContentHuggingPriority_forOrientation,
-            NSView::setContentCompressionResistancePriority_forOrientation,
-        ]) {
-            set(&button, priority, NSLayoutConstraintOrientation::Horizontal);
-        }
+        let low = NSLayoutPriorityDefaultLow;
+        let axis = NSLayoutConstraintOrientation::Horizontal;
+        button.setContentHuggingPriority_forOrientation(low, axis);
+        button.setContentCompressionResistancePriority_forOrientation(low, axis);
         button
     }
 
@@ -204,15 +207,6 @@ impl HandButton {
         button.aim(target, action);
         button
     }
-
-    /// `target` has to implement `action`.
-    pub fn aim(&self, target: &AnyObject, action: Sel) {
-        // SAFETY: who makes the button says that `target` implements `action`.
-        unsafe {
-            self.setTarget(Some(target));
-            self.setAction(Some(action));
-        }
-    }
 }
 
 impl HandSwitch {
@@ -232,11 +226,7 @@ impl HandSwitch {
             NSControlStateValueOff
         });
         switch.setAccessibilityLabel(Some(&NSString::from_str(label)));
-        // SAFETY: as in `HandButton`.
-        unsafe {
-            switch.setTarget(Some(target));
-            switch.setAction(Some(action));
-        }
+        switch.aim(target, action);
         switch
     }
 }
@@ -254,11 +244,7 @@ impl HandSegments {
             control.setLabel_forSegment(&NSString::from_str(label), index as NSInteger);
         }
         control.setTrackingMode(NSSegmentSwitchTracking::SelectOne);
-        // SAFETY: as in `HandButton`.
-        unsafe {
-            control.setTarget(Some(target));
-            control.setAction(Some(action));
-        }
+        control.aim(target, action);
         control
     }
 }
@@ -274,11 +260,7 @@ impl HandPopUp {
         for title in titles {
             choice.addItemWithTitle(&NSString::from_str(title.as_ref()));
         }
-        // SAFETY: as in `HandButton`.
-        unsafe {
-            choice.setTarget(Some(target));
-            choice.setAction(Some(action));
-        }
+        choice.aim(target, action);
         choice
     }
 }

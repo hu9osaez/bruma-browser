@@ -1,5 +1,3 @@
-//! Printing the page in front, or the part of it that asks for it.
-
 use std::cell::RefCell;
 use std::ptr;
 

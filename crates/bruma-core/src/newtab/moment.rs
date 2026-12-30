@@ -1,8 +1,8 @@
-//! What the new tab says about the time.
-
 use std::borrow::Cow;
 
 use rust_i18n::t;
+
+use crate::language::capital;
 
 const DAYS: [&str; 7] = [
     "calendar.weekday.sunday",
@@ -62,11 +62,8 @@ impl Moment {
     }
 
     pub fn date(&self) -> String {
-        let day = name(&DAYS, self.weekday);
         // Spanish writes it in lower case, and here it starts a line.
-        let mut letters = day.chars();
-        let first = letters.next().into_iter().flat_map(char::to_uppercase);
-        let day: String = first.chain(letters).collect();
+        let day = capital(&name(&DAYS, self.weekday));
         let month = month_name(self.month);
         t!("calendar.day", weekday = day, day = self.day, month = month).into()
     }

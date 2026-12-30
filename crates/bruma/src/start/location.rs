@@ -1,6 +1,6 @@
 //! Where this Mac is, asked to the system once and only when the person presses the button for it.
 
-use std::cell::{Cell, OnceCell};
+use std::cell::Cell;
 use std::ptr;
 
 use objc2::encode::{Encode, Encoding};
@@ -40,7 +40,7 @@ type Answer = Box<dyn Fn(Result<Place, Refusal>)>;
 
 pub struct Ivars {
     /// The `CLLocationManager`.
-    manager: OnceCell<Retained<AnyObject>>,
+    manager: Retained<AnyObject>,
     answer: Answer,
     is_asking: Cell<bool>,
 }
@@ -95,35 +95,28 @@ impl Finder {
         let is_there =
             NSBundle::bundleWithPath(framework).is_some_and(|bundle| unsafe { bundle.load() });
         let kind = AnyClass::get(c"CLLocationManager").filter(|_| is_there)?;
+        // SAFETY: the types of the methods.
+        let manager: Retained<AnyObject> = unsafe { msg_send![kind, new] };
+        let _: () = unsafe { msg_send![&manager, setDesiredAccuracy: METERS] };
         let this = Self::alloc(mtm).set_ivars(Ivars {
-            manager: OnceCell::new(),
+            manager,
             answer: Box::new(answer),
             is_asking: Cell::new(true),
         });
         // SAFETY: the signature of NSObject's initializer.
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
-        // SAFETY: the types of the methods. The manager does not retain its delegate, which owns it.
-        unsafe {
-            let manager: Retained<AnyObject> = msg_send![kind, new];
-            let _: () = msg_send![&manager, setDesiredAccuracy: METERS];
-            let _ = this.ivars().manager.set(manager.clone());
-            let _: () = msg_send![&manager, setDelegate: &*this];
-        }
+        // SAFETY: the type of the method. The manager does not retain its delegate, which owns it.
+        let _: () = unsafe { msg_send![&this.ivars().manager, setDelegate: &*this] };
         Some(this)
     }
 
     fn status(&self) -> i32 {
-        let manager = self.ivars().manager.get();
         // SAFETY: the method takes nothing and returns an `int`.
-        manager.map_or(NOT_ASKED, |manager| unsafe {
-            msg_send![manager, authorizationStatus]
-        })
+        unsafe { msg_send![&self.ivars().manager, authorizationStatus] }
     }
 
     fn go_on(&self) {
-        let Some(manager) = self.ivars().manager.get() else {
-            return;
-        };
+        let manager = &self.ivars().manager;
         let status = self.status();
         if FORBIDDEN.contains(&status) {
             return self.say(Err(Refusal::Forbidden));
@@ -147,13 +140,12 @@ impl Finder {
     /// Before it is dropped, so that the system calls nobody.
     pub fn stop(&self) {
         self.ivars().is_asking.set(false);
-        if let Some(manager) = self.ivars().manager.get() {
-            let nobody: *const Self = ptr::null();
-            // SAFETY: without a delegate the manager only stops.
-            unsafe {
-                let _: () = msg_send![manager, setDelegate: nobody];
-                let _: () = msg_send![manager, stopUpdatingLocation];
-            }
+        let manager = &self.ivars().manager;
+        let nobody: *const Self = ptr::null();
+        // SAFETY: without a delegate the manager only stops.
+        unsafe {
+            let _: () = msg_send![manager, setDelegate: nobody];
+            let _: () = msg_send![manager, stopUpdatingLocation];
         }
     }
 }

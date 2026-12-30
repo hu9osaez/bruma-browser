@@ -9,9 +9,7 @@ use std::ptr::{self, NonNull};
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
-use objc2::{
-    AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel,
-};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::*;
 use objc2_core_graphics::CGImage;
 use objc2_foundation::*;
@@ -46,7 +44,7 @@ const OPENING: f64 = 0.15;
 const WAKING_KEYS: [u16; 3] = [36, 76, 49];
 
 /// `_WKRenderingProgressEventFirstVisuallyNonEmptyLayout`.
-const SOMETHING_TO_SEE: NSUInteger = 1 << 1;
+pub const SOMETHING_TO_SEE: NSUInteger = 1 << 1;
 
 pub struct Ivars {
     browser: Retained<Browser>,
@@ -56,9 +54,7 @@ pub struct Ivars {
     title: Retained<NSString>,
     /// Has all the pixels of the look, so it only lives as long as this view.
     picture: Option<Retained<NSView>>,
-    /// Says since when it sleeps, and then that it wakes up.
     says: Retained<NSTextField>,
-    /// Says that a click anywhere does the same as the button.
     hint: Retained<NSTextField>,
     button: Retained<HandButton>,
     shape: Retained<AccentCell>,
@@ -224,8 +220,8 @@ impl Veil {
         );
         this.ivars().button.aim(&this, sel!(pressWake:));
         this.follow_pointer();
-        match look {
-            Some(look) => this.show_look(&look),
+        match look.zip(this.ivars().picture.as_ref()) {
+            Some((look, picture)) => this.show_look(&look, picture),
             None => this.write_note(tab),
         }
         this.say_when();
@@ -233,27 +229,13 @@ impl Veil {
     }
 
     fn follow_pointer(&self) {
-        let options = NSTrackingAreaOptions::MouseEnteredAndExited
-            | NSTrackingAreaOptions::ActiveInActiveApp
-            | NSTrackingAreaOptions::InVisibleRect;
-        // SAFETY: the owner is the view that keeps the area, and it has both methods.
-        let area = unsafe {
-            NSTrackingArea::initWithRect_options_owner_userInfo(
-                NSTrackingArea::alloc(),
-                NSRect::ZERO,
-                options,
-                Some(self),
-                None,
-            )
-        };
-        self.addTrackingArea(&area);
+        let options =
+            NSTrackingAreaOptions::MouseEnteredAndExited | NSTrackingAreaOptions::ActiveInActiveApp;
+        shape::track(self, options);
     }
 
     /// As wide as the view, from its top. What does not fit goes below its end.
-    fn show_look(&self, look: &CGImage) {
-        let Some(picture) = &self.ivars().picture else {
-            return;
-        };
+    fn show_look(&self, look: &CGImage, picture: &NSView) {
         picture.setWantsLayer(true);
         // Nobody draws in it, so AppKit leaves alone what the layer has.
         picture.setLayerContentsRedrawPolicy(NSViewLayerContentsRedrawPolicy::Never);
@@ -432,7 +414,6 @@ impl Veil {
         NSAnimationContext::runAnimationGroup(&open);
     }
 
-    /// The pointer came over it, or left.
     pub fn point(&self, is_over: bool) {
         self.ivars().is_over.set(is_over);
         self.touch_button();
@@ -461,9 +442,7 @@ impl Veil {
     /// From now on there is nothing to press, and only the page takes it away.
     fn wait(&self) {
         let iv = self.ivars();
-        if iv.is_waking.replace(true) {
-            return;
-        }
+        iv.is_waking.set(true);
         iv.says.setStringValue(&say!("veil.waking"));
         self.name(&t!("veil.waking"));
         iv.hint.setHidden(true);
@@ -490,7 +469,6 @@ fn tell_when_painted(page: &Page) {
 }
 
 impl Browser {
-    /// What waits in the place of the page in front while its tab sleeps, or what covers it while it wakes up.
     pub fn front_veil(&self) -> Option<Retained<Veil>> {
         self.veil().borrow().clone()
     }
@@ -506,8 +484,8 @@ impl Browser {
             (State::Awake(awake), Some(veil)) if front.is_loading() => {
                 if !veil.is_waking() {
                     tell_when_painted(&awake.page);
+                    veil.wait();
                 }
-                veil.wait();
             }
             (State::Awake(_), Some(_)) => self.uncover(),
             (State::Awake(_), None) => drop(self.drop_veil()),

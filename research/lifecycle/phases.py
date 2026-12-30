@@ -15,7 +15,7 @@ for f in sys.argv[2:]:
             for x, y in zip(part, part[1:]):
                 old = {p[0]: p for p in x['procs']}
                 for p in y['procs']:
-                    for i in range(3, 7): by[p[1]][i - 3] += p[i] - old[p[0]][i] if p[0] in old else 0
+                    for i in range(3, 7): by[p[1]][i - 3] += p[i] - (old[p[0]][i] if p[0] in old else 0)
             for p in part[-1]['procs']: by[p[1]][4] += p[2]
             by['ALL'] = [sum(v[i] for v in by.values()) for i in range(5)]
             for n, v in sorted(by.items(), key=lambda x: -x[1][4]):
