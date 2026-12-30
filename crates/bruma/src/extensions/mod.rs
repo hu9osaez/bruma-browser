@@ -1204,13 +1204,17 @@ impl Browser {
         }
     }
 
-    pub fn known_tabs(&self) -> (Vec<Retained<WebTab>>, Option<Retained<WebTab>>) {
+    pub fn known_tabs(&self) -> Vec<Retained<WebTab>> {
         let Ok(extensions) = self.extensions() else {
-            return (Vec::new(), None);
+            return Vec::new();
         };
         let known = extensions.known.borrow();
-        let tabs = known.tabs.iter().map(|seen| seen.web.clone());
-        (tabs.collect(), known.front.clone())
+        known.tabs.iter().map(|seen| seen.web.clone()).collect()
+    }
+
+    /// The one of them in front.
+    pub fn known_front(&self) -> Option<Retained<WebTab>> {
+        self.extensions().ok()?.known.borrow().front.clone()
     }
 
     fn front_known_tab(&self) -> Option<Retained<WebTab>> {

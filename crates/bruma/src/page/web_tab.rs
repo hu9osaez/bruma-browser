@@ -2,13 +2,15 @@
 //!
 //! WebKit asks these objects, and they only pass it on: the tabs are in `Browser`, and which of them WebKit knows is in `Extensions`.
 
-use std::cell::OnceCell;
+use std::cell::{Cell, LazyCell, OnceCell};
 use std::ptr::{NonNull, null_mut};
 
 use block2::DynBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, ProtocolObject};
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
+use objc2::{
+    ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send,
+};
 use objc2_app_kit::NSWindowStyleMask;
 use objc2_foundation::*;
 use objc2_web_kit::*;
@@ -25,14 +27,87 @@ type AnyWindow = ProtocolObject<dyn WKWebExtensionWindow>;
 
 /// What Chrome says.
 const NOT_ALLOWED: &str = "Not allowed to load local resource.";
+/// The versions of WebKit whose questions are known to come in the order that `Check` needs. A new one goes here only
+/// after "every list has all the tabs" of `tests/extensions.test.mjs` passes with it here.
+const TESTED: [&str; 1] = ["21624.5.1.11.3"];
+
+/// What WebKit asked last.
+#[derive(Clone, Copy, PartialEq)]
+enum Question {
+    Front,
+    Tabs,
+    Other,
+}
+
+/// Each time WebKit asks for the tab in front, it then asks for all of them, only to see that it is there. It does that
+/// once per tab when an extension looks for the one in front, and with 500 tabs the window stops for a tenth of a second.
+/// This tells that check, which needs no other tab, from a list that an extension will see.
+struct Check {
+    last: Cell<Question>,
+    is_tested: LazyCell<bool>,
+}
+
+impl Check {
+    fn new(is_tested: fn() -> bool) -> Self {
+        Self {
+            last: Cell::new(Question::Other),
+            is_tested: LazyCell::new(is_tested),
+        }
+    }
+
+    /// WebKit asks for the tab in front, which may be a private one that it cannot know.
+    fn front(&self, is_there: bool) {
+        // After a list WebKit checks that list with this, and does not ask for the tabs again. If the list had a tab that is
+        // new to an extension, WebKit asked about it in between and this waits for a check that never comes: the next
+        // question about a tab ends it.
+        let is_first = self.last.get() != Question::Tabs;
+        let opens = is_first && is_there && *self.is_tested;
+        self.last.set(if opens {
+            Question::Front
+        } else {
+            Question::Other
+        });
+    }
+
+    /// WebKit asks for the tabs. If it is only a check, the one in front is enough.
+    fn tabs(&self) -> bool {
+        let is_check = self.last.get() == Question::Front;
+        self.last.set(if is_check {
+            Question::Other
+        } else {
+            Question::Tabs
+        });
+        is_check
+    }
+
+    /// WebKit asks something else.
+    fn other(&self) {
+        self.last.set(Question::Other);
+    }
+}
+
+/// Of the WebKit that runs, which macOS can update without Bruma.
+fn is_tested() -> bool {
+    // SAFETY: the class is in WebKit, which is loaded.
+    let webkit = unsafe { NSBundle::bundleForClass(WKWebView::class()) };
+    let info = webkit.infoDictionary();
+    let version = info.and_then(|info| info.objectForKey(ns_string!("CFBundleVersion")));
+    let version = version.and_then(|version| version.downcast::<NSString>().ok());
+    version.is_some_and(|version| TESTED.contains(&&*version.to_string()))
+}
+
+pub struct Ivars {
+    /// Empty only while the browser opens.
+    browser: OnceCell<Retained<Browser>>,
+    check: Check,
+}
 
 define_class!(
     /// The only window, which also answers for the browser.
     // SAFETY: NSObject has no subclassing requirements, and `WebWindow` does not implement `Drop`.
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    // Empty only while the browser opens.
-    #[ivars = OnceCell<Retained<Browser>>]
+    #[ivars = Ivars]
     pub struct WebWindow;
 
     unsafe impl NSObjectProtocol for WebWindow {}
@@ -40,22 +115,27 @@ define_class!(
     unsafe impl WKWebExtensionWindow for WebWindow {
         #[unsafe(method_id(tabsForWebExtensionContext:))]
         fn tabs(&self, _context: &WKWebExtensionContext) -> Retained<NSArray<AnyTab>> {
-            let tabs = self.browser().known_tabs().0;
+            let browser = self.browser();
+            let tabs = if self.check().tabs() { browser.known_front().into_iter().collect() } else { browser.known_tabs() };
             tabs.into_iter().map(ProtocolObject::from_retained).collect()
         }
 
         #[unsafe(method_id(activeTabForWebExtensionContext:))]
         fn active_tab(&self, _context: &WKWebExtensionContext) -> Option<Retained<AnyTab>> {
-            self.browser().known_tabs().1.map(ProtocolObject::from_retained)
+            let front = self.browser().known_front();
+            self.check().front(front.is_some());
+            front.map(ProtocolObject::from_retained)
         }
 
         #[unsafe(method(windowTypeForWebExtensionContext:))]
         fn window_type(&self, _context: &WKWebExtensionContext) -> WKWebExtensionWindowType {
+            self.check().other();
             WKWebExtensionWindowType::Normal
         }
 
         #[unsafe(method(windowStateForWebExtensionContext:))]
         fn window_state(&self, _context: &WKWebExtensionContext) -> WKWebExtensionWindowState {
+            self.check().other();
             let window = self.browser().window();
             if window.isMiniaturized() {
                 WKWebExtensionWindowState::Minimized
@@ -68,11 +148,13 @@ define_class!(
 
         #[unsafe(method(frameForWebExtensionContext:))]
         fn frame(&self, _context: &WKWebExtensionContext) -> NSRect {
+            self.check().other();
             self.browser().window().frame()
         }
 
         #[unsafe(method(screenFrameForWebExtensionContext:))]
         fn screen_frame(&self, _context: &WKWebExtensionContext) -> NSRect {
+            self.check().other();
             self.browser().window().screen().map_or(NSRect::ZERO, |screen| screen.frame())
         }
 
@@ -86,11 +168,13 @@ define_class!(
     unsafe impl WKWebExtensionControllerDelegate for WebWindow {
         #[unsafe(method_id(webExtensionController:openWindowsForExtensionContext:))]
         fn open_windows(&self, _controller: &WKWebExtensionController, _context: &WKWebExtensionContext) -> Retained<NSArray<AnyWindow>> {
+            self.check().other();
             NSArray::from_retained_slice(&[self.any()])
         }
 
         #[unsafe(method_id(webExtensionController:focusedWindowForExtensionContext:))]
         fn focused_window(&self, _controller: &WKWebExtensionController, _context: &WKWebExtensionContext) -> Option<Retained<AnyWindow>> {
+            self.check().other();
             Some(self.any())
         }
 
@@ -212,18 +296,25 @@ fn refusal(why: &str) -> Retained<NSError> {
 
 impl WebWindow {
     pub fn new(mtm: MainThreadMarker) -> Retained<Self> {
-        let this = Self::alloc(mtm).set_ivars(OnceCell::new());
+        let this = Self::alloc(mtm).set_ivars(Ivars {
+            browser: OnceCell::new(),
+            check: Check::new(is_tested),
+        });
         // SAFETY: the signature of NSObject's initializer.
         unsafe { msg_send![super(this), init] }
     }
 
     /// Nobody asks anything before this.
     pub fn connect(&self, browser: &Browser) {
-        let _ = self.ivars().set(browser.retain());
+        let _ = self.ivars().browser.set(browser.retain());
     }
 
     fn browser(&self) -> &Browser {
-        self.ivars().get().expect("the browser is open")
+        self.ivars().browser.get().expect("the browser is open")
+    }
+
+    fn check(&self) -> &Check {
+        &self.ivars().check
     }
 
     fn open(&self, url: Option<&NSURL>, placement: Placement) -> Retained<WebTab> {
@@ -251,43 +342,51 @@ define_class!(
     unsafe impl WKWebExtensionTab for WebTab {
         #[unsafe(method_id(windowForWebExtensionContext:))]
         fn window(&self, _context: &WKWebExtensionContext) -> Option<Retained<AnyWindow>> {
+            self.ivars().check().other();
             Some(self.ivars().any())
         }
 
         #[unsafe(method(indexInWindowForWebExtensionContext:))]
         fn index_in_window(&self, _context: &WKWebExtensionContext) -> usize {
-            let known = self.browser().known_tabs().0;
+            self.ivars().check().other();
+            let known = self.browser().known_tabs();
             known.iter().position(|tab| **tab == *self).unwrap_or(NSNotFound as usize)
         }
 
         /// None while the tab is asleep.
         #[unsafe(method_id(webViewForWebExtensionContext:))]
         fn page(&self, _context: &WKWebExtensionContext) -> Option<Retained<WKWebView>> {
+            self.ivars().check().other();
             self.browser().tab(self).and_then(|tab| tab.page().cloned())
         }
 
         #[unsafe(method_id(titleForWebExtensionContext:))]
         fn title(&self, _context: &WKWebExtensionContext) -> Option<Retained<NSString>> {
+            self.ivars().check().other();
             self.browser().tab(self).map(|tab| tab.title())
         }
 
         #[unsafe(method_id(urlForWebExtensionContext:))]
         fn url(&self, _context: &WKWebExtensionContext) -> Option<Retained<NSURL>> {
+            self.ivars().check().other();
             self.browser().tab(self).and_then(|tab| NSURL::URLWithString(&tab.url()))
         }
 
         #[unsafe(method(isLoadingCompleteForWebExtensionContext:))]
         fn is_loaded(&self, _context: &WKWebExtensionContext) -> bool {
+            self.ivars().check().other();
             self.browser().tab(self).is_none_or(|tab| !tab.is_loading())
         }
 
         #[unsafe(method(isSelectedForWebExtensionContext:))]
         fn is_selected(&self, _context: &WKWebExtensionContext) -> bool {
-            self.browser().known_tabs().1.is_some_and(|front| *front == *self)
+            self.ivars().check().other();
+            self.browser().known_front().is_some_and(|front| *front == *self)
         }
 
         #[unsafe(method(zoomFactorForWebExtensionContext:))]
         fn zoom(&self, _context: &WKWebExtensionContext) -> f64 {
+            self.ivars().check().other();
             let Some(tab) = self.browser().tab(self) else {
                 return 1.0;
             };
@@ -299,6 +398,7 @@ define_class!(
 
         #[unsafe(method(sizeForWebExtensionContext:))]
         fn size(&self, _context: &WKWebExtensionContext) -> NSSize {
+            self.ivars().check().other();
             self.browser().content().bounds().size
         }
 
@@ -382,5 +482,58 @@ impl WebTab {
             browser.sync();
         }
         done.call((null_mut(),));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn check() -> Check {
+        Check::new(|| true)
+    }
+
+    #[test]
+    fn a_check_of_the_tab_in_front_needs_no_other() {
+        let check = check();
+        for _ in 0..3 {
+            check.front(true);
+            assert!(check.tabs());
+        }
+        assert!(!check.tabs(), "a check comes once");
+    }
+
+    #[test]
+    fn a_list_is_whole_after_the_check_of_another() {
+        let check = check();
+        for _ in 0..3 {
+            assert!(!check.tabs());
+            check.front(true);
+        }
+    }
+
+    #[test]
+    fn a_list_is_whole_after_any_other_question() {
+        let check = check();
+        check.front(true);
+        check.other();
+        assert!(!check.tabs());
+    }
+
+    #[test]
+    fn a_list_is_whole_without_a_tab_in_front() {
+        let check = check();
+        check.front(false);
+        assert!(!check.tabs());
+    }
+
+    #[test]
+    fn a_list_is_whole_for_a_webkit_that_nobody_tested() {
+        let check = Check::new(|| false);
+        for _ in 0..3 {
+            check.front(true);
+            assert!(!check.tabs());
+            check.other();
+        }
     }
 }
