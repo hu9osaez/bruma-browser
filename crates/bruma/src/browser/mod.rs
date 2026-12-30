@@ -787,6 +787,10 @@ impl Browser {
         };
         let stays = config.as_ref().and_then(|config| config.stays);
         let stays = stays.unwrap_or(crate::downloads::STAYS);
+        let shows = match &config {
+            Some(config) => config.shows,
+            None => Some(crate::downloads::SHOWS),
+        };
         let answers = match config.as_ref().map(|config| config.answers) {
             Some(Some(port)) => ask::From::Port(port),
             Some(None) => ask::From::Nobody,
@@ -862,7 +866,7 @@ impl Browser {
             switcher: RefCell::default(),
             veil: RefCell::default(),
             link_preview: OnceCell::new(),
-            downloads: Downloads::new(downloads, profile.clone(), stays, mtm),
+            downloads: Downloads::new(downloads, profile.clone(), stays, shows, mtm),
             download_list: Spoken::default(),
             clipboard: new_clipboard(own_clipboard),
             asker: Asker::new(answers),

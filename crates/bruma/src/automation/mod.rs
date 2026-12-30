@@ -65,6 +65,8 @@ pub struct Config {
     pub suspends: Option<Duration>,
     /// How long the button of the downloads stays after the last one ends.
     pub stays: Option<Duration>,
+    /// How long the list of the downloads shows itself when a file comes. Without it, it does not.
+    pub shows: Option<Duration>,
     /// Folder of the installed extensions. Without one there are none.
     pub extensions: Option<PathBuf>,
     /// The store that extensions come from and who signs its packages, instead of the one of Chrome.
@@ -124,8 +126,12 @@ impl Config {
                 Some(seconds) => Some(Duration::from_secs(seconds.as_u64()?)),
                 None => None,
             },
-            stays: match config.get("downloads") {
-                Some(downloads) => Some(Duration::from_millis(downloads["stays_ms"].as_u64()?)),
+            stays: match config["downloads"].get("stays_ms") {
+                Some(time) => Some(Duration::from_millis(time.as_u64()?)),
+                None => None,
+            },
+            shows: match config["downloads"].get("shows_ms") {
+                Some(time) => Some(Duration::from_millis(time.as_u64()?)),
                 None => None,
             },
             extensions: match config.get("extensions") {

@@ -80,6 +80,8 @@ pub struct Awake {
     pub used: Instant,
     /// Whether the last navigation of the main frame sends a form.
     pub sending_form: bool,
+    /// Bruma asked for the PDF inside an address that comes next: WebKit refuses the ones that a page asks for.
+    pub asked_for_pdf: bool,
     /// Whether a form is being sent and its answer did not arrive yet.
     pub form_on_its_way: bool,
     /// Whether the history may have a password, or something else that somebody sent in a form.
@@ -195,6 +197,7 @@ impl Awake {
             made_for: extension,
             used: Instant::now(),
             sending_form: false,
+            asked_for_pdf: false,
             form_on_its_way: false,
             secret_in_history: false,
             document: None,
@@ -491,6 +494,10 @@ impl Asleep {
         if inner_at(self.url.as_deref()) == Some(Inner::Welcome) {
             return None;
         }
+        // The address is the whole document, and nobody asked to keep it.
+        if self.url.as_deref().is_some_and(is_pdf_inside) {
+            return None;
+        }
         // All of it is there in clear text.
         let state = self.state.as_ref().filter(|_| !self.secret_in_history);
         self.has_address().then(|| SavedTab {
@@ -565,6 +572,16 @@ pub fn extension_of(url: Option<&NSURL>) -> Option<Id> {
 pub fn is_written_by_another(url: Option<&NSURL>) -> bool {
     url.and_then(|url| url.scheme())
         .is_some_and(|scheme| ["about", "blob"].contains(&scheme.to_string().as_str()))
+}
+
+/// Whether the address has a whole PDF in it, as `data:application/pdf;base64,…`.
+pub fn is_pdf_inside(url: &NSURL) -> bool {
+    if url.scheme().is_none_or(|own| own.to_string() != "data") {
+        return false;
+    }
+    let inside = url.resourceSpecifier().unwrap_or_default().to_string();
+    let kind = inside.split([';', ',']).next().unwrap_or_default();
+    kind.trim().eq_ignore_ascii_case("application/pdf")
 }
 
 pub fn text(url: Option<&NSURL>) -> Retained<NSString> {

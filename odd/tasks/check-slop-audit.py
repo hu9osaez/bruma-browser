@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Compara los ID del registro con los de los cuatro TSV y falla si falta alguno."""
+"""Compara los ID del registro con los de los cuatro TSV y falla si falta alguno. Uso: check-slop-audit.py <carpeta de los TSV>"""
 import csv
 import pathlib
 import re
 import sys
 
-DATA = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else "/Users/hu9osaez/Documents/Bruma-audit-c86ec35.ca6QMN")
+DATA = pathlib.Path(sys.argv[1])
 REGISTRY = pathlib.Path(__file__).with_name("slop-audit.md")
 STATES = {"hecho", "ya corregido", "no aplica", "descartado"}
 line = re.compile(r"^- ([A-Za-z0-9]+): (hecho|ya corregido|no aplica|descartado)\b")
