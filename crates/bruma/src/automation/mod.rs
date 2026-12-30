@@ -107,6 +107,11 @@ impl Config {
                 },
             })
         };
+        let time_of_downloads =
+            |name: &str| match config.get("downloads").and_then(|it| it.get(name)) {
+                Some(time) => time.as_u64().map(|time| Some(Duration::from_millis(time))),
+                None => Some(None),
+            };
         // Nobody runs this on the real home folder.
         let has_own_home = env::var_os("CFFIXED_USER_HOME").is_some();
         Some(Self {
@@ -126,14 +131,8 @@ impl Config {
                 Some(seconds) => Some(Duration::from_secs(seconds.as_u64()?)),
                 None => None,
             },
-            stays: match config["downloads"].get("stays_ms") {
-                Some(time) => Some(Duration::from_millis(time.as_u64()?)),
-                None => None,
-            },
-            shows: match config["downloads"].get("shows_ms") {
-                Some(time) => Some(Duration::from_millis(time.as_u64()?)),
-                None => None,
-            },
+            stays: time_of_downloads("stays_ms")?,
+            shows: time_of_downloads("shows_ms")?,
             extensions: match config.get("extensions") {
                 // WebKit keeps their data in the home folder.
                 Some(folder) if has_own_home => Some(folder.as_str()?.into()),
@@ -993,6 +992,7 @@ mod tests {
             r#"{"welcome": "yes"}"#,
             r#"{"front": 1}"#,
             r#"{"proxy": 70000}"#,
+            r#"{"downloads": {"shows_ms": "soon"}}"#,
             r#"{"blocking": {"store": "/a", "lists": [], "scriptlets": [1]}}"#,
         ] {
             assert!(Config::parse(wrong).is_none(), "{wrong}");
