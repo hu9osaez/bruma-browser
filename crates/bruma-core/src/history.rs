@@ -8,10 +8,14 @@ use std::fs::{self, OpenOptions, Permissions};
 use std::io;
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use objc2_foundation::{NSString, NSStringCompareOptions};
-use rusqlite::{Connection, ErrorCode, Row, ToSql, params, params_from_iter};
+use rusqlite::{
+    Connection, ErrorCode, InterruptHandle, OpenFlags, OptionalExtension, Row, ToSql, params,
+    params_from_iter,
+};
 
 use crate::address::without_password;
 use crate::disk::OWNER_ONLY;
@@ -69,9 +73,28 @@ pub struct History {
     /// `None` for one that lives in memory.
     folder: Option<PathBuf>,
     db: RefCell<Connection>,
+    /// The last one, which may have ended.
+    reader: RefCell<Option<Reader>>,
     /// Since the last look at the limits, and the sites that they were to.
     visits: Cell<u32>,
     visited: RefCell<HashSet<String>>,
+}
+
+/// A thread that reads the file with a connection of its own. While it reads, the log keeps the pages that it may need, so
+/// nobody deletes anything or moves the file before it ends.
+struct Reader {
+    interrupt: InterruptHandle,
+    thread: JoinHandle<()>,
+}
+
+impl Reader {
+    fn stop(self) {
+        // One interruption only reaches what runs at that moment.
+        while !self.thread.is_finished() {
+            self.interrupt.interrupt();
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -132,6 +155,7 @@ impl History {
         let this = Self {
             folder: folder.map(Path::to_path_buf),
             db: RefCell::new(connect(folder)),
+            reader: RefCell::default(),
             visits: Cell::default(),
             visited: RefCell::default(),
         };
@@ -154,11 +178,40 @@ impl History {
             && let Some(folder) = &self.folder
         {
             // The file is closed before it moves.
+            self.stop_reader();
             drop(self.db.replace(connect(None)));
             move_aside(folder);
             self.db.replace(connect(Some(folder)));
         }
         result.unwrap_or_default()
+    }
+
+    /// Runs `work` in another thread, in the place of what the last one did. `done` gets what it finds, still in that thread, or
+    /// `None` when there is no file, it cannot be read or somebody stopped it.
+    fn read<T>(
+        &self,
+        work: impl FnOnce(&Connection) -> rusqlite::Result<T> + Send + 'static,
+        done: impl FnOnce(Option<T>) + Send + 'static,
+    ) {
+        self.stop_reader();
+        let file = self.db.borrow().path().map(PathBuf::from);
+        let file = file.filter(|file| !file.as_os_str().is_empty());
+        let Some(db) = file.and_then(|file| open_to_read(&file).ok()) else {
+            return done(None);
+        };
+        let interrupt = db.get_interrupt_handle();
+        let thread = thread::spawn(move || {
+            let found = work(&db).ok();
+            drop(db);
+            done(found);
+        });
+        self.reader.replace(Some(Reader { interrupt, thread }));
+    }
+
+    fn stop_reader(&self) {
+        if let Some(reader) = self.reader.take() {
+            reader.stop();
+        }
     }
 
     /// `address` comes from `address_to_keep`. An empty title leaves the one that the page had the last time.
@@ -293,44 +346,17 @@ impl History {
 
     /// The sites that somebody uses the most. A search does not count as a visit to the engine.
     pub fn most_used(&self, limit: usize, now: i64) -> Vec<Used> {
-        let quoted = |text: &str| format!("'{text}'");
-        let sites = Engine::ALL.map(|engine| quoted(site(engine.results_url_start())));
-        let searches = Engine::ALL
-            .map(|engine| format!("instr(address, {}) = 1", quoted(engine.results_url_start())));
-        // The site goes first because it is in the index: almost no row has to be read.
-        let is_place = format!(
-            "NOT (site IN ({}) AND ({}))",
-            sites.join(", "),
-            searches.join(" OR ")
-        );
-        let best = format!(
-            "SELECT site FROM page WHERE {is_place}
-             GROUP BY site ORDER BY sum({WORTH}) DESC, max(last) DESC LIMIT ?2"
-        );
-        let page = format!(
-            "SELECT site, address, title FROM page WHERE site = ?2 AND {is_place}
-             ORDER BY address IN ('https://' || site || '/', 'https://www.' || site || '/',
-                                  'http://' || site || '/', 'http://www.' || site || '/') DESC,
-             instr(address, 'https://') = 1 DESC,
-             {WORTH} DESC LIMIT 1"
-        );
-        self.with(|db| {
-            let sites: Vec<String> = db
-                .prepare(&best)?
-                .query_map(params![now, limit as i64], |row| row.get(0))?
-                .collect::<rusqlite::Result<_>>()?;
-            let mut page = db.prepare(&page)?;
-            let pages = sites.iter().map(|site| {
-                page.query_row(params![now, site], |row| {
-                    Ok(Used {
-                        site: row.get(0)?,
-                        address: row.get(1)?,
-                        title: row.get(2)?,
-                    })
-                })
-            });
-            pages.collect()
-        })
+        self.with(|db| most_used(db, limit, now))
+    }
+
+    /// `most_used` without a wait. `done` gets it in another thread, or `None` when only `most_used` can tell.
+    pub fn look_for_most_used(
+        &self,
+        limit: usize,
+        now: i64,
+        done: impl FnOnce(Option<Vec<Used>>) + Send + 'static,
+    ) {
+        self.read(move |db| most_used(db, limit, now), done);
     }
 
     pub fn keep_icon_if_visited(&self, site: &Lasting<String>, picture: &[u8]) -> bool {
@@ -368,6 +394,7 @@ impl History {
 
     /// Deletes the icons of the sites without pages, except the ones that `is_kept` wants.
     pub fn forget_icons(&self, is_kept: impl Fn(&str) -> bool) {
+        self.stop_reader();
         self.with(|db| {
             let alone: Vec<String> = db
                 .prepare("SELECT site FROM icon WHERE site NOT IN (SELECT site FROM page)")?
@@ -401,6 +428,7 @@ impl History {
 
     /// Returns whether nothing of it is on the disk any more.
     fn forget<T>(&self, delete: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> bool {
+        self.stop_reader();
         let is_deleted = self.with(|db| {
             delete(db)?;
             db.execute(FORGET_ICONS, [])?;
@@ -427,7 +455,59 @@ impl History {
     }
 }
 
+fn most_used(db: &Connection, limit: usize, now: i64) -> rusqlite::Result<Vec<Used>> {
+    let quoted = |text: &str| format!("'{text}'");
+    let sites = Engine::ALL.map(|engine| quoted(site(engine.results_url_start())));
+    let searches = Engine::ALL
+        .map(|engine| format!("instr(address, {}) = 1", quoted(engine.results_url_start())));
+    // The site goes first because it is in the index: almost no row has to be read.
+    let is_place = format!(
+        "NOT (site IN ({}) AND ({}))",
+        sites.join(", "),
+        searches.join(" OR ")
+    );
+    let best = format!(
+        "SELECT site FROM page WHERE {is_place}
+         GROUP BY site ORDER BY sum({WORTH}) DESC, max(last) DESC LIMIT ?2"
+    );
+    let page = |which: &str| {
+        format!(
+            "SELECT site, address, title FROM page WHERE {which} AND {is_place}
+             ORDER BY instr(address, 'https://') = 1 DESC, {WORTH} DESC LIMIT 1"
+        )
+    };
+    // The plus leaves the index of the sites out: the one of the addresses finds these four without reading the whole site.
+    let first = page(
+        "+site = ?2 AND address IN ('https://' || ?2 || '/', 'https://www.' || ?2 || '/',
+                                    'http://' || ?2 || '/', 'http://www.' || ?2 || '/')",
+    );
+    let sites: Vec<String> = db
+        .prepare(&best)?
+        .query_map(params![now, limit as i64], |row| row.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    let (mut first, mut any) = (db.prepare(&first)?, db.prepare(&page("site = ?2"))?);
+    let used = |row: &Row| {
+        Ok(Used {
+            site: row.get(0)?,
+            address: row.get(1)?,
+            title: row.get(2)?,
+        })
+    };
+    let pages = sites.iter().map(|site| {
+        let first = first.query_row(params![now, site], used).optional()?;
+        first.map_or_else(|| any.query_row(params![now, site], used), Ok)
+    });
+    pages.collect()
+}
+
 fn forget_oldest(db: &Connection, site: Option<&str>, most: i64) -> rusqlite::Result<usize> {
+    if site.is_none() {
+        // There are never more pages than the highest number that one got, and to count them takes a read of the whole index.
+        let highest = "SELECT coalesce(max(id), 0) FROM page";
+        if db.query_row(highest, [], |row| row.get::<_, i64>(0))? <= most {
+            return Ok(0);
+        }
+    }
     let of_the_site = site.map_or("", |_| "WHERE site = ?2");
     let sql = format!(
         "DELETE FROM page WHERE id IN
@@ -463,6 +543,13 @@ fn open_file(folder: &Path) -> rusqlite::Result<Connection> {
     let db = Connection::open(file)?;
     db.busy_timeout(LONGEST_WAIT)?;
     db.execute_batch(SETUP)?;
+    Ok(db)
+}
+
+fn open_to_read(file: &Path) -> rusqlite::Result<Connection> {
+    let db = Connection::open_with_flags(file, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    db.busy_timeout(LONGEST_WAIT)?;
+    db.execute_batch("PRAGMA temp_store = MEMORY; PRAGMA cache_size = -1000;")?;
     Ok(db)
 }
 
@@ -556,6 +643,8 @@ fn fold(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::mpsc;
+
     use super::*;
     use crate::clean_folder;
 
@@ -784,6 +873,40 @@ mod tests {
     }
 
     #[test]
+    fn who_reads_in_another_thread_ends_before_anything_is_deleted() {
+        let folder = clean_folder("history-reader");
+        let history = History::open(Some(&folder), NOW);
+        let old = "https://old.test/".to_owned();
+        for start in [NOW, i64::MIN] {
+            history.visit(&kept(&old), "an-old-title", By::Person, NOW);
+            let (started, starts) = mpsc::channel();
+            let (ended, ends) = mpsc::channel();
+            let endless = "WITH RECURSIVE one (n) AS (SELECT 1 UNION ALL SELECT n FROM one)
+                           SELECT count(*) FROM one";
+            let reading = move |db: &Connection| {
+                let all = db.unchecked_transaction()?;
+                let address: String =
+                    all.query_row("SELECT address FROM page", [], |row| row.get(0))?;
+                started.send(address).unwrap();
+                all.query_row(endless, [], |row| row.get::<_, i64>(0))
+            };
+            history.read(reading, move |found| ended.send(found).unwrap());
+            assert_eq!(starts.recv().unwrap(), old);
+            assert!(if start == NOW {
+                history.forget_pages(std::slice::from_ref(&old))
+            } else {
+                history.forget_since(start)
+            });
+            for text in ["old.test", "an-old-title"] {
+                assert!(holding(&folder, text).is_empty(), "{text}");
+            }
+            assert_eq!(ends.try_recv(), Ok(None));
+        }
+        drop(history);
+        fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
     fn a_year_is_enough() {
         let folder = clean_folder("history-year");
         let history = History::open(Some(&folder), NOW);
@@ -886,6 +1009,7 @@ mod tests {
         };
         visit("https://www.news.test/story", 5, 0);
         visit("https://www.news.test/", 1, 0);
+        visit("http://news.test/", 3, 0);
         visit("https://app.test/board", 4, 0);
         visit("https://app.test/other", 1, 0);
         visit("https://old.test/", 9, 300);
@@ -902,6 +1026,40 @@ mod tests {
             ]
         );
         assert_eq!(history.most_used(10, NOW)[3].site, "old.test");
+    }
+
+    #[test]
+    fn another_thread_finds_the_same_sites_or_says_that_it_cannot() {
+        let look = |history: &History| {
+            let (done, answer) = mpsc::channel();
+            history.look_for_most_used(3, NOW, move |used| done.send(used).unwrap());
+            answer.recv().unwrap()
+        };
+        let folder = clean_folder("history-thread");
+        let history = History::open(Some(&folder), NOW);
+        assert_eq!(look(&history), Some(Vec::new()));
+        history.visit(&kept("https://a.test/x"), "A", By::Person, NOW);
+        assert_eq!(look(&history).unwrap(), history.most_used(3, NOW));
+        assert_eq!(look(&History::open(None, NOW)), None);
+        drop(history);
+
+        // The damage is where only this search looks. The thread leaves the broken file to who may move it.
+        let db = Connection::open(folder.join(FILE)).unwrap();
+        let root = "SELECT rootpage, page_size FROM sqlite_schema, pragma_page_size WHERE name = 'page_site'";
+        let place = |row: &Row| Ok((row.get::<_, u32>(0)?, row.get::<_, u32>(1)?));
+        let (number, size) = db.query_row(root, [], place).unwrap();
+        let (number, size) = (number as usize, size as usize);
+        drop(db);
+        let mut damaged = fs::read(folder.join(FILE)).unwrap();
+        damaged[(number - 1) * size..number * size].fill(0xa5);
+        fs::write(folder.join(FILE), &damaged).unwrap();
+        let history = History::open(Some(&folder), NOW);
+        assert_eq!(look(&history), None);
+        assert!(!folder.join(BROKEN).exists());
+        assert!(history.most_used(3, NOW).is_empty());
+        assert_eq!(fs::read(folder.join(BROKEN)).unwrap(), damaged);
+        assert_eq!(look(&history), Some(Vec::new()));
+        fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]
@@ -1056,7 +1214,11 @@ mod tests {
             "https://old.test/",
         ];
         assert_eq!(found(&history, ""), left);
-        history.keep_newest(&HashSet::from(["bad.test".into()]), 2, 1);
+        // The numbers of the pages that are gone do not count.
+        let bad = HashSet::from(["bad.test".into()]);
+        history.keep_newest(&bad, 2, 3);
+        assert_eq!(found(&history, ""), left);
+        history.keep_newest(&bad, 2, 1);
         assert_eq!(found(&history, ""), left[..1]);
     }
 }

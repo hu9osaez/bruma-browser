@@ -11,9 +11,9 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Weak;
 
-use block2::RcBlock;
+use dispatch2::{DispatchQueue, MainThreadBound};
 use objc2::rc::Retained;
-use objc2::{MainThreadOnly, Message};
+use objc2::{MainThreadMarker, MainThreadOnly, Message};
 use objc2_app_kit::*;
 use objc2_foundation::*;
 use objc2_web_kit::WKWebView;
@@ -46,6 +46,8 @@ pub struct Start {
     is_looking: Cell<bool>,
     /// The icons of the sites that nobody visits any more, once in each run.
     has_cleaned_icons: Cell<bool>,
+    /// The number of the last look, which goes up when what it finds is of no use any more.
+    look: Cell<u32>,
     /// How wide the icons are that were kept in this run.
     icons: RefCell<HashMap<String, usize>>,
     icon_before_visit: RefCell<Option<SiteIcon>>,
@@ -125,6 +127,7 @@ impl Start {
             is_old: Cell::new(true),
             is_looking: Cell::default(),
             has_cleaned_icons: Cell::default(),
+            look: Cell::default(),
             icons: RefCell::default(),
             icon_before_visit: RefCell::default(),
             weather: Cell::default(),
@@ -205,31 +208,48 @@ impl Browser {
         }
     }
 
-    /// The new tabs do not wait for this: with 100,000 pages it takes 12 ms. They show the last answer until it is done.
+    /// The new tabs do not wait for this, which reads the whole history. They show the last answer until it is done.
     fn look_for_sites(&self) {
         let start = self.start();
         if !start.is_old.get() || start.is_looking.replace(true) {
             return;
         }
-        let this = self.retain();
-        let look = RcBlock::new(move || {
-            let start = this.start();
-            start.is_looking.set(false);
-            start.is_old.set(false);
-            if !start.has_cleaned_icons.replace(true) {
-                let kept = this.sites_with_a_place();
-                this.visits()
-                    .history
-                    .forget_icons(|site| kept.contains(site));
-            }
-            let most = start.kept().now().needs();
-            let used = this.visits().history.most_used(most, history::now());
-            if start.used.replace(used.clone()) != used {
-                this.inner_changed(Inner::NewTab);
-            }
+        // A visit from here on may not be in the answer.
+        start.is_old.set(false);
+        let (look, most) = (start.look.get(), start.kept().now().needs());
+        let back = MainThreadBound::new(self.retain(), self.mtm());
+        let history = &self.visits().history;
+        history.look_for_most_used(most, history::now(), move |used| {
+            DispatchQueue::main().exec_async(move || {
+                let this = back.into_inner(MainThreadMarker::new().expect("the main queue"));
+                if this.start().look.get() == look {
+                    this.sites_found(most, used);
+                }
+            });
         });
-        // SAFETY: the block runs in the main queue, where the browser lives.
-        unsafe { NSOperationQueue::mainQueue().addOperationWithBlock(&look) };
+    }
+
+    fn sites_found(&self, most: usize, used: Option<Vec<Used>>) {
+        let start = self.start();
+        start.is_looking.set(false);
+        let history = &self.visits().history;
+        let used = used.unwrap_or_else(|| history.most_used(most, history::now()));
+        if start.used.replace(used.clone()) != used {
+            self.inner_changed(Inner::NewTab);
+        }
+        if !start.has_cleaned_icons.replace(true) {
+            let kept = self.sites_with_a_place();
+            history.forget_icons(|site| kept.contains(site));
+        }
+    }
+
+    /// The same, when the last answer is wrong and so is the one that may be on its way.
+    fn look_again_for_sites(&self) {
+        let start = self.start();
+        start.look.set(start.look.get().wrapping_add(1));
+        start.is_looking.set(false);
+        start.is_old.set(true);
+        self.look_for_sites();
     }
 
     /// The sites of the bookmarks and of the tiles that the person fixed.
@@ -260,9 +280,8 @@ impl Browser {
         start.icons.take();
         start.icon_before_visit.take();
         start.used.take();
-        start.is_old.set(true);
         self.inner_changed(Inner::NewTab);
-        self.look_for_sites();
+        self.look_again_for_sites();
         is_deleted
     }
 
@@ -323,8 +342,7 @@ impl Browser {
             Action::Remove { address } => {
                 kept.change(|now| now.remove(&address));
                 // One more site can take its place.
-                self.start().is_old.set(true);
-                self.look_for_sites();
+                self.look_again_for_sites();
             }
             Action::Restore => kept.change(|now| now.hidden.clear()),
             Action::Edit(address) => {
