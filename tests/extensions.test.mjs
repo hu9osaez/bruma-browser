@@ -357,6 +357,28 @@ test('Extensions', { concurrency: 3 }, async t => {
       await popup(app, 'await chrome.tabs.create({ url: "http://d.test/" }); return 1'); await until('d.test', async () => (await app.state()).tabs.some(t => t.url === 'http://d.test/'));
       const { events } = JSON.parse(await popup(app, 'return JSON.stringify(await chrome.runtime.sendMessage(1))')); for (const name of ['onCreated', 'onActivated', 'onRemoved', 'onUpdated']) assert.ok(events.includes(name), name);
     }, { memory: { idle_ms: 400 } }),
+    // Bruma does not give all the tabs when WebKit only checks which one is in front. An extension must never get that short answer.
+    check('every list has all the tabs, whatever an extension asked before', async app => {
+      const { id } = await install(app, zip('1.0')); for (const host of ['b.test', 'c.test', 'd.test', 'e.test']) await visit(app, host); await press(app, id);
+      const seen = async () => JSON.parse(await popup(app, `
+        const query = wanted => () => chrome.tabs.query(wanted), front = query({ active: true }), windows = chrome.windows, inside = { populate: true };
+        const lists = { front, all: query({}), others: query({ active: false }), here: query({ currentWindow: true }), windows: async () => (await windows.getAll(inside)).flatMap(w => w.tabs), last: async () => (await windows.getLastFocused(inside)).tabs, current: async () => (await windows.getCurrent(inside)).tabs };
+        const got = [], ask = async (when, name) => got.push([when, name, (await lists[name]()).map(t => [t.index, t.url, t.active])]);
+        for (const name in lists) { await front(); await ask("after the front", name); await ask("again", name); await windows.getAll(); await ask("after the windows", name); }
+        await Promise.all(Object.keys(lists).flatMap(name => [front(), ask("at the same time", name), ask("at the same time", name)]));
+        return JSON.stringify(got)`.replace(/\n\s*/g, ' ')));
+      const right = async when => {
+        const s = await app.state(), all = s.tabs.map((t, i) => [t, i === s.active]).filter(([t]) => !t.private).map(([t, front], i) => [i, t.url, front]), want = { front: all.filter(t => t[2]), others: all.filter(t => !t[2]) };
+        const got = await seen(); assert.equal(got.length, 35); for (const [order, name, list] of got) {
+          // With a private tab in front WebKit gives no list at all.
+          if (s.tabs[s.active].private && !list.length) continue;
+          assert.deepEqual(list, want[name] ?? all, `${when}: ${name}, ${order}`);
+        }
+      };
+      await right('the last in front'); await app.send('do select-tab 0'); await right('the first in front'); await app.send('do move-tab 0 3'); await right('moved');
+      await app.send('do new-private-tab http://hidden.test/'); await app.loaded('http://hidden.test/'); await right('a private one in front');
+      await app.send('do select-tab 1'); await right('a private one behind'); await app.send('do close-tab'); await right('one less');
+    }, { memory: { idle_ms: 400 } }),
     check('its own pages live in tabs, sleep, wake up and go away with it', async app => {
       const { id } = await install(app, zip('1.0')); await press(app, id); await popup(app, 'chrome.tabs.create({ url: chrome.runtime.getURL("page.html") }); return 1'); await app.send('close-popup');
       const front = async () => { const s = await app.state(); return s.tabs[s.active]; }; const shown = () => until('Control page', async () => (await front()).title === 'Control page' && await app.js('document.body.innerText') === 'page symbol'); await shown();
