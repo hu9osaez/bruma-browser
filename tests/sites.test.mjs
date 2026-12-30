@@ -90,6 +90,42 @@ test('Rules of a site', { concurrency: 4 }, async t => {
       await enter(); await app.send('fill ana clave'); await app.send('answer Entrar'); await app.loaded(`${NEWS}/locked`); await at.go(app, `${CHAT}/`); await at.go(app, `${NEWS}/locked`); assert.equal((await app.state()).dialog, null);
       await at.go(app, `${CHAT}/`); await app.send('do clear-data news.test'); await until('nothing', async () => !(await app.send('site-data')).sites.includes('news.test')); await enter();
     }),
+    check('the settings only make the rows in sight, and Tab goes through all of them', async at => {
+      const names = Array.from({ length: 60 }, (_, index) => `site${10 + index}.test`), label = 'Bloquear anuncios en '; fs.writeFileSync(at.file, JSON.stringify({ sites: Object.fromEntries(names.map(name => [name, ['stays-awake']])), zoom: {} }));
+      const app = await at.start(); await app.send('do show-settings'); const made = async () => (await app.send('texts')).windows.flat().filter(text => /^Quitar site/.test(text)).length; assert.ok(await made() < 30, `${await made()} rows`);
+      const { rows, focus } = await app.send('sites show site40.test'); assert.equal(focus, `${label}site40.test`); assert.ok(rows.length > 0 && rows.length < 30, `${rows.length} rows`); assert.ok(rows.some(row => row.site === 'site40.test')); for (const { site, height } of rows) assert.ok(height >= 44 && height < 60, `${site} is ${height} high`);
+      await app.send('sites show site10.test'); const seen = []; for (let at = 0; at < 4 * names.length - 1; at++) seen.push((await app.send('sites tab')).focus);
+      assert.deepEqual(seen.filter(text => text.startsWith(label)), names.slice(1).map(name => label + name)); assert.deepEqual(seen.slice(-4), [`${label}site69.test`, 'Mantener despierto en site69.test', 'Permitir ventanas en site69.test', 'Quitar site69.test']);
+      assert.equal((await app.send('sites back')).focus, 'Permitir ventanas en site69.test'); await app.send('sites show site30.test'); assert.equal((await app.send('sites back')).focus, 'Quitar site29.test'); assert.ok(await made() < 30, `${await made()} rows`);
+    }),
+    check('an arrow or a letter in the list of sites chooses no other site', async at => {
+      const names = Array.from({ length: 60 }, (_, index) => `site${10 + index}.test`); fs.writeFileSync(at.file, JSON.stringify({ sites: Object.fromEntries(names.map(name => [name, ['stays-awake']])), zoom: {} }));
+      const app = await at.start(); await app.send('do show-settings'); const { focus } = await app.send('sites show site40.test'); assert.equal(focus, 'Bloquear anuncios en site40.test');
+      for (const key of ['down', 's', 'down']) { const now = await app.send(`sites ${key}`); assert.equal(now.focus, focus, key); assert.ok(now.rows.some(row => row.site === 'site40.test'), key); }
+    }),
+    check('the rows of the sites stay one after another when the keyboard goes far away and a site goes', async at => {
+      const names = Array.from({ length: 100 }, (_, index) => `site${100 + index}.test`); fs.writeFileSync(at.file, JSON.stringify({ sites: Object.fromEntries(names.map(name => [name, ['stays-awake']])), zoom: {} }));
+      const app = await at.start(); await app.send('do show-settings');
+      const show = name => app.send(`sites show ${name}`), forget = index => app.send(`do forget-site ${names.splice(index, 1)[0]}`);
+      for (let step = 0; step < 10; step++) {
+        const at = 30 + step * 53 % (names.length - 30), name = names[at]; await show(names[(at + 37) % names.length]); await forget(at - 22); await forget(at - 25); await show(name); await forget(at - 28);
+        const { rows } = await app.send('sites'); assert.ok(rows.length > 5, `${rows.length} rows`); for (const { site, y, height } of rows) assert.equal(site, names[y / height], `${site} is at ${y}`); assert.deepEqual(rows.slice(1).map(row => row.y), rows.slice(0, -1).map(row => row.y + row.height));
+      }
+    }),
+    check('the open settings follow a rule that changes and a site that comes or goes away', async at => {
+      const names = Array.from({ length: 40 }, (_, index) => `site${10 + index}.test`); fs.writeFileSync(at.file, JSON.stringify({ sites: Object.fromEntries(names.map(name => [name, ['stays-awake']])), zoom: { 'site20.test': 1.21 } }));
+      const app = await at.start(), show = async site => (await app.send(`sites show ${site}`)).rows.find(row => row.site === site), press = name => app.send(`texts press ${name}`), listed = async () => { const all = []; for (const name of names) if (await show(name).catch(() => null)) all.push(name); return all; };
+      await app.send('do show-settings'); assert.deepEqual({ ...await show('site20.test'), y: 0, height: 0 }, { site: 'site20.test', y: 0, height: 0, rules: [true, true, false], size: 'Tamaño: 121 %' }); assert.deepEqual({ ...await show('site21.test'), y: 0, height: 0 }, { site: 'site21.test', y: 0, height: 0, rules: [true, true, false], size: null });
+      await press('Permitir ventanas en site21.test'); assert.deepEqual((await show('site21.test')).rules, [true, true, true]); assert.deepEqual(at.settings().sites['site21.test'], ['stays-awake', 'opens-windows']); assert.deepEqual((await show('site22.test')).rules, [true, true, false]);
+      // Without rules it stays, or nobody could change their mind.
+      await press('Mantener despierto en site22.test'); assert.equal(at.settings().sites['site22.test'], undefined); assert.deepEqual((await show('site22.test')).rules, [true, false, false]); await press('Mantener despierto en site22.test'); assert.deepEqual(at.settings().sites['site22.test'], ['stays-awake']); await press('Mantener despierto en site22.test');
+      await press('Quitar site21.test'); assert.equal(at.settings().sites['site21.test'], undefined); await assert.rejects(show('site21.test')); assert.deepEqual(await listed(), names.filter(name => name !== 'site21.test')); assert.equal((await app.send('sites')).focus, 'Bloquear anuncios en site49.test');
+      await press('Quitar site49.test'); const { rows, focus } = await app.send('sites'); assert.equal(focus, null, 'no other site gets the keyboard'); assert.ok(rows.every(row => row.site !== 'site49.test'));
+      await app.send('do go http://site15.test/'); await app.loaded('http://site15.test/'); await show('site15.test'); await app.send('do toggle-rule stays-awake'); assert.deepEqual((await show('site15.test')).rules, [true, false, false]);
+      await app.send('do go http://a-new.test/'); await app.loaded('http://a-new.test/'); await app.send('do zoom-in'); assert.equal((await show('a-new.test')).size, 'Tamaño: 110 %');
+      await app.send('sites close'); await until('closed', async () => !(await app.state()).settings); assert.deepEqual((await app.send('sites')).rows, []); await app.send('do show-settings'); await assert.rejects(show('site22.test')); assert.ok(await show('site23.test'));
+      for (const site of Object.keys({ ...at.settings().sites, ...at.settings().zoom })) await app.send(`do forget-site ${site}`); const empty = async () => (await app.send('texts')).windows.flat().some(text => text.startsWith('Ningún sitio tiene ajustes propios')); assert.ok(await empty()); await app.send('do zoom-in'); assert.ok(!await empty()); assert.equal((await show('a-new.test')).size, 'Tamaño: 110 %');
+    }),
     check('there is nothing to decide where there is no site', async at => {
       const app = await at.start(); for (const rule of ['stays-awake', 'opens-windows', 'shows-ads']) await assert.rejects(app.send(`do toggle-rule ${rule}`), /no site/);
       await app.send('do go https://closed.test/'); await until('error page', async () => (await app.js('document.body?.innerText ?? ""')).includes('closed.test')); await assert.rejects(app.send('do toggle-rule stays-awake'), /no site/);

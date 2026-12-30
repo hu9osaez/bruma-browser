@@ -25,6 +25,7 @@ const NARROW: f64 = 160.0;
 const MARGIN: f64 = 12.0;
 const BUTTON: f64 = 28.0;
 const SCRIPT: &str = include_str!("find.js");
+const START: &str = include_str!("find_start.js");
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Step {
@@ -45,6 +46,10 @@ pub struct Ivars {
     page: RefCell<Option<Page>>,
     /// Only the answer to the last search counts.
     searches: Cell<usize>,
+    /// WebKit has not answered the last one. It does them one by one, and each can read the whole page.
+    is_searching: Cell<bool>,
+    /// The text changed since then. Only what it says at the end is worth another search.
+    is_behind: Cell<bool>,
 }
 
 define_class!(
@@ -113,6 +118,8 @@ impl Finder {
             steps: [HandButton::empty(mtm), HandButton::empty(mtm)],
             page: RefCell::default(),
             searches: Cell::default(),
+            is_searching: Cell::default(),
+            is_behind: Cell::default(),
         });
         // SAFETY: the signature of NSObject's initializer.
         let this: Retained<Self> = unsafe { msg_send![super(this), init] };
@@ -184,8 +191,10 @@ impl Finder {
 
     /// An answer that is still on its way does not count.
     fn drop_answers(&self) {
-        let searches = &self.ivars().searches;
-        searches.set(searches.get() + 1);
+        let iv = self.ivars();
+        iv.searches.set(iv.searches.get() + 1);
+        iv.is_searching.set(false);
+        iv.is_behind.set(false);
     }
 
     /// Whether the page has the text. `None` while nobody knows.
@@ -220,6 +229,8 @@ impl Finder {
     }
 
     pub fn close(&self) {
+        // The text as it was written stays selected in the page.
+        self.catch_up();
         let Some(page) = self.ivars().page.take() else {
             return;
         };
@@ -259,18 +270,38 @@ impl Finder {
         self.is_open() && !self.ivars().nothing.isHidden()
     }
 
+    /// Letters that wait for an answer go now.
+    fn catch_up(&self) {
+        let iv = self.ivars();
+        if iv.is_behind.take() {
+            iv.is_searching.set(false);
+            self.search(Step::Here);
+        }
+    }
+
     pub fn search(&self, step: Step) {
         let iv = self.ivars();
         let Some(page) = iv.page.borrow().clone() else {
             return;
         };
+        if step == Step::Here && iv.is_searching.get() {
+            iv.is_behind.set(true);
+            return;
+        }
+        // The next match is the one after what is written now.
+        self.catch_up();
         let text = iv.field.stringValue();
         let search = iv.searches.get() + 1;
         iv.searches.set(search);
+        iv.is_searching.set(true);
         let (this, found_in) = (self.retain(), page.clone());
         let done = RcBlock::new(move |result: std::ptr::NonNull<WKFindResult>| {
             if this.ivars().searches.get() != search {
                 return;
+            }
+            this.ivars().is_searching.set(false);
+            if this.ivars().is_behind.take() {
+                return this.search(Step::Here);
             }
             // SAFETY: WebKit passes a valid object.
             let found = unsafe { result.as_ref().matchFound() };
@@ -281,10 +312,8 @@ impl Finder {
         // SAFETY: WebKit calls the block once.
         unsafe {
             if step == Step::Here {
-                // WebKit looks after what is selected, so it would leave the match that still fits.
-                let start =
-                    ns_string!("getSelection().rangeCount && getSelection().collapseToStart()");
-                page.evaluateJavaScript_completionHandler(start, None);
+                let start = format!("({START})({})", !text.is_empty());
+                page.evaluateJavaScript_completionHandler(&NSString::from_str(&start), None);
             }
             let how = WKFindConfiguration::new(self.mtm());
             how.setBackwards(step == Step::Previous);

@@ -1,10 +1,11 @@
 #!/bin/bash
-# setup.sh: compile the two measuring tools and fetch the pinned test data into build/. Safe to run again.
+# setup.sh: compile the measuring tools and fetch the pinned test data into build/. Safe to run again.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p build
 cc -O2 -o build/memtree bench/memtree.c
 cc -O2 -o build/disclaim bench/disclaim.c
+cc -O2 -o build/reads bench/reads.c -lsandbox
 
 # fetch <folder> <repository> <commit> <path>...
 fetch() (

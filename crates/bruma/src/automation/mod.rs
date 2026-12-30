@@ -3,6 +3,7 @@
 pub mod bookmarks;
 pub mod inner;
 mod pointer;
+mod sites;
 pub mod strip;
 pub mod texts;
 
@@ -321,6 +322,7 @@ fn answer_line(browser: &Browser, line: &str, reply: mpsc::Sender<Value>) {
             Some(Err(error)) => json!({ "error": error }),
             _ => texts::shown(browser),
         },
+        Ok(Request::Sites(text)) => sites::answer(browser, &text),
         Ok(Request::PageMenu(point)) => {
             if let Some((x, y)) = point {
                 browser.last_page_menu().take();
@@ -458,6 +460,12 @@ fn answer_line(browser: &Browser, line: &str, reply: mpsc::Sender<Value>) {
             browser.person_pressed();
             click(browser, NSPoint::new(x, y), command);
             json!({ "ok": true })
+        }
+        Ok(Request::ClickDownload { row, on_button }) => {
+            match inner::click_download(browser, row, on_button) {
+                Ok(()) => json!({ "ok": true }),
+                Err(error) => json!({ "error": error }),
+            }
         }
         Ok(Request::Hover(point)) => {
             match pointer::hover(browser, point.map(|(x, y)| NSPoint::new(x, y))) {

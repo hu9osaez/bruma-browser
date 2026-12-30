@@ -21,7 +21,7 @@ use crate::history::visits::Visit;
 use crate::inner::Beginning;
 use crate::page::site_icon::{self, Icon};
 use crate::page::sound;
-use crate::page::tab::{Awake, Going, Page, State, Tab, extension_of};
+use crate::page::tab::{self, Awake, Going, Page, State, Tab, extension_of};
 use crate::page::web_tab::WebTab;
 use crate::sites::blocker;
 
@@ -312,7 +312,7 @@ impl Browser {
         let (page, extension) = self.make_page(url, Privacy::Normal);
         let web = self.open_tab(&page, extension, placement);
         match url {
-            Some(url) => drop(unsafe { page.loadRequest(&NSURLRequest::requestWithURL(url)) }),
+            Some(url) => drop(tab::load(&page, &NSURLRequest::requestWithURL(url))),
             None => self.begin(&page, Beginning::in_front(Inner::NewTab)),
         }
         web
@@ -321,7 +321,7 @@ impl Browser {
     pub fn load_in_new_page(&self, request: &NSURLRequest, placement: Placement, privacy: Privacy) {
         let (page, extension) = self.make_page(request.URL().as_deref(), privacy);
         self.open_tab(&page, extension, placement);
-        unsafe { page.loadRequest(request) };
+        tab::load(&page, request);
     }
 
     pub(super) fn open_page(
@@ -368,7 +368,7 @@ impl Browser {
     pub fn load_in(&self, page: &WKWebView, request: &NSURLRequest) {
         let url = request.URL();
         if !self.needs_another_page(page, url.as_deref()) {
-            unsafe { page.loadRequest(request) };
+            tab::load(page, request);
             return;
         }
         let (new, extension) = self.make_page(url.as_deref(), self.privacy_of(page));
@@ -381,7 +381,7 @@ impl Browser {
         if self.replace(page, State::Awake(awake)) {
             self.retire(page);
             self.hush_page(&new);
-            unsafe { new.loadRequest(request) };
+            tab::load(&new, request);
         } else {
             self.retire(&new);
         }

@@ -1,8 +1,10 @@
 use std::cell::{Cell, RefCell};
 use std::path::Path;
 use std::ptr::NonNull;
+use std::sync::{Arc, Mutex};
 
 use block2::RcBlock;
+use dispatch2::{DispatchQoS, DispatchQueue, DispatchQueueAttr, DispatchRetained};
 use objc2::Message;
 use objc2::rc::Retained;
 use objc2_app_kit::NSApplicationWillTerminateNotification;
@@ -18,7 +20,7 @@ use bruma_core::tabs::{Group, Location, Placement};
 use crate::browser::Browser;
 use crate::browser::command::Command;
 use crate::page::site_icon::Icon;
-use crate::page::tab::{Asleep, State, Tab, inner_at};
+use crate::page::tab::{Asleep, State, Tab, inner_at, is_broken_pdf};
 
 /// Seconds that a change waits for others, so that all of them go to the disk at once.
 const DELAY: f64 = 5.0;
@@ -27,7 +29,9 @@ const CLOSED: usize = 25;
 
 pub struct Kept {
     /// `None` when nothing goes to the disk.
-    session: RefCell<Option<Session>>,
+    session: RefCell<Option<Arc<Mutex<Session>>>>,
+    /// Where the session is written, one save after the other. With many tabs it takes longer than a frame.
+    writer: DispatchRetained<DispatchQueue>,
     /// Whether a timer is going to save the tabs.
     saving: Cell<bool>,
     /// Addresses that wait for the first tabs. `None` once those are open.
@@ -40,6 +44,14 @@ impl Default for Kept {
     fn default() -> Self {
         Self {
             session: RefCell::default(),
+            writer: DispatchQueue::new(
+                "app.bruma.session",
+                Some(&DispatchQueueAttr::with_qos_class(
+                    DispatchQueueAttr::SERIAL,
+                    DispatchQoS::Utility,
+                    0,
+                )),
+            ),
             saving: Cell::default(),
             waiting: RefCell::new(Some(Vec::new())),
             closed: RefCell::default(),
@@ -56,6 +68,7 @@ impl Browser {
         if let Some(waiting) = &mut *self.kept().waiting.borrow_mut() {
             return waiting.extend(urls);
         }
+        self.leave_broken(&mut urls);
         let mut urls = urls.as_slice();
         let (tabs, front) = self.tabs();
         let reused = if let [first, rest @ ..] = urls
@@ -78,6 +91,14 @@ impl Browser {
         self.sync();
     }
 
+    /// Takes away the PDFs that would be an empty tab, and says it.
+    fn leave_broken(&self, urls: &mut Vec<Retained<NSURL>>) {
+        for url in urls.extract_if(.., |url| is_broken_pdf(url)) {
+            let name = url.lastPathComponent().unwrap_or_default().to_string();
+            self.say_not_opened(&name, &t!("downloads.broken_pdf"));
+        }
+    }
+
     /// Whether nobody asked for anything yet, neither a person nor another app.
     pub fn has_only_an_empty_tab(&self) -> bool {
         let waiting = self.kept().waiting.borrow();
@@ -89,7 +110,8 @@ impl Browser {
     /// Opens the tabs of the last time, asleep, and after them one per address that waits. `profile` is where they are kept.
     /// Nothing is saved before, or a quit in the middle of the start would lose them.
     pub fn open_first_tabs(&self, profile: Option<&Path>) {
-        let urls = self.kept().waiting.take().unwrap_or_default();
+        let mut urls = self.kept().waiting.take().unwrap_or_default();
+        self.leave_broken(&mut urls);
         let session = profile.map(Session::new);
         // The tabs of a file that cannot be read are still there, so this run does not write over them.
         let read = session.map(|session| session.read().map(|saved| (session, saved)));
@@ -193,9 +215,14 @@ impl Browser {
     }
 
     fn keep_session(&self, session: Session) {
+        let session = Arc::new(Mutex::new(session));
         self.kept().session.replace(Some(session));
         let this = self.retain();
-        let quit = RcBlock::new(move |_: NonNull<NSNotification>| this.save_tabs());
+        let quit = RcBlock::new(move |_: NonNull<NSNotification>| {
+            if let Some(write) = this.take_tabs() {
+                this.kept().writer.exec_sync(write);
+            }
+        });
         // SAFETY: the notification comes on the main thread, where the browser lives.
         unsafe {
             NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
@@ -215,8 +242,16 @@ impl Browser {
         }
         let this = self.retain();
         let save = RcBlock::new(move |_| {
-            this.kept().saving.set(false);
-            this.save_tabs();
+            let kept = this.kept();
+            kept.saving.set(false);
+            // Only a write that has not ended has the session besides this.
+            let is_writing = |session: &Arc<_>| Arc::strong_count(session) > 1;
+            // On a disk that does not answer the saves would pile up in memory.
+            if kept.session.borrow().as_ref().is_some_and(is_writing) {
+                this.save_soon();
+            } else if let Some(write) = this.take_tabs() {
+                kept.writer.exec_async(write);
+            }
         });
         // SAFETY: the main thread schedules the timer and runs it.
         let timer =
@@ -224,12 +259,11 @@ impl Browser {
         timer.setTolerance(DELAY / 5.0);
     }
 
-    fn save_tabs(&self) {
+    /// Takes the tabs as they are now. What it gives writes them, and has to run in `writer`.
+    /// `None` when nothing goes to the disk.
+    fn take_tabs(&self) -> Option<impl FnOnce() + Send + use<>> {
         self.start().save_blocked();
-        let session = self.kept().session.borrow();
-        let Some(session) = &*session else {
-            return;
-        };
+        let session = self.kept().session.borrow().clone()?;
         let (tabs, front) = self.tabs();
         let (groups, own) = self.groups();
         let pinned = self.pinned_count();
@@ -247,18 +281,19 @@ impl Browser {
         let before = tabs[..front].iter().flatten().count();
         let tabs: Vec<_> = tabs.into_iter().flatten().collect();
         let active = before.min(tabs.len().saturating_sub(1));
-        // The file stays as it was when this fails, and the next change tries again.
-        let _ = session.write(&Saved {
+        let saved = Saved {
             tabs,
             groups: groups.into_iter().map(|group| group.look).collect(),
             active,
-        });
+        };
+        Some(move || write(&session, &saved))
     }
 
     /// For somebody who closes the tabs one by one until none is left. Nothing is saved after this.
     pub fn end_session(&self) {
         if let Some(session) = self.kept().session.take() {
-            let _ = session.write(&Saved::default());
+            let write = || write(&session, &Saved::default());
+            self.kept().writer.exec_sync(write);
         }
     }
 
@@ -293,4 +328,10 @@ impl Browser {
         self.wake_front();
         Ok(())
     }
+}
+
+/// The file stays as it was when this fails, and the next change tries again.
+fn write(session: &Mutex<Session>, saved: &Saved) {
+    let session = session.lock().expect("nobody panics with it");
+    let _ = session.write(saved);
 }

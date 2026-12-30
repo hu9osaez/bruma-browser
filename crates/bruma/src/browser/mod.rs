@@ -371,6 +371,12 @@ define_class!(
             self.hide_link();
         }
 
+        /// Minimized, behind other windows, or in sight again.
+        #[unsafe(method(windowDidChangeOcclusionState:))]
+        fn window_sight_changed(&self, _notification: &NSNotification) {
+            self.strip().refresh_grid();
+        }
+
         #[unsafe(method(windowDidEndSheet:))]
         fn sheet_ended(&self, _notification: &NSNotification) {
             self.ask_held_soon();
@@ -515,7 +521,7 @@ define_class!(
             self.count_visit(page);
             // WebKit forgets what was asked for while the page of the error was on its way.
             if let Some(request) = forgotten.flatten() {
-                self.go(page, unsafe { page.loadRequest(&request) }, Some(request));
+                self.go(page, tab::load(page, &request), Some(request));
             }
             // Before this the address said who wrote the last page.
             self.sync();

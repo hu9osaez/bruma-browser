@@ -46,6 +46,16 @@ test('Tabs that come back', { concurrency: 4 }, async t => {
       let app = await start(at('/a')); await app.loaded(at('/a')); await open(app, '/b'); await sleep(7500); await app.kill();
       app = await start(); await shows(app, '(A) [B]');
     }),
+    ...['quits', 'closes the last tab'].map(way => check(`a disk that takes long does not stop Bruma, and somebody who ${way} meanwhile loses nothing`, async (start, profile) => {
+      // Nobody reads the other end, so what Bruma writes there waits. The second name still finds it when the first one is gone.
+      const file = path.join(profile, 'session.new'), end = path.join(profile, 'end'); execFileSync('mkfifo', [file]); fs.linkSync(file, end);
+      let app = await start(at('/a')), left = false; app.exited.then(() => left = true); await app.loaded(at('/a')); await sleep(7500);
+      assert.equal(await Promise.race([app.js('document.title'), sleep(5000)]), 'A', 'Bruma answers during the write');
+      if (way === 'quits') { await open(app, '/b'); app.quit(); } else app.send('do close-tab').catch(() => {});
+      await sleep(500); assert.equal(left, false, 'the write has not ended');
+      fs.rmSync(file); const reader = fs.openSync(end, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK); assert.equal(await app.exited, 0); fs.closeSync(reader);
+      app = await start(); await shows(app, way === 'quits' ? '(A) [B]' : '[]');
+    })),
     check('a page that takes Bruma down every time does not come back in front', async start => {
       let app = await start(at('/a')); await app.loaded(at('/a')); await open(app, '/b'); await app.quit();
       app = await start(); await shows(app, '(A) [B]'); await app.kill();

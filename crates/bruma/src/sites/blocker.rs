@@ -1,12 +1,12 @@
 //! Blocks ads and trackers in the pages, with rule lists that another process keeps up to date (see `update`).
 
 use std::cell::{Cell, RefCell};
-use std::io;
+use std::io::{self, BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::thread;
-use std::time::Duration;
 
 use block2::RcBlock;
 use dispatch2::{DispatchQueue, MainThreadBound};
@@ -21,9 +21,12 @@ use bruma_core::sites::{self, Rule, Sites};
 
 use crate::page::tab::extension_of;
 
-/// What EasyList and EasyPrivacy declare.
-const EXPIRY: Duration = Duration::from_secs(4 * 24 * 60 * 60);
+/// In seconds, like the ones below.
 const CHECK_EVERY: f64 = 10.0 * 60.0;
+/// The wait after an update that failed when nothing is blocked yet. It doubles each time, up to `CHECK_EVERY`.
+const FIRST_RETRY: f64 = 2.0;
+/// With a set in place the wait starts at `CHECK_EVERY`, and doubles up to this.
+const LONGEST_RETRY: f64 = 60.0 * 60.0;
 
 pub struct Source {
     /// Where the compiled lists are.
@@ -74,6 +77,16 @@ pub enum Status {
     Off,
 }
 
+/// What the process that updates the lists says.
+#[derive(Clone, Copy, PartialEq)]
+enum News {
+    /// There are new rules, and it goes on with the scriptlets.
+    Rules,
+    /// It ended well.
+    Updated,
+    Failed,
+}
+
 pub struct Blocker {
     /// Without one nothing is ever blocked.
     source: Option<Source>,
@@ -81,7 +94,8 @@ pub struct Blocker {
     /// The previous ones, until no page has them.
     old_lists: RefCell<Vec<Retained<WKContentRuleList>>>,
     scriptlets: Scriptlets,
-    updating: Cell<bool>,
+    /// The updates in a row that failed.
+    failures: Cell<i32>,
 }
 
 impl Blocker {
@@ -98,7 +112,7 @@ impl Blocker {
             scriptlets: Scriptlets::new(&lines, mtm),
             lists: RefCell::new(lists),
             old_lists: RefCell::default(),
-            updating: Cell::new(false),
+            failures: Cell::new(0),
         })
     }
 
@@ -144,42 +158,66 @@ impl Blocker {
 
     /// Updates the lists now and later, whenever they need it. Calls `changed` each time there are new ones.
     pub fn keep_updated(self: &Rc<Self>, changed: impl Fn() + 'static) {
-        let (this, changed) = (Rc::clone(self), Rc::new(changed));
-        let check = move || this.update_if_due(Rc::clone(&changed) as Rc<dyn Fn()>);
-        check();
-        let check = RcBlock::new(move |_| check());
+        self.update_if_due(Rc::new(changed));
+    }
+
+    /// Only one check waits at any time, so that the retries never add up.
+    fn check_in(self: Rc<Self>, wait: f64, changed: Rc<dyn Fn()>) {
+        let check = RcBlock::new(move |_| self.update_if_due(Rc::clone(&changed)));
         // SAFETY: the main thread schedules the timer and runs it.
-        let timer = unsafe {
-            NSTimer::scheduledTimerWithTimeInterval_repeats_block(CHECK_EVERY, true, &check)
-        };
-        timer.setTolerance(CHECK_EVERY / 5.0);
+        let timer =
+            unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(wait, false, &check) };
+        timer.setTolerance(wait / 5.0);
     }
 
     fn update_if_due(self: &Rc<Self>, changed: Rc<dyn Fn()>) {
         let Some(source) = &self.source else { return };
         let is_fresh = Manifest::read(&source.folder).is_some_and(|manifest| {
-            !manifest.is_older_than(EXPIRY) && manifest.is_made_from(&source.all_urls())
+            !manifest.is_old() && manifest.is_made_from(&source.all_urls())
         });
-        if self.updating.get() || is_fresh && !self.lists.borrow().is_empty() {
-            return;
+        if is_fresh && !self.lists.borrow().is_empty() {
+            return Rc::clone(self).check_in(CHECK_EVERY, changed);
         }
         let Ok(mut process) = start_update(source) else {
-            return;
+            return Rc::clone(self).check_in(CHECK_EVERY, changed);
         };
-        self.updating.set(true);
         let mtm = MainThreadMarker::new().expect("the main thread checks the lists");
-        let back = MainThreadBound::new((Rc::clone(self), changed), mtm);
+        let back = Arc::new(MainThreadBound::new((Rc::clone(self), changed), mtm));
         thread::spawn(move || {
+            let tell = |news| {
+                let back = Arc::clone(&back);
+                DispatchQueue::main().exec_async(move || {
+                    let mtm = MainThreadMarker::new().expect("the main queue");
+                    let (this, changed) = back.get(mtm);
+                    Rc::clone(this).learn(news, Rc::clone(changed), mtm);
+                });
+            };
+            let output = process.stdout.take().map(BufReader::new);
+            for _ in output.into_iter().flat_map(BufRead::lines) {
+                tell(News::Rules);
+            }
             let updated = process.wait().is_ok_and(|status| status.success());
-            DispatchQueue::main().exec_async(move || {
-                let mtm = MainThreadMarker::new().expect("the main queue");
-                let (this, changed) = back.into_inner(mtm);
-                this.updating.set(false);
-                if updated {
-                    this.reload(changed, mtm);
-                }
-            });
+            tell(if updated { News::Updated } else { News::Failed });
         });
+    }
+
+    fn learn(self: Rc<Self>, news: News, changed: Rc<dyn Fn()>, mtm: MainThreadMarker) {
+        if news != News::Failed {
+            Rc::clone(&self).reload(Rc::clone(&changed), mtm);
+        }
+        let wait = match news {
+            News::Rules => return,
+            News::Updated => {
+                self.failures.set(0);
+                CHECK_EVERY
+            }
+            News::Failed => {
+                let failures = self.failures.get();
+                self.failures.set(failures.saturating_add(1));
+                retry_after(failures, self.lists.borrow().is_empty())
+            }
+        };
+        self.check_in(wait, changed);
     }
 
     fn reload(self: Rc<Self>, changed: Rc<dyn Fn()>, mtm: MainThreadMarker) {
@@ -200,13 +238,23 @@ impl Blocker {
     }
 }
 
+/// How long to wait after an update that failed, when `failures` before it did too.
+fn retry_after(failures: i32, is_first: bool) -> f64 {
+    let (first, most) = if is_first {
+        (FIRST_RETRY, CHECK_EVERY)
+    } else {
+        (CHECK_EVERY, LONGEST_RETRY)
+    };
+    most.min(first * 2_f64.powi(failures))
+}
+
 fn start_update(source: &Source) -> io::Result<std::process::Child> {
     Command::new(std::env::current_exe()?)
         .arg("--update-lists")
         .arg(&source.folder)
         .args(source.all_urls())
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .spawn()
 }
 
@@ -255,4 +303,19 @@ pub fn host(url: Option<&NSURL>) -> Option<String> {
         .host()
         .filter(|_| scheme == "http" || scheme == "https")?;
     Some(host.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_retries_slow_down() {
+        let waits = |is_first| [0, 1, 2, 8, 9, 5000].map(|n| retry_after(n, is_first));
+        assert_eq!(waits(true), [2.0, 4.0, 8.0, 512.0, 600.0, 600.0]);
+        assert_eq!(
+            waits(false),
+            [600.0, 1200.0, 2400.0, 3600.0, 3600.0, 3600.0]
+        );
+    }
 }

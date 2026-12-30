@@ -50,13 +50,15 @@ La primera vez, Bruma saluda en una pestaña con tres pasos: dónde van las pest
 
 **El historial guarda un año, con una fila por dirección.** Un clic abre una página, y con ⌘ la abre en otra pestaña. Para quitar varias, márcalas con la casilla de su fila. Borrar la última hora quita entera una página que viste hoy y también ayer. No borra las cookies.
 
-**Las descargas van a tu carpeta Descargas** con la marca de seguridad que macOS pone a los archivos de internet. Bruma pregunta antes de que una página baje un segundo archivo sin que hagas nada. Cuando llega un archivo, la lista de esta sesión se abre sola unos segundos junto a la dirección, sin quitarte el teclado. Su botón muestra el avance y la vuelve a abrir. El botón se va cinco minutos después de la última, y si alguna falló espera a que la veas. La página de descargas recuerda los últimos 200 archivos terminados, pero nunca los de una pestaña privada. Quitarlos de la lista no borra los archivos.
+**Las descargas van a tu carpeta Descargas** con la marca de seguridad que macOS pone a los archivos de internet. Bruma pregunta antes de que una página baje un segundo archivo sin que hagas nada. Cuando llega un archivo, la lista de esta sesión se abre sola unos segundos junto a la dirección, sin quitarte el teclado. Su botón muestra el avance y la vuelve a abrir. Un clic en un archivo lo abre: un PDF en otra pestaña, y lo demás en su app. Si el archivo ya no está, o es un PDF dañado, Bruma lo dice. El botón se va cinco minutos después de la última, y si alguna falló espera a que la veas. La página de descargas recuerda los últimos 200 archivos terminados, pero nunca los de una pestaña privada. Quitarlos de la lista no borra los archivos.
 
 **Al pasar el puntero sobre un enlace**, su dirección aparece abajo a la izquierda de la página. Si el puntero está ahí, aparece a la derecha. No muestra el usuario ni la contraseña que lleve la dirección.
 
 **Una pestaña que suena lleva un altavoz** antes de su título. Con el clic derecho puedes silenciar esa pestaña o su sitio sin pausar la reproducción. El silencio del sitio solo afecta al host exacto: `video.ejemplo.com` no es `ejemplo.com`. Una pestaña silenciada lleva el altavoz tachado. Si el sitio está silenciado, puedes reactivar una sola pestaña mientras siga ahí. Bruma no restaura el silencio al volver a abrir, aunque recupere las pestañas. Las pestañas privadas empiezan con los sitios silenciados de las demás, y lo que decides en ellas termina con ellas.
 
 **Los menús Archivo y Visualización** también duplican una pestaña, comparten la página, la exportan como PDF y detienen su sonido. El clic derecho en la dirección tiene «Pegar e ir». Bruma recuerda el tamaño de texto que eliges para cada sitio.
+
+**Bruma también lee los PDF de tu Mac.** Aparece en «Abrir con» del Finder, y solo es la app predeterminada si tú la eliges. Los muestra el visor de WebKit, y Bruma no añade nada para anotar, firmar ni rellenar: lo que escribas en un formulario no queda en el archivo. La página de un PDF solo puede leer ese archivo, salvo que en la misma pestaña hayas abierto antes otra página de tu disco. Una pestaña que mostró un PDF de tu disco no recuerda sus páginas anteriores al despertar ni al volver a abrir Bruma.
 
 **Un PDF que viene dentro de su dirección** (`data:application/pdf`) se ve en su pestaña como cualquier otro. Esa pestaña no vuelve al abrir Bruma de nuevo, porque guardarla sería guardar el documento.
 
@@ -135,7 +137,7 @@ El artículo se muestra sin JavaScript y sin nada que la página pueda ejecutar.
 
 ## Bloqueo de anuncios
 
-Bruma baja EasyList, EasyPrivacy y EasyList Spanish la primera vez que se abre y las renueva cada 4 días. Hasta que termina esa primera descarga los anuncios se ven. Tarda unos 10 segundos, y hasta un minuto con el equipo ocupado. El escudo que está junto a la dirección lo apaga en el sitio que estás viendo.
+Bruma baja EasyList, EasyPrivacy y EasyList Spanish la primera vez que se abre y las renueva cada 4 días. Hasta que termina esa primera descarga los anuncios se ven. Tarda unos 10 segundos, y hasta un minuto con el equipo ocupado. Si una lista falla en esa primera vez, Bruma bloquea con las que llegaron y vuelve a pedirlas todas a los 10 minutos, y espera el doble cada vez que siga faltando alguna. Si no llega ninguna, reintenta a los 2 segundos y espera el doble cada vez, hasta 10 minutos. El escudo que está junto a la dirección lo apaga en el sitio que estás viendo.
 
 Los anuncios de YouTube vienen dentro de la respuesta que dice cómo ver el video, así que ninguna regla por dirección los detiene. Bruma los saca de esa respuesta en la propia página (`crates/bruma-blocking/src/scriptlets.js`), desde la primera visita y sin esperar a las listas. Si un video venía con anuncios, lo pide otra vez como una vista previa: sin eso YouTube deja la pantalla en espera varios segundos. Las reglas propias están en `crates/bruma-blocking/src/scriptlets.txt`, y las listas de uBlock Origin agregan las más nuevas. Una lista solo elige entre lo que Bruma ya sabe hacer y solo para YouTube; nunca trae código.
 

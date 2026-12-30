@@ -21,6 +21,7 @@ use bruma_core::tabs::mute::MutedHosts;
 
 use crate::browser::{Browser, new_configuration, use_proxy};
 use crate::inner::Beginning;
+use crate::page::tab;
 
 pub struct Private {
     /// Local port of the proxy that every page uses, in an automated run.
@@ -114,7 +115,7 @@ impl Browser {
         self.open_tab(&page, extension, Placement::Last);
         match request {
             Some(request) => {
-                unsafe { page.loadRequest(request) };
+                tab::load(&page, request);
             }
             None => self.begin(&page, Beginning::in_front(Inner::NewTab)),
         }

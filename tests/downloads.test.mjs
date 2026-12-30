@@ -1,13 +1,15 @@
 // What happens to the files that a person downloads. Needs bench/setup.sh and bundle.sh. Run: node --test 'tests/*.test.mjs'
-import { test, before, after } from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs'; import path from 'node:path'; import { execFileSync } from 'node:child_process';
-import { launch, sleep, temporary, until } from '../bench/app.mjs'; import { listen } from '../bench/server.mjs';
+import { test, before, after } from 'node:test'; import assert from 'node:assert/strict'; import fs from 'node:fs'; import path from 'node:path'; import { execFileSync } from 'node:child_process'; import { fileURLToPath } from 'node:url';
+import { launch, readers, sleep, temporary, until } from '../bench/app.mjs'; import { listen } from '../bench/server.mjs';
 
 process.env.CFFIXED_USER_HOME = temporary('home');
 const big = Buffer.alloc(2_000_000, 'Bruma downloads this. ');
-const pdf = Buffer.from('%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R>>\n');
+const objects = ['<</Type/Catalog/Pages 2 0 R>>', '<</Type/Pages/Kids[3 0 R]/Count 1>>', '<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>'].map((one, i) => `${i + 1} 0 obj${one}endobj\n`), start = '%PDF-1.4\n';
+const place = i => String((start + objects.slice(0, i).join('')).length).padStart(10, '0');
+const pdf = Buffer.from(`${start}${objects.join('')}xref\n0 4\n0000000000 65535 f \n${objects.map((_, i) => `${place(i)} 00000 n \n`).join('')}trailer<</Size 4/Root 1 0 R>>\nstartxref\n${+place(3)}\n%%EOF\n`);
 const inside = `data:application/pdf;base64,${pdf.toString('base64')}`;
 const links = [
-  '<a id=file href=/a.zip>file</a>', '<a id=attached href=/attached>attached</a>', '<a id=named download="named.txt" href=/plain>named</a>', '<a id=data download="data.txt" href="data:text/plain,some%20data">data</a>', '<a id=blob>blob</a>',
+  '<a id=file href=/a.zip>file</a>', '<a id=attached href=/attached>attached</a>', '<a id=named download="named.txt" href=/plain>named</a>', '<a id=data download="data.txt" href="data:text/plain,some%20data">data</a>', '<a id=blob>blob</a>', `<a id=pdf download="Contrato.PDF" href="${inside}">pdf</a>`, '<a id=broken download="roto.pdf" href="data:text/html,<title>Error</title>">broken</a>',
   '<a id=blank target=_blank href=/a.zip>blank</a>', '<a id=missing download href=/missing.zip>missing</a>', '<a id=plain href=/plain>plain</a>', '<a id=moved href=/moved>moved</a>',
 ].join('<br>');
 const pages = {
@@ -124,9 +126,55 @@ test('Downloads', { concurrency: 4 }, async t => {
       assert.equal((await app.state()).tabs[0].title, 'Links');
       // It is still fading away when the next one comes.
       await app.send('do toggle-download-list'); await app.send('do toggle-download-list'); await app.click('#data'); done.push('done'); await are(...done); await sleep(600); assert.equal(await open(), true); await shown(false);
-      await app.send('do toggle-download-list'); await app.click('#file'); await are('done', ...done); await sleep(1500); assert.equal(await open(), true);
+      await app.send('do toggle-download-list'); await app.click('#file'); await are('done', ...done); await sleep(2100); assert.equal(await open(), true);
       await app.send('do show-downloads'); await app.send('do select-tab 0'); await shown(false); await app.click('#missing'); await are('failed', 'done', ...done); await sleep(300); assert.equal(await open(), false);
-    }, { downloads: { shows_ms: 700 } }),
+    }, { downloads: { shows_ms: 1300 } }),
+    check('a click on a PDF that came opens it in a tab, which comes back', '/links', async ({ app, again, are, files }) => {
+      const shows = async () => until('the PDF', async () => { const s = await app.state(), { url, loading } = s.tabs[s.active]; return !loading && url?.startsWith('file:') && url.endsWith('/Contrato.PDF') && s.tabs[s.active].title === 'Contrato.PDF' && await app.js('document.contentType') === 'application/pdf' && s; });
+      const open = async () => (await app.state()).downloadButton?.open, list = () => until('the list', open), closed = () => until('closed', async () => !await open());
+      await app.click('#pdf'); await are('done'); await list(); await app.send('click-download 0'); const { tabs, active } = await shows(); assert.deepEqual([tabs.length, active], [2, 1]); await closed();
+      // The ones that somebody opens, the list and the page, do the same.
+      await app.send('do select-tab 0'); await app.send('do toggle-download-list'); await app.send('click-download 0'); await until('another tab', async () => (await app.state()).tabs.length === 3); await shows(); await closed();
+      await app.send('do show-downloads'); const { at } = (await app.send('inner')).state.rows.find(r => r.name); await app.send(`click ${at.join(' ')}`); await until('one more', async () => (await app.state()).tabs.length === 5); await shows();
+      await app.send('do reload'); await shows(); assert.deepEqual(files(), ['Contrato.PDF']);
+      const { active: last } = await app.state(); await sleep(2500); app = await again(); await app.wake(last); await shows();
+    }, { downloads: { shows_ms: 3000 } }),
+    check('a PDF of the disk may read nothing else, also after a sleep, in the next run and from the page after it', '/links', async ({ app, again }) => {
+      // The sandbox always allows the temporary folder.
+      const folder = fs.mkdtempSync(fileURLToPath(new URL('../build/disk-', import.meta.url))), of = name => path.join(folder, name), url = `file://${of('one.pdf')}`, page = `file://${of('page.html')}`;
+      fs.writeFileSync(of('one.pdf'), pdf); fs.writeFileSync(of('page.html'), '<title>Page</title>');
+      const alone = async () => { await app.loaded(url); assert.equal(await app.js('document.contentType'), 'application/pdf'); assert.ok(readers(app.pid, of('one.pdf'))); assert.equal(readers(app.pid, of('page.html')), 0); };
+      const sleeps = async () => { await app.send('do select-tab 0'); await app.send('do sleep-tab 1'); await until('asleep', async () => (await app.state()).tabs[1].asleep); await app.wake(1); }, next = async () => { await sleep(2500); app = await again(); await app.wake(1); };
+      try {
+        await app.send(`open ${url}`); await alone(); await assert.rejects(app.send('do save-page'), /nothing to save/); await app.send('do reload'); await alone(); await sleeps(); await alone(); await next(); await alone();
+        for (const comes of [sleeps, next]) {
+          await app.send(`do go ${at('/other')}`); await app.loaded(at('/other')); await app.send('do back'); await alone(); await app.send(`do go ${at('/other')}`); await app.loaded(at('/other'));
+          await comes(); await app.loaded(at('/other')); assert.equal((await app.state()).canGoBack, false); await app.send(`do go ${url}`); await alone();
+        }
+        // A page of the disk still finds what it needs, in the same tab too.
+        await app.send(`do go ${page}`); await until('the page', async () => (await app.state()).tabs[1].title === 'Page'); assert.equal(readers(app.pid, of('page.html')), 1);
+      } finally { fs.rmSync(folder, { recursive: true }); }
+    }),
+    check('a broken PDF from another app says so, also when it starts Bruma', '/links', async ({ app, profile }) => {
+      const file = path.join(profile, 'roto.pdf'), says = async app => { await until('the notice', async () => (await app.state()).dialog?.title === 'No se pudo abrir «roto.pdf»'); await app.send('answer Aceptar'); }; fs.writeFileSync(file, '<title>Error</title>');
+      await app.send(`open file://${file}`); await says(app); assert.equal((await app.state()).tabs.length, 1);
+      const other = await launch({ profile: temporary('profile') }, `file://${file}`); try { await says(other); assert.deepEqual((await other.state()).tabs.map(tab => tab.url), [""]); } finally { await other.kill(); }
+    }),
+    check('a PDF of a private tab opens in another one', '/links', async ({ app, are }) => {
+      await app.send(`do new-private-tab ${at('/links')}`); await app.loaded(at('/links')); await app.click('#pdf'); await are('done'); await until('the list', async () => (await app.state()).downloadButton?.open); await app.send('click-download 0');
+      await until('the PDF', async () => { const s = await app.state(), t = s.tabs[s.active]; return s.tabs.length === 3 && t.private && t.url?.endsWith('/Contrato.PDF'); });
+    }, { downloads: { shows_ms: 3000 } }),
+    check('a file that somebody deleted meanwhile says so, in the list and in the page, and so does a broken PDF', '/links', async ({ app, are, folder }) => {
+      const says = async (name = 'Contrato.PDF') => { await until('the notice', async () => (await app.state()).dialog?.title === `No se pudo abrir «${name}»`); await app.send('answer Aceptar'); }, away = () => fs.rmSync(path.join(folder, 'Contrato.PDF'));
+      await app.click('#pdf'); await are('done'); await until('the list', async () => (await app.state()).downloadButton?.open); away(); await app.send('click-download 0'); await says(); assert.equal((await app.state()).tabs.length, 1);
+      await app.click('#pdf'); await are('done', 'done'); await app.send('do show-downloads'); const { at } = (await app.send('inner')).state.rows.find(r => r.name); away(); await app.send(`click ${at.join(' ')}`); await says(); assert.equal((await app.state()).tabs.length, 2);
+      await until('its row', async () => (await rows(app)).filter(r => r.endsWith('Ya no está en la carpeta donde se guardó')).length === 2);
+      await app.send('do select-tab 0'); await app.click('#broken'); await are('done', 'done', 'done'); await until('the list', async () => (await app.state()).downloadButton?.open); await app.send('click-download 0'); await says('roto.pdf'); assert.equal((await app.state()).tabs.length, 2);
+    }, { downloads: { shows_ms: 3000 } }),
+    check('the buttons of the list take the first click too, and it opens nothing', '/links', async ({ app, are, half, slow }) => {
+      await app.send(`do go ${slow}`); await half(); await until('the list', async () => (await app.state()).downloadButton?.open); await sleep(600);
+      await app.send('click-download 0 button'); await are('cancelled'); const { tabs, downloadButton } = await app.state(); assert.deepEqual([tabs.length, downloadButton.open], [1, true]);
+    }, { downloads: { shows_ms: 5000 } }),
     check('the list shows itself for what somebody allows', '/many', async ({ app, are }) => {
       await app.click('#go'); await until('question', async () => (await app.state()).dialog); await until('4 files', async () => await app.js('String(n)') === '4'); await sleep(900); assert.equal((await app.state()).downloadButton.open, false);
       await app.send('answer Permitir'); await are('done', 'done', 'done', 'done'); await until('the list', async () => (await app.state()).downloadButton.open, 3000);

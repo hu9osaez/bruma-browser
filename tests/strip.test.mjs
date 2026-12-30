@@ -85,7 +85,7 @@ test('the line of a group goes with it, as long as it was', async () => {
   } finally { await app.kill(); }
 });
 
-test('pinned tabs have a rounded outline and centered icon, and regular tabs have dividers', async () => {
+test('pinned tabs have a rounded outline and centered icon, and only inactive neighbors have dividers', async () => {
   const app = await launch({}, at('pin'));
   const pixel = async (x, y) => (await app.send(`paint ${x} ${y}`)).paint;
   try {
@@ -111,10 +111,17 @@ test('pinned tabs have a rounded outline and centered icon, and regular tabs hav
           if (g > r + 40 && g > b + 40 && alpha > 100) green.push(dy);
         }
         assert.ok(green.length > 20 && Math.abs((green[0] + green.at(-1) + 0.5) / 2) <= 0.25, `${name}: pinned icon range ${green[0]} to ${green.at(-1)}`);
-        const divider = side === 'top' ? [(a.end + b.x) / 2, middle(a)] : [a.middle, (a.y + a.height + b.y) / 2];
-        const gap = await Promise.all([-0.75, 0, 0.75].map(offset =>
-          pixel(divider[0] + (side === 'top' ? offset : 0), divider[1] + (side === 'left' ? offset : 0))));
-        assert.ok(gap.some(color => color[3] > 20), `${name}: gap between regular tabs`);
+        const hasDivider = async (before, after) => {
+          const [x, y] = side === 'top' ? [(before.end + after.x) / 2, middle(before)] : [before.middle, (before.y + before.height + after.y) / 2];
+          const gap = await Promise.all([-0.75, 0, 0.75].map(offset =>
+            pixel(x + (side === 'top' ? offset : 0), y + (side === 'left' ? offset : 0))));
+          return gap.some(color => color[3] > 20);
+        };
+        for (const [active, expected] of [[3, [true, false]], [2, [false, false]], [1, [false, true]], [0, [true, true]]]) {
+          await app.send(`do select-tab ${active}`);
+          await sleep(200);
+          assert.deepEqual([await hasDivider(a, b), await hasDivider(b, last)], expected, `${name}: dividers with tab ${active} active`);
+        }
         const after = side === 'top' ? [last.end + 1.5, middle(last)] : [last.middle, last.y + last.height + 1];
         assert.equal((await pixel(...after))[3], 0, `${name}: no divider after the last tab`);
       }
@@ -239,6 +246,9 @@ test('The strip', { concurrency: 4 }, async t => {
       const letters = async name => { const one = await find(app, name); let all = 0; for (let x = 9; x < 20; x += 0.5) all += (await app.send(`paint ${one.x + x} 19`)).paint[3] > 60; return all; }; assert.ok(await letters('b') > 0, 'the title is there');
       const soft = [148, 177, 220, 255]; await app.send('look dark'); await until('a softer blue in the dark', async () => same(await color('x', 10, 12), soft), 10_000); await app.send('do toggle-column'); await sleep(300); const { strip } = await app.state(), chip = strip.items.find(i => i.text === 'x');
       assert.ok(same((await app.send(`paint ${chip.x + 10} ${chip.y + 2}`)).paint, soft), 'the same group in the column');
+    }),
+    check('the squares beside the tabs do not move while nobody sees the window', async app => {
+      await app.send('hide-app'); await until('they stop', async () => (await app.state()).strip.gridMoves === false, 10_000);
     }),
     ...['top', 'left'].map(side => check(`nothing runs while nobody does anything, with the tabs at the ${side}`, async app => {
       await open(app, 'b', 'c'); await group(app, 'x', 0, 1); await drag(app, 'c', 0); await shows(app, 'c* x(a b)'); if (side === 'left') await app.send('do toggle-column'); assert.equal((await app.state()).side, side); await sleep(2500);
